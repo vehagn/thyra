@@ -1,0 +1,9 @@
+# Secrets never go in git: Talos secrets bundles, tokens, talosconfigs, rendered configs.
+.secrets/
+build/
+*.secrets.yaml
+talosconfig
+kubeconfig
+
+# Editor settings
+.idea/
