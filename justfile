@@ -19,7 +19,7 @@ image_factory := env("IMAGE_FACTORY", "false")
 local_installer := coordinator_ip + ":5000/homelab/talos-installer"
 
 build := "build/coordinator"
-config := build / "controlplane.yaml"
+config := build / "coordinator.yaml"
 talosctl := "talosctl --talosconfig " + build / "talosconfig"
 lib := "source hack/lib.sh"
 
@@ -60,43 +60,15 @@ coordinator-render:
     require_schematic
     THYRA_ADMIN_TOKEN_SHA256=$(sha256 "$THYRA_ADMIN_TOKEN")
     export THYRA_ADMIN_TOKEN_SHA256
-
-    patches={{build}}/patches
-    rm -rf {{build}} && mkdir -p "$patches" && chmod 700 {{build}}
-    # Plain documents, in order: common first, then the coordinator's own. Only the listed
-    # ${VARS} are filled in; a missing one is an error.
-    i=0
-    for f in talos/common/*.yaml talos/coordinator/*.yaml; do
-      i=$((i + 1))
-      hack/subst.sh "$f" "$patches/$(printf %02d $i)-$(basename "$(dirname "$f")")-$(basename "$f")" \
-        TALOS_VERSION SCHEMATIC_ID THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH CF_DNS_API_TOKEN
-    done
+    extra=()
     if [ "{{image_factory}}" = true ]; then
-      key="$SECRETS/image-factory-signing.key"
-      require_file "$key" "run 'just coordinator-init'"
-      cp talos/coordinator/optional/image-factory.yaml "$patches/90-image-factory.yaml"
-      { printf 'apiVersion: v1alpha1\nkind: EtcFileConfig\nname: image-factory/cache-signing-key.key\nmode: 0o600\ncontents: |\n'
-        sed 's/^/    /' "$key"; } > "$patches/91-image-factory-key.yaml"
+      require_file "$SECRETS/image-factory-signing.key" "run 'just coordinator-init'"
+      extra=(--patch talos/coordinator/optional/image-factory.yaml
+        --etc-file "image-factory/cache-signing-key.key=$SECRETS/image-factory-signing.key")
     fi
-    args=()
-    for p in "$patches"/*.yaml; do args+=(--config-patch "@$p"); done
-
-    # --skip-k8s-etcd (hidden, experimental in 1.14) generates the slim v1alpha1 document
-    # Talos still needs to boot: machine type, Talos API CA and trustd token. No etcd, no
-    # Kubernetes. The documents above are merged onto it.
-    talosctl gen config coordinator https://coordinator.invalid:6443 \
-      --with-secrets "$SECRETS/coordinator-secrets.yaml" \
-      --talos-version "${TALOS_VERSION%.*}" \
-      --skip-k8s-etcd \
-      --install-disk "" \
-      --with-docs=false --with-examples=false --with-cluster-discovery=false \
-      --output-types controlplane,talosconfig \
-      "${args[@]}" \
-      --output {{build}} --force
-    rm -rf "$patches"
-    {{talosctl}} config endpoint {{coordinator_ip}}
-    {{talosctl}} config node {{coordinator_ip}}
-    talosctl validate --config {{config}} --mode metal --strict
+    rm -rf {{build}}
+    thyra_cli render coordinator --secrets "$SECRETS/coordinator-secrets.yaml" \
+      --out {{build}} --talosconfig-endpoint {{coordinator_ip}} "${extra[@]}"
 
 # First install: push the config to a coordinator booted from the Talos ISO
 coordinator-install ip: coordinator-render
@@ -119,6 +91,32 @@ coordinator-status:
     {{talosctl}} get volumestatus
     for c in zot thyra; do {{talosctl}} logs --namespace taloscontainers "$c" --tail 20; done
 
+# Create the cluster's Talos secrets bundle (once). Thyra borrows it during a sync.
+cluster-init:
+    #!/usr/bin/env bash
+    {{lib}}
+    mkdir -p "$SECRETS" && chmod 700 "$SECRETS"
+    [ -f "$SECRETS/cluster-secrets.yaml" ] || talosctl gen secrets -o "$SECRETS/cluster-secrets.yaml"
+    chmod 600 "$SECRETS/cluster-secrets.yaml"
+
+# Render machines from talos/machines.yaml into build/cluster (no names: all of them)
+render *names:
+    #!/usr/bin/env bash
+    {{lib}}
+    require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster-init'"
+    require_schematic
+    targets=({{names}})
+    [ ${#targets[@]} -gt 0 ] || targets=(--all)
+    thyra_cli render --secrets "$SECRETS/cluster-secrets.yaml" --out build/cluster "${targets[@]}"
+
+# Render and validate every config with throwaway secrets, as CI does
+render-check:
+    #!/usr/bin/env bash
+    {{lib}}
+    export THYRA_ADMIN_TOKEN_SHA256=check THYRA_ADMIN_PASSWORD_HASH=check CF_DNS_API_TOKEN=check SCHEMATIC_ID=check
+    thyra_cli render --check --throwaway-secrets --all coordinator \
+      --patch talos/coordinator/optional/image-factory.yaml
+
 # Run Thyra's tests
 thyra-test:
     go -C thyra vet ./...
@@ -130,13 +128,13 @@ thyra-image tag="dev":
 
 # Run the Thyra CLI against the coordinator, e.g. `just thyra machines`
 thyra *args:
-    @{{lib}}; THYRA_URL={{thyra_url}} go run -C thyra . {{args}}
+    @{{lib}}; THYRA_URL={{thyra_url}} thyra_cli {{args}}
 
 # List machines Thyra has seen (pending, approved, enrolled)
 thyra-machines: (thyra "machines")
 
 # Hand a rendered config to one machine; it waits up to ttl for the machine to fetch it
-thyra-approve uuid config token_sha256 ttl="2h": (thyra "approve" uuid "--config" absolute_path(config) "--token-sha256" token_sha256 "--ttl" ttl)
+thyra-approve uuid config token_sha256 ttl="2h": (thyra "approve" uuid "--config" config "--token-sha256" token_sha256 "--ttl" ttl)
 
 # Drop a config that is still waiting for a machine
 thyra-revoke uuid: (thyra "revoke" uuid)
@@ -153,7 +151,7 @@ thyra-password:
     read -rsp "New password for Thyra's web login (12 to 72 characters): " pw; echo
     read -rsp "Again: " again; echo
     [ "$pw" = "$again" ] || die "the passwords differ"
-    hash=$(printf '%s' "$pw" | go run -C thyra . hash-password)
+    hash=$(printf '%s' "$pw" | thyra_cli hash-password)
     # Single quotes: the hash is full of $ and the file is sourced by bash.
     { grep -v '^THYRA_ADMIN_PASSWORD_HASH=' "$env" || true
       printf "THYRA_ADMIN_PASSWORD_HASH='%s'\n" "$hash"; } > "$env.new"

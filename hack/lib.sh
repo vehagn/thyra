@@ -43,3 +43,9 @@ imager() {
   rm -rf "$out" && mkdir -p "$out"
   "${CONTAINER_CLI:-podman}" run --rm --privileged -v "$PWD/$out:/out" "$IMAGER" "$@"
 }
+
+# thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.
+thyra_cli() {
+  go build -C thyra -o "$PWD/build/bin/thyra" .
+  build/bin/thyra "$@"
+}

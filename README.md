@@ -9,6 +9,7 @@ Flux Operator on top. This first cut contains the coordinator only.
 talos/
   versions.env        Talos version and Image Factory schematic ID
   schematic.yaml      system extensions for every H5
+  cluster.yaml        the cluster's name, endpoint and Kubernetes version
   machines.yaml       inventory of approved machines (no secrets)
   common/             documents every machine gets
   controlplane/       documents for control-plane nodes (empty for now)
@@ -19,7 +20,6 @@ talos/
 thyra/                Thyra, the enrolment service (Go): runs on the coordinator now, may move into the cluster
 docs/sketches/        untested designs (the in-cluster eMMC writer)
 hack/lib.sh           shared helpers the justfile recipes source
-hack/subst.sh         fills in the few ${VARS} that must not be committed
 hack/extension-images.sh  pinned extension image refs for a Talos version (local builds)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
@@ -27,9 +27,20 @@ justfile              everything you run (`just` lists the recipes)
 build/                gitignored: rendered configs and talosconfig
 ```
 
-Every file under `talos/` is a plain Talos 1.14 document, one concern per file. Rendering
-takes the slim `v1alpha1` document that `talosctl gen config` produces and merges the
-documents onto it in order: `common/`, then the machine's role and node folders.
+Every file under `talos/` is a plain Talos 1.14 document, one concern per file.
+`thyra render` turns them into machine configs. It takes the `v1alpha1` document Talos
+generates from a secrets bundle (a slim one for the coordinator, with no etcd or
+Kubernetes) and merges the documents onto it in order: `common/`, then for a node a
+`HostnameConfig` with its name from `machines.yaml`, its role folder and `nodes/<name>/`.
+`${UPPER_CASE}` names are filled in from the environment (`talos/versions.env` and
+`.secrets/coordinator.env`), and a missing one is an error. Talos's own `${uuid}`-style
+placeholders are lower case and left alone. The same code will render configs inside
+Thyra when it reconciles the cluster, so what you render locally is what Thyra applies.
+
+```
+just render h5-01        # build/cluster/h5-01.yaml (no name: every machine)
+just render-check        # every config, with throwaway secrets, as CI does
+```
 
 ## The coordinator
 
@@ -50,7 +61,7 @@ the Micron is still raw for Ceph when this H5 joins the cluster.
 
 ### Bring-up
 
-You need `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
+You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
 `CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. Or open the repo in
 the devcontainer (`.devcontainer/`), which has all of them pinned and checksummed. It runs
 privileged so the Talos imager can run inside it. `node-iso-flash` and `thyra-ui` need
@@ -77,9 +88,9 @@ Day two: `just coordinator-diff`, `coordinator-apply`, `coordinator-upgrade`.
 
 ### Secrets
 
-Nothing secret is committed. `.secrets/` holds the coordinator's Talos secrets bundle,
-the Thyra admin token and the Cloudflare token. Losing the bundle only means
-reinstalling the coordinator, since it holds no state worth keeping. The rendered config
+Nothing secret is committed. `.secrets/` holds the Talos secrets bundles (the
+coordinator's, and the cluster's from `just cluster-init`), the Thyra admin token and the
+Cloudflare token. Losing the coordinator's bundle only means reinstalling the coordinator, since it holds no state worth keeping. The rendered config
 does contain the Cloudflare token and the coordinator's Talos CA key, so `build/` is
 gitignored too. Where `.secrets/` lives long-term follows the secrets decision for the
 cluster.

@@ -1,8 +1,9 @@
 # Machine inventory: one entry per approved machine. No secrets in here.
 #
 # A machine shows up as pending on the coordinator (`just thyra-machines`) when it boots
-# from its eMMC. Compare the serial with the label on the board, add it here, then approve
-# it (rendering a node config comes with the main cluster).
+# from its eMMC. Compare the serial with the label on the board and add it here. Its config
+# is common/, then <role>/, then nodes/<name>/, with the hostname set to its name
+# (`just render <name>` to see it).
 #
 # tokenSha256 is printed by `just node-token <name>`. The token itself lives only in the
 # node's eMMC ISO and in .secrets/nodes/, so the hash is safe to commit.

@@ -7,7 +7,7 @@ FROM docker.io/library/golang:1.26-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb
 ARG TARGETARCH
 
 # podman and buildah build images and run the Talos imager inside this container
-# (it needs --privileged, see devcontainer.json). perl brings shasum and hack/subst.sh.
+# (it needs --privileged, see devcontainer.json). perl brings shasum.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       podman buildah fuse-overlayfs uidmap \
