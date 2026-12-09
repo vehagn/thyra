@@ -11,6 +11,7 @@ source talos/versions.env
 [ -f .secrets/coordinator.env ] && source .secrets/coordinator.env
 set +a
 
+# shellcheck disable=SC2034 # used by the recipes that source this file
 SECRETS=.secrets
 IMAGER="ghcr.io/siderolabs/imager:$TALOS_VERSION"
 INSTALLER_BASE="ghcr.io/siderolabs/installer-base:$TALOS_VERSION"
@@ -22,18 +23,23 @@ sha256() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
 
 require_file() { [ -f "$1" ] || die "$1 is missing: $2"; }
 
+# require_var <name> <hint>: stop unless the variable is set and not empty.
+require_var() { [ -n "${!1:-}" ] || die "$1 is not set: $2"; }
+
+# private_dir <dir>...: create folders only this user can read (secrets, rendered configs).
+private_dir() { mkdir -p "$@" && chmod 700 "$@"; }
+
 require_schematic() {
   [[ "$SCHEMATIC_ID" != *TODO* ]] || die "set SCHEMATIC_ID in talos/versions.env ('just talos-schematic')"
 }
 
-# Imager arguments, one per line, to start from installer-base and add our extensions
-# itself instead of using Image Factory. Call it on its own line, not in an && list, or
-# a failure goes unnoticed:  lines=$(local_base_args); mapfile -t args <<<"$lines"
+# local_base_args: set the array args to the imager arguments that start from
+# installer-base and add our extensions here, instead of using Image Factory.
 local_base_args() {
   local refs ref
   refs=$(hack/extension-images.sh "$TALOS_VERSION")
-  printf '%s\n' --base-installer-image "$INSTALLER_BASE"
-  for ref in $refs; do printf '%s\n' --system-extension-image "$ref"; done
+  args=(--base-installer-image "$INSTALLER_BASE")
+  for ref in $refs; do args+=(--system-extension-image "$ref"); done
 }
 
 # imager <output dir> <imager args...>: run the Talos imager with its output in <dir>.

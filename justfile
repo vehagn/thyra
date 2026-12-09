@@ -35,7 +35,7 @@ talos-schematic:
 coordinator-init:
     #!/usr/bin/env bash
     {{lib}}
-    mkdir -p "$SECRETS" && chmod 700 "$SECRETS"
+    private_dir "$SECRETS"
     [ -f "$SECRETS/coordinator-secrets.yaml" ] || talosctl gen secrets -o "$SECRETS/coordinator-secrets.yaml"
     [ -f "$SECRETS/coordinator.env" ] || cat > "$SECRETS/coordinator.env" <<ENV
     # Bearer token for the Thyra admin API (CLI). Only its sha256 goes into the machine config.
@@ -54,9 +54,9 @@ coordinator-render:
     #!/usr/bin/env bash
     {{lib}}
     require_file "$SECRETS/coordinator-secrets.yaml" "run 'just coordinator-init'"
-    [ -n "${CF_DNS_API_TOKEN:-}" ] || die "set CF_DNS_API_TOKEN in $SECRETS/coordinator.env"
-    [ -n "${THYRA_ADMIN_TOKEN:-}" ] || die "set THYRA_ADMIN_TOKEN in $SECRETS/coordinator.env ('just coordinator-init')"
-    [ -n "${THYRA_ADMIN_PASSWORD_HASH:-}" ] || die "set a password for Thyra's web login with 'just thyra-password'"
+    require_var CF_DNS_API_TOKEN "set it in $SECRETS/coordinator.env"
+    require_var THYRA_ADMIN_TOKEN "run 'just coordinator-init'"
+    require_var THYRA_ADMIN_PASSWORD_HASH "set a password for Thyra's web login with 'just thyra-password'"
     require_schematic
     THYRA_ADMIN_TOKEN_SHA256=$(sha256 "$THYRA_ADMIN_TOKEN")
     export THYRA_ADMIN_TOKEN_SHA256
@@ -95,7 +95,7 @@ coordinator-status:
 cluster-init:
     #!/usr/bin/env bash
     {{lib}}
-    mkdir -p "$SECRETS" && chmod 700 "$SECRETS"
+    private_dir "$SECRETS"
     [ -f "$SECRETS/cluster-secrets.yaml" ] || talosctl gen secrets -o "$SECRETS/cluster-secrets.yaml"
     chmod 600 "$SECRETS/cluster-secrets.yaml"
 
@@ -166,7 +166,7 @@ thyra-ui:
 node-token name:
     #!/usr/bin/env bash
     {{lib}}
-    mkdir -p "$SECRETS/nodes" && chmod 700 "$SECRETS" "$SECRETS/nodes"
+    private_dir "$SECRETS" "$SECRETS/nodes"
     t="$SECRETS/nodes/{{name}}.token"
     [ -f "$t" ] || { openssl rand -hex 32 > "$t"; chmod 600 "$t"; }
     echo "tokenSha256 for {{name}}: $(sha256 "$(tr -d '\n' < "$t")")"
@@ -187,13 +187,12 @@ node-iso name source=image_source: (node-token name)
         # The self-hosted factory on the coordinator speaks plain HTTP.
         [ "{{factory_is_public}}" = true ] || args+=(--insecure) ;;
       local)
-        lines=$(local_base_args)
-        mapfile -t args <<<"$lines" ;;
+        local_base_args ;;
       *) die "source must be factory or local" ;;
     esac
     out=build/iso/{{name}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
-    mkdir -p build/iso && chmod 700 build/iso
+    private_dir build/iso
     imager "$out" iso --arch amd64 "${args[@]}" \
       --extra-kernel-arg "talos.config={{thyra_url}}/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
     mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"
@@ -203,8 +202,7 @@ node-iso name source=image_source: (node-token name)
 talos-installer:
     #!/usr/bin/env bash
     {{lib}}
-    lines=$(local_base_args)
-    mapfile -t args <<<"$lines"
+    local_base_args
     imager build/installer installer --arch amd64 "${args[@]}"
     ref="{{local_installer}}:$TALOS_VERSION"
     crane push --insecure build/installer/installer-amd64.tar "$ref"
