@@ -1,0 +1,58 @@
+# Development container for this repo: everything the justfile needs, pinned.
+# Used by .devcontainer/devcontainer.json; also works on its own:
+#   podman build -t homelab-dev -f .devcontainer/Containerfile .devcontainer
+#   podman run --rm -it --privileged -v "$PWD:/work" -w /work homelab-dev
+FROM docker.io/library/golang:1.26-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
+
+ARG TARGETARCH
+
+# podman and buildah build images and run the Talos imager inside this container
+# (it needs --privileged, see devcontainer.json). perl brings shasum and hack/subst.sh.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      podman buildah fuse-overlayfs uidmap \
+      jq openssl perl curl ca-certificates git less \
+ && rm -rf /var/lib/apt/lists/*
+
+# Tool versions and checksums. Update them together.
+ARG TALOS_VERSION=v1.14.7
+ARG TALOSCTL_SHA256_amd64=823deb86e20d79f08d000b266e63e4bffc772ee80364ce405bad5659bcacfb18
+ARG TALOSCTL_SHA256_arm64=b5537c9e59ab60c763bee9ab476bf936ecd400799ff670e1f1e8e19182f8233a
+ARG JUST_VERSION=1.59.0
+ARG JUST_SHA256_amd64=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+ARG JUST_SHA256_arm64=23871b1702bfd550fb5f901778fd4290ecf2ee034a45a889fbe96d89b188086d
+ARG CRANE_VERSION=v0.22.1
+ARG CRANE_SHA256_amd64=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
+ARG CRANE_SHA256_arm64=898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110
+ARG YQ_VERSION=v4.54.3
+ARG YQ_SHA256_amd64=129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+ARG YQ_SHA256_arm64=89f69310b61b68d1245065a1241d1fc843f7a36cd6103ffd77ad987613bd1b67
+
+SHELL ["/bin/bash", "-euo", "pipefail", "-c"]
+
+# fetch <url> <sha256> <dest>: download and verify, or fail the build.
+RUN cat > /usr/local/bin/fetch <<'SH' && chmod +x /usr/local/bin/fetch
+#!/bin/sh
+set -eu
+curl -fsSL "$1" -o "$3"
+echo "$2  $3" | sha256sum -c -
+SH
+
+RUN arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    case "$arch" in amd64) uarch=x86_64; jarch=x86_64 ;; arm64) uarch=arm64; jarch=aarch64 ;; *) echo "unsupported: $arch"; exit 1 ;; esac; \
+    sha() { v="$1_SHA256_$arch"; echo "${!v}"; }; \
+    gh=https://github.com; \
+    fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-$arch" "$(sha TALOSCTL)" /usr/local/bin/talosctl; \
+    fetch "$gh/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_$arch" "$(sha YQ)" /usr/local/bin/yq; \
+    chmod +x /usr/local/bin/talosctl /usr/local/bin/yq; \
+    fetch "$gh/casey/just/releases/download/$JUST_VERSION/just-$JUST_VERSION-$jarch-unknown-linux-musl.tar.gz" "$(sha JUST)" /tmp/just.tgz; \
+    tar -xzf /tmp/just.tgz -C /usr/local/bin just; \
+    fetch "$gh/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_$uarch.tar.gz" "$(sha CRANE)" /tmp/crane.tgz; \
+    tar -xzf /tmp/crane.tgz -C /usr/local/bin crane; \
+    rm /tmp/*.tgz; \
+    talosctl version --client --short; just --version; crane version; yq --version
+
+# Inside the container, podman runs as root on fuse-overlayfs.
+RUN printf '[storage]\ndriver = "overlay"\n[storage.options.overlay]\nmount_program = "/usr/bin/fuse-overlayfs"\n' > /etc/containers/storage.conf
+
+ENV CONTAINER_CLI=podman

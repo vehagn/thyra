@@ -1,0 +1,22 @@
+{
+  "name": "homelab-mk3",
+  "build": {
+    // The spec calls this key "dockerfile"; it takes any Containerfile.
+    "dockerfile": "Containerfile",
+    "context": "."
+  },
+  // Privileged so podman can run the Talos imager (it uses loop devices) inside.
+  "runArgs": ["--privileged"],
+  "mounts": [
+    // Keep Go modules and podman's images between rebuilds.
+    "source=homelab-mk3-gomod,target=/go/pkg/mod,type=volume",
+    "source=homelab-mk3-containers,target=/var/lib/containers,type=volume"
+  ],
+  "remoteUser": "root",
+  "postCreateCommand": "go -C thyra mod download",
+  "customizations": {
+    "vscode": {
+      "extensions": ["golang.go", "redhat.vscode-yaml", "nefrob.vscode-just-syntax"]
+    }
+  }
+}
