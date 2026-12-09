@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Thyra</title>
+  <link rel="stylesheet" href="/ui/style.css">
+  <script src="/ui/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <h1>Thyra</h1>
+    <span id="status" aria-live="polite"></span>
+    <button id="logout" hidden>Log out</button>
+  </header>
+
+  <main>
+    <form id="login" hidden>
+      <label for="user">Username</label>
+      <input id="user" name="username" autocomplete="username" value="admin" required>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Log in</button>
+    </form>
+    <p id="disabled" class="hint" hidden>
+      Web login is off. Set <code>THYRA_ADMIN_PASSWORD_HASH</code> (<code>just thyra-password</code>)
+      and re-apply the coordinator, or use the CLI.
+    </p>
+
+    <section id="machines" hidden>
+      <table>
+        <thead>
+          <tr>
+            <th>State</th><th>UUID</th><th>Serial</th><th>MAC</th><th>Address</th>
+            <th>Token</th><th>First seen</th><th>Last seen</th><th>Notes</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <p id="empty" class="hint" hidden>No machines yet. Power one on with its eMMC and it shows up here.</p>
+      <p class="hint">
+        Approving happens on your workstation, which holds the cluster secrets:
+        add the machine to <code>talos/machines.yaml</code>, then run the copied command.
+        This page never sees a config.
+      </p>
+    </section>
+  </main>
+</body>
+</html>
