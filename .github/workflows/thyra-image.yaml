@@ -1,0 +1,47 @@
+name: thyra image
+
+on:
+  push:
+    tags: ["thyra/v*"]
+  pull_request:
+    paths: ["thyra/**"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: thyra/go.mod
+      - name: Test
+        working-directory: thyra
+        run: go vet ./... && go test ./...
+      - name: Image tag
+        id: tag
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then echo "tag=${GITHUB_REF_NAME#thyra/}"; else echo "tag=dev"; fi >> "$GITHUB_OUTPUT"
+      # The Containerfile cross-compiles in its build stage and has no RUN in the final
+      # stage, so no emulation is needed for arm64.
+      - name: Build
+        id: build
+        uses: redhat-actions/buildah-build@v2
+        with:
+          image: thyra
+          tags: ${{ steps.tag.outputs.tag }}
+          context: thyra
+          containerfiles: thyra/Containerfile
+          platforms: linux/amd64,linux/arm64
+      - name: Push
+        if: github.event_name == 'push'
+        uses: redhat-actions/push-to-registry@v2
+        with:
+          image: ${{ steps.build.outputs.image }}
+          tags: ${{ steps.build.outputs.tags }}
+          registry: ghcr.io/${{ github.repository }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
