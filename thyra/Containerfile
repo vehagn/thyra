@@ -5,8 +5,8 @@ RUN apk add --no-cache ca-certificates
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY *.go ./
-COPY web ./web
+# Everything but what .containerignore leaves out, so new packages need no change here.
+COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /thyra .
 
 # scratch: just the static binary and the CA bundle it needs to reach Let's Encrypt and

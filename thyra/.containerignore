@@ -1,0 +1,3 @@
+Containerfile
+.containerignore
+*_test.go
