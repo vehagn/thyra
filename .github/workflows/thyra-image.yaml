@@ -4,7 +4,7 @@ on:
   push:
     tags: ["thyra/v*"]
   pull_request:
-    paths: ["thyra/**", "talos/**"]
+    paths: ["thyra/**", "talos/**", ".github/workflows/thyra-image.yaml"]
 
 permissions:
   contents: read
@@ -14,7 +14,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # The repo uses SHA-256 object names, and actions/checkout only creates SHA-1
+      # repositories, so it can't fetch our commits. Plain git can.
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
       - uses: actions/setup-go@v5
         with:
           go-version-file: thyra/go.mod
