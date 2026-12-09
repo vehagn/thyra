@@ -1,0 +1,117 @@
+# SKETCH, untested. Rewrites one node's bootstrap ISO on its eMMC from inside the cluster,
+# so a new Talos minor doesn't mean pulling four eMMC modules and a USB adapter.
+#
+# What it does, on the node named in nodeName:
+#   1. init container: builds the node's ISO with the imager, with the node's Thyra token
+#      from a Secret (the token is in the ISO, so the ISO is never pushed anywhere).
+#   2. main container: resolves the eMMC by its stable /dev/disk/by-id name, refuses unless
+#      it is an mmcblk whole disk of the expected size with nothing on top of it,
+#      writes the ISO, flushes, and reads it back to compare.
+#
+# The node keeps running from its OS disk throughout; the eMMC only matters the next
+# time the node is reset and boots into enrolment. A failed write is fixed by running
+# the Job again (or with the USB adapter).
+#
+# One Job per node. Before applying:
+#   kubectl create secret generic thyra-token-h5-1 -n emmc-flash \
+#     --from-file=token=.secrets/nodes/h5-1.token
+#   talosctl -n <node> ls -l /dev/disk/by-id | grep mmc     # for EMMC_ID
+#
+# Open questions to settle in the lab:
+#   - Does the imager's `iso` output need privileged? (It does under podman on the Mac.)
+#   - Is /dev/disk/by-id populated for mmc on Talos 1.14 (udevd), and what does the name
+#     look like on the H5's eMMC (expected mmc-<name>_0x<serial>)?
+#   - Does anything in Talos (block discovery) hold the eMMC open while we write?
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: emmc-flash
+  labels:
+    # Writing a raw block device needs privileged; keep it to this namespace.
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: emmc-flash-h5-1
+  namespace: emmc-flash
+spec:
+  backoffLimit: 0            # never retry a disk write on its own
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      nodeName: h5-1         # pinned: no scheduler, no surprises
+      restartPolicy: Never
+      hostPID: true          # to read the host's mount table
+      automountServiceAccountToken: false
+      initContainers:
+        - name: build-iso
+          # Same version as the cluster's Talos: the ISO validates the configs Thyra serves.
+          image: ghcr.io/siderolabs/imager:v1.14.7@sha256:e95c8bdb8e581fd56fb78284dc44f0bf477329980626ac444d12eb43bedc7bc7
+          securityContext:
+            privileged: true
+          env:
+            - name: TOKEN
+              valueFrom:
+                secretKeyRef: {name: thyra-token-h5-1, key: token}
+          # $(TOKEN) is expanded by the kubelet. ${uuid} etc. are left for Talos.
+          args:
+            - iso
+            - --arch=amd64
+            - --base-installer-image=factory.talos.dev/metal-installer/SCHEMATIC_ID:v1.14.7
+            - --extra-kernel-arg=talos.config=https://thyra.stonegarden.dev:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=$(TOKEN)
+          volumeMounts:
+            - {name: out, mountPath: /out}
+      containers:
+        - name: flash
+          image: docker.io/library/busybox:1.37.0   # TODO: pin by digest
+          securityContext:
+            privileged: true
+          env:
+            # Stable id of this node's eMMC, from /dev/disk/by-id. Never /dev/mmcblkN.
+            - {name: EMMC_ID, value: "mmc-TODO_0x00000000"}
+            # The H5's 64 GB eMMC is about 58 GiB; anything outside this range is not it.
+            - {name: MIN_BYTES, value: "50000000000"}
+            - {name: MAX_BYTES, value: "70000000000"}
+            - {name: DRY_RUN, value: "true"}   # set to false to write
+          command: ["/bin/sh", "-euc"]
+          args:
+            - |
+              iso=/out/metal-amd64.iso
+              [ -s "$iso" ] || { echo "no ISO from build-iso"; exit 1; }
+
+              link="/host/dev/disk/by-id/$EMMC_ID"
+              [ -L "$link" ] || { echo "$link not found"; ls /host/dev/disk/by-id; exit 1; }
+              name="$(basename "$(readlink -f "$link")")"
+              dev="/host/dev/$name"
+
+              # A whole mmc disk, not a partition or a boot area (mmcblk0p1, mmcblk0boot0).
+              case "$name" in mmcblk[0-9]|mmcblk[0-9][0-9]) ;; *) echo "$name is not an mmc disk"; exit 1 ;; esac
+              [ -b "$dev" ] || { echo "$dev is not a block device"; exit 1; }
+
+              size="$(blockdev --getsize64 "$dev")"
+              [ "$size" -ge "$MIN_BYTES" ] && [ "$size" -le "$MAX_BYTES" ] || { echo "$name is $size bytes, outside the expected range"; exit 1; }
+
+              # Nothing may sit on it: no device-mapper/md holders, no mounts of it or its partitions.
+              for h in /sys/class/block/$name/holders/* /sys/class/block/$name/$name*/holders/*; do
+                [ -e "$h" ] && { echo "$name is held by $(basename "$h")"; exit 1; }
+              done
+              if grep -Eq "/dev/$name(p[0-9]+)? " /proc/1/mounts; then echo "$name is mounted on the host"; exit 1; fi
+
+              isosize="$(stat -c %s "$iso")"
+              echo "writing $iso ($isosize bytes) to $name ($EMMC_ID, $size bytes)"
+              [ "$DRY_RUN" = false ] || { echo "DRY_RUN: stopping here"; exit 0; }
+
+              dd if="$iso" of="$dev" bs=4M conv=fsync
+              blockdev --flushbufs "$dev"
+              # Read back exactly the ISO's length and compare byte for byte.
+              cmp -n "$isosize" "$iso" "$dev"
+              echo "verified: $(sha256sum < "$iso" | cut -d' ' -f1)"
+          volumeMounts:
+            - {name: out, mountPath: /out, readOnly: true}
+            - {name: dev, mountPath: /host/dev}
+      volumes:
+        - name: out
+          emptyDir: {sizeLimit: 2Gi}
+        - name: dev
+          hostPath: {path: /dev, type: Directory}
