@@ -8,8 +8,8 @@
 // API. The config is held in memory only, served once, then dropped. Nothing is written to
 // disk except the ACME account and certificate.
 //
-// The same binary is the admin CLI: thyra machines | approve | revoke | forget, and
-// thyra hash-password for the web login.
+// The same binary is the admin CLI: thyra machines | approve | revoke | forget,
+// thyra render for the configs in talos/, and thyra hash-password for the web login.
 // With no subcommand it runs the server, which is how the coordinator starts it.
 package main
 
@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -44,24 +45,24 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-func envDuration(key string, fallback time.Duration) time.Duration {
+// envParsed is the parsed value of an environment variable, or fallback if it is unset
+// or does not parse.
+func envParsed[T any](key string, fallback T, parse func(string) (T, error)) T {
 	if v := os.Getenv(key); v != "" {
-		if d, err := time.ParseDuration(v); err == nil {
-			return d
+		if parsed, err := parse(v); err == nil {
+			return parsed
 		}
 	}
 
 	return fallback
 }
 
-func envInt(key string, fallback int) int {
-	if v := os.Getenv(key); v != "" {
-		if n, err := strconv.Atoi(v); err == nil {
-			return n
-		}
-	}
+func envDuration(key string, fallback time.Duration) time.Duration {
+	return envParsed(key, fallback, time.ParseDuration)
+}
 
-	return fallback
+func envInt(key string, fallback int) int {
+	return envParsed(key, fallback, strconv.Atoi)
 }
 
 func serve(args []string) error {
@@ -127,35 +128,38 @@ func serve(args []string) error {
 		MaxHeaderBytes:    16 << 10,
 	}
 
+	var (
+		certs *certSource
+		err   error
+	)
+
 	switch *tlsMode {
 	case "acme":
 		if *domain == "" || *email == "" {
 			return errors.New("acme mode needs THYRA_DOMAIN and ACME_EMAIL")
 		}
 
-		src, err := acmeCerts(ctx, log, acmeConfig{
+		certs, err = acmeCerts(ctx, log, acmeConfig{
 			Domain:     *domain,
 			Email:      *email,
-			Dir:        *dataDir + "/acme",
+			Dir:        filepath.Join(*dataDir, "acme"),
 			CADirURL:   *acmeCA,
 			RenewBelow: 30 * 24 * time.Hour,
 		})
-		if err != nil {
-			return err
-		}
-
-		httpServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: src.GetCertificate}
 	case "files":
-		src, err := fileCerts(ctx, log, *certFile, *keyFile, time.Hour)
-		if err != nil {
-			return err
-		}
-
-		httpServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: src.GetCertificate}
+		certs, err = fileCerts(ctx, log, *certFile, *keyFile, time.Hour)
 	case "off":
 		log.Warn("TLS is off: configs travel in clear text, use only for testing")
 	default:
 		return fmt.Errorf("unknown tls mode %q", *tlsMode)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	if certs != nil {
+		httpServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 	}
 
 	errCh := make(chan error, 1)

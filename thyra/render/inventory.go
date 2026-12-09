@@ -1,8 +1,10 @@
 package render
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 
 	"gopkg.in/yaml.v3"
@@ -47,7 +49,7 @@ type Inventory struct {
 func LoadInventory(talosDir string) (*Inventory, error) {
 	inv := &Inventory{}
 
-	if err := readYAML(talosDir+"/cluster.yaml", &inv.Cluster); err != nil {
+	if err := readYAML(filepath.Join(talosDir, "cluster.yaml"), &inv.Cluster); err != nil {
 		return nil, err
 	}
 
@@ -55,7 +57,7 @@ func LoadInventory(talosDir string) (*Inventory, error) {
 		Machines []Machine `yaml:"machines"`
 	}
 
-	if err := readYAML(talosDir+"/machines.yaml", &list); err != nil {
+	if err := readYAML(filepath.Join(talosDir, "machines.yaml"), &list); err != nil {
 		return nil, err
 	}
 
@@ -77,24 +79,26 @@ func (inv *Inventory) Machine(name string) (Machine, bool) {
 
 func (inv *Inventory) validate() error {
 	if inv.Cluster.Name == "" || inv.Cluster.Endpoint == "" {
-		return fmt.Errorf("cluster.yaml needs name and endpoint")
+		return errors.New("cluster.yaml needs name and endpoint")
 	}
 
-	seen := map[string]bool{}
+	names, uuids := map[string]bool{}, map[string]bool{}
 
 	for _, m := range inv.Machines {
 		switch {
 		case !namePattern.MatchString(m.Name) || m.Name == Coordinator:
 			return fmt.Errorf("machines.yaml: %q is not a valid machine name", m.Name)
-		case seen[m.Name] || seen[m.UUID]:
+		case names[m.Name]:
 			return fmt.Errorf("machines.yaml: %s is listed twice", m.Name)
 		case m.Role != RoleControlPlane && m.Role != RoleWorker:
 			return fmt.Errorf("machines.yaml: %s has role %q, want %s or %s", m.Name, m.Role, RoleControlPlane, RoleWorker)
 		case m.UUID == "":
 			return fmt.Errorf("machines.yaml: %s has no uuid", m.Name)
+		case uuids[m.UUID]:
+			return fmt.Errorf("machines.yaml: %s has the uuid of another machine", m.Name)
 		}
 
-		seen[m.Name], seen[m.UUID] = true, true
+		names[m.Name], uuids[m.UUID] = true, true
 	}
 
 	return nil

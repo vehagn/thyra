@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -108,12 +107,7 @@ func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bun
 	case throwaway && path != "":
 		return nil, errors.New("--secrets and --throwaway-secrets exclude each other")
 	case throwaway:
-		contract, err := config.ParseContractFromVersion(talosVersion)
-		if err != nil {
-			return nil, fmt.Errorf("TALOS_VERSION %q: %w", talosVersion, err)
-		}
-
-		return secrets.NewBundle(secrets.NewClock(), contract)
+		return render.ThrowawaySecrets(talosVersion)
 	case path == "":
 		return nil, errors.New("--secrets is required (or --throwaway-secrets for a check)")
 	default:
@@ -122,15 +116,9 @@ func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bun
 }
 
 func extraDocs(patches, etcFiles []string) ([]render.Document, error) {
-	var docs []render.Document
-
-	for _, p := range patches {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			return nil, err
-		}
-
-		docs = append(docs, render.Document{Name: p, Data: data})
+	docs, err := render.ReadDocuments(patches...)
+	if err != nil {
+		return nil, err
 	}
 
 	for _, spec := range etcFiles {

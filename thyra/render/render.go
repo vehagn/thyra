@@ -15,12 +15,13 @@
 package render
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
@@ -67,7 +68,7 @@ type Result struct {
 
 // Coordinator renders the coordinator's config.
 func (r *Renderer) Coordinator() (*Result, error) {
-	contract, err := r.contract()
+	contract, err := ParseContract(r.TalosVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +84,7 @@ func (r *Renderer) Coordinator() (*Result, error) {
 
 // Machine renders a cluster node's config.
 func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
-	contract, err := r.contract()
+	contract, err := ParseContract(r.TalosVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +101,7 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 
 	// The hostname comes from machines.yaml, so a node folder doesn't have to repeat it.
 	hostname := Document{Name: "hostname", Data: []byte("apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: " + m.Name + "\n")}
-	docs := append(append(common, hostname), own...)
+	docs := slices.Concat(common, []Document{hostname}, own)
 
 	machineType := machine.TypeWorker
 	if m.Role == RoleControlPlane {
@@ -124,39 +125,58 @@ func EtcFile(name string, contents []byte, mode os.FileMode) Document {
 	return Document{Name: "etc file " + name, Data: []byte(b.String())}
 }
 
-func (r *Renderer) contract() (*config.VersionContract, error) {
-	contract, err := config.ParseContractFromVersion(r.TalosVersion)
+// ParseContract is the config version contract for a Talos version such as v1.14.7.
+func ParseContract(talosVersion string) (*config.VersionContract, error) {
+	contract, err := config.ParseContractFromVersion(talosVersion)
 	if err != nil {
-		return nil, fmt.Errorf("talos version %q: %w", r.TalosVersion, err)
+		return nil, fmt.Errorf("talos version %q: %w", talosVersion, err)
 	}
 
 	return contract, nil
 }
 
-// folderDocs reads every *.yaml in the given folders, in order, files sorted by name.
-// A missing folder is empty.
-func (r *Renderer) folderDocs(folders ...string) ([]Document, error) {
-	var docs []Document
+// ThrowawaySecrets is a fresh secrets bundle, for checks; never for real machines.
+func ThrowawaySecrets(talosVersion string) (*secrets.Bundle, error) {
+	contract, err := ParseContract(talosVersion)
+	if err != nil {
+		return nil, err
+	}
 
-	for _, folder := range folders {
-		paths, err := filepath.Glob(filepath.Join(r.TalosDir, folder, "*.yaml"))
+	return secrets.NewBundle(secrets.NewClock(), contract)
+}
+
+// ReadDocuments reads each file as one Document named after its path.
+func ReadDocuments(paths ...string) ([]Document, error) {
+	docs := make([]Document, 0, len(paths))
+
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
 		if err != nil {
 			return nil, err
 		}
 
-		sort.Strings(paths)
-
-		for _, p := range paths {
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return nil, err
-			}
-
-			docs = append(docs, Document{Name: p, Data: data})
-		}
+		docs = append(docs, Document{Name: p, Data: data})
 	}
 
 	return docs, nil
+}
+
+// folderDocs reads every *.yaml in the given folders, in order, files sorted by name.
+// A missing folder is empty.
+func (r *Renderer) folderDocs(folders ...string) ([]Document, error) {
+	var paths []string
+
+	for _, folder := range folders {
+		// Glob returns names in lexical order.
+		matches, err := filepath.Glob(filepath.Join(r.TalosDir, folder, "*.yaml"))
+		if err != nil {
+			return nil, err
+		}
+
+		paths = append(paths, matches...)
+	}
+
+	return ReadDocuments(paths...)
 }
 
 func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType machine.Type,
@@ -235,7 +255,7 @@ func (r *Renderer) substitute(d Document) ([]byte, error) {
 		return nil, fmt.Errorf("%s: no value for %s", d.Name, strings.Join(missing, ", "))
 	}
 
-	if len(strings.TrimSpace(string(out))) == 0 {
+	if len(bytes.TrimSpace(out)) == 0 {
 		return nil, fmt.Errorf("%s: empty document", d.Name)
 	}
 
@@ -249,7 +269,7 @@ func Validate(data []byte) error {
 		return err
 	}
 
-	if _, err := cfg.Validate(metal{}, validation.WithStrict()); err != nil {
+	if _, err := cfg.ValidateAsClient(metal{}, validation.WithStrict()); err != nil {
 		return err
 	}
 

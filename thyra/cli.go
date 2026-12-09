@@ -23,7 +23,7 @@ Usage:
                                         hand a rendered config to one machine
   thyra revoke <uuid>                   drop a config that is still waiting
   thyra forget <uuid>                   remove a machine from the list
-  thyra render <target>... [--all]     render and validate machine configs from talos/
+  thyra render <target>... [--all]      render and validate machine configs from talos/
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 

@@ -134,10 +134,11 @@ func TestMissingVariable(t *testing.T) {
 
 func TestInventoryRejects(t *testing.T) {
 	for name, machines := range map[string]string{
-		"bad role":    "  - {name: a, role: boss, uuid: u1}\n",
-		"duplicate":   "  - {name: a, role: worker, uuid: u1}\n  - {name: a, role: worker, uuid: u2}\n",
-		"no uuid":     "  - {name: a, role: worker}\n",
-		"coordinator": "  - {name: coordinator, role: worker, uuid: u1}\n",
+		"bad role":       "  - {name: a, role: boss, uuid: u1}\n",
+		"duplicate name": "  - {name: a, role: worker, uuid: u1}\n  - {name: a, role: worker, uuid: u2}\n",
+		"duplicate uuid": "  - {name: a, role: worker, uuid: u1}\n  - {name: b, role: worker, uuid: u1}\n",
+		"no uuid":        "  - {name: a, role: worker}\n",
+		"coordinator":    "  - {name: coordinator, role: worker, uuid: u1}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
