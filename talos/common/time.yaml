@@ -1,0 +1,6 @@
+# NTP for every machine. The UCG Fiber also serves NTP if you'd rather keep it local.
+apiVersion: v1alpha1
+kind: TimeSyncConfig
+ntp:
+  servers:
+    - time.cloudflare.com

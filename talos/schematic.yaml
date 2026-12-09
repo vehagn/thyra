@@ -1,0 +1,13 @@
+# Image Factory schematic for every Odroid H5, the coordinator included.
+# The ID it maps to goes in versions.env (`just talos-schematic` prints it).
+#
+# The per-node enrolment kernel argument (talos.config=...&token=...) is NOT here:
+# tokens are secret, so the eMMC ISOs are built locally with the imager instead.
+customization:
+  systemExtensions:
+    officialExtensions:
+      - siderolabs/intel-ucode
+      - siderolabs/i915
+      # RTL8127 10 GbE: check `talosctl get links` shows it on first boot; drop this if the
+      # in-kernel driver needs no firmware blob.
+      - siderolabs/realtek-firmware
