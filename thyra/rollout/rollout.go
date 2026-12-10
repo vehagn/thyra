@@ -341,21 +341,49 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 	log.Info("upgraded", "talos", target)
 
 	if drained {
-		if err := cordon(ctx, r.Kube, m.Name, false); err != nil {
-			return fmt.Errorf("uncordon: %w", err)
+		if err := r.uncordon(ctx, m.Name); err != nil {
+			return err
 		}
 	}
 
 	return nil
 }
 
-// waitForBoot waits until the machine answers with a new boot id, on target.
-func (r *Runner) waitForBoot(ctx context.Context, node Node, oldBootID, target string) error {
-	timeout := r.RebootTimeout
-	if timeout == 0 {
-		timeout = 30 * time.Minute
+// uncordon makes the node schedulable again. Right after a reboot the API server may not
+// answer yet (it may run on this very node, or a VIP may be moving), so it retries until
+// the reboot timeout.
+func (r *Runner) uncordon(ctx context.Context, node string) error {
+	deadline := time.Now().Add(r.rebootTimeout())
+
+	for {
+		err := cordon(ctx, r.Kube, node, false)
+		if err == nil {
+			return nil
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("uncordon: still failing after %s, %s stays cordoned: %w", r.rebootTimeout(), node, err)
+		}
+
+		r.log().Info("waiting for the Kubernetes API to uncordon", "machine", node, "err", err)
+
+		if err := sleep(ctx, r.interval()); err != nil {
+			return err
+		}
+	}
+}
+
+func (r *Runner) rebootTimeout() time.Duration {
+	if r.RebootTimeout == 0 {
+		return 30 * time.Minute
 	}
 
+	return r.RebootTimeout
+}
+
+// waitForBoot waits until the machine answers with a new boot id, on target.
+func (r *Runner) waitForBoot(ctx context.Context, node Node, oldBootID, target string) error {
+	timeout := r.rebootTimeout()
 	deadline := time.Now().Add(timeout)
 
 	for {

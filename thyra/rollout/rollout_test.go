@@ -358,8 +358,18 @@ func TestUpgrade(t *testing.T) {
 
 		return true, nil, kube.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), ev.Namespace, ev.Name)
 	})
+	refused := 0
 	kube.PrependReactor("patch", "nodes", func(a k8stesting.Action) (bool, runtime.Object, error) {
-		f.events = append(f.events, "patch "+a.(k8stesting.PatchAction).GetName()+" "+string(a.(k8stesting.PatchAction).GetPatch()))
+		patch := string(a.(k8stesting.PatchAction).GetPatch())
+
+		// Right after the reboot the API server doesn't answer yet: the uncordon retries.
+		if strings.Contains(patch, "false") && refused < 2 {
+			refused++
+
+			return true, nil, errors.New("dial tcp 10.0.10.10:6443: connect: connection refused")
+		}
+
+		f.events = append(f.events, "patch "+a.(k8stesting.PatchAction).GetName()+" "+patch)
 
 		return false, nil, nil
 	})
