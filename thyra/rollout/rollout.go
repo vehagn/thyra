@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -84,6 +85,8 @@ type Runner struct {
 	Interval time.Duration
 	// RebootTimeout bounds the wait for an upgraded machine to come back. Default 30m.
 	RebootTimeout time.Duration
+	// Holder names this Thyra in the sync lease. Default thyra@<hostname>.
+	Holder string
 }
 
 // InstallerImage is the installer an upgrade boots into: TALOS_INSTALLER from
@@ -130,6 +133,27 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 		ro.Gates = p.Gates
 
 		return ro, r.save(ro)
+	}
+
+	st, err := r.Planner.State.Load()
+	if err != nil {
+		return ro, err
+	}
+
+	if h := st.HandedOver; h != nil {
+		ro.Phase, ro.Error = state.PhaseFailed, fmt.Sprintf("this state was handed over to %s at %s; sync there (thyra unlock --url)", h.To, h.At.Format(time.RFC3339))
+
+		return ro, errors.New(ro.Error)
+	}
+
+	if r.Kube != nil {
+		release, err := acquireLease(ctx, r.Kube, r.holder(), r.log())
+		if err != nil {
+			ro.Phase, ro.Error = state.PhaseFailed, err.Error()
+
+			return ro, errors.Join(err, r.save(ro))
+		}
+		defer release()
 	}
 
 	ro.Phase = state.PhaseRunning
@@ -436,6 +460,16 @@ func (r *Runner) log() *slog.Logger {
 	}
 
 	return r.Log
+}
+
+func (r *Runner) holder() string {
+	if r.Holder != "" {
+		return r.Holder
+	}
+
+	host, _ := os.Hostname()
+
+	return "thyra@" + host
 }
 
 func (r *Runner) interval() time.Duration {

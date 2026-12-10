@@ -1,0 +1,17 @@
+# Nodes reach Thyra at thyra.stonegarden.dev:8443 (in their eMMC ISO). At the handover
+# that name moves from the laptop to this address.
+apiVersion: v1
+kind: Service
+metadata:
+  name: thyra
+  # TODO: a fixed address from the LB pool for the DNS record, e.g.
+  # annotations:
+  #   lbipam.cilium.io/ips: 10.0.50.x
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: thyra
+  ports:
+    - name: https
+      port: 8443
+      targetPort: https

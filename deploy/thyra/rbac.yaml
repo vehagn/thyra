@@ -1,0 +1,71 @@
+# What Thyra does with Kubernetes: read health for the gates, drain a node before a
+# Talos upgrade, and hold the sync lease. Talos itself is reached with certificates
+# minted from the lent secrets bundle, never with anything stored here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: thyra
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: thyra
+rules:
+  # nodes gate, cordon and uncordon
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [get, list, patch]
+  # drain
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [pods/eviction]
+    verbs: [create]
+  # condition gates: add a rule here for every resource a gate in talos/rollout.yaml reads
+  - apiGroups: [ceph.rook.io]
+    resources: [cephclusters]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: thyra
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: thyra
+subjects:
+  - kind: ServiceAccount
+    name: thyra
+    namespace: thyra
+---
+# The sync lease lives in kube-system, which exists before Flux does, so the laptop's
+# Thyra and this one share it during the handover.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: thyra-sync-lease
+  namespace: kube-system
+rules:
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    verbs: [create]
+  - apiGroups: [coordination.k8s.io]
+    resources: [leases]
+    resourceNames: [thyra-sync]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: thyra-sync-lease
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: thyra-sync-lease
+subjects:
+  - kind: ServiceAccount
+    name: thyra
+    namespace: thyra

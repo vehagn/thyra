@@ -15,6 +15,7 @@ import (
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"golang.org/x/crypto/ssh"
+	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -532,5 +533,57 @@ func TestRefusedAndPaused(t *testing.T) {
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhasePaused || len(f.events) != 0 {
 		t.Fatalf("paused: %+v %v %v", ro, err, f.events)
+	}
+}
+
+// Another Thyra holding a fresh sync lease stops the rollout before it starts; a stale
+// lease is taken over, and released at the end.
+func TestLease(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["10.0.10.11"] = []byte("old")
+
+	other, secs := "thyra@cluster", int32(120)
+	fresh := metav1.NewMicroTime(time.Now())
+	kube := fake.NewClientset(&coordinationv1.Lease{
+		ObjectMeta: metav1.ObjectMeta{Name: LeaseName, Namespace: LeaseNamespace},
+		Spec:       coordinationv1.LeaseSpec{HolderIdentity: &other, LeaseDurationSeconds: &secs, RenewTime: &fresh},
+	})
+	f.runner.Kube, f.runner.Holder = kube, "thyra@laptop"
+
+	ro, _, err := f.sync(t)
+	if !errors.Is(err, ErrLeaseHeld) || ro.Phase != state.PhaseFailed || len(f.machines.applies) != 0 {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	leases := kube.CoordinationV1().Leases(LeaseNamespace)
+	l, _ := leases.Get(context.Background(), LeaseName, metav1.GetOptions{})
+	stale := metav1.NewMicroTime(time.Now().Add(-time.Hour))
+	l.Spec.RenewTime = &stale
+
+	if _, err := leases.Update(context.Background(), l, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if ro, _, err = f.sync(t); err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if l, _ = leases.Get(context.Background(), LeaseName, metav1.GetOptions{}); *l.Spec.HolderIdentity != "" {
+		t.Fatalf("lease still held by %q", *l.Spec.HolderIdentity)
+	}
+}
+
+// A state folder that was handed over refuses to sync.
+func TestHandedOver(t *testing.T) {
+	f := newFixture(t, nil)
+	st := f.stored(t)
+	st.HandedOver = &state.HandedOver{To: "https://thyra.example", At: time.Now()}
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	if ro, _, err := f.sync(t); err == nil || !strings.Contains(ro.Error, "handed over") {
+		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 }

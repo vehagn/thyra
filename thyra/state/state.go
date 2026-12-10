@@ -51,6 +51,15 @@ type State struct {
 	Machines map[string]Machine `json:"machines,omitempty"`
 	// Rollout is the sync in progress, or the last one.
 	Rollout *Rollout `json:"rollout,omitempty"`
+	// HandedOver is set once this folder's state has moved to another Thyra. Syncs from
+	// here are refused after that: the other Thyra owns the cluster.
+	HandedOver *HandedOver `json:"handedOver,omitempty"`
+}
+
+// HandedOver records a handover.
+type HandedOver struct {
+	To string    `json:"to"`
+	At time.Time `json:"at"`
 }
 
 // Applied records a finished sync.
@@ -247,4 +256,88 @@ func (d Dir) Lock() (unlock func(), err error) {
 		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:errcheck
 		f.Close()
 	}, nil
+}
+
+// Export is a state folder in one piece, for a handover: everything but the git cache,
+// which the new Thyra fetches again.
+type Export struct {
+	State       *State            `json:"state"`
+	Renders     map[string]string `json:"renders,omitempty"`
+	PlanSecrets string            `json:"planSecrets,omitempty"`
+}
+
+// Export reads the whole folder.
+func (d Dir) Export() (*Export, error) {
+	st, err := d.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	e := &Export{State: st, Renders: map[string]string{}}
+
+	for name := range st.Machines {
+		data, err := d.Render(name)
+		if err != nil {
+			return nil, err
+		}
+
+		if data != nil {
+			e.Renders[name] = string(data)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(string(d), "plan-secrets.yaml"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+
+	e.PlanSecrets = string(data)
+
+	return e, nil
+}
+
+// Import replaces the folder's state with e. The rollout and handover records are not
+// carried over: they belong to the Thyra that made them.
+func (d Dir) Import(e *Export) error {
+	if e.State == nil {
+		return errors.New("no state")
+	}
+
+	for name := range e.Renders {
+		if !namePattern.MatchString(name) {
+			return fmt.Errorf("bad machine name %q", name)
+		}
+	}
+
+	old, err := filepath.Glob(filepath.Join(string(d), "renders", "*.yaml"))
+	if err != nil {
+		return err
+	}
+
+	for _, p := range old {
+		if err := os.Remove(p); err != nil {
+			return err
+		}
+	}
+
+	for name, data := range e.Renders {
+		if err := d.SaveRender(name, []byte(data)); err != nil {
+			return err
+		}
+	}
+
+	if e.PlanSecrets != "" {
+		if err := writeAtomic(filepath.Join(string(d), "plan-secrets.yaml"), []byte(e.PlanSecrets)); err != nil {
+			return err
+		}
+	}
+
+	st := *e.State
+	st.Rollout, st.HandedOver = nil, nil
+
+	if st.Machines == nil {
+		st.Machines = map[string]Machine{}
+	}
+
+	return d.Save(&st)
 }

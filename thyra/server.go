@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /v1/unlock", s.admin(s.handleUnlockStatus))
 	mux.Handle("PUT /v1/unlock", s.admin(s.handleUnlock))
 	mux.Handle("DELETE /v1/unlock", s.admin(s.handleLock))
+	mux.Handle("PUT /v1/state", s.admin(s.handleState))
 
 	return securityHeaders(mux)
 }

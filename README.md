@@ -18,6 +18,7 @@ talos/
   nodes/<name>/       per-node documents (empty for now)
   rollout.yaml        optional: rollout gates, drain and pause (see Following the repository)
 thyra/                Thyra (Go): enrols machines and follows this repo; laptop first, then in the cluster
+deploy/thyra/         Thyra in the cluster, for Flux (the handover)
 docs/sketches/        untested designs (the in-cluster eMMC writer)
 hack/lib.sh           shared helpers the justfile recipes source
 hack/lab/             the test lab: Talos VMs that boot like the H5s, with Thyra on this machine
@@ -35,8 +36,8 @@ generates from a secrets bundle and merges the documents onto it in order: `comm
 `HostnameConfig` with the machine's name from `machines.yaml`, its role folder and
 `nodes/<name>/`. `${UPPER_CASE}` names are filled in from `talos/versions.env`, and a
 missing one is an error. Talos's own `${uuid}`-style
-placeholders are lower case and left alone. The same code will render configs inside
-Thyra when it reconciles the cluster, so what you render locally is what Thyra applies.
+placeholders are lower case and left alone. Thyra renders with the same code when it
+reconciles the cluster, so what you render locally is what Thyra applies.
 
 ```
 just render h5-01        # build/cluster/h5-01.yaml (no name: every machine)
@@ -88,6 +89,26 @@ Thyra admin token and env file, and the node tokens. Thyra gets only the sha256 
 admin token and the bcrypt hash of the password. Rendered configs contain the cluster's
 keys, so `build/` is gitignored too. Where `.secrets/` lives long-term follows the secrets
 decision for the cluster.
+
+### Handover: from the laptop into the cluster
+
+Once the cluster is up (`just cluster-bootstrap`, a sync, and Flux), Thyra moves in:
+
+1. `just thyra-cluster-secret` creates the Secret `thyra/thyra` from `.secrets/thyra.env`
+   and your `allowed_signers`. It is made outside git on purpose: a signer list that came
+   from the repository would let a commit trust itself.
+2. Flux applies `deploy/thyra/` (a Deployment, a PVC for the state and certificate, a
+   LoadBalancer Service, and RBAC to read health, drain nodes and hold the sync lease).
+   It gets its own certificate for the same name through DNS-01.
+3. `just thyra-handover <lb-address>:8443` sends the laptop's state folder (the applied
+   commit and redacted renders; no secrets) to it, and marks the laptop's folder handed
+   over, so syncs from the laptop are refused from then on.
+4. Point `thyra.stonegarden.dev` at the Service's address, stop `just thyra-local`, and
+   lend the bundle to the cluster's Thyra with `just thyra-unlock` when there is something
+   to sync.
+
+During the move both Thyras can see the cluster. Every sync, from either one, holds the
+`kube-system/thyra-sync` Lease, so they can't roll out at the same time.
 
 ## Enrolment flow
 

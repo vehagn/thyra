@@ -150,6 +150,24 @@ thyra-password:
     mv "$env.new" "$env" && chmod 600 "$env"
     echo "Saved in $env. Restart Thyra ('just thyra-local') to use it."
 
+# Create the in-cluster Thyra's Secret from .secrets/thyra.env and your allowed_signers (kubectl)
+thyra-cluster-secret:
+    #!/usr/bin/env bash
+    {{lib}}
+    require_var THYRA_ADMIN_TOKEN "run 'just thyra-init'"
+    require_var THYRA_ADMIN_PASSWORD_HASH "run 'just thyra-password'"
+    require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
+    kubectl create namespace thyra --dry-run=client -o yaml | kubectl apply -f -
+    kubectl -n thyra create secret generic thyra --dry-run=client -o yaml \
+      --from-literal=THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" \
+      --from-literal=THYRA_ADMIN_PASSWORD_HASH="$THYRA_ADMIN_PASSWORD_HASH" \
+      --from-literal=CF_DNS_API_TOKEN="$CF_DNS_API_TOKEN" --from-literal=ACME_EMAIL="$ACME_EMAIL" \
+      --from-file=allowed_signers="$THYRA_ALLOWED_SIGNERS" | kubectl apply -f -
+
+# Move the laptop's Thyra state to the Thyra in the cluster; connect = its LB address:8443
+thyra-handover connect:
+    @{{lib}}; THYRA_URL={{thyra_url}} thyra_cli handover --state-dir "$THYRA_STATE_DIR" --connect {{connect}}
+
 # Open the Thyra web page
 thyra-ui:
     open {{thyra_url}} 2>/dev/null || xdg-open {{thyra_url}}

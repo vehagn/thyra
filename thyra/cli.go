@@ -36,6 +36,9 @@ Usage:
                                         start etcd on the first control plane, once
   thyra etcd-snapshot --secrets <bundle> [--out <file>]
                                         save an etcd snapshot
+  thyra handover --url <other Thyra> [--connect host:port]
+                                        move this state folder to another Thyra (the one
+                                        in the cluster); syncs from here stop
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
@@ -84,6 +87,8 @@ func dispatch(args []string) error {
 		return cmdBootstrap(rest)
 	case "etcd-snapshot":
 		return cmdEtcdSnapshot(rest)
+	case "handover":
+		return cmdHandover(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":

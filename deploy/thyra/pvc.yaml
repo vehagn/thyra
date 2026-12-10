@@ -1,0 +1,13 @@
+# The state folder (last applied commit, redacted renders, rollout progress, git cache)
+# and the ACME account and certificate. No secrets: losing it costs a re-read of the
+# live configs and a new certificate.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: thyra
+spec:
+  accessModes: [ReadWriteOnce]
+  # storageClassName: TODO, the default class is used until it is set
+  resources:
+    requests:
+      storage: 1Gi
