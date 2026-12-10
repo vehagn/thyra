@@ -350,7 +350,7 @@ The scenarios run in order, each after the one before it:
 | `bootstrap` | `thyra bootstrap` starts etcd on lab-01, and a second run leaves it alone; `talosctl health` passes and etcd has one member per VM |
 | `sync-signed` | `thyra plan` refuses unsigned commits and commits signed by an unknown key; a trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value. Skips itself until Thyra has `plan` |
 
-`talosctl bootstrap` stands in for Thyra until Thyra bootstraps the cluster itself. Rollouts
+Rollouts
 with reboots, gates, upgrades and the handover into the cluster join as Thyra gains them.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),

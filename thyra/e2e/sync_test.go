@@ -217,7 +217,8 @@ func scenarioSyncSigned(t *testing.T, l *lab) {
 
 	requireCommand(t, l, "sync")
 
-	run(t, l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
+	out := run(t, l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
+	t.Logf("thyra sync: %s", out)
 
 	eventually(t, "the rollout to finish", 15*time.Minute, 5*time.Second, func() error {
 		s, err := l.status(t, r)
@@ -236,20 +237,34 @@ func scenarioSyncSigned(t *testing.T, l *lab) {
 	})
 
 	for _, n := range nodes {
-		out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "kernelparamstatus", param, "-o", "json")
-		if err != nil {
-			t.Fatal(err)
-		}
+		eventually(t, n.name+" to have "+param+" = "+value, 2*time.Minute, 5*time.Second, func() error {
+			out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "kernelparamstatus", param, "-o", "json")
+			if err != nil {
+				return err
+			}
 
-		rs, err := resources(out)
-		if err != nil || len(rs) == 0 {
-			t.Fatalf("%s: no %s: %v", n.name, param, err)
-		}
+			rs, err := resources(out)
+			if err != nil || len(rs) == 0 {
+				return fmt.Errorf("no %s: %v", param, err)
+			}
 
-		if got := spec(rs[0], "current"); got != value {
-			t.Fatalf("%s: %s is %q, want %q", n.name, param, got, value)
-		}
+			if got := spec(rs[0], "current"); got != value {
+				return fmt.Errorf("%s is %q", param, got)
+			}
 
-		t.Logf("  %s: %s = %s", n.name, param, value)
+			return nil
+		})
+	}
+
+	t.Log("Nothing left to do: the next plan is idle")
+
+	if p, err = l.plan(t, r); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+
+	for _, m := range p.Machines {
+		if m.Action != "none" {
+			t.Fatalf("after the sync, %s still plans %s", m.Name, m.Action)
+		}
 	}
 }
