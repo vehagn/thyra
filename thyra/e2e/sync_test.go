@@ -137,11 +137,16 @@ func (l *lab) status(t *testing.T, r *gitRepo) (*rolloutStatus, error) {
 	return &s, json.Unmarshal(out, &s)
 }
 
+func hasCommand(l *lab, cmd string) bool {
+	out, _ := exec.Command(l.thyraBin, cmd, "--help").CombinedOutput()
+
+	return !strings.Contains(strings.ToLower(string(out)), "unknown command")
+}
+
 func requireCommand(t *testing.T, l *lab, cmd string) {
 	t.Helper()
 
-	out, _ := exec.Command(l.thyraBin, cmd, "--help").CombinedOutput()
-	if strings.Contains(strings.ToLower(string(out)), "unknown command") {
+	if !hasCommand(l, cmd) {
 		t.Skipf("thyra has no %q command yet", cmd)
 	}
 }
