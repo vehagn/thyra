@@ -3,11 +3,9 @@
 // Thyra's server, the `thyra render` CLI on a workstation and the CI check all use this
 // package, so they always agree on what a machine's config is.
 //
-// A machine's config is the slim v1alpha1 document generated from the cluster's secrets
-// bundle, with the documents of its folders merged on top in order:
-//
-//	cluster node:  common/, then <role>/, then nodes/<name>/
-//	coordinator:   common/, then coordinator/  (Talos without Kubernetes or etcd)
+// A machine's config is the v1alpha1 document generated from the cluster's secrets bundle,
+// with the documents of its folders merged on top in order: common/, a HostnameConfig
+// with its name, <role>/, then nodes/<name>/.
 //
 // Every file is a plain Talos document. ${UPPER_CASE} names in them are filled in from
 // Vars, and a name that isn't there is an error; Talos's own ${uuid}-style placeholders
@@ -37,10 +35,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 )
 
-// coordinatorEndpoint is never contacted: the coordinator runs no Kubernetes, but the
-// generator still wants a cluster endpoint.
-const coordinatorEndpoint = "https://coordinator.invalid:6443"
-
 var varPattern = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]*)\}`)
 
 // Renderer renders configs from one talos/ folder with one secrets bundle.
@@ -49,9 +43,6 @@ type Renderer struct {
 	TalosVersion string // e.g. v1.14.7; sets the config version contract
 	Secrets      *secrets.Bundle
 	Vars         map[string]string
-	// Extra documents for the coordinator, after its own folder: optional files and
-	// generated ones such as EtcFile (below).
-	CoordinatorExtras []Document
 }
 
 // Document is one more config document, from a file or generated.
@@ -64,22 +55,6 @@ type Document struct {
 type Result struct {
 	Config      []byte
 	TalosConfig *clientconfig.Config
-}
-
-// Coordinator renders the coordinator's config.
-func (r *Renderer) Coordinator() (*Result, error) {
-	contract, err := ParseContract(r.TalosVersion)
-	if err != nil {
-		return nil, err
-	}
-
-	docs, err := r.folderDocs("common", Coordinator)
-	if err != nil {
-		return nil, err
-	}
-
-	return r.render(Coordinator, coordinatorEndpoint, "", machine.TypeControlPlane,
-		contract.DisableEtcd().DisableKubernetes(), append(docs, r.CoordinatorExtras...))
 }
 
 // Machine renders a cluster node's config.
@@ -109,20 +84,6 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 	}
 
 	return r.render(cluster.Name, cluster.Endpoint, cluster.KubernetesVersion, machineType, contract, docs)
-}
-
-// EtcFile is a generated EtcFileConfig document holding a local file, for secrets that
-// must not be committed (e.g. the Image Factory signing key).
-func EtcFile(name string, contents []byte, mode os.FileMode) Document {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "apiVersion: v1alpha1\nkind: EtcFileConfig\nname: %s\nmode: 0o%o\ncontents: |\n", name, mode)
-
-	for _, line := range strings.Split(strings.TrimRight(string(contents), "\n"), "\n") {
-		b.WriteString("    " + line + "\n")
-	}
-
-	return Document{Name: "etc file " + name, Data: []byte(b.String())}
 }
 
 // ParseContract is the config version contract for a Talos version such as v1.14.7.

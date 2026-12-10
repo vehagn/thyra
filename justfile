@@ -3,24 +3,18 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-coordinator_ip := "10.0.30.10" # TODO: confirm (proposed VLAN 30 address)
-thyra_url := "https://thyra.stonegarden.dev:8443"
+thyra_domain := env("THYRA_DOMAIN", "thyra.stonegarden.dev") # TODO: confirm the name
+thyra_url := "https://" + thyra_domain + ":8443"
 thyra_image := "ghcr.io/vehagn/thyra/thyra"
 container_cli := env("CONTAINER_CLI", "podman")
 
 # Where Talos images come from: "factory" (Image Factory) or "local" (built here with the imager)
 image_source := env("IMAGE_SOURCE", "factory")
-# Image Factory to use: the public one, or the coordinator's own (TALOS_FACTORY=10.0.30.10:8080)
+# Image Factory to use: the public one, or a self-hosted one (TALOS_FACTORY=host:port, plain HTTP)
 factory := env("TALOS_FACTORY", "factory.talos.dev")
 factory_is_public := if factory == "factory.talos.dev" { "true" } else { "false" }
 factory_url := if factory_is_public == "true" { "https://" + factory } else { "http://" + factory }
-# true adds the self-hosted Image Factory (talos/coordinator/optional/) to the coordinator
-image_factory := env("IMAGE_FACTORY", "false")
-local_installer := coordinator_ip + ":5000/homelab/talos-installer"
 
-build := "build/coordinator"
-config := build / "coordinator.yaml"
-talosctl := "talosctl --talosconfig " + build / "talosconfig"
 lib := "source hack/lib.sh"
 
 [private]
@@ -31,65 +25,48 @@ default:
 talos-schematic:
     curl -fsSX POST --data-binary @talos/schematic.yaml {{factory_url}}/schematics | jq -r .id
 
-# Create the coordinator's Talos secrets, the Thyra admin token and the factory key (once)
-coordinator-init:
+# Create Thyra's admin token and env file (once); then set the Cloudflare token and email in it
+thyra-init:
     #!/usr/bin/env bash
     {{lib}}
     private_dir "$SECRETS"
-    [ -f "$SECRETS/coordinator-secrets.yaml" ] || talosctl gen secrets -o "$SECRETS/coordinator-secrets.yaml"
-    [ -f "$SECRETS/coordinator.env" ] || cat > "$SECRETS/coordinator.env" <<ENV
-    # Bearer token for the Thyra admin API (CLI). Only its sha256 goes into the machine config.
+    [ -f "$SECRETS/thyra.env" ] || cat > "$SECRETS/thyra.env" <<ENV
+    # Bearer token for the Thyra admin API (CLI). Thyra itself only gets its sha256.
     THYRA_ADMIN_TOKEN=$(openssl rand -hex 32)
-    # Cloudflare API token with Zone:DNS:Edit, for Thyra's certificate.
+    # Cloudflare API token with Zone:DNS:Edit, for Thyra's certificate (ACME DNS-01).
     CF_DNS_API_TOKEN=
+    # Let's Encrypt account email.
+    ACME_EMAIL=
     ENV
-    # Signs the optional Image Factory's cache. Made even if the factory is off, so turning
-    # it on later needs no new key.
-    [ -f "$SECRETS/image-factory-signing.key" ] || openssl ecparam -name prime256v1 -genkey -noout -out "$SECRETS/image-factory-signing.key"
-    chmod 600 "$SECRETS"/*
-    echo "Now set CF_DNS_API_TOKEN in $SECRETS/coordinator.env, and run 'just thyra-password'"
+    chmod 600 "$SECRETS/thyra.env"
+    echo "Now set CF_DNS_API_TOKEN and ACME_EMAIL in $SECRETS/thyra.env, run 'just thyra-password',"
+    echo "and put your SSH signing key in $THYRA_ALLOWED_SIGNERS (see README: Following the repository)."
 
-# Render the coordinator's machine config and talosconfig into build/coordinator
-coordinator-render:
+# Run Thyra on this machine in a container, following the repo; nodes reach it at thyra_domain
+thyra-local tag="dev":
     #!/usr/bin/env bash
     {{lib}}
-    require_file "$SECRETS/coordinator-secrets.yaml" "run 'just coordinator-init'"
-    require_var CF_DNS_API_TOKEN "set it in $SECRETS/coordinator.env"
-    require_var THYRA_ADMIN_TOKEN "run 'just coordinator-init'"
-    require_var THYRA_ADMIN_PASSWORD_HASH "set a password for Thyra's web login with 'just thyra-password'"
-    require_schematic
-    THYRA_ADMIN_TOKEN_SHA256=$(sha256 "$THYRA_ADMIN_TOKEN")
-    export THYRA_ADMIN_TOKEN_SHA256
-    extra=()
-    if [ "{{image_factory}}" = true ]; then
-      require_file "$SECRETS/image-factory-signing.key" "run 'just coordinator-init'"
-      extra=(--patch talos/coordinator/optional/image-factory.yaml
-        --etc-file "image-factory/cache-signing-key.key=$SECRETS/image-factory-signing.key")
-    fi
-    rm -rf {{build}}
-    thyra_cli render coordinator --secrets "$SECRETS/coordinator-secrets.yaml" \
-      --out {{build}} --talosconfig-endpoint {{coordinator_ip}} "${extra[@]}"
+    require_file "$SECRETS/thyra.env" "run 'just thyra-init'"
+    require_var THYRA_ADMIN_TOKEN "run 'just thyra-init'"
+    require_var CF_DNS_API_TOKEN "set it in $SECRETS/thyra.env"
+    require_var ACME_EMAIL "set it in $SECRETS/thyra.env"
+    require_var THYRA_ADMIN_PASSWORD_HASH "set a password for the web login with 'just thyra-password'"
+    require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
+    private_dir "$THYRA_STATE_DIR"
+    # Rootless podman maps the container user to you, so it can write the state folder.
+    user=(--user "$(id -u):$(id -g)")
+    [ "{{container_cli}}" != podman ] || user+=(--userns keep-id)
+    exec {{container_cli}} run --rm --name thyra -p 8443:8443 "${user[@]}" \
+      -v "$THYRA_STATE_DIR:/state" -v "$THYRA_ALLOWED_SIGNERS:/etc/thyra/allowed_signers:ro" \
+      -e THYRA_DOMAIN={{thyra_domain}} -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
+      -e THYRA_REPO="$THYRA_REPO" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
+      -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
+      -e CF_DNS_API_TOKEN -e ACME_EMAIL \
+      {{thyra_image}}:{{tag}}
 
-# First install: push the config to a coordinator booted from the Talos ISO
-coordinator-install ip: coordinator-render
-    talosctl apply-config --insecure --nodes {{ip}} --file {{config}}
-
-# Re-render and apply the config to the running coordinator (extra args go to talosctl)
-coordinator-apply *args: coordinator-render
-    {{talosctl}} apply-config --file {{config}} {{args}}
-
-# Show what coordinator-apply would change
-coordinator-diff: (coordinator-apply "--dry-run")
-
-# Upgrade the coordinator to TALOS_VERSION and SCHEMATIC_ID from versions.env
-coordinator-upgrade:
-    {{lib}}; require_schematic; {{talosctl}} upgrade --image "factory.talos.dev/metal-installer/$SCHEMATIC_ID:$TALOS_VERSION"
-
-# Containers, volumes and recent logs on the coordinator
-coordinator-status:
-    {{talosctl}} get containerstatus
-    {{talosctl}} get volumestatus
-    for c in zot thyra; do {{talosctl}} logs --namespace taloscontainers "$c" --tail 20; done
+# What the signed head of the repo would change (only reads; extra args go to thyra plan)
+thyra-plan *args:
+    @{{lib}}; thyra_cli plan --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" {{args}}
 
 # Create the cluster's Talos secrets bundle (once). Thyra borrows it during a sync.
 cluster-init:
@@ -109,13 +86,9 @@ render *names:
     [ ${#targets[@]} -gt 0 ] || targets=(--all)
     thyra_cli render --secrets "$SECRETS/cluster-secrets.yaml" --out build/cluster "${targets[@]}"
 
-# Render and validate every config with throwaway secrets, as CI does
+# Render and validate every machine's config with throwaway secrets, as CI does
 render-check:
-    #!/usr/bin/env bash
-    {{lib}}
-    export THYRA_ADMIN_TOKEN_SHA256=check THYRA_ADMIN_PASSWORD_HASH=check CF_DNS_API_TOKEN=check SCHEMATIC_ID=check
-    thyra_cli render --check --throwaway-secrets --all coordinator \
-      --patch talos/coordinator/optional/image-factory.yaml
+    @{{lib}}; SCHEMATIC_ID=check thyra_cli render --check --throwaway-secrets --all
 
 # Run Thyra's tests
 thyra-test:
@@ -126,7 +99,7 @@ thyra-test:
 thyra-image tag="dev":
     {{container_cli}} build -f thyra/Containerfile -t {{thyra_image}}:{{tag}} thyra
 
-# Run the Thyra CLI against the coordinator, e.g. `just thyra machines`
+# Run the Thyra CLI against the running Thyra, e.g. `just thyra machines`
 thyra *args:
     @{{lib}}; THYRA_URL={{thyra_url}} thyra_cli {{args}}
 
@@ -146,8 +119,8 @@ thyra-forget uuid: (thyra "forget" uuid)
 thyra-password:
     #!/usr/bin/env bash
     {{lib}}
-    env="$SECRETS/coordinator.env"
-    require_file "$env" "run 'just coordinator-init'"
+    env="$SECRETS/thyra.env"
+    require_file "$env" "run 'just thyra-init'"
     read -rsp "New password for Thyra's web login (12 to 72 characters): " pw; echo
     read -rsp "Again: " again; echo
     [ "$pw" = "$again" ] || die "the passwords differ"
@@ -156,7 +129,7 @@ thyra-password:
     { grep -v '^THYRA_ADMIN_PASSWORD_HASH=' "$env" || true
       printf "THYRA_ADMIN_PASSWORD_HASH='%s'\n" "$hash"; } > "$env.new"
     mv "$env.new" "$env" && chmod 600 "$env"
-    echo "Saved in $env. 'just coordinator-apply' puts it on the coordinator."
+    echo "Saved in $env. Restart Thyra ('just thyra-local') to use it."
 
 # Open the Thyra web page
 thyra-ui:
@@ -184,7 +157,7 @@ node-iso name source=image_source: (node-token name)
       factory)
         require_schematic
         args=(--base-installer-image "{{factory}}/metal-installer/$SCHEMATIC_ID:$TALOS_VERSION")
-        # The self-hosted factory on the coordinator speaks plain HTTP.
+        # A self-hosted factory speaks plain HTTP.
         [ "{{factory_is_public}}" = true ] || args+=(--insecure) ;;
       local)
         local_base_args ;;
@@ -198,13 +171,16 @@ node-iso name source=image_source: (node-token name)
     mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"
     echo "$iso (contains the node's token: don't share it)"
 
-# Build the installer image locally from installer-base and our extensions, and push it to zot
+# TALOS_REGISTRY is a repository such as the cluster's zot: host:port/homelab/talos-installer.
+#
+# Build the installer image locally from installer-base and our extensions, and push it to TALOS_REGISTRY
 talos-installer:
     #!/usr/bin/env bash
     {{lib}}
+    require_var TALOS_REGISTRY "the repository to push to, e.g. 10.0.50.20:5000/homelab/talos-installer"
     local_base_args
     imager build/installer installer --arch amd64 "${args[@]}"
-    ref="{{local_installer}}:$TALOS_VERSION"
+    ref="$TALOS_REGISTRY:$TALOS_VERSION"
     crane push --insecure build/installer/installer-amd64.tar "$ref"
     echo "Pushed $ref@$(crane digest --insecure "$ref")"
     echo "Use it as UnattendedInstallConfig .installer.image to install from the local build."

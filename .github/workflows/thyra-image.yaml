@@ -32,9 +32,7 @@ jobs:
       - name: Render check
         run: |
           set -a; source talos/versions.env; set +a
-          THYRA_ADMIN_TOKEN_SHA256=check THYRA_ADMIN_PASSWORD_HASH=check CF_DNS_API_TOKEN=check SCHEMATIC_ID=check \
-            go run -C thyra . render --talos ../talos --check --throwaway-secrets --all coordinator \
-            --patch ../talos/coordinator/optional/image-factory.yaml
+          SCHEMATIC_ID=check go run -C thyra . render --talos ../talos --check --throwaway-secrets --all
       - name: Image tag
         id: tag
         run: |

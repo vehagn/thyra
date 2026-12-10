@@ -13,13 +13,7 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 )
 
-const renderUsage = "render [flags] <target>... | --all   (target: coordinator or a machine name)"
-
-// list is a repeatable string flag.
-type list []string
-
-func (l *list) String() string     { return strings.Join(*l, ",") }
-func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+const renderUsage = "render [flags] <machine>... | --all"
 
 // cmdRender renders configs from talos/ on this machine. Variables (${TALOS_VERSION} and
 // the like) come from the environment, which the justfile fills from versions.env and
@@ -32,12 +26,7 @@ func cmdRender(args []string) error {
 	out := fs.String("out", "build", "folder for <target>.yaml (and talosconfig)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
 	check := fs.Bool("check", false, "render and validate only, write nothing")
-	all := fs.Bool("all", false, "every machine in machines.yaml (not the coordinator)")
-
-	var patches, etcFiles list
-
-	fs.Var(&patches, "patch", "extra document for the coordinator (repeatable)")
-	fs.Var(&etcFiles, "etc-file", "name=path: a local file as an EtcFileConfig for the coordinator (repeatable)")
+	all := fs.Bool("all", false, "every machine in machines.yaml")
 
 	targets, err := parseArgs(fs, args)
 	if err != nil {
@@ -53,6 +42,15 @@ func cmdRender(args []string) error {
 		for _, m := range inv.Machines {
 			targets = append(targets, m.Name)
 		}
+
+		// Before any machine is listed, a check still renders one of each role, so the
+		// documents in common/ and the role folders are validated from day one.
+		if *check && len(inv.Machines) == 0 {
+			inv.Machines = sampleMachines()
+			for _, m := range inv.Machines {
+				targets = append(targets, m.Name)
+			}
+		}
 	}
 
 	if len(targets) == 0 {
@@ -62,10 +60,6 @@ func cmdRender(args []string) error {
 	r := &render.Renderer{TalosDir: *talosDir, TalosVersion: os.Getenv("TALOS_VERSION"), Vars: environ()}
 
 	if r.Secrets, err = loadSecrets(*secretsFile, *throwaway, r.TalosVersion); err != nil {
-		return err
-	}
-
-	if r.CoordinatorExtras, err = extraDocs(patches, etcFiles); err != nil {
 		return err
 	}
 
@@ -90,16 +84,19 @@ func cmdRender(args []string) error {
 }
 
 func renderTarget(r *render.Renderer, inv *render.Inventory, target string) (*render.Result, error) {
-	if target == render.Coordinator {
-		return r.Coordinator()
-	}
-
 	m, ok := inv.Machine(target)
 	if !ok {
 		return nil, errors.New("not in machines.yaml")
 	}
 
 	return r.Machine(inv.Cluster, m)
+}
+
+func sampleMachines() []render.Machine {
+	return []render.Machine{
+		{Name: "sample-controlplane", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001"},
+		{Name: "sample-worker", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002"},
+	}
 }
 
 func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bundle, error) {
@@ -113,29 +110,6 @@ func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bun
 	default:
 		return secrets.LoadBundle(path)
 	}
-}
-
-func extraDocs(patches, etcFiles []string) ([]render.Document, error) {
-	docs, err := render.ReadDocuments(patches...)
-	if err != nil {
-		return nil, err
-	}
-
-	for _, spec := range etcFiles {
-		name, path, ok := strings.Cut(spec, "=")
-		if !ok {
-			return nil, fmt.Errorf("--etc-file %q: want name=path", spec)
-		}
-
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return nil, err
-		}
-
-		docs = append(docs, render.EtcFile(name, data, 0o600))
-	}
-
-	return docs, nil
 }
 
 // writeResult writes <out>/<target>.yaml, and <out>/talosconfig when endpoint is set. The

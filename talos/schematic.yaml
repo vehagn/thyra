@@ -1,4 +1,4 @@
-# Image Factory schematic for every Odroid H5, the coordinator included.
+# Image Factory schematic for every Odroid H5.
 # The ID it maps to goes in versions.env (`just talos-schematic` prints it).
 #
 # The per-node enrolment kernel argument (talos.config=...&token=...) is NOT here:

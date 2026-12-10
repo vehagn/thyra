@@ -1,7 +1,8 @@
 # homelab-mk3
 
-Bare-metal Talos on four Odroid H5s, provisioned by a coordinator instead of PXE, with
-Flux Operator on top. This first cut contains the coordinator only.
+Bare-metal Talos on four Odroid H5s, all of them cluster nodes, enrolled and kept in
+line with git by Thyra instead of PXE, with Flux Operator on top. Thyra runs on a laptop
+to bootstrap the cluster and moves into the cluster afterwards.
 
 ## Layout
 
@@ -15,9 +16,8 @@ talos/
   controlplane/       documents for control-plane nodes (empty for now)
   worker/             documents for worker nodes (empty for now)
   nodes/<name>/       per-node documents (empty for now)
-  coordinator/        the coordinator's documents: install, network, volumes, zot, thyra
-    optional/         documents rendered only when asked for (the self-hosted Image Factory)
-thyra/                Thyra, the enrolment service (Go): runs on the coordinator now, may move into the cluster
+  rollout.yaml        optional: rollout gates, drain and pause (see Following the repository)
+thyra/                Thyra (Go): enrols machines and follows this repo; laptop first, then in the cluster
 docs/sketches/        untested designs (the in-cluster eMMC writer)
 hack/lib.sh           shared helpers the justfile recipes source
 hack/lab/             the test lab: Talos VMs that boot like the H5s, with Thyra on this machine
@@ -25,41 +25,38 @@ thyra/e2e/            end-to-end scenarios against the lab (build tag e2e)
 hack/extension-images.sh  pinned extension image refs for a Talos version (local builds)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
-.secrets/             gitignored: Talos secrets bundle, admin token and password hash, Cloudflare token
+.secrets/             gitignored: the cluster's Talos secrets bundle, Thyra's admin token, password hash and Cloudflare token
 build/                gitignored: rendered configs and talosconfig
 ```
 
 Every file under `talos/` is a plain Talos 1.14 document, one concern per file.
 `thyra render` turns them into machine configs. It takes the `v1alpha1` document Talos
-generates from a secrets bundle (a slim one for the coordinator, with no etcd or
-Kubernetes) and merges the documents onto it in order: `common/`, then for a node a
-`HostnameConfig` with its name from `machines.yaml`, its role folder and `nodes/<name>/`.
-`${UPPER_CASE}` names are filled in from the environment (`talos/versions.env` and
-`.secrets/coordinator.env`), and a missing one is an error. Talos's own `${uuid}`-style
+generates from a secrets bundle and merges the documents onto it in order: `common/`, a
+`HostnameConfig` with the machine's name from `machines.yaml`, its role folder and
+`nodes/<name>/`. `${UPPER_CASE}` names are filled in from `talos/versions.env`, and a
+missing one is an error. Talos's own `${uuid}`-style
 placeholders are lower case and left alone. The same code will render configs inside
 Thyra when it reconciles the cluster, so what you render locally is what Thyra applies.
 
 ```
 just render h5-01        # build/cluster/h5-01.yaml (no name: every machine)
-just render-check        # every config, with throwaway secrets, as CI does
+just render-check        # every config, with throwaway secrets, as CI does (one sample
+                         # machine per role while machines.yaml is empty)
 ```
 
-## The coordinator
+## Running Thyra
 
-Plain Talos, no Kubernetes, no etcd. It runs two Talos containers (`ContainerConfig`):
+Thyra is one binary, run in a container. It serves the enrolment endpoint, the web page and
+the admin API on port 8443 (HTTPS, Let's Encrypt via Cloudflare DNS-01), and follows this
+repository. The name is the Greek θύρα, "door", and also the name of a tenth-century
+Danish queen.
 
-- **zot** on port 5000: an on-demand pull-through mirror for docker.io, ghcr.io,
-  registry.k8s.io, quay.io and factory.talos.dev, stored on a 150 GiB partition of the
-  system disk.
-- **Thyra**, the enrolment service, on port 8443 (HTTPS, Let's Encrypt via Cloudflare
-  DNS-01): machines booted from their eMMC ask it for a config, and get one only after
-  you approve them. The name is the Greek θύρα, "door", and also the name of a
-  tenth-century Danish queen.
-- **Image Factory** on port 8080, optional (`IMAGE_FACTORY=true`): see
-  [Where Talos images come from](#where-talos-images-come-from).
-
-It installs to the Kingston DC2000B and leaves the eMMC and the Micron 7450 alone, so
-the Micron is still raw for Ceph when this H5 joins the cluster.
+There is no separate coordinator machine. For the bootstrap, Thyra runs on your laptop
+(`just thyra-local`); once the cluster is healthy, Flux deploys it into the cluster and it
+takes over (phase 5 of the reconciler design). Nodes only know the name
+`thyra.stonegarden.dev`, in their eMMC ISO, so the move is a DNS change and nothing on the
+nodes changes. The registry mirror (zot) and, if wanted, a self-hosted Image Factory run
+in the cluster too, deployed by Flux.
 
 ### Bring-up
 
@@ -70,32 +67,27 @@ privileged so the Talos imager can run inside it. `node-iso-flash` and `thyra-ui
 macOS and a browser, so run those two on the Mac itself.
 
 1. `just talos-schematic` and put the ID in `talos/versions.env`.
-2. Fill in the TODOs in `talos/coordinator/network.yaml` (onboard port MAC, address,
-   gateway) and `talos/coordinator/thyra.yaml` (domain, ACME email). `coordinator_ip`
-   in `justfile` must match.
-3. Publish the Thyra image: push the repo to GitHub and tag `thyra/v0.1.0`; CI
-   builds it for amd64 and arm64 and pushes it to ghcr.io. Pin the digest in
-   `talos/coordinator/thyra.yaml`. (`just thyra-image` builds one locally for testing.)
-4. Point `thyra.stonegarden.dev` at the coordinator's address (a local DNS record on the
-   UCG Fiber is enough; the certificate only needs the public DNS-01 challenge).
-5. `just coordinator-init`, then put a Cloudflare token (Zone:DNS:Edit) in
-   `.secrets/coordinator.env`, and set the web login password with `just thyra-password`.
-6. Boot the coordinator H5 from a USB stick with the Image Factory ISO for the schematic.
-   It comes up in maintenance mode with a DHCP address.
-7. `just coordinator-install <that address>`. It installs to the DC2000B, reboots onto
-   its static address and starts zot and thyra.
-8. `just coordinator-status` and `just thyra-machines` to check.
-
-Day two: `just coordinator-diff`, `coordinator-apply`, `coordinator-upgrade`.
+2. `just cluster-init` makes the cluster's Talos secrets bundle in `.secrets/`.
+3. `just thyra-init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
+   that `_acme-challenge.thyra.stonegarden.dev` is CNAMEd to) and the ACME email in
+   `.secrets/thyra.env`, and set the web login password with `just thyra-password`.
+4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
+   `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign commits with it
+   (`git config gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`).
+5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN (a local DNS
+   record on the UCG Fiber is enough; the certificate only needs the public DNS-01
+   challenge), and let the nodes reach port 8443.
+6. `just thyra-image` builds the image (or use a published `thyra/v*` tag from ghcr.io),
+   then `just thyra-local` runs it. Its state stays in `~/.local/state/thyra`.
+7. Build and flash each node's eMMC (below), power it on, and enrol it.
 
 ### Secrets
 
-Nothing secret is committed. `.secrets/` holds the Talos secrets bundles (the
-coordinator's, and the cluster's from `just cluster-init`), the Thyra admin token and the
-Cloudflare token. Losing the coordinator's bundle only means reinstalling the coordinator, since it holds no state worth keeping. The rendered config
-does contain the Cloudflare token and the coordinator's Talos CA key, so `build/` is
-gitignored too. Where `.secrets/` lives long-term follows the secrets decision for the
-cluster.
+Nothing secret is committed. `.secrets/` holds the cluster's Talos secrets bundle, the
+Thyra admin token and env file, and the node tokens. Thyra gets only the sha256 of the
+admin token and the bcrypt hash of the password. Rendered configs contain the cluster's
+keys, so `build/` is gitignored too. Where `.secrets/` lives long-term follows the secrets
+decision for the cluster.
 
 ## Enrolment flow
 
@@ -154,31 +146,17 @@ never from the eMMC. Rebuild and reflash only when:
 
 ### Where Talos images come from
 
-Two independent choices, both off by default.
+**From Image Factory (the default).** `just node-iso` starts from the factory's installer
+for our schematic. `TALOS_FACTORY=host:port` points the recipes at a self-hosted Image
+Factory instead (plain HTTP); that would run in the cluster.
 
-**Building ISOs and installers locally (`IMAGE_SOURCE=local`).** `just node-iso` normally
-starts from the factory's installer for our schematic. With `local` it starts from
-Sidero's `installer-base` and adds the extensions itself, taking their pinned refs from
-the `ghcr.io/siderolabs/extensions` manifest for the Talos version
+**Built locally (`IMAGE_SOURCE=local`).** `just node-iso` starts from Sidero's
+`installer-base` and adds the extensions itself, taking their pinned refs from the
+`ghcr.io/siderolabs/extensions` manifest for the Talos version
 (`hack/extension-images.sh`, needs `crane` and `yq`). No Image Factory is involved at
-all. `just talos-installer` does the same for the installer image and pushes it to zot as
-`10.0.30.10:5000/homelab/talos-installer:<version>`; put that (by digest) in an
+all. `just talos-installer` does the same for the installer image and pushes it to
+`TALOS_REGISTRY` (for example the cluster's zot); put that (by digest) in an
 `UnattendedInstallConfig` or `talosctl upgrade --image` to install from it.
-
-**Running our own Image Factory (`IMAGE_FACTORY=true`).** Adds Sidero's Image Factory
-(v1.8.0) as a third container on the coordinator, on port 8080, from
-`talos/coordinator/optional/`. It reads releases and extensions from ghcr.io and keeps
-schematics, its cache and the installers it builds in zot. Its cache signing key is made
-by `just coordinator-init` and stays in `.secrets/`. Use it by setting
-`TALOS_FACTORY=10.0.30.10:8080` for `just talos-schematic` and `just node-iso`, and for
-nodes, as `10.0.30.10:8080/metal-installer/<schematic>:<version>` in their install config
-(it is plain HTTP, so nodes need a `RegistryMirrorConfig` with an `http://` endpoint for
-it). The coordinator itself keeps installing from factory.talos.dev or the local
-installer, since it can't depend on a service it runs.
-
-Which to use: local builds cover everything this setup needs, with fewer moving parts.
-The factory is worth it if you want its web UI, or want other machines (a laptop, a test
-VM) to fetch images from it by schematic the way they would from factory.talos.dev.
 
 ### Web page and CLI
 
@@ -190,14 +168,14 @@ approve command.
 
 The login is local to Thyra on purpose. The identity provider (Kanidm) will run in the
 cluster, and Thyra has to work before there is a cluster, so it can't depend on one; OIDC
-can be added as a second option later. The coordinator only gets a bcrypt hash of the
+can be added as a second option later. Thyra only gets a bcrypt hash of the
 password. A login gives an HttpOnly, Secure, SameSite=Strict cookie (`__Host-thyra`) for
 12 hours (`THYRA_SESSION_TTL`). Sessions live in memory, so restarting Thyra logs you out.
 Five failed logins from one address lock that address out for 15 minutes, and changes made
 with a session must come from the page itself. The CLI keeps using the admin token.
 
 There is deliberately no Approve button. Approving means rendering a config, which needs
-the cluster's secrets, and those stay on your workstation, never on the coordinator. It
+the cluster's secrets, and those stay on your workstation unless you lend them for a sync. It
 also keeps git the record: you add the machine to `talos/machines.yaml`, then approve.
 
 The same binary is the CLI (`thyra help`), wrapped by just:
@@ -317,26 +295,19 @@ Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_C
 
 ## Talos 1.14 findings
 
+From the earlier design, where Thyra and zot ran as Talos containers on a separate
+coordinator H5. Kept because they still hold if a Talos-only box is ever wanted again.
+
 - **ContainerConfig works with plain `talosctl`.** It is an ordinary machine config
   document; nothing in the source refers to Omni. Containers run in containerd's
   `taloscontainers` namespace and show up with `talosctl get containerstatus` and
   `talosctl logs --namespace taloscontainers <name>`.
 - **A `v1alpha1` document is still required.** `CompleteForBoot()` returns false without
   one ("for now, v1alpha1 config is required"), and CRI, which runs the containers, only
-  starts once it exists. For the coordinator it shrinks to machine type, Talos API CA and
+  starts once it exists. For a container-only machine it shrinks to machine type, Talos API CA and
   trustd token, with `cluster: {}`.
 - **Machine type is `controlplane`.** A worker has no CA key and asks a control plane's
   trustd for its API certificate, which a lone machine doesn't have. Etcd only starts when
   an etcd CA is configured, and there is none.
 - `talosctl gen config --skip-k8s-etcd` produces exactly this. The flag is hidden and
   marked experimental.
-
-## Handover: the coordinator becomes node four
-
-The coordinator role is two containers and two DNS names, not a machine. Nodes only know
-`thyra.stonegarden.dev` (in their eMMC ISO) and the registry mirror address (in
-`RegistryMirrorConfig`). Moving the role means starting the containers somewhere else and
-repointing those names; nothing on the nodes changes. The H5 then wipes its DC2000B,
-boots its eMMC with a node ISO and enrols like the others. Its Micron was never touched.
-
-Where the role moves is still open (see below).

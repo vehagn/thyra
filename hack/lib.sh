@@ -1,5 +1,5 @@
 # Shared helpers for justfile recipes: `source hack/lib.sh` at the top of a recipe.
-# Loads talos/versions.env and .secrets/coordinator.env (if present) into the environment.
+# Loads talos/versions.env and .secrets/thyra.env (if present) into the environment.
 # shellcheck shell=bash
 
 set -euo pipefail
@@ -8,7 +8,11 @@ shopt -s inherit_errexit # so a failure inside $(...) stops the recipe too
 set -a
 source talos/versions.env
 # shellcheck source=/dev/null
-[ -f .secrets/coordinator.env ] && source .secrets/coordinator.env
+[ -f .secrets/thyra.env ] && source .secrets/thyra.env
+# Where Thyra follows the repo from, keeps its state, and finds the keys it trusts.
+THYRA_REPO=${THYRA_REPO:-https://github.com/vehagn/thyra}
+THYRA_STATE_DIR=${THYRA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/thyra}
+THYRA_ALLOWED_SIGNERS=${THYRA_ALLOWED_SIGNERS:-${XDG_CONFIG_HOME:-$HOME/.config}/thyra/allowed_signers}
 set +a
 
 # shellcheck disable=SC2034 # used by the recipes that source this file

@@ -10,7 +10,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"github.com/siderolabs/talos/pkg/machinery/config/machine"
 )
 
 const talosVersion = "v1.14.7"
@@ -36,11 +35,8 @@ func newRenderer(t *testing.T, dir string) *Renderer {
 		TalosVersion: talosVersion,
 		Secrets:      sb,
 		Vars: map[string]string{
-			"TALOS_VERSION":             talosVersion,
-			"SCHEMATIC_ID":              strings.Repeat("a", 64),
-			"THYRA_ADMIN_TOKEN_SHA256":  strings.Repeat("b", 64),
-			"THYRA_ADMIN_PASSWORD_HASH": "$2a$12$abcdefghijklmnopqrstuuabcdefghijklmnopqrstuvwxyz01234",
-			"CF_DNS_API_TOKEN":          "cf-token",
+			"TALOS_VERSION": talosVersion,
+			"SCHEMATIC_ID":  strings.Repeat("a", 64),
 		},
 	}
 }
@@ -54,38 +50,6 @@ func load(t *testing.T, data []byte) config.Provider {
 	}
 
 	return cfg
-}
-
-func TestCoordinator(t *testing.T) {
-	r := newRenderer(t, repoTalos)
-	r.CoordinatorExtras = []Document{EtcFile("extra/key.pem", []byte("line one\nline two\n"), 0o600)}
-
-	res, err := r.Coordinator()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	cfg := load(t, res.Config)
-
-	if got := len(cfg.ContainerConfigs()); got != 2 {
-		t.Errorf("containers: got %d, want zot and thyra", got)
-	}
-
-	if cfg.Machine().Type() != machine.TypeControlPlane {
-		t.Errorf("machine type: %s", cfg.Machine().Type())
-	}
-
-	if !strings.Contains(string(res.Config), "cluster: {}") {
-		t.Error("the coordinator should have no Kubernetes cluster section")
-	}
-
-	if !strings.Contains(string(res.Config), "    line one\n    line two\n") {
-		t.Error("the etc file document is missing or misindented")
-	}
-
-	if strings.Contains(string(res.Config), "${") && !strings.Contains(string(res.Config), "${uuid}") {
-		t.Error("an unfilled ${VAR} is left in the config")
-	}
 }
 
 func TestMachine(t *testing.T) {
@@ -124,9 +88,9 @@ func TestMachine(t *testing.T) {
 
 func TestMissingVariable(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "coordinator/x.yaml", "apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: ${NOT_SET}\n")
+	write(t, dir, "nodes/h5-01/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [${NOT_SET}]\n")
 
-	_, err := newRenderer(t, dir).Coordinator()
+	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "h5-01", Role: RoleWorker, UUID: "u1"})
 	if err == nil || !strings.Contains(err.Error(), "NOT_SET") {
 		t.Fatalf("want an error naming NOT_SET, got %v", err)
 	}
@@ -138,7 +102,8 @@ func TestInventoryRejects(t *testing.T) {
 		"duplicate name": "  - {name: a, role: worker, uuid: u1}\n  - {name: a, role: worker, uuid: u2}\n",
 		"duplicate uuid": "  - {name: a, role: worker, uuid: u1}\n  - {name: b, role: worker, uuid: u1}\n",
 		"no uuid":        "  - {name: a, role: worker}\n",
-		"coordinator":    "  - {name: coordinator, role: worker, uuid: u1}\n",
+		"bad name":       "  - {name: H5_01, role: worker, uuid: u1}\n",
+		"bad address":    "  - {name: a, role: worker, uuid: u1, address: 'not an address'}\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()

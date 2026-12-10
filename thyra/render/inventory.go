@@ -17,10 +17,6 @@ const (
 	RoleWorker       = "worker"
 )
 
-// Coordinator is the target name of the coordinator. It is not in machines.yaml: it runs
-// Talos without Kubernetes and has its own folder, talos/coordinator/.
-const Coordinator = "coordinator"
-
 var (
 	namePattern     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	hostnamePattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
@@ -106,7 +102,7 @@ func (inv *Inventory) validate() error {
 
 	for _, m := range inv.Machines {
 		switch {
-		case !namePattern.MatchString(m.Name) || m.Name == Coordinator:
+		case !namePattern.MatchString(m.Name):
 			return fmt.Errorf("machines.yaml: %q is not a valid machine name", m.Name)
 		case names[m.Name]:
 			return fmt.Errorf("machines.yaml: %s is listed twice", m.Name)

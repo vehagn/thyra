@@ -15,7 +15,7 @@
 // Given a repository (THYRA_REPO) and trusted signers (THYRA_ALLOWED_SIGNERS), the server
 // also follows a branch: it verifies the head's SSH signature, plans what it would change
 // and checks the rollout gates, and serves that at GET /v1/plan and GET /v1/rollout.
-// With no subcommand it runs the server, which is how the coordinator starts it.
+// With no subcommand it runs the server, which is how the container starts it.
 package main
 
 import (
