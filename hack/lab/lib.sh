@@ -6,6 +6,12 @@
 # shellcheck source=hack/lib.sh
 source hack/lib.sh
 
+# hack/lib.sh points Thyra at the real repository, its signers and state (and
+# .secrets/thyra.env at the real server). The lab's Thyra must not follow any of them: the
+# scenarios pass their own throwaway repo and keys.
+unset THYRA_REPO THYRA_BRANCH THYRA_ALLOWED_SIGNERS THYRA_STATE_DIR THYRA_TALOSCONFIG \
+  THYRA_KUBECONFIG THYRA_URL THYRA_ADMIN_TOKEN THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH
+
 # Where the lab keeps its state: secrets, Thyra's data, the VMs. `just lab-destroy` removes
 # it. Downloaded ISOs go in build/lab-cache and survive a destroy.
 LAB_DIR="$PWD/build/lab"

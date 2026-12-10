@@ -87,7 +87,10 @@ for _ in $(seq 50); do
   curl -fs "http://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null && break
   sleep 0.2
 done
-curl -fs "http://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null || die "Thyra did not start: see $LAB_DIR/thyra.log"
+if ! curl -fs "http://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null; then
+  tail -n 20 "$LAB_DIR/thyra.log" >&2
+  die "Thyra did not start: see $LAB_DIR/thyra.log"
+fi
 
 echo "5. $LAB_NODES VMs: an OS disk, an mmc disk standing in for the eMMC, an NVMe disk for Ceph"
 # The OS disk is the first disk, because talosctl stops attaching the ISO once the first disk
