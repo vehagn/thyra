@@ -182,6 +182,17 @@ func scenarioEnrol(t *testing.T, l *lab) {
 				return fmt.Errorf("hostname is %q", got)
 			}
 
+			// The hostname is set while Talos still runs from the ISO and installs; a
+			// system disk exists only once it runs from the installed disk.
+			out, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "systemdisk", "-o", "json")
+			if err != nil {
+				return err
+			}
+
+			if rs, err = resources(out); err != nil || len(rs) == 0 {
+				return fmt.Errorf("still running from the ISO: %v", err)
+			}
+
 			return nil
 		})
 
