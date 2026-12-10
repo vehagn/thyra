@@ -1,0 +1,114 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
+
+	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/state"
+)
+
+// TestRolloutEndpoint follows a repository through the server, as the e2e lab does.
+func TestRolloutEndpoint(t *testing.T) {
+	key, pub := gittest.NewKey(t)
+	repo := gittest.New(t, formatcfg.SHA256)
+
+	files := map[string]string{
+		"talos/cluster.yaml":  "name: test\nendpoint: https://10.0.10.10:6443\n",
+		"talos/machines.yaml": "machines:\n  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 10.0.10.11}\n",
+		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
+		"talos/rollout.yaml":  "gates: [{kind: nodes}]\n",
+	}
+
+	common, _ := filepath.Glob("../talos/common/*.yaml")
+	for _, p := range common {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		files["talos/common/"+filepath.Base(p)] = string(data)
+	}
+
+	head := repo.Commit("initial", key, files)
+
+	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "vegard "+pub), stateDir: t.TempDir()}
+
+	planner, err := opts.planner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := &watcher{planner: planner, interval: time.Hour, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	t.Cleanup(func() { planner.Source.Close() })
+
+	s := &Server{
+		auth:             NewAuth("admin", "", time.Hour),
+		adminTokenSHA256: HashToken(testAdminToken),
+		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
+		watch:            w,
+	}
+
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+
+	get := func(path string) (int, []byte) {
+		req, _ := http.NewRequest(http.MethodGet, srv.URL+path, nil)
+		req.Header.Set("Authorization", "Bearer "+testAdminToken)
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+
+		body, _ := io.ReadAll(resp.Body)
+
+		return resp.StatusCode, body
+	}
+
+	if code, _ := get("/v1/rollout"); code != http.StatusServiceUnavailable {
+		t.Errorf("before the first plan: %d", code)
+	}
+
+	w.refresh(context.Background())
+
+	code, body := get("/v1/rollout")
+	if code != http.StatusOK {
+		t.Fatalf("rollout: %d %s", code, body)
+	}
+
+	var r state.Rollout
+	if err := json.Unmarshal(body, &r); err != nil {
+		t.Fatal(err)
+	}
+
+	if r.Commit != head || r.Phase != state.PhaseWaitingForSync || len(r.Gates) != 1 || r.Gates[0].OK {
+		t.Errorf("rollout: %+v", r)
+	}
+
+	if code, body := get("/v1/plan"); code != http.StatusOK || !json.Valid(body) {
+		t.Errorf("plan: %d %s", code, body)
+	}
+
+	// Without the token, nothing.
+	resp, err := http.Get(srv.URL + "/v1/plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("unauthenticated plan: %d", resp.StatusCode)
+	}
+}

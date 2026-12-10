@@ -210,6 +210,44 @@ just thyra-forget <uuid>
 just thyra <any thyra subcommand>
 ```
 
+### Following the repository
+
+Thyra follows a branch of this repository and acts only on commits signed with a key you
+trust. For now it plans and reports; applying comes with `thyra sync`.
+
+- **Signatures:** the branch head must carry an SSH signature (`git config gpg.format ssh`,
+  `commit.gpgsign true`) from a key in the allowed_signers file you give Thyra
+  (`--allowed-signers`, the format of git's `gpg.ssh.allowedSignersFile`, namespace
+  `git`). The file is never read from the repo, so a commit can't add its own key. An
+  unsigned head, an unknown key, or a branch that no longer contains the last applied
+  commit (a force-push) is refused, and the reason is shown.
+- **Plans without secrets:** every machine is rendered with a throwaway bundle kept in the
+  state folder (`plan-secrets.yaml`) and compared with the render stored at the last sync.
+  The diff shows every change to the documents but no real key. Whether a change needs a
+  reboot is only known at sync, from the Talos API's dry-run.
+- **Gates:** `talos/rollout.yaml` lists what must be healthy before and after each node:
+  `etcd` (Talos API, `os:reader` is enough), `nodes` (all Ready), `condition` (any
+  Kubernetes object's field by JSONPath, e.g. `CephCluster` `.status.ceph.health` equal to
+  `HEALTH_OK`) and `http`. Without the file: `etcd` and `nodes`. `paused: true` holds
+  every apply.
+- **State:** `--state-dir` keeps the last applied commit, the redacted renders, the
+  rollout's progress and a bare clone. No secrets. Losing it means the next sync starts
+  from the live configs.
+- **Addresses:** a machine's `address` in `machines.yaml` is where Thyra reaches its Talos
+  API, for the gates now and for syncs later.
+
+```
+thyra plan   --repo . --allowed-signers ~/.config/thyra/allowed_signers --state-dir build/state [--diff] [--output json]
+thyra status --repo . --allowed-signers ... --state-dir build/state --talosconfig build/reader.talosconfig [--output json]
+thyra status --url https://thyra.stonegarden.dev:8443      # from a running Thyra: GET /v1/rollout
+```
+
+The server takes the same flags (or `THYRA_REPO`, `THYRA_BRANCH`, `THYRA_ALLOWED_SIGNERS`,
+`THYRA_STATE_DIR`, `THYRA_TALOSCONFIG`, `THYRA_KUBECONFIG`, `THYRA_INTERVAL`), fetches
+every minute, and serves the latest plan at `GET /v1/plan` and the rollout at
+`GET /v1/rollout`, both behind the admin token or a login. go-git reads SHA-1 and SHA-256
+repositories, so Thyra needs no git binary.
+
 ### Findings
 
 Things learned from the Talos 1.14.7 source that shape this:

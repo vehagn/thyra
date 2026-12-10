@@ -9,7 +9,12 @@
 // disk except the ACME account and certificate.
 //
 // The same binary is the admin CLI: thyra machines | approve | revoke | forget,
-// thyra render for the configs in talos/, and thyra hash-password for the web login.
+// thyra render for the configs in talos/, thyra plan and status for the followed
+// repository, and thyra hash-password for the web login.
+//
+// Given a repository (THYRA_REPO) and trusted signers (THYRA_ALLOWED_SIGNERS), the server
+// also follows a branch: it verifies the head's SSH signature, plans what it would change
+// and checks the rollout gates, and serves that at GET /v1/plan and GET /v1/rollout.
 // With no subcommand it runs the server, which is how the coordinator starts it.
 package main
 
@@ -84,6 +89,8 @@ func serve(args []string) error {
 		defaultTTL = fs.Duration("ttl", envDuration("THYRA_TTL", 2*time.Hour), "how long an approved config waits to be fetched")
 		maxTTL     = fs.Duration("max-ttl", envDuration("THYRA_MAX_TTL", 6*time.Hour), "longest ttl an approval may ask for")
 		maxEntries = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
+		interval   = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to fetch the repository")
+		gitOpts    = addGitFlags(fs)
 	)
 
 	if err := fs.Parse(args); err != nil {
@@ -116,6 +123,16 @@ func serve(args []string) error {
 		defaultTTL:       *defaultTTL,
 		maxTTL:           *maxTTL,
 		log:              log,
+	}
+
+	if gitOpts.enabled() {
+		planner, err := gitOpts.planner(ctx)
+		if err != nil {
+			return err
+		}
+
+		srv.watch = &watcher{planner: planner, interval: *interval, log: log}
+		go srv.watch.run(ctx)
 	}
 
 	httpServer := &http.Server{

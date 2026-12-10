@@ -24,8 +24,15 @@ Usage:
   thyra revoke <uuid>                   drop a config that is still waiting
   thyra forget <uuid>                   remove a machine from the list
   thyra render <target>... [--all]      render and validate machine configs from talos/
+  thyra plan [--output json] [--diff]   what the signed head of the branch would change
+  thyra status [--output json]          the rollout: phase, node, step and gates
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
+
+plan and status follow a repository: --repo, --branch, --allowed-signers and
+--state-dir (THYRA_REPO, THYRA_BRANCH, THYRA_ALLOWED_SIGNERS, THYRA_STATE_DIR), with
+--talosconfig and --kubeconfig for the gates. status asks a running Thyra instead when
+given only --url.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
 THYRA_ADMIN_TOKEN, or take --url and --token.
@@ -51,6 +58,10 @@ func dispatch(args []string) error {
 		return cmdUUID("forget", http.MethodDelete, "", rest)
 	case "render":
 		return cmdRender(rest)
+	case "plan":
+		return cmdPlan(rest)
+	case "status":
+		return cmdStatus(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":

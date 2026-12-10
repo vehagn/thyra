@@ -3,6 +3,7 @@ package render
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +21,10 @@ const (
 // Talos without Kubernetes and has its own folder, talos/coordinator/.
 const Coordinator = "coordinator"
 
-var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var (
+	namePattern     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	hostnamePattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+)
 
 // Cluster is talos/cluster.yaml: what every cluster node shares.
 type Cluster struct {
@@ -37,6 +41,9 @@ type Machine struct {
 	Serial      string `yaml:"serial,omitempty"`
 	MAC         string `yaml:"mac,omitempty"`
 	TokenSHA256 string `yaml:"tokenSha256,omitempty"`
+	// Address is where Thyra reaches the machine's Talos API once it is installed: an
+	// IP or a DNS name. Gates and syncs need it; enrolment does not.
+	Address string `yaml:"address,omitempty"`
 }
 
 // Inventory is the cluster and its machines, as committed in git.
@@ -64,6 +71,19 @@ func LoadInventory(talosDir string) (*Inventory, error) {
 	inv.Machines = list.Machines
 
 	return inv, inv.validate()
+}
+
+// ControlPlaneAddresses are the addresses of the control-plane machines that have one.
+func (inv *Inventory) ControlPlaneAddresses() []string {
+	var out []string
+
+	for _, m := range inv.Machines {
+		if m.Role == RoleControlPlane && m.Address != "" {
+			out = append(out, m.Address)
+		}
+	}
+
+	return out
 }
 
 // Machine returns the machine with this name.
@@ -96,6 +116,8 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines.yaml: %s has no uuid", m.Name)
 		case uuids[m.UUID]:
 			return fmt.Errorf("machines.yaml: %s has the uuid of another machine", m.Name)
+		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
+			return fmt.Errorf("machines.yaml: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
 		}
 
 		names[m.Name], uuids[m.UUID] = true, true

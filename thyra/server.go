@@ -12,6 +12,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/state"
 )
 
 var (
@@ -34,6 +37,8 @@ type Server struct {
 	defaultTTL       time.Duration
 	maxTTL           time.Duration
 	log              *slog.Logger
+	// watch follows the repository; nil when Thyra isn't given one.
+	watch *watcher
 }
 
 func (s *Server) Handler() http.Handler {
@@ -59,6 +64,9 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("PUT /v1/machines/{uuid}/config", s.admin(s.handleApprove))
 	mux.Handle("DELETE /v1/machines/{uuid}/config", s.admin(s.handleRevoke))
 	mux.Handle("DELETE /v1/machines/{uuid}", s.admin(s.handleForget))
+
+	mux.Handle("GET /v1/plan", s.admin(s.handlePlan))
+	mux.Handle("GET /v1/rollout", s.admin(s.handleRollout))
 
 	return securityHeaders(mux)
 }
@@ -227,6 +235,41 @@ func (s *Server) handleForget(w http.ResponseWriter, r *http.Request) {
 
 	s.log.Info("machine forgotten", "uuid", uuid, "admin", remoteIP(r))
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// handlePlan is the latest plan for the followed branch: what a sync would change.
+func (s *Server) handlePlan(w http.ResponseWriter, _ *http.Request) {
+	if p, _, ok := s.watched(w); ok {
+		writeJSON(w, http.StatusOK, p)
+	}
+}
+
+// handleRollout is the rollout: the sync in progress, or what is waiting for one.
+func (s *Server) handleRollout(w http.ResponseWriter, _ *http.Request) {
+	if _, r, ok := s.watched(w); ok {
+		writeJSON(w, http.StatusOK, r)
+	}
+}
+
+func (s *Server) watched(w http.ResponseWriter) (*plan.Plan, *state.Rollout, bool) {
+	if s.watch == nil {
+		http.Error(w, "not following a repository (THYRA_REPO)", http.StatusNotFound)
+
+		return nil, nil, false
+	}
+
+	p, r, errText := s.watch.snapshot()
+	if p == nil {
+		if errText == "" {
+			errText = "no plan yet"
+		}
+
+		http.Error(w, errText, http.StatusServiceUnavailable)
+
+		return nil, nil, false
+	}
+
+	return p, r, true
 }
 
 // admin lets a request through with "Authorization: Bearer <token>" matching the configured

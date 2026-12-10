@@ -1,0 +1,226 @@
+package plan
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
+	"golang.org/x/crypto/ssh"
+
+	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/source"
+	"github.com/vehagn/thyra/thyra/state"
+)
+
+const (
+	schematic = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	machines  = `machines:
+  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 10.0.10.11}
+  - {name: h5-02, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 10.0.10.12}
+`
+)
+
+// talosFiles is a minimal talos/ folder: the repository's common/ documents, a cluster
+// and two machines.
+func talosFiles(t *testing.T) map[string]string {
+	t.Helper()
+
+	files := map[string]string{
+		"talos/cluster.yaml":  "name: test\nendpoint: https://10.0.10.10:6443\n",
+		"talos/machines.yaml": machines,
+		"talos/versions.env":  "# comment\nTALOS_VERSION=v1.14.7\nSCHEMATIC_ID=" + schematic + "\n",
+	}
+
+	common, err := filepath.Glob("../../talos/common/*.yaml")
+	if err != nil || len(common) == 0 {
+		t.Fatalf("no talos/common documents in the repo: %v", err)
+	}
+
+	for _, p := range common {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		files["talos/common/"+filepath.Base(p)] = string(data)
+	}
+
+	return files
+}
+
+type fixture struct {
+	repo    *gittest.Repo
+	key     ssh.Signer
+	planner *Planner
+}
+
+func newFixture(t *testing.T) *fixture {
+	t.Helper()
+
+	key, pub := gittest.NewKey(t)
+	repo := gittest.New(t, formatcfg.SHA256)
+	repo.Commit("initial", key, talosFiles(t))
+
+	signers, err := source.LoadSigners(gittest.SignersFile(t, "vegard "+pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := state.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	src := &source.Source{Repo: repo.Dir, Branch: "main", Signers: signers, CacheDir: dir.GitCache()}
+	t.Cleanup(func() { src.Close() })
+
+	return &fixture{repo: repo, key: key, planner: &Planner{Source: src, State: dir}}
+}
+
+func (f *fixture) plan(t *testing.T) *Result {
+	t.Helper()
+
+	res, err := f.planner.Make(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(res.Cleanup)
+
+	return res
+}
+
+func actions(p *Plan) map[string]string {
+	out := map[string]string{}
+	for _, m := range p.Machines {
+		out[m.Name] = m.Action
+	}
+
+	return out
+}
+
+func TestPlan(t *testing.T) {
+	f := newFixture(t)
+
+	// Nothing applied yet: every machine is waiting to enrol.
+	res := f.plan(t)
+	if res.Plan.Phase != state.PhaseWaitingForSync {
+		t.Fatalf("phase %s: %s", res.Plan.Phase, res.Plan.Error)
+	}
+
+	if a := actions(res.Plan); a["h5-01"] != ActionInstall || a["h5-02"] != ActionInstall {
+		t.Fatalf("actions: %v", a)
+	}
+
+	if res.Plan.Commit.Signer != "vegard" {
+		t.Errorf("signer %q", res.Plan.Commit.Signer)
+	}
+
+	if err := f.planner.Record(res); err != nil {
+		t.Fatal(err)
+	}
+
+	// Same commit again: nothing to do.
+	if res := f.plan(t); res.Plan.Phase != state.PhaseIdle || res.Plan.Changes() {
+		t.Fatalf("after record: %s %v", res.Plan.Phase, actions(res.Plan))
+	}
+
+	// A config change for every machine.
+	f.repo.Commit("time servers", f.key, map[string]string{
+		"talos/common/zz-time.yaml": "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [time.cloudflare.com]\n",
+	})
+
+	res = f.plan(t)
+	if a := actions(res.Plan); a["h5-01"] != ActionApply || a["h5-02"] != ActionApply {
+		t.Fatalf("actions: %v", a)
+	}
+
+	if d := res.Plan.Machines[0].Diff; !strings.Contains(d, "+") || !strings.Contains(d, "time.cloudflare.com") {
+		t.Errorf("diff does not show the change:\n%s", d)
+	}
+
+	if strings.Contains(res.Plan.Machines[0].Diff, "BEGIN") {
+		t.Error("the diff shows key material")
+	}
+
+	if err := f.planner.Record(res); err != nil {
+		t.Fatal(err)
+	}
+
+	// An upgrade, and a machine removed.
+	f.repo.Commit("upgrade, drop h5-02", f.key, map[string]string{
+		"talos/versions.env":  "TALOS_VERSION=v1.14.8\nSCHEMATIC_ID=" + schematic + "\n",
+		"talos/machines.yaml": strings.SplitAfter(machines, "address: 10.0.10.11}\n")[0],
+	})
+
+	res = f.plan(t)
+	if a := actions(res.Plan); a["h5-01"] != ActionUpgrade || a["h5-02"] != ActionRemove {
+		t.Fatalf("actions: %v", a)
+	}
+
+	// Paused: the plan stands, the phase says so.
+	f.repo.Commit("pause", f.key, map[string]string{"talos/rollout.yaml": "paused: true\n"})
+
+	if res := f.plan(t); res.Plan.Phase != state.PhasePaused {
+		t.Errorf("phase %s", res.Plan.Phase)
+	}
+
+	// An unsigned commit on top is refused, with the reason.
+	f.repo.Commit("sneaky", nil, map[string]string{"talos/rollout.yaml": "paused: false\n"})
+
+	res = f.plan(t)
+	if res.Plan.Phase != state.PhaseRefused || !strings.Contains(res.Plan.Error, "not signed") {
+		t.Errorf("unsigned: %s %q", res.Plan.Phase, res.Plan.Error)
+	}
+}
+
+func TestPlanGates(t *testing.T) {
+	f := newFixture(t)
+
+	var cps []string
+
+	f.planner.Checker = func(inv *render.Inventory) *gates.Checker {
+		cps = inv.ControlPlaneAddresses()
+
+		return &gates.Checker{ControlPlanes: cps}
+	}
+
+	res := f.plan(t)
+
+	if len(cps) != 1 || cps[0] != "10.0.10.11" {
+		t.Errorf("control planes: %v", cps)
+	}
+
+	if len(res.Plan.Gates) != 2 || gates.AllOK(res.Plan.Gates) {
+		t.Errorf("gates without access should fail with a reason: %+v", res.Plan.Gates)
+	}
+}
+
+func TestReadEnvFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "versions.env")
+	if err := os.WriteFile(p, []byte("# x\n\nexport TALOS_VERSION=\"v1.14.7\"\nSCHEMATIC_ID='abc'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	vars, err := ReadEnvFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if vars["TALOS_VERSION"] != "v1.14.7" || vars["SCHEMATIC_ID"] != "abc" {
+		t.Errorf("vars: %v", vars)
+	}
+
+	if err := os.WriteFile(p, []byte("nonsense\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := ReadEnvFile(p); err == nil {
+		t.Error("a line without = should be an error")
+	}
+}

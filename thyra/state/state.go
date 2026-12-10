@@ -1,0 +1,229 @@
+// Package state is what Thyra remembers between runs. All of it can be rebuilt from git
+// and the cluster, so losing it costs a re-read, never a wrong apply: the next sync
+// compares against the live configs instead.
+//
+// No secrets are kept. Configs are stored as rendered with the plan bundle, a throwaway
+// secrets bundle made once per state folder, so they show what changed without holding a
+// single real key.
+package state
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"go.yaml.in/yaml/v4"
+)
+
+// Rollout phases, as GET /v1/rollout and thyra status report them.
+const (
+	PhaseIdle           = "idle"             // the cluster matches the last applied commit
+	PhaseWaitingForSync = "waiting_for_sync" // a verified commit has changes; a sync applies them
+	PhaseRefused        = "refused"          // the branch head failed verification
+	PhasePaused         = "paused"           // talos/rollout.yaml says paused: true
+	PhaseRunning        = "running"
+	PhaseBlocked        = "blocked" // waiting on a gate
+	PhaseDone           = "done"
+	PhaseFailed         = "failed"
+)
+
+// Steps of a rollout on one node.
+const (
+	StepGateBefore = "gate_before"
+	StepDrain      = "drain"
+	StepApply      = "apply"
+	StepReboot     = "reboot"
+	StepGateAfter  = "gate_after"
+)
+
+// State is the whole of what is kept, in state.json.
+type State struct {
+	// Applied is the last commit a sync finished.
+	Applied *Applied `json:"applied,omitempty"`
+	// Machines are the machines as of Applied.
+	Machines map[string]Machine `json:"machines,omitempty"`
+	// Rollout is the sync in progress, or the last one.
+	Rollout *Rollout `json:"rollout,omitempty"`
+}
+
+// Applied records a finished sync.
+type Applied struct {
+	Commit string    `json:"commit"`
+	At     time.Time `json:"at"`
+}
+
+// Machine is one machine as last applied.
+type Machine struct {
+	Role         string `json:"role"`
+	UUID         string `json:"uuid"`
+	TalosVersion string `json:"talosVersion"`
+	SchematicID  string `json:"schematicId"`
+	// ConfigSHA256 is the hash of the plan-bundle render, kept in renders/<name>.yaml.
+	ConfigSHA256 string `json:"configSha256"`
+}
+
+// Rollout is the progress of a sync: which node, which step, which gates hold it.
+type Rollout struct {
+	Commit  string       `json:"commit"`
+	Phase   string       `json:"phase"`
+	Node    string       `json:"node,omitempty"`
+	Step    string       `json:"step,omitempty"`
+	Done    []string     `json:"done,omitempty"`
+	Gates   []GateResult `json:"gates,omitempty"`
+	Error   string       `json:"error,omitempty"`
+	Started time.Time    `json:"started,omitzero"`
+	Updated time.Time    `json:"updated,omitzero"`
+}
+
+// GateResult is one gate's last answer.
+type GateResult struct {
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail,omitempty"`
+}
+
+// Dir is a state folder.
+type Dir string
+
+var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+// Open makes the folder if needed. It is private: renders hold node addresses and
+// cluster layout, even without keys.
+func Open(path string) (Dir, error) {
+	if path == "" {
+		return "", errors.New("no state folder (--state-dir)")
+	}
+
+	if err := os.MkdirAll(filepath.Join(path, "renders"), 0o700); err != nil {
+		return "", err
+	}
+
+	return Dir(path), nil
+}
+
+// GitCache is where the bare clone of the watched repository lives.
+func (d Dir) GitCache() string { return filepath.Join(string(d), "git") }
+
+// Load reads state.json. A missing file is an empty state: nothing applied yet.
+func (d Dir) Load() (*State, error) {
+	data, err := os.ReadFile(filepath.Join(string(d), "state.json"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return &State{Machines: map[string]Machine{}}, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	var s State
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, fmt.Errorf("state.json: %w", err)
+	}
+
+	if s.Machines == nil {
+		s.Machines = map[string]Machine{}
+	}
+
+	return &s, nil
+}
+
+// Save writes state.json atomically.
+func (d Dir) Save(s *State) error {
+	data, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	return writeAtomic(filepath.Join(string(d), "state.json"), append(data, '\n'))
+}
+
+// Render is the stored plan-bundle render of a machine, or nil if there is none.
+func (d Dir) Render(name string) ([]byte, error) {
+	if !namePattern.MatchString(name) {
+		return nil, fmt.Errorf("bad machine name %q", name)
+	}
+
+	data, err := os.ReadFile(filepath.Join(string(d), "renders", name+".yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	return data, err
+}
+
+// SaveRender stores a machine's plan-bundle render; nil removes it.
+func (d Dir) SaveRender(name string, data []byte) error {
+	if !namePattern.MatchString(name) {
+		return fmt.Errorf("bad machine name %q", name)
+	}
+
+	p := filepath.Join(string(d), "renders", name+".yaml")
+	if data == nil {
+		err := os.Remove(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+
+		return err
+	}
+
+	return writeAtomic(p, data)
+}
+
+// PlanSecrets is the throwaway secrets bundle plans render with, made on first use.
+// It must stay the same between runs, or every plan would show every key as changed.
+func (d Dir) PlanSecrets(newBundle func() (*secrets.Bundle, error)) (*secrets.Bundle, error) {
+	p := filepath.Join(string(d), "plan-secrets.yaml")
+
+	if b, err := secrets.LoadBundle(p); err == nil {
+		return b, nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s: %w", p, err)
+	}
+
+	b, err := newBundle()
+	if err != nil {
+		return nil, err
+	}
+
+	data, err := yaml.Marshal(b)
+	if err != nil {
+		return nil, err
+	}
+
+	return b, writeAtomic(p, data)
+}
+
+func writeAtomic(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-")
+	if err != nil {
+		return err
+	}
+
+	defer os.Remove(tmp.Name())
+
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+
+		return err
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+
+		return err
+	}
+
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp.Name(), path)
+}
