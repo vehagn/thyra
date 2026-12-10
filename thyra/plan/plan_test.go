@@ -121,7 +121,7 @@ func TestPlan(t *testing.T) {
 		t.Errorf("signer %q", res.Plan.Commit.Signer)
 	}
 
-	if err := f.planner.Record(res); err != nil {
+	if err := f.planner.Record(res, Outcome{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,7 +148,7 @@ func TestPlan(t *testing.T) {
 		t.Error("the diff shows key material")
 	}
 
-	if err := f.planner.Record(res); err != nil {
+	if err := f.planner.Record(res, Outcome{}); err != nil {
 		t.Fatal(err)
 	}
 

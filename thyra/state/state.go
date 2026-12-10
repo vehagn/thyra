@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"syscall"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
@@ -226,4 +227,24 @@ func writeAtomic(path string, data []byte) error {
 	}
 
 	return os.Rename(tmp.Name(), path)
+}
+
+// Lock takes the folder for one sync at a time. The lock goes with the process, so a
+// crashed sync leaves none behind.
+func (d Dir) Lock() (unlock func(), err error) {
+	f, err := os.OpenFile(filepath.Join(string(d), "sync.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+
+		return nil, fmt.Errorf("another sync is running on %s: %w", d, err)
+	}
+
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:errcheck
+		f.Close()
+	}, nil
 }

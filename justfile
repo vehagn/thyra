@@ -68,6 +68,10 @@ thyra-local tag="dev":
 thyra-plan *args:
     @{{lib}}; thyra_cli plan --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" {{args}}
 
+# Apply the signed head of the repo, one machine at a time behind the gates (extra args go to thyra sync)
+thyra-sync *args:
+    @{{lib}}; require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster-init'"; thyra_cli sync --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" --secrets "$SECRETS/cluster-secrets.yaml" {{args}}
+
 # Create the cluster's Talos secrets bundle (once). Thyra borrows it during a sync.
 cluster-init:
     #!/usr/bin/env bash

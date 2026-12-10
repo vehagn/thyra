@@ -191,7 +191,7 @@ just thyra <any thyra subcommand>
 ### Following the repository
 
 Thyra follows a branch of this repository and acts only on commits signed with a key you
-trust. For now it plans and reports; applying comes with `thyra sync`.
+trust. `thyra plan` shows what the signed head would change; `thyra sync` applies it.
 
 - **Signatures:** the branch head must carry an SSH signature (`git config gpg.format ssh`,
   `commit.gpgsign true`) from a key in the allowed_signers file you give Thyra
@@ -201,8 +201,8 @@ trust. For now it plans and reports; applying comes with `thyra sync`.
   commit (a force-push) is refused, and the reason is shown.
 - **Plans without secrets:** every machine is rendered with a throwaway bundle kept in the
   state folder (`plan-secrets.yaml`) and compared with the render stored at the last sync.
-  The diff shows every change to the documents but no real key. Whether a change needs a
-  reboot is only known at sync, from the Talos API's dry-run.
+  The diff shows every change to the documents but no real key. Whether a machine's live
+  config really differs is known at sync, from the Talos API's dry-run.
 - **Gates:** `talos/rollout.yaml` lists what must be healthy before and after each node:
   `etcd` (Talos API, `os:reader` is enough), `nodes` (all Ready), `condition` (any
   Kubernetes object's field by JSONPath, e.g. `CephCluster` `.status.ceph.health` equal to
@@ -212,12 +212,29 @@ trust. For now it plans and reports; applying comes with `thyra sync`.
   rollout's progress and a bare clone. No secrets. Losing it means the next sync starts
   from the live configs.
 - **Addresses:** a machine's `address` in `machines.yaml` is where Thyra reaches its Talos
-  API, for the gates now and for syncs later.
+  API, for the gates and for syncs.
+- **Sync:** `thyra sync --secrets <bundle>` borrows the cluster's secrets bundle while it
+  runs. It mints a two-hour `os:admin` Talos certificate and a `system:masters` Kubernetes
+  one from it, in memory only, and keeps neither. Then, one machine at a time, it asks
+  Talos for a dry-run; a machine whose live config already matches is left alone, any
+  other waits for the gates, gets its config, and must pass the gates again before the
+  next one starts. The first failure stops the rollout and leaves the last applied commit
+  where it was; the next sync starts over and skips what already matches. Progress goes
+  to the state folder, so `thyra status` can follow it from another shell.
+- **No reboots on apply:** in Talos 1.14 every config change applies live (`AUTO` resolves
+  to `NO_REBOOT`, and `REBOOT` is refused on an installed machine), so an apply needs no
+  drain. Reboots come with Talos upgrades, which Thyra doesn't do yet: a plan with an
+  `upgrade` stops the sync.
+- **Adoption:** a machine Thyra has no record of is adopted at its first sync if it
+  answers with the admin certificate; its Talos version is recorded as found, so a
+  mismatch with `versions.env` plans as an upgrade. A machine that doesn't answer hasn't
+  enrolled; it is skipped and keeps planning as `install`.
 
 ```
 thyra plan   --repo . --allowed-signers ~/.config/thyra/allowed_signers --state-dir build/state [--diff] [--output json]
 thyra status --repo . --allowed-signers ... --state-dir build/state --talosconfig build/reader.talosconfig [--output json]
 thyra status --url https://thyra.stonegarden.dev:8443      # from a running Thyra: GET /v1/rollout
+thyra sync   --repo . --allowed-signers ... --state-dir build/state --secrets .secrets/cluster-secrets.yaml [--output json]
 ```
 
 The server takes the same flags (or `THYRA_REPO`, `THYRA_BRANCH`, `THYRA_ALLOWED_SIGNERS`,

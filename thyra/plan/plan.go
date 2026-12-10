@@ -2,8 +2,8 @@
 //
 // It renders every machine with the state folder's plan bundle, a throwaway secrets
 // bundle, and compares the result with the render stored at the last sync. The diff
-// shows every change to documents and settings; it can't say whether Talos will need a
-// reboot, which only the Talos API's dry-run knows. A sync checks that, with admin access.
+// shows every change to documents and settings. Whether a machine's live config differs
+// is for the Talos API's dry-run to say, with admin access, at sync.
 package plan
 
 import (
@@ -264,15 +264,25 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		}
 
 		pm.Diff = diff(m.Name, prev, out.Config)
-		pm.Reasons = append(pm.Reasons, "config changed (whether it needs a reboot is checked at sync)")
+		pm.Reasons = append(pm.Reasons, "config changed")
 	}
 
 	return pm, nil
 }
 
+// Outcome is what a sync learnt that the plan couldn't know.
+type Outcome struct {
+	// Skip are machines that were not installed yet: they stay unrecorded, and keep
+	// planning as install until a sync finds them.
+	Skip map[string]bool
+	// TalosVersions are the versions adopted machines were found running. A machine on
+	// another version than versions.env then plans as an upgrade.
+	TalosVersions map[string]string
+}
+
 // Record stores a plan as applied: the commit and every machine's redacted render. A sync
 // calls it once the rollout is done.
-func (p *Planner) Record(res *Result) error {
+func (p *Planner) Record(res *Result, out Outcome) error {
 	st, err := p.State.Load()
 	if err != nil {
 		return err
@@ -282,11 +292,14 @@ func (p *Planner) Record(res *Result) error {
 	st.Machines = map[string]state.Machine{}
 
 	for _, m := range res.Plan.Machines {
-		if m.Action == ActionRemove {
+		switch {
+		case m.Action == ActionRemove:
 			if err := p.State.SaveRender(m.Name, nil); err != nil {
 				return err
 			}
 
+			continue
+		case out.Skip[m.Name]:
 			continue
 		}
 
@@ -294,7 +307,12 @@ func (p *Planner) Record(res *Result) error {
 			return err
 		}
 
-		st.Machines[m.Name] = m.state
+		ms := m.state
+		if v, ok := out.TalosVersions[m.Name]; ok {
+			ms.TalosVersion = v
+		}
+
+		st.Machines[m.Name] = ms
 	}
 
 	return p.State.Save(st)

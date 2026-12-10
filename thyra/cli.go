@@ -26,13 +26,16 @@ Usage:
   thyra render <target>... [--all]      render and validate machine configs from talos/
   thyra plan [--output json] [--diff]   what the signed head of the branch would change
   thyra status [--output json]          the rollout: phase, node, step and gates
+  thyra sync --secrets <bundle> [--output json]
+                                        apply the signed head, one machine at a time
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
-plan and status follow a repository: --repo, --branch, --allowed-signers and
+plan, status and sync follow a repository: --repo, --branch, --allowed-signers and
 --state-dir (THYRA_REPO, THYRA_BRANCH, THYRA_ALLOWED_SIGNERS, THYRA_STATE_DIR), with
 --talosconfig and --kubeconfig for the gates. status asks a running Thyra instead when
-given only --url.
+given only --url. sync borrows the cluster's secrets bundle for as long as it runs:
+it mints short-lived admin certificates from it and keeps nothing.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
 THYRA_ADMIN_TOKEN, or take --url and --token.
@@ -62,6 +65,8 @@ func dispatch(args []string) error {
 		return cmdPlan(rest)
 	case "status":
 		return cmdStatus(rest)
+	case "sync":
+		return cmdSync(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":
