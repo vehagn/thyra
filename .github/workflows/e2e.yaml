@@ -20,9 +20,11 @@ on:
 permissions:
   contents: read
 
+# Pushes to main come often and from several hands: let each run finish, one at a time,
+# rather than cancel a lab half way. A pull request only needs its latest run.
 concurrency:
   group: e2e-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # Pinned like the devcontainer. Update them together.
