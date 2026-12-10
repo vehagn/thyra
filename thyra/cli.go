@@ -32,14 +32,19 @@ Usage:
                                         lend the bundle to a running Thyra: it then
                                         syncs and enrols machines from git by itself
   thyra lock                            take the bundle back before the ttl
+  thyra bootstrap --secrets <bundle> [--allow-unreachable]
+                                        start etcd on the first control plane, once
+  thyra etcd-snapshot --secrets <bundle> [--out <file>]
+                                        save an etcd snapshot
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
-plan, status and sync follow a repository: --repo, --branch, --allowed-signers and
---state-dir (THYRA_REPO, THYRA_BRANCH, THYRA_ALLOWED_SIGNERS, THYRA_STATE_DIR), with
---talosconfig and --kubeconfig for the gates. status asks a running Thyra instead when
-given only --url. sync borrows the cluster's secrets bundle for as long as it runs:
-it mints short-lived admin certificates from it and keeps nothing.
+plan, status, sync, bootstrap and etcd-snapshot follow a repository: --repo, --branch,
+--allowed-signers and --state-dir (THYRA_REPO, THYRA_BRANCH, THYRA_ALLOWED_SIGNERS,
+THYRA_STATE_DIR), with --talosconfig and --kubeconfig for the gates. status asks a
+running Thyra instead when given only --url. Commands that take --secrets borrow the
+cluster's secrets bundle while they run: they mint short-lived certificates from it
+and keep nothing.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
 THYRA_ADMIN_TOKEN, or take --url and --token.
@@ -75,6 +80,10 @@ func dispatch(args []string) error {
 		return cmdUnlock(rest)
 	case "lock":
 		return cmdLock(rest)
+	case "bootstrap":
+		return cmdBootstrap(rest)
+	case "etcd-snapshot":
+		return cmdEtcdSnapshot(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":

@@ -275,9 +275,6 @@ type Outcome struct {
 	// Skip are machines that were not installed yet: they stay unrecorded, and keep
 	// planning as install until a sync finds them.
 	Skip map[string]bool
-	// TalosVersions are the versions adopted machines were found running. A machine on
-	// another version than versions.env then plans as an upgrade.
-	TalosVersions map[string]string
 }
 
 // Record stores a plan as applied: the commit and every machine's redacted render. A sync
@@ -307,12 +304,7 @@ func (p *Planner) Record(res *Result, out Outcome) error {
 			return err
 		}
 
-		ms := m.state
-		if v, ok := out.TalosVersions[m.Name]; ok {
-			ms.TalosVersion = v
-		}
-
-		st.Machines[m.Name] = ms
+		st.Machines[m.Name] = m.state
 	}
 
 	return p.State.Save(st)

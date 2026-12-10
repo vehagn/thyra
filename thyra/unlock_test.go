@@ -60,6 +60,14 @@ func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
 	return nil
 }
 
+func (n *fakeNode) BootID(context.Context) (string, error) { return "boot", nil }
+
+func (n *fakeNode) Upgrade(context.Context, string) error { return errors.New("no upgrades here") }
+
+func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) { return nil, errors.New("no etcd") }
+
+func (n *fakeNode) Bootstrap(context.Context) error { return errors.New("no bootstrap here") }
+
 func (n *fakeNode) Close() error { return nil }
 
 type passGates struct{}
@@ -115,8 +123,8 @@ func TestUnlock(t *testing.T) {
 	v := newVault()
 
 	w := &watcher{planner: planner, interval: time.Hour, log: log, vault: v, store: store,
-		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (rollout.Machines, rollout.Gates, func(), error) {
-			return cluster, passGates{}, func() {}, nil
+		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error) {
+			return &rollout.Runner{Machines: cluster, Gates: passGates{}}, func() {}, nil
 		}}
 
 	s := &Server{store: store, auth: NewAuth("admin", "", time.Hour), adminTokenSHA256: HashToken(testAdminToken),

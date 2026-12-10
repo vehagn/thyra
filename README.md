@@ -235,12 +235,26 @@ trust. `thyra plan` shows what the signed head would change; `thyra sync` applie
   changes wait for you.
 - **No reboots on apply:** in Talos 1.14 every config change applies live (`AUTO` resolves
   to `NO_REBOOT`, and `REBOOT` is refused on an installed machine), so an apply needs no
-  drain. Reboots come with Talos upgrades, which Thyra doesn't do yet: a plan with an
-  `upgrade` stops the sync.
+  drain.
+- **Upgrades:** a new `TALOS_VERSION` or `SCHEMATIC_ID` in `versions.env` plans as
+  `upgrade`. The sync waits for the gates, cordons the node and evicts its pods through
+  the Eviction API (DaemonSet and static pods stay; PodDisruptionBudgets are respected;
+  `drain: false` and `drainTimeout` in `rollout.yaml`), upgrades it to
+  `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>` (or `TALOS_INSTALLER`
+  from `versions.env`, without the tag), waits for a new boot on the new version,
+  uncordons, applies the config if it differs, and checks the gates again. Talos itself
+  holds an etcd lock and checks etcd health before it upgrades a control plane.
 - **Adoption:** a machine Thyra has no record of is adopted at its first sync if it
-  answers with the admin certificate; its Talos version is recorded as found, so a
-  mismatch with `versions.env` plans as an upgrade. A machine that doesn't answer hasn't
-  enrolled; it is skipped and keeps planning as `install`.
+  answers with the admin certificate, and upgraded if it runs another Talos version. A
+  machine that doesn't answer hasn't enrolled; it is skipped and keeps planning as
+  `install`.
+- **Bootstrap:** `thyra bootstrap` (`just cluster-bootstrap`) starts etcd on the first
+  control plane in `machines.yaml`. It asks every control plane for etcd members first
+  and stops if one has any, or if one doesn't answer (`--allow-unreachable` when those
+  aren't installed yet). Talos also refuses on a machine whose etcd data isn't empty.
+- **etcd snapshots:** `thyra etcd-snapshot` (`just etcd-snapshot`) saves a snapshot from
+  the first control plane that answers, with a certificate that has only
+  `os:etcd:backup`. Where snapshots go, and how often, is still open.
 
 ```
 thyra plan   --repo . --allowed-signers ~/.config/thyra/allowed_signers --state-dir build/state [--diff] [--output json]

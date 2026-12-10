@@ -60,8 +60,7 @@ func cmdSync(args []string) error {
 	}
 	defer res.Cleanup()
 
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	runner := &rollout.Runner{Planner: planner, Log: log}
+	runner := &rollout.Runner{}
 
 	var configs map[string][]byte
 
@@ -72,11 +71,13 @@ func cmdSync(args []string) error {
 
 		var cleanup func()
 
-		if runner.Machines, runner.Gates, cleanup, err = opts.syncTargets(ctx, bundle, res.Inventory); err != nil {
+		if runner, cleanup, err = opts.syncTargets(ctx, bundle, res.Inventory); err != nil {
 			return err
 		}
 		defer cleanup()
 	}
+
+	runner.Planner, runner.Log = planner, slog.New(slog.NewTextHandler(os.Stderr, nil))
 
 	ro, runErr := runner.Run(ctx, res, configs)
 

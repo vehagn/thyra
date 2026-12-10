@@ -1,12 +1,16 @@
-// Package rollout carries out a plan: it applies each machine's config, one machine at a
-// time, behind the rollout gates.
+// Package rollout carries out a plan: it upgrades Talos and applies each machine's
+// config, one machine at a time, behind the rollout gates.
 //
 // Talos 1.14 applies every config change without a reboot: the AUTO mode resolves to
 // NO_REBOOT, and the REBOOT mode is refused on an installed machine. So an apply needs no
 // drain. What it can still do is break a node (a bad network document, say), which is
 // what the gates are for: they must pass before each machine changes and again after,
-// and the rollout stops at the first machine that leaves them failing. Reboots come with
-// Talos upgrades, which drain first.
+// and the rollout stops at the first machine that leaves them failing.
+//
+// An upgrade (a new Talos version or schematic) reboots: the node is cordoned and
+// drained through the Eviction API, upgraded with the installer image, waited for until
+// it is back on the new version with a new boot id, and uncordoned. Its config is
+// applied after, since it is rendered for the new version.
 //
 // A machine Thyra has no record of is adopted: if it answers on the Talos API with the
 // cluster's admin certificate it is installed, and the dry-run shows whether its live
@@ -24,6 +28,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -49,6 +54,15 @@ type Node interface {
 	DryRun(ctx context.Context, config []byte) (diff string, changed bool, err error)
 	// Apply applies config without a reboot.
 	Apply(ctx context.Context, config []byte) error
+	// BootID changes with every boot.
+	BootID(ctx context.Context) (string, error)
+	// Upgrade installs image and reboots into it. It returns once Talos has taken the
+	// request.
+	Upgrade(ctx context.Context, image string) error
+	// EtcdMembers lists etcd's members by hostname; it fails before etcd runs.
+	EtcdMembers(ctx context.Context) ([]string, error)
+	// Bootstrap starts a new etcd cluster on this machine.
+	Bootstrap(ctx context.Context) error
 	Close() error
 }
 
@@ -62,9 +76,26 @@ type Runner struct {
 	Planner  *plan.Planner
 	Machines Machines
 	Gates    Gates
-	Log      *slog.Logger
-	// Interval is how often a blocked gate is checked again. Default 10s.
+	// Kube drains nodes before an upgrade.
+	Kube kubernetes.Interface
+	Log  *slog.Logger
+	// Interval is how often a blocked gate, a drain or a rebooting machine is checked
+	// again. Default 10s.
 	Interval time.Duration
+	// RebootTimeout bounds the wait for an upgraded machine to come back. Default 30m.
+	RebootTimeout time.Duration
+}
+
+// InstallerImage is the installer an upgrade boots into: TALOS_INSTALLER from
+// versions.env (a registry path without the tag), by default the Image Factory's
+// metal installer for SCHEMATIC_ID, tagged with TALOS_VERSION.
+func InstallerImage(vars map[string]string) string {
+	repo := vars["TALOS_INSTALLER"]
+	if repo == "" {
+		repo = "factory.talos.dev/metal-installer/" + vars["SCHEMATIC_ID"]
+	}
+
+	return repo + ":" + vars["TALOS_VERSION"]
 }
 
 // Render renders every listed machine with the cluster's real secrets.
@@ -101,22 +132,15 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 		return ro, r.save(ro)
 	}
 
-	if i := slices.IndexFunc(p.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }); i >= 0 {
-		ro.Phase, ro.Error = state.PhaseFailed, fmt.Sprintf("%s: %s: Thyra doesn't upgrade Talos yet; upgrade it with talosctl, then sync",
-			p.Machines[i].Name, strings.Join(p.Machines[i].Reasons, "; "))
-
-		return ro, r.fail(ro)
-	}
-
 	ro.Phase = state.PhaseRunning
 	if err := r.save(ro); err != nil {
 		return ro, err
 	}
 
-	outcome := plan.Outcome{Skip: map[string]bool{}, TalosVersions: map[string]string{}}
+	outcome := plan.Outcome{Skip: map[string]bool{}}
 
 	for _, m := range p.Machines {
-		if m.Action != plan.ActionApply && m.Action != plan.ActionInstall {
+		if m.Action != plan.ActionApply && m.Action != plan.ActionInstall && m.Action != plan.ActionUpgrade {
 			continue
 		}
 
@@ -176,10 +200,23 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return err
 	}
 
+	target := res.Vars["TALOS_VERSION"]
+	upgrade := m.Action == plan.ActionUpgrade || (m.Action == plan.ActionInstall && version != target)
+
 	if m.Action == plan.ActionInstall {
 		log.Info("adopting an installed machine", "talos", version)
+	}
 
-		outcome.TalosVersions[m.Name] = version
+	ro.Node = m.Name
+
+	if upgrade {
+		if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
+			return err
+		}
+
+		if err := r.upgrade(ctx, res, ro, m, node, target); err != nil {
+			return err
+		}
 	}
 
 	diff, changed, err := node.DryRun(ctx, config)
@@ -187,40 +224,139 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return fmt.Errorf("dry run: %w", err)
 	}
 
-	if !changed {
+	if changed {
+		log.Info("config differs", "diff", diff)
+
+		if !upgrade {
+			if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
+				return err
+			}
+		}
+
+		ro.Step = state.StepApply
+		if err := r.save(ro); err != nil {
+			return err
+		}
+
+		if err := node.Apply(ctx, config); err != nil {
+			return fmt.Errorf("apply: %w", err)
+		}
+
+		log.Info("applied")
+	} else {
 		log.Info("live config already matches")
-
-		ro.Done = append(ro.Done, m.Name)
-
-		return r.save(ro)
 	}
 
-	log.Info("config differs", "diff", diff)
-
-	ro.Node = m.Name
-
-	if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
-		return err
+	if upgrade || changed {
+		if err := r.gate(ctx, res, ro, state.StepGateAfter); err != nil {
+			return err
+		}
 	}
 
-	ro.Step = state.StepApply
+	ro.Node, ro.Step = "", ""
+	ro.Done = append(ro.Done, m.Name)
+
+	return r.save(ro)
+}
+
+// upgrade drains the node, upgrades it, waits for it to come back on target and
+// uncordons it.
+func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string) error {
+	log := r.log().With("machine", m.Name)
+	drainOn := res.Rollout.Drain == nil || *res.Rollout.Drain
+	drained := false
+
+	if drainOn {
+		ro.Step = state.StepDrain
+		if err := r.save(ro); err != nil {
+			return err
+		}
+
+		if r.Kube == nil {
+			return errors.New("drain: no Kubernetes access")
+		}
+
+		switch err := cordon(ctx, r.Kube, m.Name, true); {
+		case errors.Is(err, errNoNode):
+			log.Info("not a Kubernetes node yet: nothing to drain")
+		case err != nil:
+			return fmt.Errorf("cordon: %w", err)
+		default:
+			drained = true
+
+			if err := drain(ctx, r.Kube, m.Name, time.Duration(res.Rollout.DrainTimeout), r.interval()); err != nil {
+				return err
+			}
+
+			log.Info("drained")
+		}
+	}
+
+	bootID, err := node.BootID(ctx)
+	if err != nil {
+		return fmt.Errorf("boot id: %w", err)
+	}
+
+	image := InstallerImage(res.Vars)
+
+	ro.Step = state.StepReboot
 	if err := r.save(ro); err != nil {
 		return err
 	}
 
-	if err := node.Apply(ctx, config); err != nil {
-		return fmt.Errorf("apply: %w", err)
+	log.Info("upgrading", "image", image)
+
+	if err := node.Upgrade(ctx, image); err != nil {
+		return fmt.Errorf("upgrade to %s: %w", image, err)
 	}
 
-	log.Info("applied")
-
-	if err := r.gate(ctx, res, ro, state.StepGateAfter); err != nil {
+	if err := r.waitForBoot(ctx, node, bootID, target); err != nil {
 		return err
 	}
 
-	ro.Done = append(ro.Done, m.Name)
+	log.Info("upgraded", "talos", target)
 
-	return r.save(ro)
+	if drained {
+		if err := cordon(ctx, r.Kube, m.Name, false); err != nil {
+			return fmt.Errorf("uncordon: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// waitForBoot waits until the machine answers with a new boot id, on target.
+func (r *Runner) waitForBoot(ctx context.Context, node Node, oldBootID, target string) error {
+	timeout := r.RebootTimeout
+	if timeout == 0 {
+		timeout = 30 * time.Minute
+	}
+
+	deadline := time.Now().Add(timeout)
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.interval()):
+		}
+
+		id, err := node.BootID(ctx)
+		if err == nil && id != oldBootID {
+			version, err := node.Version(ctx)
+			if err == nil && version == target {
+				return nil
+			}
+
+			if err == nil {
+				return fmt.Errorf("rebooted on Talos %s, not %s: the upgrade didn't take (Talos rolls back a failed boot)", version, target)
+			}
+		}
+
+		if time.Now().After(deadline) {
+			return fmt.Errorf("not back on Talos %s after %s", target, timeout)
+		}
+	}
 }
 
 // gate waits until every gate passes, for up to the gate timeout. While one fails the

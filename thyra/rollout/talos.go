@@ -4,6 +4,7 @@ import (
 	"context"
 	stdx509 "crypto/x509"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -22,7 +23,12 @@ const CredentialTTL = 2 * time.Hour
 
 // AdminTalosConfig mints a short-lived os:admin client certificate from the bundle.
 func AdminTalosConfig(bundle *secrets.Bundle, endpoints []string) (*clientconfig.Config, error) {
-	crt, err := bundle.GenerateTalosAPIClientCertificateWithTTL(role.MakeSet(role.Admin), CredentialTTL)
+	return TalosConfig(bundle, endpoints, role.Admin)
+}
+
+// TalosConfig mints a short-lived client certificate with roles from the bundle.
+func TalosConfig(bundle *secrets.Bundle, endpoints []string, roles ...role.Role) (*clientconfig.Config, error) {
+	crt, err := bundle.GenerateTalosAPIClientCertificateWithTTL(role.MakeSet(roles...), CredentialTTL)
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +142,70 @@ func (n *talosNode) Apply(ctx context.Context, config []byte) error {
 	})
 
 	return err
+}
+
+func (n *talosNode) BootID(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	r, err := n.c.Read(ctx, "/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		return "", err
+	}
+	defer r.Close()
+
+	id, err := io.ReadAll(io.LimitReader(r, 128))
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(id)), nil
+}
+
+func (n *talosNode) Upgrade(ctx context.Context, image string) error {
+	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image))
+
+	return err
+}
+
+func (n *talosNode) EtcdMembers(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	resp, err := n.c.EtcdMemberList(ctx, &machineapi.EtcdMemberListRequest{})
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+
+	for _, msg := range resp.GetMessages() {
+		for _, m := range msg.GetMembers() {
+			out = append(out, m.GetHostname())
+		}
+	}
+
+	return out, nil
+}
+
+func (n *talosNode) Bootstrap(ctx context.Context) error {
+	return n.c.Bootstrap(ctx, &machineapi.BootstrapRequest{})
+}
+
+// Snapshotter is a node that can stream an etcd snapshot.
+type Snapshotter interface {
+	Snapshot(ctx context.Context, w io.Writer) (int64, error)
+}
+
+// Snapshot streams an etcd snapshot from this machine to w.
+func (n *talosNode) Snapshot(ctx context.Context, w io.Writer) (int64, error) {
+	r, err := n.c.EtcdSnapshot(ctx, &machineapi.EtcdSnapshotRequest{})
+	if err != nil {
+		return 0, err
+	}
+	defer r.Close()
+
+	return io.Copy(w, r)
 }
 
 func (n *talosNode) Close() error { return n.c.Close() }

@@ -15,6 +15,12 @@ import (
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"golang.org/x/crypto/ssh"
+	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
@@ -35,7 +41,10 @@ type fakeMachines struct {
 	live    map[string][]byte // address → config; missing = not reachable
 	applies []string
 	failOn  string
-	version string
+	version map[string]string // address → Talos version; default v1.14.7
+	boots   map[string]int
+	etcd    map[string]bool // address → runs etcd
+	images  []string
 	events  *[]string
 }
 
@@ -56,8 +65,8 @@ func (n *fakeNode) Version(context.Context) (string, error) {
 		return "", fmt.Errorf("%w: connection refused", ErrNotReachable)
 	}
 
-	if n.f.version != "" {
-		return n.f.version, nil
+	if v := n.f.version[n.addr]; v != "" {
+		return v, nil
 	}
 
 	return "v1.14.7", nil
@@ -86,6 +95,46 @@ func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
 
 	n.f.live[n.addr] = cfg
 	n.f.applies = append(n.f.applies, n.addr)
+
+	return nil
+}
+
+func (n *fakeNode) BootID(context.Context) (string, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	return fmt.Sprintf("boot-%d", n.f.boots[n.addr]), nil
+}
+
+func (n *fakeNode) Upgrade(_ context.Context, image string) error {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	*n.f.events = append(*n.f.events, "upgrade "+n.addr)
+	n.f.images = append(n.f.images, image)
+	n.f.version[n.addr] = image[strings.LastIndex(image, ":")+1:]
+	n.f.boots[n.addr]++
+
+	return nil
+}
+
+func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	if n.f.etcd[n.addr] {
+		return []string{n.addr}, nil
+	}
+
+	return nil, errors.New("etcd is not running")
+}
+
+func (n *fakeNode) Bootstrap(context.Context) error {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	*n.f.events = append(*n.f.events, "bootstrap "+n.addr)
+	n.f.etcd[n.addr] = true
 
 	return nil
 }
@@ -172,12 +221,13 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		t.Fatal(err)
 	}
 
-	f.machines = &fakeMachines{live: map[string][]byte{}, events: &f.events}
+	f.machines = &fakeMachines{live: map[string][]byte{}, version: map[string]string{}, boots: map[string]int{}, etcd: map[string]bool{}, events: &f.events}
 	f.gates = &fakeGates{events: &f.events}
 	f.runner = &Runner{
 		Planner:  &plan.Planner{Source: src, State: dir},
 		Machines: f.machines,
 		Gates:    f.gates,
+		Kube:     fake.NewClientset(),
 		Interval: time.Millisecond,
 	}
 
@@ -245,7 +295,7 @@ func actions(p *plan.Plan) map[string]string {
 func TestFirstSyncAdopts(t *testing.T) {
 	f := newFixture(t, nil)
 	f.machines.live["10.0.10.11"] = []byte("old config")
-	f.machines.version = "v1.14.6"
+	f.machines.version["10.0.10.11"] = "v1.14.6"
 
 	ro, configs, err := f.sync(t)
 	if err != nil {
@@ -256,8 +306,13 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatalf("rollout %+v", ro)
 	}
 
-	if want := []string{"gates", "apply 10.0.10.11", "gates"}; !slices.Equal(f.events, want) {
+	// On another Talos version than versions.env: upgraded first, then given its config.
+	if want := []string{"gates", "upgrade 10.0.10.11", "apply 10.0.10.11", "gates"}; !slices.Equal(f.events, want) {
 		t.Fatalf("events %v, want %v", f.events, want)
+	}
+
+	if want := "factory.talos.dev/metal-installer/" + strings.Repeat("a", 64) + ":v1.14.7"; f.machines.images[0] != want {
+		t.Fatalf("installer %s, want %s", f.machines.images[0], want)
 	}
 
 	if string(f.machines.live["10.0.10.11"]) != string(configs["h5-01"]) {
@@ -273,9 +328,85 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatal("h5-02 was recorded although it never answered")
 	}
 
-	// Adopted on another Talos version than versions.env: that is an upgrade now.
-	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionUpgrade || a["h5-02"] != plan.ActionInstall {
+	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionNone || a["h5-02"] != plan.ActionInstall {
 		t.Fatalf("after sync: %v", a)
+	}
+}
+
+// An upgrade cordons and drains the node (but leaves DaemonSet pods), upgrades it, waits
+// for the new boot, and uncordons it. The config is the same, so nothing is applied.
+func TestUpgrade(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["10.0.10.11"] = nil
+	f.machines.live["10.0.10.12"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	kube := fake.NewClientset(
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "h5-01"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "h5-02"}},
+		pod("app", "h5-01", "ReplicaSet"),
+		pod("cilium", "h5-01", "DaemonSet"),
+		pod("other", "h5-02", "ReplicaSet"),
+	)
+	kube.PrependReactor("create", "pods/eviction", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		ev := a.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction)
+		f.events = append(f.events, "evict "+ev.Name)
+
+		return true, nil, kube.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), ev.Namespace, ev.Name)
+	})
+	kube.PrependReactor("patch", "nodes", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		f.events = append(f.events, "patch "+a.(k8stesting.PatchAction).GetName()+" "+string(a.(k8stesting.PatchAction).GetPatch()))
+
+		return false, nil, nil
+	})
+	f.runner.Kube = kube
+
+	f.files["talos/versions.env"] = strings.Replace(f.files["talos/versions.env"], "v1.14.7", "v1.14.8", 1)
+	f.repo.Commit("talos 1.14.8", f.key, f.files)
+
+	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionUpgrade {
+		t.Fatalf("plan: %v", a)
+	}
+
+	f.events = nil
+
+	ro, _, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	want := []string{
+		"gates", `patch h5-01 {"spec":{"unschedulable":true}}`, "evict app", "upgrade 10.0.10.11",
+		`patch h5-01 {"spec":{"unschedulable":false}}`, "gates",
+		"gates", `patch h5-02 {"spec":{"unschedulable":true}}`, "evict other", "upgrade 10.0.10.12",
+		`patch h5-02 {"spec":{"unschedulable":false}}`, "gates",
+	}
+	if !slices.Equal(f.events, want) {
+		t.Fatalf("events\n%s\nwant\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))
+	}
+
+	if _, err := kube.CoreV1().Pods("default").Get(context.Background(), "cilium", metav1.GetOptions{}); err != nil {
+		t.Fatal("the DaemonSet pod was evicted")
+	}
+
+	if f.machines.version["10.0.10.11"] != "v1.14.8" {
+		t.Fatal("not upgraded")
+	}
+
+	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionNone || a["h5-02"] != plan.ActionNone {
+		t.Fatalf("after upgrade: %v", a)
+	}
+}
+
+func pod(name, node, owner string) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default",
+			OwnerReferences: []metav1.OwnerReference{{Kind: owner, Name: name}}},
+		Spec:   corev1.PodSpec{NodeName: node},
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
 	}
 }
 

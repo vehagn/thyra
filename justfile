@@ -72,6 +72,14 @@ thyra-plan *args:
 thyra-sync *args:
     @{{lib}}; require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster-init'"; thyra_cli sync --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" --secrets "$SECRETS/cluster-secrets.yaml" {{args}}
 
+# Start etcd on the first control plane in talos/machines.yaml (once; refuses if etcd runs anywhere)
+cluster-bootstrap *args:
+    @{{lib}}; thyra_cli bootstrap --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" --secrets "$SECRETS/cluster-secrets.yaml" {{args}}
+
+# Save an etcd snapshot (os:etcd:backup certificate only); --out <file> to choose where
+etcd-snapshot *args:
+    @{{lib}}; thyra_cli etcd-snapshot --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" --allowed-signers "$THYRA_ALLOWED_SIGNERS" --secrets "$SECRETS/cluster-secrets.yaml" {{args}}
+
 # Create the cluster's Talos secrets bundle (once). Thyra borrows it during a sync.
 cluster-init:
     #!/usr/bin/env bash

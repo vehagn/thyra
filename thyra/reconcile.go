@@ -135,34 +135,35 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 	return kube, dyn, nil
 }
 
-// syncTargets mints admin access from the bundle: Talos for every machine, and
-// Kubernetes for the gates unless a kubeconfig or the pod's service account is there.
-// Call cleanup when the sync is over.
-func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (rollout.Machines, *gates.Checker, func(), error) {
+// syncTargets is a runner with admin access minted from the bundle: Talos for every
+// machine, and Kubernetes for the gates and drains unless a kubeconfig or the pod's
+// service account is there. The caller sets Planner and Log, and calls cleanup when
+// the sync is over.
+func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
 	cps := inv.ControlPlaneAddresses()
 
 	talosCfg, err := rollout.AdminTalosConfig(bundle, cps)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	kube, dyn, err := o.kube()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, err
 	}
 
 	if kube == nil {
 		cfg, err := rollout.AdminKubeConfig(bundle, inv.Cluster.Endpoint)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 
 		if kube, err = kubernetes.NewForConfig(cfg); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 
 		if dyn, err = dynamic.NewForConfig(cfg); err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 	}
 
@@ -172,13 +173,13 @@ func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, in
 	if len(cps) > 0 {
 		c, err := talosclient.New(ctx, talosclient.WithConfig(talosCfg))
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
 
 		checker.Talos, cleanup = c, func() { c.Close() }
 	}
 
-	return &rollout.TalosMachines{Config: talosCfg}, checker, cleanup, nil
+	return &rollout.Runner{Machines: &rollout.TalosMachines{Config: talosCfg}, Gates: checker, Kube: kube}, cleanup, nil
 }
 
 // status is the rollout view of a plan: the sync in progress if there is one, or the
@@ -218,7 +219,7 @@ type watcher struct {
 	vault *vault
 	store *Store
 	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
-	targets func(context.Context, *secrets.Bundle, *render.Inventory) (rollout.Machines, rollout.Gates, func(), error)
+	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
 
 	pokeCh  chan struct{}
 	syncing atomic.Bool
@@ -356,12 +357,10 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 	targets := w.targets
 	if targets == nil {
-		targets = func(ctx context.Context, b *secrets.Bundle, inv *render.Inventory) (rollout.Machines, rollout.Gates, func(), error) {
-			return w.opts.syncTargets(ctx, b, inv)
-		}
+		targets = w.opts.syncTargets
 	}
 
-	machines, checker, cleanup, err := targets(ctx, bundle, res.Inventory)
+	runner, cleanup, err := targets(ctx, bundle, res.Inventory)
 	if err != nil {
 		w.log.Error("sync failed to reach the cluster", "err", err)
 		w.held = key
@@ -370,9 +369,9 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	}
 	defer cleanup()
 
-	w.log.Info("sync started", "commit", res.Plan.Hash)
+	runner.Planner, runner.Log = w.planner, w.log
 
-	runner := &rollout.Runner{Planner: w.planner, Machines: machines, Gates: checker, Log: w.log}
+	w.log.Info("sync started", "commit", res.Plan.Hash)
 
 	ro, err := runner.Run(ctx, res, configs)
 	if err != nil {
