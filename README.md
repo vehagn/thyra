@@ -1,323 +1,610 @@
-# homelab-mk3
+# Thyra
 
-Bare-metal Talos on four Odroid H5s, all of them cluster nodes, enrolled and kept in
-line with git by Thyra instead of PXE, with Flux Operator on top. Thyra runs on a laptop
-to bootstrap the cluster and moves into the cluster afterwards.
+Thyra keeps a bare-metal [Talos](https://www.talos.dev) cluster in line with git. It
+hands new machines their config when they first boot, and from then on applies every
+signed commit to `talos/` through the Talos API, one machine at a time and behind health
+checks you choose. [Flux](https://fluxcd.io) looks after everything inside Kubernetes,
+and Thyra looks after everything below it.
+
+This repository is also the cluster it was built for: four
+[Odroid H5](https://www.hardkernel.com/shop/odroid-h5/)s, all of them control-plane nodes,
+with Flux Operator on top. Nothing in Thyra is specific to them, though, and the health
+checks are pluggable, so it should fit any Talos cluster.
+
+The name is the Greek θύρα, "door", and also the name of a tenth-century Danish queen.
+
+If you're not one for details, the [Overview](#overview) has the whole picture in one
+diagram, and [Commands](#commands) lists everything you run.
+
+## Overview
+
+Thyra is one Go binary, shipped as a scratch container image. It is a server (the
+enrolment endpoint, a web page and an admin API) and the CLI that drives it. It starts
+on a laptop, since there is no cluster to run in yet, and moves into the cluster once
+the cluster is healthy.
+
+```mermaid
+flowchart LR
+  subgraph git["git: vehagn/thyra"]
+    talos["talos/<br/>machine documents,<br/>machines.yaml, versions.env,<br/>rollout.yaml"]
+    flux["deploy/, Flux folders<br/>(everything in Kubernetes)"]
+  end
+
+  subgraph ws["Your laptop"]
+    secrets[".secrets/<br/>Talos secrets bundle,<br/>admin token, node tokens"]
+    signers["allowed_signers<br/>(your SSH public keys)"]
+    cli["thyra CLI / just"]
+  end
+
+  thyra["Thyra<br/>(laptop container first,<br/>then a Deployment)"]
+  nodes["Talos nodes<br/>(four H5s)"]
+  k8s["Kubernetes API"]
+  fluxc["Flux"]
+
+  talos -- "fetch every minute,<br/>verify SSH signature" --> thyra
+  signers -. "given to Thyra,<br/>never read from git" .-> thyra
+  cli -- "unlock: lend the bundle<br/>(memory only, 2 h)" --> thyra
+  secrets --- cli
+  nodes -- "GET /v1/config<br/>at first boot" --> thyra
+  thyra -- "Talos API: dry-run, apply,<br/>upgrade, bootstrap" --> nodes
+  thyra -- "gates, drain,<br/>sync lease" --> k8s
+  flux --> fluxc --> k8s
+```
+
+*Thyra and Flux split the repository by layer. Each has its own folders and never writes
+to the other's.*
+
+Three ideas shape the rest of this document.
+
+- **Git is the record.** A machine joins the cluster by being listed in
+  `talos/machines.yaml`. A setting changes by being committed. There is no Approve button.
+- **Only signed commits count.** Thyra checks every commit's SSH signature itself,
+  against keys you give it. A commit can't add its own key, since that list never comes
+  from the repository.
+- **Locked by default.** Thyra holds no admin credentials. Rendering a config and
+  applying it both need the cluster's secrets bundle, which stays on your laptop until you
+  lend it. While locked, Thyra plans and reports, and changes wait for you.
 
 ## Layout
 
 ```
 talos/
-  versions.env        Talos version and Image Factory schematic ID
+  versions.env        Talos version and Image Factory schematic ID (an upgrade is a change here)
   schematic.yaml      system extensions for every H5
   cluster.yaml        the cluster's name, endpoint and Kubernetes version
-  machines.yaml       inventory of approved machines (no secrets)
+  machines.yaml       inventory: name, role, uuid, address, enrolment token hash (no secrets)
   common/             documents every machine gets
-  controlplane/       documents for control-plane nodes (empty for now)
-  worker/             documents for worker nodes (empty for now)
-  nodes/<name>/       per-node documents (empty for now)
-  rollout.yaml        optional: rollout gates, drain and pause (see Following the repository)
-thyra/                Thyra (Go): enrols machines and follows this repo; laptop first, then in the cluster
-deploy/thyra/         Thyra in the cluster, for Flux (the handover)
+  controlplane/       documents for control-plane nodes
+  worker/             documents for worker nodes
+  nodes/<name>/       per-node documents
+  rollout.yaml        optional: health gates, drain and pause
+thyra/                Thyra (Go)
+  render/             machine configs from talos/
+  source/             fetching git and verifying signatures
+  plan/               what a commit would change, without secrets
+  gates/              health gates
+  rollout/            sync: dry-run, apply, drain, upgrade, bootstrap, sync lease
+  state/              what Thyra remembers between runs
+  e2e/                end-to-end scenarios against the test lab (build tag e2e)
+deploy/thyra/         Thyra in the cluster, for Flux
+hack/lab/             the test lab: Talos VMs that boot like the H5s
 docs/sketches/        untested designs (the in-cluster eMMC writer)
-hack/lib.sh           shared helpers the justfile recipes source
-hack/lab/             the test lab: Talos VMs that boot like the H5s, with Thyra on this machine
-thyra/e2e/            end-to-end scenarios against the lab (build tag e2e)
-hack/extension-images.sh  pinned extension image refs for a Talos version (local builds)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
-.secrets/             gitignored: the cluster's Talos secrets bundle, Thyra's admin token, password hash and Cloudflare token
-build/                gitignored: rendered configs and talosconfig
+.secrets/             gitignored: secrets bundle, Thyra's tokens and password hash, node tokens
+build/                gitignored: rendered configs, ISOs, the lab
 ```
 
-Every file under `talos/` is a plain Talos 1.14 document, one concern per file.
-`thyra render` turns them into machine configs. It takes the `v1alpha1` document Talos
-generates from a secrets bundle and merges the documents onto it in order: `common/`, a
-`HostnameConfig` with the machine's name from `machines.yaml`, its role folder and
-`nodes/<name>/`. `${UPPER_CASE}` names are filled in from `talos/versions.env`, and a
-missing one is an error. Talos's own `${uuid}`-style
-placeholders are lower case and left alone. Thyra renders with the same code when it
-reconciles the cluster, so what you render locally is what Thyra applies.
+Every file under `talos/` is a plain Talos 1.14 document, one concern per file, with no
+merge patches and no templating beyond a few variables.
+
+## Lifecycle
+
+A cluster goes through three stages, and Thyra changes where it runs between the first
+two.
+
+```mermaid
+flowchart TB
+  subgraph s1["1. Bootstrap, from the laptop"]
+    direction LR
+    a1["just thyra-local"] --> a2["nodes boot their eMMC<br/>and enrol"] --> a3["thyra sync"] --> a4["thyra bootstrap<br/>(etcd)"] --> a5["Flux comes up"]
+  end
+  subgraph s2["2. Handover"]
+    direction LR
+    b1["Flux deploys<br/>deploy/thyra/"] --> b2["thyra handover<br/>(state, no secrets)"] --> b3["DNS name moves<br/>to the cluster"]
+  end
+  subgraph s3["3. Day two, in the cluster"]
+    direction LR
+    c1["signed commit"] --> c2["plan on the<br/>web page"] --> c3["thyra unlock"] --> c4["rollout, one<br/>node at a time"]
+  end
+  s1 --> s2 --> s3
+```
+
+*From the laptop to the cluster. The nodes only know Thyra's DNS name, so the move needs
+no change on them.*
+
+## Rendering
+
+`thyra render` turns `talos/` into one machine config per machine. It takes the slim
+`v1alpha1` document Talos generates from a secrets bundle, and merges the documents onto
+it in this order:
+
+```mermaid
+flowchart LR
+  bundle["secrets bundle"] --> v1["v1alpha1 document<br/>(talosctl gen config, in Go)"]
+  v1 --> common["common/"] --> host["HostnameConfig<br/>(name from machines.yaml)"] --> role["controlplane/<br/>or worker/"] --> node["nodes/(name)/"]
+  node --> vars["fill in ${VARIABLES}<br/>from versions.env"] --> validate["validate<br/>(strict, metal)"] --> cfg["machine config"]
+```
+
+`${UPPER_CASE}` names come from `talos/versions.env`, and a missing one is an error.
+Talos's own `${uuid}`-style placeholders are lower case and left alone. The renderer is
+one Go package that CI, your laptop and Thyra all share, so they can't disagree about
+what a machine gets.
 
 ```
 just render h5-01        # build/cluster/h5-01.yaml (no name: every machine)
-just render-check        # every config, with throwaway secrets, as CI does (one sample
-                         # machine per role while machines.yaml is empty)
+just render-check        # every config, with throwaway secrets, as CI does
 ```
 
-## Running Thyra
+CI runs the check on every push with a throwaway secrets bundle. That catches a broken
+document before Thyra ever sees it, and CI never needs a real secret.
 
-Thyra is one binary, run in a container. It serves the enrolment endpoint, the web page and
-the admin API on port 8443 (HTTPS, Let's Encrypt via Cloudflare DNS-01), and follows this
-repository. The name is the Greek θύρα, "door", and also the name of a tenth-century
-Danish queen.
+## Enrolment
 
-There is no separate coordinator machine. For the bootstrap, Thyra runs on your laptop
-(`just thyra-local`); once the cluster is healthy, Flux deploys it into the cluster and it
-takes over (phase 5 of the reconciler design). Nodes only know the name
-`thyra.stonegarden.dev`, in their eMMC ISO, so the move is a DNS change and nothing on the
-nodes changes. The registry mirror (zot) and, if wanted, a self-hosted Image Factory run
-in the cluster too, deployed by Flux.
-
-### Bring-up
-
-You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
-`CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. Or open the repo in
-the devcontainer (`.devcontainer/`), which has all of them pinned and checksummed. It runs
-privileged so the Talos imager can run inside it. `node-iso-flash` and `thyra-ui` need
-macOS and a browser, so run those two on the Mac itself.
-
-1. `just talos-schematic` and put the ID in `talos/versions.env`.
-2. `just cluster-init` makes the cluster's Talos secrets bundle in `.secrets/`.
-3. `just thyra-init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
-   that `_acme-challenge.thyra.stonegarden.dev` is CNAMEd to) and the ACME email in
-   `.secrets/thyra.env`, and set the web login password with `just thyra-password`.
-4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
-   `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign commits with it
-   (`git config gpg.format ssh`, `user.signingkey`, `commit.gpgsign true`).
-5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN (a local DNS
-   record on the UCG Fiber is enough; the certificate only needs the public DNS-01
-   challenge), and let the nodes reach port 8443.
-6. `just thyra-image` builds the image (or use a published `thyra/v*` tag from ghcr.io),
-   then `just thyra-local` runs it. Its state stays in `~/.local/state/thyra`.
-7. Build and flash each node's eMMC (below), power it on, and enrol it.
-
-### Secrets
-
-Nothing secret is committed. `.secrets/` holds the cluster's Talos secrets bundle, the
-Thyra admin token and env file, and the node tokens. Thyra gets only the sha256 of the
-admin token and the bcrypt hash of the password. Rendered configs contain the cluster's
-keys, so `build/` is gitignored too. Where `.secrets/` lives long-term follows the secrets
-decision for the cluster.
-
-### Handover: from the laptop into the cluster
-
-Once the cluster is up (`just cluster-bootstrap`, a sync, and Flux), Thyra moves in:
-
-1. `just thyra-cluster-secret` creates the Secret `thyra/thyra` from `.secrets/thyra.env`
-   and your `allowed_signers`. It is made outside git on purpose: a signer list that came
-   from the repository would let a commit trust itself.
-2. Flux applies `deploy/thyra/` (a Deployment, a PVC for the state and certificate, a
-   LoadBalancer Service, and RBAC to read health, drain nodes and hold the sync lease).
-   It gets its own certificate for the same name through DNS-01.
-3. `just thyra-handover <lb-address>:8443` sends the laptop's state folder (the applied
-   commit and redacted renders; no secrets) to it, and marks the laptop's folder handed
-   over, so syncs from the laptop are refused from then on.
-4. Point `thyra.stonegarden.dev` at the Service's address, stop `just thyra-local`, and
-   lend the bundle to the cluster's Thyra with `just thyra-unlock` when there is something
-   to sync.
-
-During the move both Thyras can see the cluster. Every sync, from either one, holds the
-`kube-system/thyra-sync` Lease, so they can't roll out at the same time.
-
-## Enrolment flow
-
-A node's eMMC holds the Talos ISO with one kernel argument:
+A new machine boots a Talos ISO from its eMMC. The ISO carries one kernel argument, which
+points Talos at Thyra with a token only that machine knows:
 
 ```
 talos.config=https://thyra.stonegarden.dev:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
 ```
 
-1. The node asks; the service records it as pending and answers 503.
-2. The web page or `just thyra-machines` shows it with its serial, MAC and source address.
-3. It is approved, in one of two ways. Either Thyra holds the lent secrets bundle
-   (`just thyra-unlock`) and the node is in `talos/machines.yaml` with its `tokenSha256`:
-   Thyra renders its config and approves it by itself until the lend ends. Or you render
-   and push the config yourself (`just thyra-approve`), with the sha256 of the node's
-   token, held in memory for up to 2 hours (`THYRA_TTL`).
-4. On its next ask, with the right token, the node gets the config once. It is then
-   deleted from memory. A node that asks again after that is never approved by itself:
-   that is a reinstall, or another machine with its uuid, and a human looks first.
+```mermaid
+sequenceDiagram
+  autonumber
+  participant N as New machine (eMMC ISO)
+  participant T as Thyra
+  participant G as git (machines.yaml)
+  participant Y as You
 
-### The bootstrap image on the eMMC
-
-Each node's eMMC holds a Talos ISO built for that node: our schematic plus one kernel
-argument pointing at Thyra with the node's token.
-
-```
-just node-token h5-01        # once; prints the tokenSha256 for talos/machines.yaml
-just node-iso h5-01          # build/iso/h5-01-<version>.iso, built locally with the imager
-just node-iso-flash h5-01 disk4
-```
-
-The ISO is built on your machine with the Talos imager rather than by Image Factory, so the
-token never leaves it. The factory installer image is the base, so our extensions are in.
-
-**When it needs updating: rarely.** The ISO only runs until a node has its config. What
-gets installed on the DC2000B is the installer image named in the served config
-(`UnattendedInstallConfig`), and the installed system is upgraded with `talosctl upgrade`,
-never from the eMMC. Rebuild and reflash only when:
-
-- the served config uses documents or fields the ISO's Talos version doesn't know. The
-  ISO validates the config before installing, so keep it on the same minor version as the
-  configs (1.14 now). A patch release doesn't matter;
-- the node's token is rotated, or Thyra's address changes;
-- the ISO lacks a driver the node needs to reach Thyra (the NIC, in practice).
-
-**How to write it:**
-
-- **Before the cluster exists, or as a fallback:** take the eMMC module out and write it
-  from this Mac with an eMMC-to-USB adapter (`just node-iso-flash`). Talos has no shell,
-  so there's no `dd` on the node itself.
-- **Once the cluster runs:** a privileged Job on the node writes it, sketched in
-  [docs/sketches/emmc-flash-job.yaml](docs/sketches/emmc-flash-job.yaml). Talos runs from
-  the DC2000B and leaves the eMMC alone, so the node stays up. The Job is pinned to the
-  node with `nodeName`, builds the ISO in an init container with the node's token from a
-  Secret, finds the eMMC by its `/dev/disk/by-id` name rather than guessing
-  `/dev/mmcblkN`, and refuses unless it is a whole mmc disk of the expected size that
-  nothing holds or mounts. It writes with `conv=fsync` and reads the ISO's length back
-  with `cmp`. It starts in `DRY_RUN`. Untested: it needs the cluster, and three things to
-  check in the lab are listed at the top of the file.
-
-### Where Talos images come from
-
-**From Image Factory (the default).** `just node-iso` starts from the factory's installer
-for our schematic. `TALOS_FACTORY=host:port` points the recipes at a self-hosted Image
-Factory instead (plain HTTP); that would run in the cluster.
-
-**Built locally (`IMAGE_SOURCE=local`).** `just node-iso` starts from Sidero's
-`installer-base` and adds the extensions itself, taking their pinned refs from the
-`ghcr.io/siderolabs/extensions` manifest for the Talos version
-(`hack/extension-images.sh`, needs `crane` and `yq`). No Image Factory is involved at
-all. `just talos-installer` does the same for the installer image and pushes it to
-`TALOS_REGISTRY` (for example the cluster's zot); put that (by digest) in an
-`UnattendedInstallConfig` or `talosctl upgrade --image` to install from it.
-
-### Web page and CLI
-
-The service serves a small page at `https://thyra.stonegarden.dev:8443/` (`just thyra-ui`).
-You log in as `admin` with the password set by `just thyra-password`. The page lists
-every machine with its state, serial, MAC, address and token hash, refreshing every 5
-seconds. From there you can revoke a waiting config, forget a machine, or copy the
-approve command.
-
-The login is local to Thyra on purpose. The identity provider (Kanidm) will run in the
-cluster, and Thyra has to work before there is a cluster, so it can't depend on one; OIDC
-can be added as a second option later. Thyra only gets a bcrypt hash of the
-password. A login gives an HttpOnly, Secure, SameSite=Strict cookie (`__Host-thyra`) for
-12 hours (`THYRA_SESSION_TTL`). Sessions live in memory, so restarting Thyra logs you out.
-Five failed logins from one address lock that address out for 15 minutes, and changes made
-with a session must come from the page itself. The CLI keeps using the admin token.
-
-There is deliberately no Approve button. Approving means rendering a config, which needs
-the cluster's secrets, and those stay on your workstation unless you lend them. Git is the
-record: a machine listed in `talos/machines.yaml` is approved while Thyra is unlocked.
-
-The same binary is the CLI (`thyra help`), wrapped by just:
-
-```
-just thyra-machines
-just thyra-approve <uuid> <config.yaml> <token-sha256> [ttl]
-just thyra-revoke <uuid>
-just thyra-forget <uuid>
-just thyra-unlock [ttl]      # lend the secrets bundle (default 2h, at most THYRA_MAX_TTL)
-just thyra-lock              # take it back now
-just thyra <any thyra subcommand>
+  N->>T: GET /v1/config?uuid, serial, mac, token
+  T-->>N: 503 (pending), so Talos backs off and asks again
+  T->>Y: web page: pending, with serial, MAC and address
+  Y->>G: add the machine with its tokenSha256 (signed commit)
+  Y->>T: thyra unlock (lend the secrets bundle)
+  T->>G: fetch, verify signature
+  T->>T: render its config, approve until the lend ends
+  N->>T: GET /v1/config (next try)
+  T->>T: sha256(token) matches?
+  T-->>N: 200, the config, once. Deleted from memory.
+  N->>N: install onto the OS disk, reboot
+  T->>N: next sync adopts it through the Talos API
 ```
 
-### Following the repository
+*A machine is approved by being listed in git while Thyra holds the bundle.*
 
-Thyra follows a branch of this repository and acts only on commits signed with a key you
-trust. `thyra plan` shows what the signed head would change; `thyra sync` applies it.
+Note that Thyra serves a config once. A machine that asks again after it enrolled is
+never approved by itself, since that is either a reinstall or another machine with the
+same uuid, and a human should look first. Without lending the bundle, you can still
+render and push a single config by hand with `just thyra-approve`, held in memory for up
+to 2 hours.
 
-- **Signatures:** the branch head must carry an SSH signature (`git config gpg.format ssh`,
-  `commit.gpgsign true`) from a key in the allowed_signers file you give Thyra
-  (`--allowed-signers`, the format of git's `gpg.ssh.allowedSignersFile`, namespace
-  `git`). The file is never read from the repo, so a commit can't add its own key. An
-  unsigned head, an unknown key, or a branch that no longer contains the last applied
-  commit (a force-push) is refused, and the reason is shown.
-- **Plans without secrets:** every machine is rendered with a throwaway bundle kept in the
-  state folder (`plan-secrets.yaml`) and compared with the render stored at the last sync.
-  The diff shows every change to the documents but no real key. Whether a machine's live
-  config really differs is known at sync, from the Talos API's dry-run.
-- **Gates:** `talos/rollout.yaml` lists what must be healthy before and after each node:
-  `etcd` (Talos API, `os:reader` is enough), `nodes` (all Ready), `condition` (any
-  Kubernetes object's field by JSONPath, e.g. `CephCluster` `.status.ceph.health` equal to
-  `HEALTH_OK`) and `http`. Without the file: `etcd` and `nodes`. `paused: true` holds
-  every apply.
-- **State:** `--state-dir` keeps the last applied commit, the redacted renders, the
-  rollout's progress and a bare clone. No secrets. Losing it means the next sync starts
-  from the live configs.
-- **Addresses:** a machine's `address` in `machines.yaml` is where Thyra reaches its Talos
-  API, for the gates and for syncs.
-- **Sync:** `thyra sync --secrets <bundle>` borrows the cluster's secrets bundle while it
-  runs. It mints a two-hour `os:admin` Talos certificate and a `system:masters` Kubernetes
-  one from it, in memory only, and keeps neither. Then, one machine at a time, it asks
-  Talos for a dry-run; a machine whose live config already matches is left alone, any
-  other waits for the gates, gets its config, and must pass the gates again before the
-  next one starts. The first failure stops the rollout and leaves the last applied commit
-  where it was; the next sync starts over and skips what already matches. Progress goes
-  to the state folder, so `thyra status` can follow it from another shell.
-- **Unlocked:** a running Thyra does the same by itself while you lend it the bundle
-  (`thyra unlock`, `PUT /v1/unlock?ttl=2h`). It keeps the bundle in memory only, until
-  the ttl or `thyra lock`. Each signed commit is synced once per lend; after that only
-  when there is something to apply or a machine has just fetched its config. A failed
-  rollout isn't retried until a new commit or a new unlock. Locked, Thyra only plans:
-  changes wait for you.
-- **No reboots on apply:** in Talos 1.14 every config change applies live (`AUTO` resolves
-  to `NO_REBOOT`, and `REBOOT` is refused on an installed machine), so an apply needs no
-  drain.
-- **Upgrades:** a new `TALOS_VERSION` or `SCHEMATIC_ID` in `versions.env` plans as
-  `upgrade`. The sync waits for the gates, cordons the node and evicts its pods through
-  the Eviction API (DaemonSet and static pods stay; PodDisruptionBudgets are respected;
-  `drain: false` and `drainTimeout` in `rollout.yaml`), upgrades it to
-  `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>` (or `TALOS_INSTALLER`
-  from `versions.env`, without the tag), waits for a new boot on the new version,
-  uncordons, applies the config if it differs, and checks the gates again. Talos itself
-  holds an etcd lock and checks etcd health before it upgrades a control plane.
-- **Adoption:** a machine Thyra has no record of is adopted at its first sync if it
-  answers with the admin certificate, and upgraded if it runs another Talos version. A
-  machine that doesn't answer hasn't enrolled; it is skipped and keeps planning as
-  `install`.
-- **Bootstrap:** `thyra bootstrap` (`just cluster-bootstrap`) starts etcd on the first
-  control plane in `machines.yaml`. It asks every control plane for etcd members first
-  and stops if one has any, or if one doesn't answer (`--allow-unreachable` when those
-  aren't installed yet). Talos also refuses on a machine whose etcd data isn't empty.
-- **etcd snapshots:** `thyra etcd-snapshot` (`just etcd-snapshot`) saves a snapshot from
-  the first control plane that answers, with a certificate that has only
-  `os:etcd:backup`. Where snapshots go, and how often, is still open.
+A few Talos 1.14.7 behaviours, read from its source, shape this:
 
-```
-thyra plan   --repo . --allowed-signers ~/.config/thyra/allowed_signers --state-dir build/state [--diff] [--output json]
-thyra status --repo . --allowed-signers ... --state-dir build/state --talosconfig build/reader.talosconfig [--output json]
-thyra status --url https://thyra.stonegarden.dev:8443      # from a running Thyra: GET /v1/rollout
-thyra sync   --repo . --allowed-signers ... --state-dir build/state --secrets .secrets/cluster-secrets.yaml [--output json]
-```
-
-The server takes the same flags (or `THYRA_REPO`, `THYRA_BRANCH`, `THYRA_ALLOWED_SIGNERS`,
-`THYRA_STATE_DIR`, `THYRA_TALOSCONFIG`, `THYRA_KUBECONFIG`, `THYRA_INTERVAL`), fetches
-every minute, and serves the latest plan at `GET /v1/plan` and the rollout at
-`GET /v1/rollout`, both behind the admin token or a login. go-git reads SHA-1 and SHA-256
-repositories, so Thyra needs no git binary.
-
-### Findings
-
-Things learned from the Talos 1.14.7 source that shape this:
-
-- **Talos backs off exponentially** while waiting: gaps of 1, 3, 7, 15, 31, 63 s, then
-  about 2, 4, 8, 17, 34 and 68 minutes, and stops after 3 hours (a power cycle starts it
-  over). Approve within the first few minutes after power-on, or the node may take half
-  an hour to come back for its config. That is why the hold time is 2 hours, not 15 minutes.
-- **The maintenance API is not open while it waits.** Talos only starts it after the
-  config download fails for good, so an attacker on the VLAN can't push a config to a
-  waiting node during that window.
-- **Never answer 204.** Talos treats it as an empty, successful config.
+- **Talos backs off exponentially** while it waits: gaps of 1, 3, 7, 15, 31 and 63
+  seconds, then about 2, 4, 8, 17, 34 and 68 minutes, and it stops after 3 hours (a power
+  cycle starts it over). That is why an approval waits 2 hours, not 15 minutes.
+- **The maintenance API stays closed while it waits.** Talos only opens it after the
+  download has failed for good, so nobody on the network can push a config to a waiting
+  machine.
+- **Never answer 204.** Talos takes it as an empty, successful config.
 - Talos only fills in `uuid`, `serial`, `mac`, `hostname` and `code`. It can't report
   disks or a TPM key on this path.
 
-Rendering a node's config and pushing it in one step comes with the main cluster.
+### The bootstrap image on the eMMC
+
+Each machine's eMMC holds an ISO built for that machine: our schematic plus the kernel
+argument above.
+
+```
+just node-token h5-01            # once: prints the tokenSha256 for talos/machines.yaml
+just node-iso h5-01              # build/iso/h5-01-<version>.iso, built locally with the imager
+just node-iso-flash h5-01 disk4  # write it to the eMMC through a USB adapter
+```
+
+The ISO is built on your laptop with the Talos imager rather than by Image Factory, so the
+token never leaves it. The factory's installer image is the base, so our extensions are
+in.
+
+It rarely needs rebuilding. The ISO only runs until a machine has its config: what ends
+up on the OS disk is the installer named in the served config, and later Talos upgrades
+come from Thyra, never from the eMMC. Rebuild and reflash only when
+
+- the served config uses documents the ISO's Talos doesn't know (it validates the config
+  before it installs, so keep it on the same minor version),
+- the machine's token is rotated, or Thyra's address changes,
+- or the ISO lacks a driver the machine needs to reach Thyra, in practice the NIC.
+
+Before the cluster exists, take the eMMC module out and write it with an eMMC-to-USB
+adapter. Talos has no shell, so there's no `dd` on the node itself. Once the cluster runs,
+a privileged Job pinned to the node can write it instead, sketched (untested) in
+[docs/sketches/emmc-flash-job.yaml](docs/sketches/emmc-flash-job.yaml).
+
+### Where Talos images come from
+
+By default from [Image Factory](https://factory.talos.dev): `just node-iso` starts from
+the factory's installer for our schematic, and upgrades use
+`factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`. `TALOS_FACTORY`
+points the recipes at a self-hosted Image Factory instead.
+
+With `IMAGE_SOURCE=local`, no Image Factory is involved at all. `just node-iso` starts
+from Sidero's `installer-base` and adds the extensions itself, with their pinned
+references from `hack/extension-images.sh`. `just talos-installer` builds the installer
+image the same way and pushes it to `TALOS_REGISTRY`. Set `TALOS_INSTALLER` in
+`versions.env` (the repository path, without the tag) and Thyra upgrades from it.
+
+## Following the repository
+
+Thyra fetches its branch every minute with [go-git](https://github.com/go-git/go-git), so
+the image needs no git binary. It reads SHA-1 and SHA-256 repositories alike, which
+matters here since this one uses SHA-256 objects. Every fetch ends in a plan, or in a
+refusal that says why.
+
+```mermaid
+flowchart TB
+  fetch["fetch branch head"] --> signed{"SSH signature from<br/>a key in allowed_signers?"}
+  signed -- no --> refused["refused<br/>(unsigned, unknown key)"]
+  signed -- yes --> desc{"descends from the<br/>last applied commit?"}
+  desc -- "no (force-push)" --> refused
+  desc -- yes --> render["render every machine<br/>with the plan bundle"]
+  render --> cmp{"compare with the renders<br/>stored at the last sync"}
+  cmp -- same --> idle["idle"]
+  cmp -- differs --> paused{"rollout.yaml<br/>paused?"}
+  paused -- yes --> p["paused"]
+  paused -- no --> waiting["waiting_for_sync"]
+```
+
+*What happens to every fetched commit. A refused head is shown on the web page with the
+reason.*
+
+- **Signatures.** Sign commits with an SSH key (`git config gpg.format ssh`,
+  `user.signingkey`, `commit.gpgsign true`), and give Thyra an `allowed_signers` file in
+  the format of git's `gpg.ssh.allowedSignersFile`. Thyra verifies the signature itself,
+  in the `git` namespace. It never reads the file from the repository, so a commit can't
+  trust itself.
+- **Plans without secrets.** Thyra renders every machine with a throwaway bundle, made
+  once and kept in its state folder (`plan-secrets.yaml`), and compares that with what it
+  stored at the last sync. The diff shows every change to every document, but no real
+  key, so a locked Thyra can show it.
+- **Actions.** Each machine plans as `none`, `install` (listed, never seen installed),
+  `apply` (its config changed), `upgrade` (`TALOS_VERSION` or `SCHEMATIC_ID` changed) or
+  `remove` (no longer listed).
+- **State.** The state folder holds the last applied commit, a redacted render per
+  machine, the rollout's progress and a bare clone. There are no secrets in it, and
+  losing it costs a re-read: the next sync compares with the live configs instead.
+
+```
+thyra plan   --repo . --allowed-signers ~/.config/thyra/allowed_signers --state-dir build/state [--diff] [--output json]
+thyra status --repo . --allowed-signers ... --state-dir build/state [--output json]
+```
+
+## Locked and unlocked
+
+A config contains the cluster's keys, so rendering one needs the secrets bundle. Applying
+it and upgrading Talos both need `os:admin`, since Talos 1.14 has fixed roles and no
+custom ones. Thyra therefore holds neither, and you lend it the bundle when you want
+changes to happen. This is the [OpenTofu](https://opentofu.org) model: Thyra keeps state
+and plans, and you bring the key to apply.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> Locked
+  Locked --> Unlocked: thyra unlock (the bundle, for 2 h)
+  Unlocked --> Locked: thyra lock, or the ttl runs out
+  Unlocked --> Unlocked: new signed commit: sync<br/>machine listed in git asks: approve
+
+  state Locked {
+    l1: plans and shows the diff
+    l2: gates on the web page
+    l3: new machines wait
+  }
+  state Unlocked {
+    u1: bundle in memory only
+    u2: mints 2-hour os:admin and<br/>system:masters certificates
+    u3: syncs each commit once per lend
+  }
+```
+
+*Changes wait for an unlock, and that trade-off is accepted.*
+
+| | Locked (normal) | Unlocked |
+|---|---|---|
+| Talos | read-only, if given a talosconfig, for the etcd gate | a 2-hour `os:admin` certificate minted from the bundle |
+| Kubernetes | read-only, for the gates | a 2-hour `system:masters` certificate, or the Pod's service account in the cluster |
+| Secrets bundle | not where Thyra runs | in memory until `thyra lock` or the ttl |
+| Plan and gates | yes | yes |
+| Apply, upgrade, approve new machines | no: "waiting for sync" | yes |
+| If Thyra's host is compromised | an attacker can read cluster health | admin over the nodes until the certificates expire |
+
+Talos can't revoke a client certificate, so the short lifetime is what bounds the risk.
+The lend defaults to 2 hours and can't exceed `THYRA_MAX_TTL` (6 hours).
+
+While unlocked, Thyra syncs each signed commit once per lend. That first sync also adopts
+machines that are installed but not yet recorded. After that it syncs again only when
+there is something to apply, or when a machine has just fetched its config. A failed
+rollout isn't retried until a new commit or a new unlock.
+
+On the laptop, `thyra sync` does the same in the foreground with the bundle read from
+`.secrets/`, so nothing is lent over the network:
+
+```
+thyra sync --repo . --allowed-signers ... --state-dir build/state --secrets .secrets/cluster-secrets.yaml [--output json]
+```
+
+## Rollouts
+
+A sync walks the plan one machine at a time and stops at the first one that fails. Every
+step is recorded in the state folder, so `thyra status` and the web page can follow it.
+
+```mermaid
+flowchart TB
+  start(["next machine"]) --> reach{"answers on the Talos API<br/>with the admin certificate?"}
+  reach -- "no, and it's an install" --> skip["skip: not enrolled yet,<br/>stays install"]
+  reach -- no --> fail(["failed: rollout stops"])
+  reach -- yes --> up{"upgrade?<br/>(or adopted on another version)"}
+  up -- yes --> g1["gate_before"] --> drain["drain"] --> upgrade["upgrade, wait for<br/>a new boot on the new version"] --> uncordon["uncordon"] --> dry
+  up -- no --> dry{"Talos dry-run:<br/>live config differs?"}
+  dry -- no --> done(["done"])
+  dry -- yes --> g2["gate_before<br/>(unless just upgraded)"] --> apply["apply (no reboot)"] --> g3["gate_after"] --> done
+  uncordon -.->|config the same| g3
+```
+
+*One machine of a rollout. The steps are the ones `thyra status` reports.*
+
+Talos 1.14 applies every config change without a reboot. The `AUTO` mode resolves to
+`NO_REBOOT`, and `REBOOT` is refused on an installed machine. So an apply needs no drain,
+and only Talos upgrades reboot. What an apply can still do is break a node, a bad network
+document for instance, which is what the gates are for.
+
+The first sync after a failure starts over. Machines that already match are found by the
+dry-run and left alone, so every step is safe to repeat. The applied commit only moves
+once every machine is done.
+
+### Gates
+
+A gate is a named check that passes or fails. The rollout waits for every gate to pass
+before each machine changes, and again after, for up to `gateTimeout` (30 minutes by
+default). While a gate fails, the rollout is `blocked`.
+
+The gate kinds are compiled into Thyra rather than scripts in the repository, so a commit
+can never make Thyra run code.
+
+- `etcd` – every member answers without errors, asked through the Talos API.
+- `nodes` – every Kubernetes node is Ready.
+- `condition` – a field of any Kubernetes object, picked by a JSONPath, equals a value.
+  This is where clusters differ, e.g. Ceph's health.
+- `http` – a URL answers with the expected status (200 by default).
+
+Without `talos/rollout.yaml`, the gates are `etcd` and `nodes`. With it, they are what you
+list:
+
+```yaml
+paused: false        # true holds every apply and upgrade, so pausing is a commit too
+drain: true          # cordon and evict before an upgrade
+drainTimeout: 15m
+gateTimeout: 30m
+gates:
+  - kind: etcd
+  - kind: nodes
+  - name: ceph
+    kind: condition
+    apiVersion: ceph.rook.io/v1
+    resource: cephclusters
+    namespace: rook-ceph
+    object: rook-ceph
+    jsonPath: '{.status.ceph.health}'
+    equals: HEALTH_OK
+```
+
+### Upgrades
+
+A new `TALOS_VERSION` or `SCHEMATIC_ID` in `versions.env` plans as `upgrade` on every
+machine.
+
+```mermaid
+sequenceDiagram
+  participant T as Thyra
+  participant K as Kubernetes API
+  participant N as Machine
+
+  T->>K: gates pass?
+  T->>K: cordon
+  loop until no pods left, or drainTimeout
+    T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
+  end
+  T->>N: read boot_id
+  T->>N: upgrade to the installer image
+  Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
+  N->>N: install, reboot
+  loop until a new boot_id on the new version, or 30 min
+    T->>N: boot_id, version?
+  end
+  loop until the API answers
+    T->>K: uncordon
+  end
+  T->>N: dry-run, apply if the config differs
+  T->>K: gates pass?
+```
+
+*An upgrade of one machine. DaemonSet, static and finished Pods are left on the node.*
+
+The uncordon retries because the API server may not answer straight after the reboot: it
+may run on the very machine that just came back, or a VIP may be moving. A machine that
+comes back on its old version means the upgrade didn't take, since Talos falls back to
+the previous boot entry, and the rollout stops there.
+
+### Bootstrap and etcd snapshots
+
+`thyra bootstrap` starts etcd on the first control plane in `machines.yaml`. Bootstrapping
+twice starts a second etcd cluster, so it is careful about it. It asks every control plane
+for etcd members first and stops if any has some. It also stops if a control plane
+doesn't answer, since that one could be running etcd already, unless
+`--allow-unreachable` says those aren't installed yet. Talos itself refuses as well, on a
+machine whose etcd data isn't empty.
+
+`thyra etcd-snapshot` saves a snapshot from the first control plane that answers. It
+mints a certificate with only the `os:etcd:backup` role, which can do nothing else.
+Snapshots contain Kubernetes Secrets, and where they should go is still open.
+
+```
+just cluster-bootstrap              # once, after the first control plane is installed
+just etcd-snapshot --out etcd.snapshot
+```
+
+## Running Thyra
+
+### Bring-up
+
+You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
+`CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. The
+devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
+privileged so the Talos imager can run inside it. `node-iso-flash` and `thyra-ui` need a
+Mac and a browser, so run those two outside it.
+
+1. `just talos-schematic`, and put the ID in `talos/versions.env`.
+2. `just cluster-init` makes the cluster's secrets bundle in `.secrets/`.
+3. `just thyra-init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
+   that `_acme-challenge.thyra.stonegarden.dev` is a CNAME to) and the ACME email in
+   `.secrets/thyra.env`. Set the web login password with `just thyra-password`.
+4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
+   `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign your commits with it.
+5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN, and let the
+   nodes reach port 8443. A local DNS record is enough, since the certificate only needs
+   the public DNS-01 challenge.
+6. `just thyra-image` builds the image (or use a published `thyra/v*` tag), and
+   `just thyra-local` runs it. Its state stays in `~/.local/state/thyra`.
+7. Build and flash each machine's eMMC, add it to `machines.yaml` with its address and
+   token hash, commit, and `just thyra-unlock`.
+8. Once the first control plane is installed, `just cluster-bootstrap`.
+
+### Secrets
+
+Nothing secret is committed. `.secrets/` holds the cluster's secrets bundle, Thyra's admin
+token and env file, and the node tokens. Thyra only ever gets the sha256 of the admin
+token, the bcrypt hash of the password, and the sha256 of each node token. Rendered
+configs contain the cluster's keys, so `build/` is gitignored too.
+
+### Handover into the cluster
+
+Once the cluster is up and Flux runs, Thyra moves in.
+
+```mermaid
+sequenceDiagram
+  participant L as Thyra on the laptop
+  participant Y as You
+  participant F as Flux
+  participant C as Thyra in the cluster
+  participant D as DNS
+
+  Y->>C: just thyra-cluster-secret<br/>(tokens, password hash, allowed_signers)
+  F->>C: deploy/thyra/: Deployment, PVC,<br/>LoadBalancer Service, RBAC
+  C->>C: own certificate for the same name (DNS-01)
+  Y->>L: just thyra-handover, to the LB address
+  L->>C: PUT /v1/state (applied commit, redacted renders, no secrets)
+  L->>L: mark the state handed over: syncs from here are refused
+  Y->>D: thyra.stonegarden.dev → the Service's address
+  Y->>C: just thyra-unlock
+  Note over L,C: every sync, from either, holds the<br/>kube-system/thyra-sync Lease
+```
+
+*The handover. Nodes keep asking the same name, so nothing on them changes.*
+
+The Secret is made outside git on purpose. A signer list that came from the repository
+would let a commit trust itself. For the same reason, Flux should verify commit
+signatures with the same keys, since Flux deploys Thyra from this repository.
+
+During the move both Thyras can see the cluster. Every sync, from either one, holds the
+`kube-system/thyra-sync` Lease and renews it while it runs, so the two can't roll out at
+the same time. Before the cluster has an API there is nothing to hold a lease in, and only
+the laptop exists.
+
+## Web page and CLI
+
+Thyra serves a small page at `https://thyra.stonegarden.dev:8443/` (`just thyra-ui`). It
+shows the followed commit and its signer, the applied commit, the rollout's state, whether
+Thyra holds the bundle (with a **Lock now** button), each machine's planned action and the
+gates. Below that are the machines asking for a config, with their state, serial, MAC,
+address and token hash.
+
+The login is local to Thyra on purpose. Thyra has to work before there is a cluster, so it
+can't depend on an identity provider running in one. You log in as `admin` with the
+password from `just thyra-password`, and get an HttpOnly, Secure, SameSite=Strict cookie
+(`__Host-thyra`) for 12 hours. Sessions live in memory, so a restart logs you out. Five
+failed logins lock an address out for 15 minutes. The CLI uses the admin token instead.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `thyra serve` | the server: enrolment, web page, admin API, and following the repository |
+| `thyra render <name>… \| --all` | render and validate machine configs |
+| `thyra plan` | what the signed head would change |
+| `thyra status` | the rollout: state, machine, step and gates |
+| `thyra sync --secrets <bundle>` | apply the signed head from here, in the foreground |
+| `thyra unlock --secrets <bundle> [--ttl 2h]` / `thyra lock` | lend the bundle to a running Thyra, or take it back |
+| `thyra bootstrap --secrets <bundle>` | start etcd, once |
+| `thyra etcd-snapshot --secrets <bundle>` | save an etcd snapshot |
+| `thyra handover --url <other> [--connect host:port]` | move the state folder to another Thyra |
+| `thyra machines`, `approve`, `revoke`, `forget` | the machine table, by hand |
+| `thyra hash-password` | bcrypt a password for the web login |
+
+The commands that follow the repository take `--repo`, `--branch`, `--allowed-signers`,
+`--state-dir`, `--talosconfig` and `--kubeconfig`, or `THYRA_REPO`, `THYRA_BRANCH` and so
+on. The client commands take `--url` and `--token`, or `THYRA_URL` and
+`THYRA_ADMIN_TOKEN`. Every one of them has a `just` recipe that fills these in:
+
+```
+just thyra-plan [--diff]       just thyra-unlock [ttl]      just cluster-bootstrap
+just thyra-sync                just thyra-lock              just etcd-snapshot
+just thyra-machines            just thyra-handover <addr>   just thyra <anything>
+```
 
 ## Test lab
 
-`just lab-up` starts Thyra on this machine and four Talos VMs shaped like the H5s. `just
-e2e` then drives Thyra through what happens on bootstrap day. It is the "single-host
-virtualisation lab" layer of Dataverket's test environments (their ADR 003), and borrows
-from their akkurat-nok-nett workshop: machines boot a fixed ISO, ask an HTTP service what
-to do, and install. The [design proposal](https://claude.ai/artifact/5osUuNkrwifQmqENNxSssp)
-has the layers and the scenarios still to come.
+`just lab-up` starts Thyra on this machine and four Talos VMs shaped like the H5s, and
+`just e2e` drives Thyra through everything above against them. It is the "single-host
+virtualisation lab" layer of [Dataverket](https://github.com/dataverket-org)'s test
+environments (their ADR 003), and borrows from their akkurat-nok-nett workshop: machines
+boot a fixed ISO, ask an HTTP service what to do, and install.
+
+```mermaid
+flowchart TB
+  subgraph l0["Unit tests (every push)"]
+    u["go test: fakes for Talos,<br/>client-go fake clientset, httptest"]
+  end
+  subgraph l2["Lab (CI on changes to thyra/, talos/ or hack/, nightly, by hand)"]
+    direction LR
+    th["thyra serve<br/>on the bridge gateway"]
+    subgraph vms["Talos VMs (QEMU, KVM or hvf)"]
+      v1["lab-01"]
+      v2["lab-02"]
+      v3["lab-03"]
+    end
+    e2e["thyra/e2e<br/>(build tag e2e)"]
+    e2e -- "CLI and HTTP only" --> th
+    vms -- "talos.config" --> th
+    th -- "Talos API" --> vms
+  end
+  subgraph l3["Hardware (by hand)"]
+    hw["the H5s: eMMC boot,<br/>RTL8127, the real disks"]
+  end
+  l0 --> l2 --> l3
+```
+
+*The layers of testing. The lab talks to Thyra the way you do, through the CLI and HTTP.*
 
 ```
-just lab-up              # Thyra on :18080, 4 VMs that boot and wait as pending machines
+just lab-up              # Thyra on :18080, and VMs that boot and wait as pending machines
 just lab-status          # the VMs, and what Thyra has seen
 just e2e                 # every scenario in order; `just e2e enrol` runs one
 just lab-destroy         # stop Thyra, remove the VMs (downloaded ISOs stay in build/lab-cache)
@@ -327,54 +614,62 @@ The VMs run the host's architecture, so nothing is nested or emulated:
 
 | Host | VMs | Extensions | Needs |
 |---|---|---|---|
-| Apple silicon Mac | arm64, QEMU with `hvf` | none (`LAB_SCHEMATIC=plain`): the H5 ones are x86 only | `brew install qemu siderolabs/tap/talosctl just yq jq go` |
+| Apple silicon Mac | arm64, QEMU with `hvf` | none (`LAB_SCHEMATIC=plain`), as the H5 ones are x86 only | `brew install qemu siderolabs/tap/talosctl just yq jq go` |
 | x86_64 Linux | amd64, QEMU with KVM | the H5s' own, from `talos/schematic.yaml` | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, passwordless sudo |
 
-`talosctl cluster create` needs sudo on both, for the bridge or vmnet and the VMs' network.
-With `LAB_HOST=<ssh host>`, the lab recipes copy this checkout to that machine and run
-there, so a Mac can drive the x86 lab. `.secrets/` and `build/` are not copied.
+`talosctl cluster create` needs sudo on both, for the bridge and the VMs' network. With
+`LAB_HOST=<ssh host>`, the lab recipes copy this checkout to that machine and run there,
+so a Mac can drive the x86 lab. `.secrets/` and `build/` are not copied.
 
 Each VM has a virtio OS disk, an mmc disk in place of the eMMC, and an NVMe disk in place
-of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point `talos.config`
-at Thyra on the bridge gateway, `10.5.0.1`, like the eMMC ISO does. One enrolment token
-serves every VM, and it goes to Image Factory inside the schematic: it is a lab token,
-made fresh by `lab-up`, never a real one. `talosctl` only makes the network and the VMs
-(`--skip-injecting-config`); every config comes from Thyra.
+of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point
+`talos.config` at Thyra on the bridge gateway (`10.5.0.1`), the way the eMMC ISO does. One
+enrolment token, made fresh by `lab-up`, serves every VM. `talosctl` only makes the
+network and the VMs (`--skip-injecting-config`), and every config comes from Thyra.
 
-The scenarios run in order, each after the one before it:
+The scenarios run in order, each building on the one before:
 
 | Scenario | What it checks |
 |---|---|
 | `token` | Thyra serves an approved config only for the right token, and only once |
-| `enrol` | the VMs show up as pending with the lab's token; after `machines.yaml`, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the eMMC and Ceph disks alone |
-| `bootstrap` | `thyra bootstrap` starts etcd on lab-01, and a second run leaves it alone; `talosctl health` passes and etcd has one member per VM |
-| `sync-signed` | `thyra plan` refuses unsigned commits and commits signed by an unknown key; a trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
-| `gates` | A commit adds an `http` gate the test holds at 503: the rollout blocks at the first node's `gate_before` with no node changed, then finishes in node order once the gate opens. `paused: true` in `rollout.yaml` stops a sync from changing anything until it is lifted |
-| `upgrade` | `versions.env` gets a second schematic (the lab's plus `thyra.lab=upgraded`): every machine plans an upgrade, `thyra sync` drains, upgrades and uncordons them one at a time, and each comes back on a new boot with the argument in `/proc/cmdline` |
-| `handover` | `thyra handover` moves a copy of the lab's state to a second `thyra serve` (standing in for the in-cluster Thyra). Syncs from the old state are refused; lent the bundle with `thyra unlock`, the new Thyra rolls out the next commit by itself |
+| `enrol` | the VMs show up as pending. After `machines.yaml`, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the eMMC and Ceph disks alone |
+| `bootstrap` | `thyra bootstrap` starts etcd on lab-01, and a second run leaves it alone. `talosctl health` passes and etcd has one member per VM |
+| `sync-signed` | unsigned commits and commits signed by an unknown key are refused. A trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
+| `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
+| `upgrade` | a second schematic plans an upgrade everywhere. `thyra sync` drains, upgrades and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
+| `handover` | `thyra handover` moves the lab's state to a second `thyra serve`. Syncs from the old state are refused, and the new Thyra, unlocked, rolls out the next commit by itself |
 
-`handover` runs last: its new Thyra stops with the test, and the lab's own state is untouched,
-so every scenario can run again on the same lab.
+All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs last and
+leaves the lab's own state untouched, so every scenario can run again on the same lab.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
-`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_THYRA_PORT` (18080), `LAB_CIDR`
+`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
 (10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
+
+## Caveats
+
+- Bootstrap, upgrades and the handover pass in the lab, but haven't met the H5s yet.
+- Installing Flux Operator through Talos config, and the Flux folders themselves, are not
+  here yet.
+- Flux applies whatever is on the branch. Until its GitRepository verifies signatures
+  too, an unsigned commit could change Thyra's own Deployment.
+- The DNS switch at the handover is done by hand.
+- Where etcd snapshots go, and how often, is open.
 
 ## Talos 1.14 findings
 
-From the earlier design, where Thyra and zot ran as Talos containers on a separate
-coordinator H5. Kept because they still hold if a Talos-only box is ever wanted again.
+From an earlier design, where Thyra and zot ran as Talos containers on a separate
+coordinator machine. They are kept because they still hold if a Talos-only box is ever
+wanted again.
 
 - **ContainerConfig works with plain `talosctl`.** It is an ordinary machine config
-  document; nothing in the source refers to Omni. Containers run in containerd's
-  `taloscontainers` namespace and show up with `talosctl get containerstatus` and
-  `talosctl logs --namespace taloscontainers <name>`.
+  document, and nothing in the source refers to Omni. Containers run in containerd's
+  `taloscontainers` namespace and show up with `talosctl get containerstatus`.
 - **A `v1alpha1` document is still required.** `CompleteForBoot()` returns false without
-  one ("for now, v1alpha1 config is required"), and CRI, which runs the containers, only
-  starts once it exists. For a container-only machine it shrinks to machine type, Talos API CA and
-  trustd token, with `cluster: {}`.
-- **Machine type is `controlplane`.** A worker has no CA key and asks a control plane's
-  trustd for its API certificate, which a lone machine doesn't have. Etcd only starts when
-  an etcd CA is configured, and there is none.
+  one, and CRI, which runs the containers, only starts once it exists. For a
+  container-only machine it shrinks to the machine type, the Talos API CA and the trustd
+  token, with `cluster: {}`.
+- **The machine type is `controlplane`.** A worker has no CA key and asks a control
+  plane's trustd for its API certificate, which a lone machine doesn't have.
 - `talosctl gen config --skip-k8s-etcd` produces exactly this. The flag is hidden and
   marked experimental.
