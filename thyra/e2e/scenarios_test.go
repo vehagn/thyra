@@ -28,6 +28,7 @@ func TestLab(t *testing.T) {
 		{"token", scenarioToken},
 		{"enrol", scenarioEnrol},
 		{"bootstrap", scenarioBootstrap},
+		{"sync-signed", scenarioSyncSigned},
 	} {
 		if !t.Run(s.name, func(t *testing.T) { s.fn(t, l) }) {
 			t.Fatalf("scenario %s failed; the ones after it need it", s.name)
