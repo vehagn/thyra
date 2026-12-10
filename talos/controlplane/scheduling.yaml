@@ -1,0 +1,7 @@
+# Every control plane is a worker too: all the nodes are control planes, and one H5 may
+# be the whole cluster. So drop the NoSchedule taint `talosctl gen config` puts on
+# control planes to keep ordinary pods off them.
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+taints:
+  $patch: delete

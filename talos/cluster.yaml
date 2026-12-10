@@ -1,5 +1,7 @@
 # The cluster every node in machines.yaml belongs to.
 name: stonegarden # TODO: confirm the cluster name
-# Control-plane VIP on the node VLAN (proposed 10.0.10.10, not confirmed yet).
+# Control-plane VIP on the node VLAN (proposed 10.0.10.10, not confirmed yet). Thyra's
+# gates and drain reach Kubernetes here, so it must answer: until a VIP is configured,
+# use the first control plane's own address (with one node, that node's address).
 endpoint: https://10.0.10.10:6443 # TODO: confirm
 # kubernetesVersion: v1.35.0  # optional; defaults to the one Talos ships with

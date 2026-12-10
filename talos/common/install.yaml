@@ -1,0 +1,11 @@
+# Where a machine installs Talos when it first gets its config from Thyra. On an H5 that
+# is the small NVMe drive (Kingston DC2000B, 240 GB): the larger NVMe drive (Micron 7450,
+# 480 GB) is kept for Ceph, and the eMMC or USB stick holds the boot ISO.
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
+provisioning:
+  diskSelector:
+    match: disk.transport == "nvme" && disk.size < 300u * GB
+  wipe: true
