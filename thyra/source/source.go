@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	git "github.com/go-git/go-git/v6"
@@ -199,6 +200,17 @@ func (s *Source) Close() error {
 }
 
 func (s *Source) fetch(ctx context.Context) error {
+	// plan and status read the repo while a sync runs, so two processes can fetch into
+	// the same cache at once. go-git then fails with "reference has changed
+	// concurrently", so fetches into a cache take turns.
+	if s.CacheDir != "" {
+		unlock, err := lockCache(ctx, s.CacheDir+".lock")
+		if err != nil {
+			return err
+		}
+		defer unlock()
+	}
+
 	if s.repo == nil {
 		if err := s.open(ctx); err != nil {
 			return err
@@ -373,4 +385,41 @@ func short(hash string) string {
 	}
 
 	return hash
+}
+
+// lockCache takes an exclusive flock on file, waiting until ctx ends, and returns its
+// release. The lock goes with the process, so a crash never leaves it held.
+func lockCache(ctx context.Context, file string) (func(), error) {
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return nil, err
+	}
+
+	f, err := os.OpenFile(file, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() {
+				syscall.Flock(int(f.Fd()), syscall.LOCK_UN) //nolint:errcheck // closing releases it too
+				f.Close()
+			}, nil
+		}
+
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			f.Close()
+
+			return nil, fmt.Errorf("lock %s: %w", file, err)
+		}
+
+		select {
+		case <-ctx.Done():
+			f.Close()
+
+			return nil, fmt.Errorf("lock %s: %w", file, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }

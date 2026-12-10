@@ -3,9 +3,11 @@ package source
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
@@ -116,5 +118,40 @@ func TestLoadSignersRejectsBadLines(t *testing.T) {
 
 	if _, err := LoadSigners(gittest.SignersFile(t, "# only a comment")); err == nil {
 		t.Error("no signers should be an error")
+	}
+}
+
+// plan and status fetch while a sync does, each in its own process with the same cache.
+func TestConcurrentFetches(t *testing.T) {
+	ctx := context.Background()
+	key, pub := gittest.NewKey(t)
+	r := gittest.New(t, formatcfg.SHA256)
+	cache := filepath.Join(t.TempDir(), "git")
+
+	sources := make([]*Source, 4)
+	for i := range sources {
+		sources[i] = newSource(t, r.Dir, `vegard@example.com namespaces="git" `+pub)
+		sources[i].CacheDir = cache
+	}
+
+	for round := range 10 {
+		want := r.Commit(fmt.Sprintf("round %d", round), key, map[string]string{"a.yaml": fmt.Sprintf("a: %d\n", round)})
+
+		var wg sync.WaitGroup
+		errs := make([]error, len(sources))
+		for i, s := range sources {
+			wg.Go(func() {
+				head, err := s.Head(ctx, "")
+				if err == nil && head.Hash != want {
+					err = fmt.Errorf("head %s, want %s", head.Hash, want)
+				}
+				errs[i] = err
+			})
+		}
+		wg.Wait()
+
+		if err := errors.Join(errs...); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
 	}
 }
