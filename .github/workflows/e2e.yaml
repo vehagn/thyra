@@ -103,10 +103,35 @@ jobs:
           tar -xzf "$RUNNER_TEMP/just.tgz" -C "$RUNNER_TEMP" just
           sudo install talosctl yq "$RUNNER_TEMP/just" /usr/local/bin/ && rm talosctl yq
       # A hosted runner has 4 CPUs and 16 GB: three VMs fit, four is for a bigger machine.
+      # Toolchains the lab doesn't use: about 20 GB back for the VMs' disks.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
       - name: Lab up
         env:
           LAB_NODES: ${{ inputs.nodes || '3' }}
-        run: just lab up
+        run: |
+          # A watchdog: if the disk runs low, show where it went and stop, while the runner
+          # can still write its log.
+          (
+            while sleep 10; do
+              avail=$(df --output=avail -k / | tail -1)
+              if [ "$avail" -lt 3000000 ]; then
+                df -h /
+                sudo du -xsh build/lab/* build/lab/state/*/* /tmp/* "$HOME"/.talos 2>/dev/null | sort -h | tail -20
+                sudo pkill -f qemu-system || true
+                pkill -f "thyra serve" || true
+                exit
+              fi
+            done
+          ) &
+          watchdog=$!
+          just lab up
+          kill "$watchdog"
+          df -h /
+          du -sh build/lab 2>/dev/null || true
       - name: Scenarios
         run: just lab e2e
       - name: Status
