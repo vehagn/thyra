@@ -1,0 +1,121 @@
+name: e2e
+
+# The test lab (hack/lab/, README "Test lab") in CI. `quick` needs no VMs and runs on every
+# change. `lab` boots Talos VMs with KVM on the runner, no nesting, and runs every scenario:
+# on changes to the lab or Thyra, every night, and by hand.
+on:
+  push:
+    branches: [main]
+    paths: ["thyra/**", "talos/**", "hack/**", "justfile", ".github/workflows/e2e.yaml"]
+  pull_request:
+    paths: ["thyra/**", "talos/**", "hack/**", "justfile", ".github/workflows/e2e.yaml"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      nodes:
+        description: Number of VMs
+        default: "3"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned like the devcontainer. Update them together.
+  TALOS_VERSION: v1.14.7
+  TALOSCTL_SHA256: 823deb86e20d79f08d000b266e63e4bffc772ee80364ce405bad5659bcacfb18
+  JUST_VERSION: 1.59.0
+  JUST_SHA256: 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
+  YQ_VERSION: v4.54.3
+  YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
+
+jobs:
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      # SHA-256 repo: actions/checkout can't fetch it (see thyra-image.yaml).
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: thyra/go.mod
+      - name: Lint the lab scripts
+        run: shellcheck -x hack/lib.sh hack/lab/*.sh
+      - name: Vet the scenarios
+        working-directory: thyra
+        run: go vet -tags e2e ./e2e
+      # The token scenario needs Thyra alone, not the VMs.
+      - name: Token scenario against a local Thyra
+        run: |
+          go build -C thyra -o "$RUNNER_TEMP/thyra" .
+          token=$(openssl rand -hex 32)
+          THYRA_TLS=off "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 --data "$RUNNER_TEMP/data" \
+            --admin-token-sha256 "$(printf %s "$token" | sha256sum | cut -d' ' -f1)" &
+          sleep 1
+          LAB_DIR=$RUNNER_TEMP LAB_NODES=1 LAB_TALOS_DIR=unused LAB_SECRETS=unused LAB_ENROL_TOKEN=unused \
+          LAB_CONFIG_URL=unused THYRA_URL=http://127.0.0.1:18080 THYRA_ADMIN_TOKEN=$token \
+          THYRA_BIN=$RUNNER_TEMP/thyra \
+            go -C thyra test -tags e2e ./e2e -run 'TestLab/^token$' -v -count 1
+
+  lab:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: thyra/go.mod
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: Install QEMU, talosctl, just and yq
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          fetch() { curl -fsSL "$1" -o "$3" && echo "$2  $3" | sha256sum -c -; }
+          gh=https://github.com
+          fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl
+          fetch "$gh/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64" "$YQ_SHA256" yq
+          fetch "$gh/casey/just/releases/download/$JUST_VERSION/just-$JUST_VERSION-x86_64-unknown-linux-musl.tar.gz" "$JUST_SHA256" just.tgz
+          tar -xzf just.tgz just && rm just.tgz
+          sudo install talosctl yq just /usr/local/bin/ && rm talosctl yq just
+      # A hosted runner has 4 CPUs and 16 GB: three VMs fit, four is for a bigger machine.
+      - name: Lab up
+        env:
+          LAB_NODES: ${{ inputs.nodes || '3' }}
+        run: just lab-up
+      - name: Scenarios
+        run: just e2e
+      - name: Status
+        if: always()
+        run: just lab-status || true
+      - name: Collect logs
+        if: failure()
+        run: |
+          mkdir -p logs
+          cp build/lab/thyra.log logs/ 2>/dev/null || true
+          sudo find build/lab/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
+          sudo chown -R "$USER" logs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: lab-logs
+          path: logs/
+      - name: Lab destroy
+        if: always()
+        run: just lab-destroy || true
