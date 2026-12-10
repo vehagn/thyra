@@ -488,7 +488,8 @@ laptop's USB ports and a browser, so run those two outside it.
 2. `just cluster-init` makes the cluster's secrets bundle in `.secrets/`.
 3. `just thyra-init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
    that `_acme-challenge.thyra.stonegarden.dev` is a CNAME to) and the ACME email in
-   `.secrets/thyra.env`. Set the web login password with `just thyra-password`.
+   `.secrets/thyra.env`. Or use a private CA instead: `THYRA_TLS=files` there and
+   `just thyra-ca` (see Certificates below). Set the web login password with `just thyra-password`.
 4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
    `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign your commits with it.
 5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN, and let the
@@ -500,22 +501,38 @@ laptop's USB ports and a browser, so run those two outside it.
    token hash, commit, and `just thyra-unlock`.
 8. Once the first control plane is installed, `just cluster-bootstrap`.
 
-### A self-signed certificate for testing
+### Certificates: public or private CA
 
-To try Thyra without Let's Encrypt or Cloudflare, `just thyra-test-ca [names...]` makes a
-test CA and a certificate for Thyra in `.secrets/test-ca/` (names default to the Thyra
-domain, `localhost` and `127.0.0.1`; add the laptop's IP address if nodes use it). Then set
-`THYRA_TLS=files` in `.secrets/thyra.env`:
+Nodes fetch their configs from Thyra over HTTPS, so they have to trust its certificate.
+There are two ways, and the first is preferred:
 
-- `just thyra-local` serves that certificate and needs no Cloudflare token or ACME email.
-- The CLI trusts the CA through `THYRA_CA_CERT` (or `--ca-cert`), not the system's store.
-- `just node-iso` adds a `talos.config.early` kernel argument with the CA as a
-  `TrustedRootsConfig`, so the node trusts Thyra before it fetches its config. The CA's
-  certificate is public, so this is safe, but only the CA's holder can mint certificates
-  the nodes accept: keep `ca.key` in `.secrets/`.
+- **Public (`THYRA_TLS=acme`, the default).** Thyra gets a Let's Encrypt certificate
+  through a DNS-01 challenge at Cloudflare. Nodes trust it out of the box, nothing has
+  to be built into their ISOs, and nothing needs renewing by hand.
+- **Private CA (`THYRA_TLS=files`).** For when there is no public domain or DNS API, or
+  you'd rather not depend on one. `just thyra-ca [names...]` makes a CA in
+  `.secrets/thyra-ca/` once, and a certificate for Thyra that it signs. It works for
+  the whole lifecycle, not only testing:
+  - `just thyra-local` serves that certificate, and needs no Cloudflare token or ACME email.
+  - The CLI trusts the CA through `THYRA_CA_CERT` (`--ca-cert`), set by the recipes, not
+    through the system's trust store.
+  - `just node-iso` adds a `talos.config.early` kernel argument that carries the CA as a
+    `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the node
+    trusts Thyra from its first boot. The CA certificate is public, so this is safe.
+  - `just thyra-cluster-secret` puts the certificate in the cluster Thyra's Secret, so it
+    keeps serving the same one after the handover, and `just thyra-handover` checks it
+    against the CA.
 
-Make the node ISOs again after `just thyra-test-ca` makes a new CA. The CA stays unless
-`.secrets/test-ca/ca.crt` is removed; the server certificate is made anew each time.
+  Name every address Thyra is reached at, for example
+  `just thyra-ca thyra.stonegarden.dev 10.0.30.5 10.0.50.20`: the domain, the laptop's
+  IP and the cluster's LoadBalancer IP. The server certificate lasts 397 days. Run
+  `just thyra-ca` again to renew it (the CA stays), then `just thyra-cluster-secret`.
+  Thyra reloads the files every hour, so no restart is needed. The CA lasts ten years.
+  Keep `ca.key` with the cluster's secrets bundle and back it up: whoever holds it can
+  mint certificates the nodes accept. A new CA means building the node ISOs again.
+
+Switching from the private CA to Let's Encrypt later only means rebuilding the node ISOs
+without it, since an installed node doesn't fetch from Thyra again.
 
 ### Secrets
 
@@ -657,8 +674,8 @@ of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point
 enrolment token, made fresh by `lab-up`, serves every VM. `talosctl` only makes the
 network and the VMs (`--skip-injecting-config`), and every config comes from Thyra.
 
-Thyra serves HTTPS with a self-signed certificate from a CA that `lab-up` makes for the
-lab (`build/lab/tls/`). The VMs trust it the way a node with a test certificate would: a
+Thyra serves HTTPS with a certificate from a private CA that `lab-up` makes for the lab
+(`build/lab/tls/`). The VMs trust it the way nodes do with `THYRA_TLS=files`: a
 `talos.config.early` kernel argument carries a `TrustedRootsConfig` with the CA, which
 Talos loads before it fetches `talos.config`. The CLI and the scenarios trust it through
 `THYRA_CA_CERT`. `LAB_TLS=off` runs the lab over plain HTTP instead.
@@ -679,7 +696,7 @@ All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs l
 leaves the lab's own state untouched, so every scenario can run again on the same lab.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
-`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_TLS` (`self-signed` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
+`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_TLS` (`private-ca` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
 (10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
 
 ## Caveats

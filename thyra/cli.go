@@ -53,7 +53,7 @@ and keep nothing.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
 THYRA_ADMIN_TOKEN, or take --url and --token. THYRA_CA_CERT (--ca-cert) adds a CA
-to trust, for a Thyra with a self-signed test certificate (just thyra-test-ca).
+to trust, for a Thyra whose certificate comes from a private CA (just thyra-ca).
 `
 
 func dispatch(args []string) error {
@@ -135,7 +135,7 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 }
 
 // clientTransport is the default transport, also trusting the CA in caFile when it is set:
-// a self-signed Thyra in a test lab, without touching the system's trust store.
+// a Thyra whose certificate comes from a private CA, without touching the system's trust store.
 func clientTransport(caFile string) (*http.Transport, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if caFile == "" {

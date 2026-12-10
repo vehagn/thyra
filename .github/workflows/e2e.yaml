@@ -59,7 +59,7 @@ jobs:
         run: |
           source hack/lib.sh
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
-          test_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
+          private_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
           token=$(openssl rand -hex 32)
           "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 --data "$RUNNER_TEMP/data" \
             --tls files --cert "$RUNNER_TEMP/tls/server.crt" --key "$RUNNER_TEMP/tls/server.key" \

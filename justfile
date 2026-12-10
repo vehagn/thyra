@@ -50,7 +50,7 @@ thyra-local tag="dev":
     require_var THYRA_ADMIN_TOKEN "run 'just thyra-init'"
     tls=()
     if [ "$THYRA_TLS" = files ]; then
-      require_file "$THYRA_TLS_CERT" "run 'just thyra-test-ca'"
+      require_file "$THYRA_TLS_CERT" "run 'just thyra-ca'"
       tls=(-e THYRA_TLS=files -e THYRA_TLS_CERT=/tls/server.crt -e THYRA_TLS_KEY=/tls/server.key
         -v "$(cd "$(dirname "$THYRA_TLS_CERT")" && pwd):/tls:ro")
     else
@@ -71,19 +71,24 @@ thyra-local tag="dev":
       -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
       "${tls[@]}" {{thyra_image}}:{{tag}}
 
-# THYRA_TLS=files (in .secrets/thyra.env or the environment) makes thyra-local serve this
-# certificate, the CLI trust the CA, and node-iso add the CA to the ISO's kernel arguments.
-# The CA is kept, the server certificate made anew. Names default to the Thyra domain.
+# For THYRA_TLS=files (in .secrets/thyra.env): thyra-local serves this certificate, the CLI
+# trusts the CA, node-iso adds the CA to the ISO's kernel arguments, and
+# thyra-cluster-secret hands the certificate to the cluster's Thyra. The CA is made once
+# and kept; each run makes a new server certificate (run it again to renew, within 397
+# days). Name every address nodes and you reach Thyra at: the domain, the laptop's IP,
+# the cluster LoadBalancer IP. Default: the Thyra domain, localhost and 127.0.0.1.
 #
-# Mint a self-signed test CA and a certificate for Thyra, for testing without Let's Encrypt
-thyra-test-ca *names:
+# Make Thyra's certificate from a private CA of your own, instead of Let's Encrypt
+thyra-ca *names:
     #!/usr/bin/env bash
     {{lib}}
     names=({{names}})
     [ ${#names[@]} -gt 0 ] || names=({{thyra_domain}} localhost 127.0.0.1)
-    test_ca "$SECRETS/test-ca" "${names[@]}"
-    echo "$SECRETS/test-ca: ca.crt, server.crt for ${names[*]}"
-    echo "Set THYRA_TLS=files in $SECRETS/thyra.env to use it."
+    private_ca "$SECRETS/thyra-ca" "${names[@]}"
+    echo "$SECRETS/thyra-ca: ca.crt, server.crt for ${names[*]}"
+    openssl x509 -in "$SECRETS/thyra-ca/server.crt" -noout -enddate
+    echo "Back up $SECRETS/thyra-ca/ca.key with the secrets bundle: nodes trust what it signs."
+    [ "$THYRA_TLS" = files ] || echo "Set THYRA_TLS=files in $SECRETS/thyra.env to use it."
 
 # What the signed head of the repo would change (only reads; extra args go to thyra plan)
 thyra-plan *args:
@@ -179,11 +184,19 @@ thyra-cluster-secret:
     require_var THYRA_ADMIN_PASSWORD_HASH "run 'just thyra-password'"
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
     kubectl create namespace thyra --dry-run=client -o yaml | kubectl apply -f -
+    # The Secret's keys are both env (THYRA_*) and files under /etc/thyra.
+    if [ "$THYRA_TLS" = files ]; then
+      require_file "$THYRA_TLS_CERT" "run 'just thyra-ca'"
+      tls=(--from-literal=THYRA_TLS=files --from-literal=THYRA_TLS_CERT=/etc/thyra/tls.crt
+        --from-literal=THYRA_TLS_KEY=/etc/thyra/tls.key
+        --from-file=tls.crt="$THYRA_TLS_CERT" --from-file=tls.key="$THYRA_TLS_KEY")
+    else
+      tls=(--from-literal=CF_DNS_API_TOKEN="$CF_DNS_API_TOKEN" --from-literal=ACME_EMAIL="$ACME_EMAIL")
+    fi
     kubectl -n thyra create secret generic thyra --dry-run=client -o yaml \
       --from-literal=THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" \
       --from-literal=THYRA_ADMIN_PASSWORD_HASH="$THYRA_ADMIN_PASSWORD_HASH" \
-      --from-literal=CF_DNS_API_TOKEN="$CF_DNS_API_TOKEN" --from-literal=ACME_EMAIL="$ACME_EMAIL" \
-      --from-file=allowed_signers="$THYRA_ALLOWED_SIGNERS" | kubectl apply -f -
+      "${tls[@]}" --from-file=allowed_signers="$THYRA_ALLOWED_SIGNERS" | kubectl apply -f -
 
 # Move the laptop's Thyra state to the Thyra in the cluster; connect = its LB address:8443
 thyra-handover connect:
@@ -224,9 +237,9 @@ node-iso name source=image_source: (node-token name)
     out=build/iso/{{name}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
     private_dir build/iso
-    # A self-signed Thyra: Talos trusts its CA before it fetches talos.config.
+    # A Thyra with a private CA: Talos trusts its CA before it fetches talos.config.
     if [ "$THYRA_TLS" = files ]; then
-      require_file "$THYRA_CA_CERT" "run 'just thyra-test-ca'"
+      require_file "$THYRA_CA_CERT" "run 'just thyra-ca'"
       args+=(--extra-kernel-arg "talos.config.early=$(talos_trust_early "$THYRA_CA_CERT")")
     fi
     imager "$out" iso --arch amd64 "${args[@]}" \

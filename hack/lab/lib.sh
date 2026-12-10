@@ -26,9 +26,9 @@ LAB_CIDR=${LAB_CIDR:-10.5.0.0/24}
 LAB_GATEWAY=${LAB_GATEWAY:-10.5.0.1}
 LAB_THYRA_PORT=${LAB_THYRA_PORT:-18080}
 LAB_FACTORY=${LAB_FACTORY:-https://factory.talos.dev}
-# self-signed: Thyra serves HTTPS with a lab CA (made by lab-up) that the VMs trust through a
+# private-ca: Thyra serves HTTPS with a lab CA (made by lab-up) that the VMs trust through a
 # talos.config.early kernel argument and the CLI through THYRA_CA_CERT. off: plain HTTP.
-LAB_TLS=${LAB_TLS:-self-signed}
+LAB_TLS=${LAB_TLS:-private-ca}
 
 # The VMs run the host's own architecture, so no CPU is emulated: arm64 on an Apple
 # silicon Mac (QEMU with hvf), amd64 on x86 Linux (QEMU with KVM).

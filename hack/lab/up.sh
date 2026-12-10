@@ -29,12 +29,12 @@ enrol_token=$(openssl rand -hex 32)
 talosctl gen secrets --talos-version "$TALOS_VERSION" -o "$LAB_DIR/secrets.yaml" > /dev/null
 chmod 600 "$LAB_DIR/secrets.yaml"
 case "$LAB_TLS" in
-  self-signed)
+  private-ca)
     # A CA of the lab's own, and a certificate for Thyra on the bridge and on localhost.
-    test_ca "$LAB_DIR/tls" "$LAB_GATEWAY" 127.0.0.1 localhost
+    private_ca "$LAB_DIR/tls" "$LAB_GATEWAY" 127.0.0.1 localhost
     scheme=https ca_cert="$LAB_DIR/tls/ca.crt" ;;
   off) scheme=http ca_cert="" ;;
-  *) die "LAB_TLS must be self-signed or off" ;;
+  *) die "LAB_TLS must be private-ca or off" ;;
 esac
 
 echo "2. Schematics and the boot ISO ($LAB_ARCH, $LAB_SCHEMATIC extensions)"
@@ -55,7 +55,7 @@ config_url="$scheme://$LAB_GATEWAY:$LAB_THYRA_PORT/v1/config"
 kernel_arg="talos.config=$config_url"'?uuid=${uuid}&serial=${serial}&mac=${mac}'"&token=$enrol_token"
 boot_args='.customization.extraKernelArgs = [strenv(KARG)]'
 early=""
-if [ "$LAB_TLS" = self-signed ]; then
+if [ "$LAB_TLS" = private-ca ]; then
   # The CA is public, so it may go to Image Factory; Talos trusts it before it fetches.
   early="talos.config.early=$(talos_trust_early "$LAB_DIR/tls/ca.crt")"
   boot_args='.customization.extraKernelArgs = [strenv(KARG), strenv(EARLY)]'
