@@ -99,10 +99,14 @@ talos.config=https://thyra.stonegarden.dev:8443/v1/config?uuid=${uuid}&serial=${
 
 1. The node asks; the service records it as pending and answers 503.
 2. The web page or `just thyra-machines` shows it with its serial, MAC and source address.
-3. You approve: a rendered config is pushed with the sha256 of the node's token and held
-   in memory for up to 2 hours (`THYRA_TTL`).
+3. It is approved, in one of two ways. Either Thyra holds the lent secrets bundle
+   (`just thyra-unlock`) and the node is in `talos/machines.yaml` with its `tokenSha256`:
+   Thyra renders its config and approves it by itself until the lend ends. Or you render
+   and push the config yourself (`just thyra-approve`), with the sha256 of the node's
+   token, held in memory for up to 2 hours (`THYRA_TTL`).
 4. On its next ask, with the right token, the node gets the config once. It is then
-   deleted from memory.
+   deleted from memory. A node that asks again after that is never approved by itself:
+   that is a reinstall, or another machine with its uuid, and a human looks first.
 
 ### The bootstrap image on the eMMC
 
@@ -175,8 +179,8 @@ Five failed logins from one address lock that address out for 15 minutes, and ch
 with a session must come from the page itself. The CLI keeps using the admin token.
 
 There is deliberately no Approve button. Approving means rendering a config, which needs
-the cluster's secrets, and those stay on your workstation unless you lend them for a sync. It
-also keeps git the record: you add the machine to `talos/machines.yaml`, then approve.
+the cluster's secrets, and those stay on your workstation unless you lend them. Git is the
+record: a machine listed in `talos/machines.yaml` is approved while Thyra is unlocked.
 
 The same binary is the CLI (`thyra help`), wrapped by just:
 
@@ -185,6 +189,8 @@ just thyra-machines
 just thyra-approve <uuid> <config.yaml> <token-sha256> [ttl]
 just thyra-revoke <uuid>
 just thyra-forget <uuid>
+just thyra-unlock [ttl]      # lend the secrets bundle (default 2h, at most THYRA_MAX_TTL)
+just thyra-lock              # take it back now
 just thyra <any thyra subcommand>
 ```
 
@@ -221,6 +227,12 @@ trust. `thyra plan` shows what the signed head would change; `thyra sync` applie
   next one starts. The first failure stops the rollout and leaves the last applied commit
   where it was; the next sync starts over and skips what already matches. Progress goes
   to the state folder, so `thyra status` can follow it from another shell.
+- **Unlocked:** a running Thyra does the same by itself while you lend it the bundle
+  (`thyra unlock`, `PUT /v1/unlock?ttl=2h`). It keeps the bundle in memory only, until
+  the ttl or `thyra lock`. Each signed commit is synced once per lend; after that only
+  when there is something to apply or a machine has just fetched its config. A failed
+  rollout isn't retried until a new commit or a new unlock. Locked, Thyra only plans:
+  changes wait for you.
 - **No reboots on apply:** in Talos 1.14 every config change applies live (`AUTO` resolves
   to `NO_REBOOT`, and `REBOOT` is refused on an installed machine), so an apply needs no
   drain. Reboots come with Talos upgrades, which Thyra doesn't do yet: a plan with an

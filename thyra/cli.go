@@ -28,6 +28,10 @@ Usage:
   thyra status [--output json]          the rollout: phase, node, step and gates
   thyra sync --secrets <bundle> [--output json]
                                         apply the signed head, one machine at a time
+  thyra unlock --secrets <bundle> [--ttl 2h]
+                                        lend the bundle to a running Thyra: it then
+                                        syncs and enrols machines from git by itself
+  thyra lock                            take the bundle back before the ttl
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
@@ -67,6 +71,10 @@ func dispatch(args []string) error {
 		return cmdStatus(rest)
 	case "sync":
 		return cmdSync(rest)
+	case "unlock":
+		return cmdUnlock(rest)
+	case "lock":
+		return cmdLock(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":

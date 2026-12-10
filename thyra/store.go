@@ -208,6 +208,21 @@ func (s *Store) Forget(uuid string) error {
 	return nil
 }
 
+// Get returns a copy of one machine, without its config.
+func (s *Store) Get(uuid string) (Machine, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	m, ok := s.machines[uuid]
+	if !ok {
+		return Machine{}, false
+	}
+
+	m.expireIfDue(s.now())
+
+	return m.public(), true
+}
+
 // List returns a copy of every machine, without configs, oldest first.
 func (s *Store) List() []Machine {
 	s.mu.Lock()

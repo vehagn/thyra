@@ -39,6 +39,8 @@ type Server struct {
 	log              *slog.Logger
 	// watch follows the repository; nil when Thyra isn't given one.
 	watch *watcher
+	// vault holds the secrets bundle while it is lent; nil without a repository.
+	vault *vault
 }
 
 func (s *Server) Handler() http.Handler {
@@ -67,6 +69,9 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /v1/plan", s.admin(s.handlePlan))
 	mux.Handle("GET /v1/rollout", s.admin(s.handleRollout))
+	mux.Handle("GET /v1/unlock", s.admin(s.handleUnlockStatus))
+	mux.Handle("PUT /v1/unlock", s.admin(s.handleUnlock))
+	mux.Handle("DELETE /v1/unlock", s.admin(s.handleLock))
 
 	return securityHeaders(mux)
 }

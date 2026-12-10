@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -18,6 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/state"
 )
@@ -130,6 +135,52 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 	return kube, dyn, nil
 }
 
+// syncTargets mints admin access from the bundle: Talos for every machine, and
+// Kubernetes for the gates unless a kubeconfig or the pod's service account is there.
+// Call cleanup when the sync is over.
+func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (rollout.Machines, *gates.Checker, func(), error) {
+	cps := inv.ControlPlaneAddresses()
+
+	talosCfg, err := rollout.AdminTalosConfig(bundle, cps)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	kube, dyn, err := o.kube()
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	if kube == nil {
+		cfg, err := rollout.AdminKubeConfig(bundle, inv.Cluster.Endpoint)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+
+		if kube, err = kubernetes.NewForConfig(cfg); err != nil {
+			return nil, nil, nil, err
+		}
+
+		if dyn, err = dynamic.NewForConfig(cfg); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
+	checker := &gates.Checker{ControlPlanes: cps, Kube: kube, Dynamic: dyn}
+	cleanup := func() {}
+
+	if len(cps) > 0 {
+		c, err := talosclient.New(ctx, talosclient.WithConfig(talosCfg))
+		if err != nil {
+			return nil, nil, nil, err
+		}
+
+		checker.Talos, cleanup = c, func() { c.Close() }
+	}
+
+	return &rollout.TalosMachines{Config: talosCfg}, checker, cleanup, nil
+}
+
 // status is the rollout view of a plan: the sync in progress if there is one, or the
 // last sync of the planned commit, otherwise what the plan says is waiting.
 func status(st *state.State, p *plan.Plan) *state.Rollout {
@@ -154,16 +205,34 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 	return r
 }
 
-// watcher keeps the latest plan for the server, refreshing it on an interval.
+// watcher keeps the latest plan for the server, refreshing it on an interval. While the
+// secrets bundle is lent (vault), it also acts on the plan: it approves machines listed
+// in git that are waiting to enrol, and syncs.
 type watcher struct {
 	planner  *plan.Planner
 	interval time.Duration
 	log      *slog.Logger
+	// opts reaches the cluster for syncs; vault and store may be nil, and then the
+	// watcher only plans.
+	opts  *gitOptions
+	vault *vault
+	store *Store
+	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
+	targets func(context.Context, *secrets.Bundle, *render.Inventory) (rollout.Machines, rollout.Gates, func(), error)
 
-	mu      sync.RWMutex
-	plan    *plan.Plan
-	rollout *state.Rollout
-	err     string
+	pokeCh  chan struct{}
+	syncing atomic.Bool
+	// held is the commit and lend whose rollout failed: it isn't retried until a new
+	// commit or a new unlock.
+	held string
+	// tried is the commit and lend last synced.
+	tried string
+
+	mu       sync.RWMutex
+	plan     *plan.Plan
+	rollout  *state.Rollout
+	err      string
+	approved map[string]bool // uuids approved from git during this lend
 }
 
 func (w *watcher) run(ctx context.Context) {
@@ -179,18 +248,36 @@ func (w *watcher) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-w.pokes():
 		}
 	}
 }
 
-func (w *watcher) refresh(ctx context.Context) {
-	res, err := w.planner.Make(ctx)
+// poke asks for a refresh now, without waiting for the interval.
+func (w *watcher) poke() {
+	select {
+	case w.pokes() <- struct{}{}:
+	default:
+	}
+}
 
+func (w *watcher) pokes() chan struct{} {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	if w.pokeCh == nil {
+		w.pokeCh = make(chan struct{}, 1)
+	}
+
+	return w.pokeCh
+}
+
+func (w *watcher) refresh(ctx context.Context) {
+	res, err := w.planner.Make(ctx)
 	if err != nil {
+		w.mu.Lock()
 		w.err = err.Error()
+		w.mu.Unlock()
 		w.log.Error("plan failed", "err", err)
 
 		return
@@ -198,11 +285,26 @@ func (w *watcher) refresh(ctx context.Context) {
 
 	defer res.Cleanup()
 
+	if !w.show(res) {
+		return
+	}
+
+	if w.act(ctx, res) {
+		w.poke()
+	}
+}
+
+// show makes res the latest plan, and reports whether that worked.
+func (w *watcher) show(res *plan.Result) bool {
 	st, err := w.planner.State.Load()
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
 	if err != nil {
 		w.err = err.Error()
 
-		return
+		return false
 	}
 
 	if w.plan == nil || w.plan.Phase != res.Plan.Phase || commitOf(w.plan) != commitOf(res.Plan) {
@@ -210,13 +312,177 @@ func (w *watcher) refresh(ctx context.Context) {
 	}
 
 	w.plan, w.rollout, w.err = res.Plan, status(st, res.Plan), ""
+
+	return true
 }
 
+// act approves enrolling machines and syncs, if the bundle is lent and the plan has
+// something to do. It reports whether it synced, so the plan is refreshed at once.
+func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
+	bundle, until, lends, ok := w.vault.get()
+	if !ok || res.Inventory == nil || res.Plan.Phase != state.PhaseWaitingForSync {
+		return false
+	}
+
+	configs, err := rollout.Render(res, bundle)
+	if err != nil {
+		w.log.Error("render with the lent bundle failed", "err", err)
+
+		return false
+	}
+
+	w.enrol(res, configs, until)
+
+	// Each commit is synced once per lend, which adopts machines that are installed
+	// already; after that only when there is something to apply, or a machine has
+	// fetched its config. A failed rollout waits for a new commit or a new unlock.
+	key := fmt.Sprintf("%s@%d", res.Plan.Hash, lends)
+	if w.held == key || (w.tried == key && !w.wantSync(res)) {
+		return false
+	}
+
+	unlock, err := w.planner.State.Lock()
+	if err != nil {
+		w.log.Info("sync skipped", "err", err)
+
+		return false
+	}
+	defer unlock()
+
+	w.syncing.Store(true)
+	defer w.syncing.Store(false)
+
+	w.tried = key
+
+	targets := w.targets
+	if targets == nil {
+		targets = func(ctx context.Context, b *secrets.Bundle, inv *render.Inventory) (rollout.Machines, rollout.Gates, func(), error) {
+			return w.opts.syncTargets(ctx, b, inv)
+		}
+	}
+
+	machines, checker, cleanup, err := targets(ctx, bundle, res.Inventory)
+	if err != nil {
+		w.log.Error("sync failed to reach the cluster", "err", err)
+		w.held = key
+
+		return false
+	}
+	defer cleanup()
+
+	w.log.Info("sync started", "commit", res.Plan.Hash)
+
+	runner := &rollout.Runner{Planner: w.planner, Machines: machines, Gates: checker, Log: w.log}
+
+	ro, err := runner.Run(ctx, res, configs)
+	if err != nil {
+		w.held = key
+		w.log.Error("sync failed", "commit", res.Plan.Hash, "err", err)
+	} else {
+		w.log.Info("sync done", "commit", res.Plan.Hash, "done", ro.Done)
+	}
+
+	w.mu.Lock()
+	w.rollout = ro
+	w.mu.Unlock()
+
+	return true
+}
+
+// wantSync: something to apply or remove, or a machine that has fetched its config and
+// may be installed by now. Machines that are only waiting to enrol aren't worth a round
+// of dry-runs every interval.
+func (w *watcher) wantSync(res *plan.Result) bool {
+	for _, m := range res.Plan.Machines {
+		switch m.Action {
+		case plan.ActionApply, plan.ActionRemove, plan.ActionUpgrade:
+			return true
+		case plan.ActionInstall:
+			im, _ := res.Inventory.Machine(m.Name)
+			if cur, ok := w.storeGet(im.UUID); ok && cur.State == StateEnrolled && m.Address != "" {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// enrol approves each machine git lists but Thyra hasn't installed, with its real
+// config, until the lend ends. A machine that enrolled before and asks again is left
+// for a human: that is a reinstall, or someone else with its uuid.
+func (w *watcher) enrol(res *plan.Result, configs map[string][]byte, until time.Time) {
+	if w.store == nil {
+		return
+	}
+
+	for _, m := range res.Plan.Machines {
+		if m.Action != plan.ActionInstall {
+			continue
+		}
+
+		im, _ := res.Inventory.Machine(m.Name)
+		if im.TokenSHA256 == "" || len(configs[m.Name]) == 0 {
+			continue
+		}
+
+		if cur, seen := w.store.Get(im.UUID); seen && (cur.State != StatePending || cur.Reenrol) {
+			continue
+		}
+
+		if _, err := w.store.Approve(im.UUID, slices.Clone(configs[m.Name]), im.TokenSHA256, time.Until(until)); err != nil {
+			w.log.Error("approve from git failed", "machine", m.Name, "err", err)
+
+			continue
+		}
+
+		w.mu.Lock()
+		if w.approved == nil {
+			w.approved = map[string]bool{}
+		}
+		w.approved[im.UUID] = true
+		w.mu.Unlock()
+
+		w.log.Info("approved from git", "machine", m.Name, "uuid", im.UUID, "until", until)
+	}
+}
+
+// revokeApprovals drops the configs approved from git that no machine has fetched.
+func (w *watcher) revokeApprovals() {
+	w.mu.Lock()
+	uuids := w.approved
+	w.approved = nil
+	w.mu.Unlock()
+
+	for uuid := range uuids {
+		if cur, ok := w.storeGet(uuid); ok && cur.State == StateApproved {
+			_, _ = w.store.Revoke(uuid)
+		}
+	}
+}
+
+func (w *watcher) storeGet(uuid string) (Machine, bool) {
+	if w.store == nil {
+		return Machine{}, false
+	}
+
+	return w.store.Get(uuid)
+}
+
+// snapshot is the latest plan and rollout. During a sync the rollout comes from the
+// state folder, where the sync records each step.
 func (w *watcher) snapshot() (*plan.Plan, *state.Rollout, string) {
 	w.mu.RLock()
-	defer w.mu.RUnlock()
+	p, r, e := w.plan, w.rollout, w.err
+	w.mu.RUnlock()
 
-	return w.plan, w.rollout, w.err
+	if w.syncing.Load() {
+		if st, err := w.planner.State.Load(); err == nil && st.Rollout != nil {
+			r = st.Rollout
+		}
+	}
+
+	return p, r, e
 }
 
 func commitOf(p *plan.Plan) string {

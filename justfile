@@ -119,6 +119,13 @@ thyra-revoke uuid: (thyra "revoke" uuid)
 # Remove a machine from Thyra's list
 thyra-forget uuid: (thyra "forget" uuid)
 
+# Lend the cluster's secrets bundle to the running Thyra: it syncs and enrols from git until ttl
+thyra-unlock ttl="2h":
+    @{{lib}}; require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster-init'"; THYRA_URL={{thyra_url}} thyra_cli unlock --secrets "$SECRETS/cluster-secrets.yaml" --ttl {{ttl}}
+
+# Take the secrets bundle back from the running Thyra
+thyra-lock: (thyra "lock")
+
 # Set the password for Thyra's web login (user "admin"); only its bcrypt hash is kept
 thyra-password:
     #!/usr/bin/env bash

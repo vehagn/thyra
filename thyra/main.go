@@ -131,7 +131,9 @@ func serve(args []string) error {
 			return err
 		}
 
-		srv.watch = &watcher{planner: planner, interval: *interval, log: log}
+		srv.vault = newVault()
+		srv.watch = &watcher{planner: planner, interval: *interval, log: log,
+			opts: gitOpts, vault: srv.vault, store: srv.store}
 		go srv.watch.run(ctx)
 	}
 
