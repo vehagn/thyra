@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -217,8 +218,17 @@ func scenarioSyncSigned(t *testing.T, l *lab) {
 
 	requireCommand(t, l, "sync")
 
-	out := run(t, l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
-	t.Logf("thyra sync: %s", out)
+	var stdout, stderr bytes.Buffer
+
+	sync := exec.Command(l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
+	sync.Stdout, sync.Stderr = &stdout, &stderr
+	err = sync.Run()
+	t.Logf("thyra sync log:\n%s", stderr.String())
+	t.Logf("thyra sync: %s", stdout.String())
+
+	if err != nil {
+		t.Fatalf("thyra sync: %v", err)
+	}
 
 	eventually(t, "the rollout to finish", 15*time.Minute, 5*time.Second, func() error {
 		s, err := l.status(t, r)
@@ -236,20 +246,29 @@ func scenarioSyncSigned(t *testing.T, l *lab) {
 		return fmt.Errorf("%s at %s/%s", s.State, s.Node, s.Step)
 	})
 
+	if after, err := l.plan(t, r); err == nil {
+		for _, m := range after.Machines {
+			t.Logf("  after sync, %s: %s", m.Name, m.Action)
+		}
+	}
+
+	proc := "/proc/sys/" + strings.ReplaceAll(param, ".", "/")
+
 	for _, n := range nodes {
+		if out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "machineconfig", "-o", "yaml"); err != nil {
+			t.Logf("  %s machine config: %v", n.name, err)
+		} else {
+			t.Logf("  %s live config has SysctlConfig: %v", n.name, bytes.Contains(out, []byte("kind: SysctlConfig")))
+		}
+
 		eventually(t, n.name+" to have "+param+" = "+value, 2*time.Minute, 5*time.Second, func() error {
-			out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "kernelparamstatus", param, "-o", "json")
+			out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "read", proc)
 			if err != nil {
 				return err
 			}
 
-			rs, err := resources(out)
-			if err != nil || len(rs) == 0 {
-				return fmt.Errorf("no %s: %v", param, err)
-			}
-
-			if got := spec(rs[0], "current"); got != value {
-				return fmt.Errorf("%s is %q", param, got)
+			if got := strings.TrimSpace(string(out)); got != value {
+				return fmt.Errorf("%s is %q", proc, got)
 			}
 
 			return nil
