@@ -326,7 +326,7 @@ The scenarios run in order, each after the one before it:
 |---|---|
 | `token` | Thyra serves an approved config only for the right token, and only once |
 | `enrol` | the VMs show up as pending with the lab's token; after `machines.yaml`, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the eMMC and Ceph disks alone |
-| `bootstrap` | etcd bootstraps on lab-01; `talosctl health` passes and etcd has one member per VM |
+| `bootstrap` | `thyra bootstrap` starts etcd on lab-01, and a second run leaves it alone; `talosctl health` passes and etcd has one member per VM |
 | `sync-signed` | `thyra plan` refuses unsigned commits and commits signed by an unknown key; a trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value. Skips itself until Thyra has `plan` |
 
 `talosctl bootstrap` stands in for Thyra until Thyra bootstraps the cluster itself. Rollouts
