@@ -89,7 +89,7 @@ thyra/                Thyra (Go)
 deploy/thyra/         Thyra in the cluster, for Flux
 hack/lab/             the test lab: Talos VMs that boot like the H5s
 docs/sketches/        untested designs (the in-cluster boot medium writer)
-hack/flash.sh         writes and verifies a boot medium (`just node-flash`)
+hack/flash.sh         writes and verifies a boot medium (`just node flash`)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
 .secrets/             gitignored: secrets bundle, Thyra's tokens and password hash, node tokens
@@ -108,7 +108,7 @@ two.
 flowchart TB
   subgraph s1["1. Bootstrap, from the laptop"]
     direction LR
-    a1["just thyra-local"] --> a2["nodes boot their eMMC<br/>and enrol"] --> a3["thyra sync"] --> a4["thyra bootstrap<br/>(etcd)"] --> a5["Flux comes up"]
+    a1["just thyra local"] --> a2["nodes boot their eMMC<br/>and enrol"] --> a3["thyra sync"] --> a4["thyra bootstrap<br/>(etcd)"] --> a5["Flux comes up"]
   end
   subgraph s2["2. Handover"]
     direction LR
@@ -143,8 +143,8 @@ one Go package that CI, your laptop and Thyra all share, so they can't disagree 
 what a machine gets.
 
 ```
-just render node-1       # build/cluster/node-1.yaml (no name: every machine)
-just render-check        # every config, with throwaway secrets, as CI does
+just talos render node-1       # build/cluster/node-1.yaml (no name: every machine)
+just talos check        # every config, with throwaway secrets, as CI does
 ```
 
 CI runs the check on every push with a throwaway secrets bundle. That catches a broken
@@ -187,7 +187,7 @@ sequenceDiagram
 Note that Thyra serves a config once. A machine that asks again after it enrolled is
 never approved by itself, since that is either a reinstall or another machine with the
 same uuid, and a human should look first. Without lending the bundle, you can still
-render and push a single config by hand with `just thyra-approve`, held in memory for up
+render and push a single config by hand with `just thyra approve`, held in memory for up
 to 2 hours.
 
 A few Talos 1.14.7 behaviours, read from its source, shape this:
@@ -208,9 +208,9 @@ Each machine's boot medium (its eMMC, a USB stick, an SD card) holds an ISO buil
 argument above.
 
 ```
-just node-token node-1           # once: prints the tokenSha256 for talos/machines.yaml
-just node-iso node-1             # build/iso/node-1-<version>.iso, built locally with the imager
-just node-flash node-1 disk4     # write it to the medium and read it back
+just node token node-1           # once: prints the tokenSha256 for talos/machines.yaml
+just node iso node-1             # build/iso/node-1-<version>.iso, built locally with the imager
+just node flash node-1 disk4     # write it to the medium and read it back
 ```
 
 `node-1` stands for any machine name in `talos/machines.yaml`; the recipes take it from
@@ -229,7 +229,7 @@ come from Thyra, never from the boot medium. Rebuild and reflash only when
 - the machine's token is rotated, or Thyra's address changes,
 - or the ISO lacks a driver the machine needs to reach Thyra, in practice the NIC.
 
-`just node-flash` writes any medium plugged into your laptop: an eMMC module in an
+`just node flash` writes any medium plugged into your laptop: an eMMC module in an
 eMMC-to-USB adapter, a USB stick, an SD card. It works on macOS (`disk4`) and Linux
 (`/dev/sdb`, or better a `/dev/disk/by-id/usb-…` name). It refuses internal disks, disks
 with anything mounted, the disk the laptop runs from and anything larger than 256 GB
@@ -244,14 +244,14 @@ it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 
 ### Where Talos images come from
 
-By default from [Image Factory](https://factory.talos.dev): `just node-iso` starts from
+By default from [Image Factory](https://factory.talos.dev): `just node iso` starts from
 the factory's installer for our schematic, and upgrades use
 `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`. `TALOS_FACTORY`
 points the recipes at a self-hosted Image Factory instead.
 
-With `IMAGE_SOURCE=local`, no Image Factory is involved at all. `just node-iso` starts
+With `IMAGE_SOURCE=local`, no Image Factory is involved at all. `just node iso` starts
 from Sidero's `installer-base` and adds the extensions itself, with their pinned
-references from `hack/extension-images.sh`. `just talos-installer` builds the installer
+references from `hack/extension-images.sh`. `just talos installer` builds the installer
 image the same way and pushes it to `TALOS_REGISTRY`. Set `TALOS_INSTALLER` in
 `versions.env` (the repository path, without the tag) and Thyra upgrades from it.
 
@@ -470,8 +470,8 @@ mints a certificate with only the `os:etcd:backup` role, which can do nothing el
 Snapshots contain Kubernetes Secrets, and where they should go is still open.
 
 ```
-just cluster-bootstrap              # once, after the first control plane is installed
-just etcd-snapshot --out etcd.snapshot
+just cluster bootstrap              # once, after the first control plane is installed
+just cluster snapshot --out etcd.snapshot
 ```
 
 ## Running Thyra
@@ -481,25 +481,29 @@ just etcd-snapshot --out etcd.snapshot
 You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
 `CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. The
 devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
-privileged so the Talos imager can run inside it. `node-flash` and `thyra-ui` need the
-laptop's USB ports and a browser, so run those two outside it.
+privileged so the Talos imager can run inside it, and `just in <command>` runs any
+command in it, e.g. `just in just node iso node-1`. `just node flash` and `just thyra ui`
+need the laptop's USB ports and a browser, so run those two outside it.
 
-1. `just talos-schematic`, and put the ID in `talos/versions.env`.
-2. `just cluster-init` makes the cluster's secrets bundle in `.secrets/`.
-3. `just thyra-init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
+The recipes come in groups: `just` lists the groups (`talos`, `cluster`, `thyra`, `node`
+and `lab`), and `just thyra` lists what is in one. They live in `just/`.
+
+1. `just talos schematic`, and put the ID in `talos/versions.env`.
+2. `just cluster init` makes the cluster's secrets bundle in `.secrets/`.
+3. `just thyra init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
    that `_acme-challenge.thyra.stonegarden.dev` is a CNAME to) and the ACME email in
    `.secrets/thyra.env`. Or use a private CA instead: `THYRA_TLS=files` there and
-   `just thyra-ca` (see Certificates below). Set the web login password with `just thyra-password`.
+   `just thyra ca` (see Certificates below). Set the web login password with `just thyra password`.
 4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
    `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign your commits with it.
 5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN, and let the
    nodes reach port 8443. A local DNS record is enough, since the certificate only needs
    the public DNS-01 challenge.
-6. `just thyra-image` builds the image (or use a published `thyra/v*` tag), and
-   `just thyra-local` runs it. Its state stays in `~/.local/state/thyra`.
-7. Build and flash each machine's boot medium (`just node-iso`, `just node-flash`), add it to `machines.yaml` with its address and
-   token hash, commit, and `just thyra-unlock`.
-8. Once the first control plane is installed, `just cluster-bootstrap`.
+6. `just thyra image` builds the image (or use a published `thyra/v*` tag), and
+   `just thyra local` runs it. Its state stays in `~/.local/state/thyra`.
+7. Build and flash each machine's boot medium (`just node iso`, `just node flash`), add it to `machines.yaml` with its address and
+   token hash, commit, and `just thyra unlock`.
+8. Once the first control plane is installed, `just cluster bootstrap`.
 
 ### Certificates: public or private CA
 
@@ -510,23 +514,23 @@ There are two ways, and the first is preferred:
   through a DNS-01 challenge at Cloudflare. Nodes trust it out of the box, nothing has
   to be built into their ISOs, and nothing needs renewing by hand.
 - **Private CA (`THYRA_TLS=files`).** For when there is no public domain or DNS API, or
-  you'd rather not depend on one. `just thyra-ca [names...]` makes a CA in
+  you'd rather not depend on one. `just thyra ca [names...]` makes a CA in
   `.secrets/thyra-ca/` once, and a certificate for Thyra that it signs. It works for
   the whole lifecycle, not only testing:
-  - `just thyra-local` serves that certificate, and needs no Cloudflare token or ACME email.
+  - `just thyra local` serves that certificate, and needs no Cloudflare token or ACME email.
   - The CLI trusts the CA through `THYRA_CA_CERT` (`--ca-cert`), set by the recipes, not
     through the system's trust store.
-  - `just node-iso` adds a `talos.config.early` kernel argument that carries the CA as a
+  - `just node iso` adds a `talos.config.early` kernel argument that carries the CA as a
     `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the node
     trusts Thyra from its first boot. The CA certificate is public, so this is safe.
-  - `just thyra-cluster-secret` puts the certificate in the cluster Thyra's Secret, so it
-    keeps serving the same one after the handover, and `just thyra-handover` checks it
+  - `just thyra cluster-secret` puts the certificate in the cluster Thyra's Secret, so it
+    keeps serving the same one after the handover, and `just thyra handover` checks it
     against the CA.
 
   Name every address Thyra is reached at, for example
-  `just thyra-ca thyra.stonegarden.dev 10.0.30.5 10.0.50.20`: the domain, the laptop's
+  `just thyra ca thyra.stonegarden.dev 10.0.30.5 10.0.50.20`: the domain, the laptop's
   IP and the cluster's LoadBalancer IP. The server certificate lasts 397 days. Run
-  `just thyra-ca` again to renew it (the CA stays), then `just thyra-cluster-secret`.
+  `just thyra ca` again to renew it (the CA stays), then `just thyra cluster-secret`.
   Thyra reloads the files every hour, so no restart is needed. The CA lasts ten years.
   Keep `ca.key` with the cluster's secrets bundle and back it up: whoever holds it can
   mint certificates the nodes accept. A new CA means building the node ISOs again.
@@ -553,14 +557,14 @@ sequenceDiagram
   participant C as Thyra in the cluster
   participant D as DNS
 
-  Y->>C: just thyra-cluster-secret<br/>(tokens, password hash, allowed_signers)
+  Y->>C: just thyra cluster-secret<br/>(tokens, password hash, allowed_signers)
   F->>C: deploy/thyra/: Deployment, PVC,<br/>LoadBalancer Service, RBAC
   C->>C: own certificate for the same name (DNS-01)
-  Y->>L: just thyra-handover, to the LB address
+  Y->>L: just thyra handover, to the LB address
   L->>C: PUT /v1/state (applied commit, redacted renders, no secrets)
   L->>L: mark the state handed over: syncs from here are refused
   Y->>D: thyra.stonegarden.dev → the Service's address
-  Y->>C: just thyra-unlock
+  Y->>C: just thyra unlock
   Note over L,C: every sync, from either, holds the<br/>kube-system/thyra-sync Lease
 ```
 
@@ -577,7 +581,7 @@ the laptop exists.
 
 ## Web page and CLI
 
-Thyra serves a small page at `https://thyra.stonegarden.dev:8443/` (`just thyra-ui`). It
+Thyra serves a small page at `https://thyra.stonegarden.dev:8443/` (`just thyra ui`). It
 shows the followed commit and its signer, the applied commit, the rollout's state, whether
 Thyra holds the bundle (with a **Lock now** button), each machine's planned action and the
 gates. Below that are the machines asking for a config, with their state, serial, MAC,
@@ -585,7 +589,7 @@ address and token hash.
 
 The login is local to Thyra on purpose. Thyra has to work before there is a cluster, so it
 can't depend on an identity provider running in one. You log in as `admin` with the
-password from `just thyra-password`, and get an HttpOnly, Secure, SameSite=Strict cookie
+password from `just thyra password`, and get an HttpOnly, Secure, SameSite=Strict cookie
 (`__Host-thyra`) for 12 hours. Sessions live in memory, so a restart logs you out. Five
 failed logins lock an address out for 15 minutes. The CLI uses the admin token instead.
 
@@ -611,15 +615,15 @@ on. The client commands take `--url` and `--token`, or `THYRA_URL` and
 `THYRA_ADMIN_TOKEN`. Every one of them has a `just` recipe that fills these in:
 
 ```
-just thyra-plan [--diff]       just thyra-unlock [ttl]      just cluster-bootstrap
-just thyra-sync                just thyra-lock              just etcd-snapshot
-just thyra-machines            just thyra-handover <addr>   just thyra <anything>
+just thyra plan [--diff]       just thyra unlock [ttl]      just cluster bootstrap
+just thyra sync                just thyra lock              just cluster snapshot
+just thyra machines            just thyra handover <addr>   just thyra cli <anything>
 ```
 
 ## Test lab
 
-`just lab-up` starts Thyra on this machine and four Talos VMs shaped like the H5s, and
-`just e2e` drives Thyra through everything above against them. It is the "single-host
+`just lab up` starts Thyra on this machine and four Talos VMs shaped like the H5s, and
+`just lab e2e` drives Thyra through everything above against them. It is the "single-host
 virtualisation lab" layer of [Dataverket](https://github.com/dataverket-org)'s test
 environments (their ADR 003), and borrows from their akkurat-nok-nett workshop: machines
 boot a fixed ISO, ask an HTTP service what to do, and install.
@@ -651,10 +655,10 @@ flowchart TB
 *The layers of testing. The lab talks to Thyra the way you do, through the CLI and HTTP.*
 
 ```
-just lab-up              # Thyra on :18080, and VMs that boot and wait as pending machines
-just lab-status          # the VMs, and what Thyra has seen
-just e2e                 # every scenario in order; `just e2e enrol` runs one
-just lab-destroy         # stop Thyra, remove the VMs (downloaded ISOs stay in build/lab-cache)
+just lab up        # Thyra on :18080, and VMs that boot and wait as pending machines
+just lab status    # the VMs, and what Thyra has seen
+just lab e2e       # every scenario in order; `just lab e2e enrol` runs one
+just lab destroy   # stop Thyra, remove the VMs (downloaded ISOs stay in build/lab-cache)
 ```
 
 The VMs run the host's architecture, so nothing is nested or emulated:
@@ -671,10 +675,10 @@ so a Mac can drive the x86 lab. `.secrets/` and `build/` are not copied.
 Each VM has a virtio OS disk, an mmc disk in place of the eMMC, and an NVMe disk in place
 of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point
 `talos.config` at Thyra on the bridge gateway (`10.5.0.1`), the way the eMMC ISO does. One
-enrolment token, made fresh by `lab-up`, serves every VM. `talosctl` only makes the
+enrolment token, made fresh by `just lab up`, serves every VM. `talosctl` only makes the
 network and the VMs (`--skip-injecting-config`), and every config comes from Thyra.
 
-Thyra serves HTTPS with a certificate from a private CA that `lab-up` makes for the lab
+Thyra serves HTTPS with a certificate from a private CA that `just lab up` makes for the lab
 (`build/lab/tls/`). The VMs trust it the way nodes do with `THYRA_TLS=files`: a
 `talos.config.early` kernel argument carries a `TrustedRootsConfig` with the CA, which
 Talos loads before it fetches `talos.config`. The CLI and the scenarios trust it through

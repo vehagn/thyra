@@ -1,5 +1,5 @@
 # Settings and helpers for the VM lab (hack/lab/*.sh). Sourced after hack/lib.sh.
-# Every setting can be overridden from the environment, e.g. LAB_NODES=3 just lab-up.
+# Every setting can be overridden from the environment, e.g. LAB_NODES=3 just lab up.
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # the settings are used by the scripts that source this file
 
@@ -13,7 +13,7 @@ unset THYRA_REPO THYRA_BRANCH THYRA_ALLOWED_SIGNERS THYRA_STATE_DIR THYRA_TALOSC
   THYRA_KUBECONFIG THYRA_URL THYRA_ADMIN_TOKEN THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH \
   THYRA_TLS THYRA_TLS_CERT THYRA_TLS_KEY THYRA_CA_CERT
 
-# Where the lab keeps its state: secrets, Thyra's data, the VMs. `just lab-destroy` removes
+# Where the lab keeps its state: secrets, Thyra's data, the VMs. `just lab destroy` removes
 # it. Downloaded ISOs go in build/lab-cache and survive a destroy.
 LAB_DIR="$PWD/build/lab"
 LAB_CACHE="$PWD/build/lab-cache"
@@ -26,7 +26,7 @@ LAB_CIDR=${LAB_CIDR:-10.5.0.0/24}
 LAB_GATEWAY=${LAB_GATEWAY:-10.5.0.1}
 LAB_THYRA_PORT=${LAB_THYRA_PORT:-18080}
 LAB_FACTORY=${LAB_FACTORY:-https://factory.talos.dev}
-# private-ca: Thyra serves HTTPS with a lab CA (made by lab-up) that the VMs trust through a
+# private-ca: Thyra serves HTTPS with a lab CA (made by `just lab up`) that the VMs trust through a
 # talos.config.early kernel argument and the CLI through THYRA_CA_CERT. off: plain HTTP.
 LAB_TLS=${LAB_TLS:-private-ca}
 
@@ -72,9 +72,9 @@ lab_talosctl_cluster() {
 
 require_tool() { command -v "$1" > /dev/null || die "$1 is missing: $2"; }
 
-# lab_env: load what lab-up recorded (URLs, tokens, IDs) for the other recipes.
+# lab_env: load what `just lab up` recorded (URLs, tokens, IDs) for the other recipes.
 lab_env() {
-  require_file "$LAB_DIR/lab.env" "run 'just lab-up'"
+  require_file "$LAB_DIR/lab.env" "run 'just lab up'"
   set -a
   # shellcheck source=/dev/null
   source "$LAB_DIR/lab.env"

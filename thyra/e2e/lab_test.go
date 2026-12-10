@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-// lab is what `just lab-up` recorded in build/lab/lab.env.
+// lab is what `just lab up` recorded in build/lab/lab.env.
 type lab struct {
 	dir        string
 	nodes      int
@@ -47,7 +47,7 @@ func loadLab(t *testing.T) *lab {
 	get := func(key string) string {
 		v := os.Getenv(key)
 		if v == "" {
-			t.Skipf("%s is not set: run the scenarios with 'just e2e' against a lab from 'just lab-up'", key)
+			t.Skipf("%s is not set: run the scenarios with 'just lab e2e' against a lab from 'just lab up'", key)
 		}
 
 		return v

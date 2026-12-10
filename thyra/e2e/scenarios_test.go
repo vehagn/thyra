@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// TestLab runs the scenarios in order; each needs the ones before it. `just e2e <name>`
+// TestLab runs the scenarios in order; each needs the ones before it. `just lab e2e <name>`
 // runs one of them against a lab where the earlier ones have run.
 func TestLab(t *testing.T) {
 	l := loadLab(t)

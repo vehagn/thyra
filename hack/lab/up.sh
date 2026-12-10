@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# just lab-up: Thyra on this machine and LAB_NODES Talos VMs that boot like the H5s do.
+# just lab up: Thyra on this machine and LAB_NODES Talos VMs that boot like the H5s do.
 #
 # The VMs boot an ISO whose kernel arguments point talos.config at Thyra, as the eMMC ISO
-# does, and wait as pending machines. Nothing is enrolled yet: `just e2e` does that, the
+# does, and wait as pending machines. Nothing is enrolled yet: `just lab e2e` does that, the
 # way an operator would. talosctl only makes the network and the VMs here
 # (--skip-injecting-config): every config comes from Thyra.
 source hack/lab/lib.sh
-lab_remote lab-up "$@"
+lab_remote lab up "$@"
 
 require_tool talosctl "install talosctl $TALOS_VERSION"
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
@@ -15,7 +15,7 @@ if [ "$(uname -s)" = Linux ]; then
   [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable: the lab needs KVM, without nesting"
 fi
 if [ -d "$LAB_DIR/state/$LAB_NAME" ]; then
-  die "the lab exists already: 'just lab-status', or 'just lab-destroy' first"
+  die "the lab exists already: 'just lab status', or 'just lab destroy' first"
 fi
 
 private_dir "$LAB_DIR" "$LAB_DIR/configs"
@@ -130,5 +130,5 @@ mkdir -p "$LAB_DIR/talosctl"
   --extra-disks-drivers mmc,nvme)
 
 echo
-echo "The VMs are booting and will show up in Thyra as pending: 'just lab-status'."
-echo "Then 'just e2e' enrols and bootstraps them."
+echo "The VMs are booting and will show up in Thyra as pending: 'just lab status'."
+echo "Then 'just lab e2e' enrols and bootstraps them."

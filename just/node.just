@@ -1,0 +1,62 @@
+import "common.just"
+
+set working-directory := ".."
+
+[private]
+default:
+    @just --list node --unsorted
+
+# Create a node's enrolment token (once) and print its sha256 for talos/machines.yaml
+token name:
+    #!/usr/bin/env bash
+    {{lib}}
+    private_dir "$SECRETS" "$SECRETS/nodes"
+    t="$SECRETS/nodes/{{name}}.token"
+    [ -f "$t" ] || { openssl rand -hex 32 > "$t"; chmod 600 "$t"; }
+    echo "tokenSha256 for {{name}}: $(sha256 "$(tr -d '\n' < "$t")")"
+
+# source=factory starts from the Image Factory installer for our schematic; source=local
+# starts from installer-base and adds the extensions here (needs crane and yq). Either way
+# the token is added on this machine and never sent anywhere.
+#
+# Build a node's bootstrap ISO: our extensions plus a talos.config pointing at Thyra with its token
+iso name source=image_source: (token name)
+    #!/usr/bin/env bash
+    {{lib}}
+    token=$(tr -d '\n' < "$SECRETS/nodes/{{name}}.token")
+    case "{{source}}" in
+      factory)
+        require_schematic
+        args=(--base-installer-image "{{factory}}/metal-installer/$SCHEMATIC_ID:$TALOS_VERSION")
+        # A self-hosted factory speaks plain HTTP.
+        [ "{{factory_is_public}}" = true ] || args+=(--insecure) ;;
+      local)
+        local_base_args ;;
+      *) die "source must be factory or local" ;;
+    esac
+    out=build/iso/{{name}}
+    iso="build/iso/{{name}}-$TALOS_VERSION.iso"
+    private_dir build/iso
+    # A Thyra with a private CA: Talos trusts its CA before it fetches talos.config.
+    if [ "$THYRA_TLS" = files ]; then
+      require_file "$THYRA_CA_CERT" "run 'just thyra ca'"
+      args+=(--extra-kernel-arg "talos.config.early=$(talos_trust_early "$THYRA_CA_CERT")")
+    fi
+    imager "$out" iso --arch amd64 "${args[@]}" \
+      --extra-kernel-arg "talos.config={{thyra_url}}/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
+    mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"
+    echo "$iso (contains the node's token: don't share it)"
+
+# The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a
+# USB stick, an SD card. disk is the whole disk: disk4 on macOS (`diskutil list external`),
+# /dev/sdb or /dev/disk/by-id/usb-... on Linux. It refuses internal, mounted or oversized
+# disks (FLASH_ALLOW_INTERNAL, FLASH_MAX_GB), asks before it erases, and reads the image back.
+#
+# Write a node's ISO to its boot medium (eMMC in an adapter, USB stick, SD card) and verify it
+flash name disk:
+    #!/usr/bin/env bash
+    {{lib}}
+    iso="build/iso/{{name}}-$TALOS_VERSION.iso"
+    require_file "$iso" "run 'just node iso {{name}}'"
+    hack/flash.sh "$iso" "{{disk}}"
+

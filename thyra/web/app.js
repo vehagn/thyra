@@ -53,7 +53,7 @@ function notes(m) {
 }
 
 function approveCommand(m) {
-  return "just thyra-approve " + m.uuid + " <config.yaml> <token-sha256>";
+  return "just thyra approve " + m.uuid + " <config.yaml> <token-sha256>";
 }
 
 async function act(method, path, what) {

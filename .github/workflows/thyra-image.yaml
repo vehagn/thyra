@@ -30,7 +30,7 @@ jobs:
         working-directory: thyra
         run: go vet ./... && go test ./...
       # Every config in talos/, with throwaway secrets and dummy values, must render and
-      # validate. Same check as `just render-check`.
+      # validate. Same check as `just talos check`.
       - name: Render check
         run: |
           set -a; source talos/versions.env; set +a

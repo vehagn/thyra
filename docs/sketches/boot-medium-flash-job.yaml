@@ -18,7 +18,7 @@
 #
 # The node keeps running from its OS disk throughout; the medium only matters the next
 # time the node is reset and boots into enrolment. A failed write is fixed by running
-# the Job again, or by `just node-flash` on a laptop.
+# the Job again, or by `just node flash` on a laptop.
 #
 # One Job per node. Before applying:
 #   kubectl create secret generic thyra-token-node-1 -n boot-medium-flash \

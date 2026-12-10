@@ -288,7 +288,7 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 	requireCommand(t, l, "sync")
 
 	if l.upgradeSchematic == "" {
-		t.Skip("LAB_UPGRADE_SCHEMATIC_ID is not set: the lab is from an older lab-up")
+		t.Skip("LAB_UPGRADE_SCHEMATIC_ID is not set: the lab is from an older `just lab up`")
 	}
 
 	nodes := l.enrolled(t)

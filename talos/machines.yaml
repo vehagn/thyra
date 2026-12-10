@@ -1,13 +1,13 @@
 # Machine inventory: one entry per approved machine. No secrets in here.
 #
-# A machine shows up as pending in Thyra (`just thyra-machines`) when it boots
+# A machine shows up as pending in Thyra (`just thyra machines`) when it boots
 # from its boot medium (eMMC, USB stick, SD card). Compare the serial with the label on the board and add it here. Its config
 # is common/, then <role>/, then nodes/<name>/, with the hostname set to its name
-# (`just render <name>` to see it).
+# (`just talos render <name>` to see it).
 #
 # address is where Thyra reaches the machine's Talos API once it is installed (gates, sync).
 #
-# tokenSha256 is printed by `just node-token <name>`. The token itself lives only in the
+# tokenSha256 is printed by `just node token <name>`. The token itself lives only in the
 # node's boot ISO and in .secrets/nodes/, so the hash is safe to commit.
 machines: []
 # - name: node-1             # any DNS label: lower case, digits and hyphens

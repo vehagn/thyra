@@ -6,9 +6,9 @@ name: e2e
 on:
   push:
     branches: [main]
-    paths: ["thyra/**", "talos/**", "hack/**", "justfile", ".github/workflows/e2e.yaml"]
+    paths: ["thyra/**", "talos/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
   pull_request:
-    paths: ["thyra/**", "talos/**", "hack/**", "justfile", ".github/workflows/e2e.yaml"]
+    paths: ["thyra/**", "talos/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -104,12 +104,12 @@ jobs:
       - name: Lab up
         env:
           LAB_NODES: ${{ inputs.nodes || '3' }}
-        run: just lab-up
+        run: just lab up
       - name: Scenarios
-        run: just e2e
+        run: just lab e2e
       - name: Status
         if: always()
-        run: just lab-status || true
+        run: just lab status || true
       - name: Collect logs
         if: failure()
         run: |
@@ -124,4 +124,4 @@ jobs:
           path: logs/
       - name: Lab destroy
         if: always()
-        run: just lab-destroy || true
+        run: just lab destroy || true

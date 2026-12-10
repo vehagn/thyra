@@ -14,7 +14,7 @@ THYRA_REPO=${THYRA_REPO:-https://github.com/vehagn/thyra}
 THYRA_STATE_DIR=${THYRA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/thyra}
 THYRA_ALLOWED_SIGNERS=${THYRA_ALLOWED_SIGNERS:-${XDG_CONFIG_HOME:-$HOME/.config}/thyra/allowed_signers}
 # THYRA_TLS: acme (the default, and preferred) gets a public certificate from Let's Encrypt.
-# files serves a certificate from your own CA (`just thyra-ca`): the CLI trusts that CA,
+# files serves a certificate from your own CA (`just thyra ca`): the CLI trusts that CA,
 # node ISOs carry it, and the cluster's Thyra gets it in its Secret.
 THYRA_TLS=${THYRA_TLS:-acme}
 if [ "$THYRA_TLS" = files ]; then
@@ -43,7 +43,7 @@ require_var() { [ -n "${!1:-}" ] || die "$1 is not set: $2"; }
 private_dir() { mkdir -p "$@" && chmod 700 "$@"; }
 
 require_schematic() {
-  [[ "$SCHEMATIC_ID" != *TODO* ]] || die "set SCHEMATIC_ID in talos/versions.env ('just talos-schematic')"
+  [[ "$SCHEMATIC_ID" != *TODO* ]] || die "set SCHEMATIC_ID in talos/versions.env ('just talos schematic')"
 }
 
 # local_base_args: set the array args to the imager arguments that start from
@@ -116,4 +116,11 @@ CNF
 talos_trust_early() {
   { printf 'apiVersion: v1alpha1\nkind: TrustedRootsConfig\nname: thyra-ca\ncertificates: |\n'
     sed 's/^/  /' "$1"; } | zstd -q -19 -c | base64 | tr -d '\n'
+}
+
+# thyra_repo_cli <command> <args...>: thyra_cli with the repo, state and trusted signers
+# that the plan, sync, bootstrap and etcd-snapshot commands follow.
+thyra_repo_cli() {
+  thyra_cli "$1" --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" \
+    --allowed-signers "$THYRA_ALLOWED_SIGNERS" "${@:2}"
 }

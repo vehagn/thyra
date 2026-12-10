@@ -1,7 +1,7 @@
 # One Thyra. Recreate, never two at once: the sync lease guards the cluster, and the
 # state folder is a single-writer volume.
 #
-# The Secret "thyra" is made outside git (just thyra-cluster-secret): the admin token
+# The Secret "thyra" is made outside git (just thyra cluster-secret): the admin token
 # hash, the web password hash, allowed_signers, and either the Cloudflare token and ACME
 # email (THYRA_TLS=acme) or the certificate from the private CA (THYRA_TLS=files, as
 # tls.crt and tls.key, reloaded hourly, so renewing is re-running the recipe).

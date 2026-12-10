@@ -53,7 +53,7 @@ and keep nothing.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
 THYRA_ADMIN_TOKEN, or take --url and --token. THYRA_CA_CERT (--ca-cert) adds a CA
-to trust, for a Thyra whose certificate comes from a private CA (just thyra-ca).
+to trust, for a Thyra whose certificate comes from a private CA (just thyra ca).
 `
 
 func dispatch(args []string) error {

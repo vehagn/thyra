@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# just lab-status: the VMs, and the machines Thyra has seen.
+# just lab status: the VMs, and the machines Thyra has seen.
 source hack/lab/lib.sh
-lab_remote lab-status "$@"
+lab_remote lab status "$@"
 lab_env
 lab_talosctl_cluster show
 echo

@@ -42,7 +42,7 @@ type rolloutStatus struct {
 
 // gitRepo is the lab's git repo of its talos/ folder, with a signing key Thyra is told to
 // trust and one it isn't. It lives in the lab folder, so the scenarios after sync-signed
-// (and `just e2e <scenario>` on its own) carry on from the same history.
+// (and `just lab e2e <scenario>` on its own) carry on from the same history.
 type gitRepo struct {
 	dir, trusted, stranger, allowed string
 }
