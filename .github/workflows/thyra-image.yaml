@@ -2,7 +2,9 @@ name: thyra image
 
 on:
   push:
+    branches: [main]
     tags: ["thyra/v*"]
+    paths: ["thyra/**", "talos/**", ".github/workflows/thyra-image.yaml"]
   pull_request:
     paths: ["thyra/**", "talos/**", ".github/workflows/thyra-image.yaml"]
 
@@ -36,7 +38,7 @@ jobs:
       - name: Image tag
         id: tag
         run: |
-          if [ "$GITHUB_EVENT_NAME" = push ]; then echo "tag=${GITHUB_REF_NAME#thyra/}"; else echo "tag=dev"; fi >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then echo "tag=${GITHUB_REF_NAME#thyra/}"; else echo "tag=dev"; fi >> "$GITHUB_OUTPUT"
       # The Containerfile cross-compiles in its build stage and has no RUN in the final
       # stage, so no emulation is needed for arm64.
       - name: Build
@@ -49,7 +51,7 @@ jobs:
           containerfiles: thyra/Containerfile
           platforms: linux/amd64,linux/arm64
       - name: Push
-        if: github.event_name == 'push'
+        if: github.ref_type == 'tag'
         uses: redhat-actions/push-to-registry@v2
         with:
           image: ${{ steps.build.outputs.image }}
