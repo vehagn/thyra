@@ -118,7 +118,7 @@ func scenarioEnrol(t *testing.T, l *lab) {
 		UUID        string `yaml:"uuid" json:"uuid"`
 		MAC         string `yaml:"mac,omitempty" json:"-"`
 		TokenSHA256 string `yaml:"tokenSha256" json:"-"`
-		Addr        string `yaml:"-" json:"addr"`
+		Addr        string `yaml:"address" json:"addr"`
 	}
 
 	entries := make([]entry, 0, len(pending))

@@ -56,6 +56,8 @@ mkdir -p "$LAB_DIR/talos/nodes" "$LAB_DIR/talos/worker"
 cp -R talos/common "$LAB_DIR/talos/common"
 cp -R hack/lab/talos/. "$LAB_DIR/talos/"
 echo "machines: []" > "$LAB_DIR/talos/machines.yaml"
+# What Thyra reads from a repository: the version and the lab's install schematic.
+printf 'TALOS_VERSION=%s\nSCHEMATIC_ID=%s\n' "$TALOS_VERSION" "$install_id" > "$LAB_DIR/talos/versions.env"
 
 cat > "$LAB_DIR/lab.env" <<ENV
 LAB_DIR=$LAB_DIR
