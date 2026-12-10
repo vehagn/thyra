@@ -1,0 +1,10 @@
+# Install onto the lab's OS disk, the only virtio disk. The eMMC stand-in (mmc) and the
+# Ceph disk (NVMe) must stay untouched.
+apiVersion: v1alpha1
+kind: UnattendedInstallConfig
+installer:
+  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
+provisioning:
+  diskSelector:
+    match: disk.transport == "virtio"
+  wipe: true

@@ -1,0 +1,4 @@
+# The lab cluster. Its endpoint is the first VM: the lab has no VIP, because the VMs' link
+# names differ between amd64 and arm64.
+name: thyra-lab
+endpoint: https://10.5.0.2:6443

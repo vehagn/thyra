@@ -20,6 +20,8 @@ talos/
 thyra/                Thyra, the enrolment service (Go): runs on the coordinator now, may move into the cluster
 docs/sketches/        untested designs (the in-cluster eMMC writer)
 hack/lib.sh           shared helpers the justfile recipes source
+hack/lab/             the test lab: Talos VMs that boot like the H5s, with Thyra on this machine
+thyra/e2e/            end-to-end scenarios against the lab (build tag e2e)
 hack/extension-images.sh  pinned extension image refs for a Talos version (local builds)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
@@ -224,6 +226,55 @@ Things learned from the Talos 1.14.7 source that shape this:
   disks or a TPM key on this path.
 
 Rendering a node's config and pushing it in one step comes with the main cluster.
+
+## Test lab
+
+`just lab-up` starts Thyra on this machine and four Talos VMs shaped like the H5s. `just
+e2e` then drives Thyra through what happens on bootstrap day. It is the "single-host
+virtualisation lab" layer of Dataverket's test environments (their ADR 003), and borrows
+from their akkurat-nok-nett workshop: machines boot a fixed ISO, ask an HTTP service what
+to do, and install. The [design proposal](https://claude.ai/artifact/5osUuNkrwifQmqENNxSssp)
+has the layers and the scenarios still to come.
+
+```
+just lab-up              # Thyra on :18080, 4 VMs that boot and wait as pending machines
+just lab-status          # the VMs, and what Thyra has seen
+just e2e                 # every scenario in order; `just e2e enrol` runs one
+just lab-destroy         # stop Thyra, remove the VMs (downloaded ISOs stay in build/lab-cache)
+```
+
+The VMs run the host's architecture, so nothing is nested or emulated:
+
+| Host | VMs | Extensions | Needs |
+|---|---|---|---|
+| Apple silicon Mac | arm64, QEMU with `hvf` | none (`LAB_SCHEMATIC=plain`): the H5 ones are x86 only | `brew install qemu siderolabs/tap/talosctl just yq jq go` |
+| x86_64 Linux | amd64, QEMU with KVM | the H5s' own, from `talos/schematic.yaml` | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, passwordless sudo |
+
+`talosctl cluster create` needs sudo on both, for the bridge or vmnet and the VMs' network.
+With `LAB_HOST=<ssh host>`, the lab recipes copy this checkout to that machine and run
+there, so a Mac can drive the x86 lab. `.secrets/` and `build/` are not copied.
+
+Each VM has a virtio OS disk, an mmc disk in place of the eMMC, and an NVMe disk in place
+of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point `talos.config`
+at Thyra on the bridge gateway, `10.5.0.1`, like the eMMC ISO does. One enrolment token
+serves every VM, and it goes to Image Factory inside the schematic: it is a lab token,
+made fresh by `lab-up`, never a real one. `talosctl` only makes the network and the VMs
+(`--skip-injecting-config`); every config comes from Thyra.
+
+The scenarios run in order, each after the one before it:
+
+| Scenario | What it checks |
+|---|---|
+| `token` | Thyra serves an approved config only for the right token, and only once |
+| `enrol` | the VMs show up as pending with the lab's token; after `machines.yaml`, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the eMMC and Ceph disks alone |
+| `bootstrap` | etcd bootstraps on lab-01; `talosctl health` passes and etcd has one member per VM |
+
+`talosctl bootstrap` stands in for Thyra until Thyra bootstraps the cluster itself. Signed
+sync, rollouts, gates, upgrades and the handover into the cluster join as Thyra gains them.
+
+Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
+`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_THYRA_PORT` (18080), `LAB_CIDR`
+(10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
 
 ## Talos 1.14 findings
 
