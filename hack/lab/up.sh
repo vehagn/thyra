@@ -117,7 +117,8 @@ fi
 echo "5. $LAB_NODES VMs: an OS disk, an mmc disk standing in for the eMMC, an NVMe disk for Ceph"
 # The OS disk is the first disk, because talosctl stops attaching the ISO once the first disk
 # has partitions: that is how a VM boots from disk after its install. An mmc disk must be a
-# power of two in size.
+# power of two in size. talosctl allocates the disk files in full, so they add up: about
+# 18 GB a VM with these sizes (a CI runner has well under 100 GB free).
 # talosctl writes the configs it generated (and we don't use) to the working directory.
 mkdir -p "$LAB_DIR/talosctl"
 (cd "$LAB_DIR/talosctl" && lab_talosctl_cluster create dev \
@@ -125,8 +126,8 @@ mkdir -p "$LAB_DIR/talosctl"
   --cidr "$LAB_CIDR" --controlplanes "$LAB_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
   --iso-path "$iso" --skip-injecting-config --wait=false \
-  --disk-driver virtio --disk 12288 \
-  --extra-disks 2 --extra-disks-on-controlplanes --extra-disks-size 8192 \
+  --disk-driver virtio --disk 10240 \
+  --extra-disks 2 --extra-disks-on-controlplanes --extra-disks-size 4096 \
   --extra-disks-drivers mmc,nvme)
 
 echo
