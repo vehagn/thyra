@@ -37,6 +37,10 @@ case "$LAB_SCHEMATIC" in
 esac
 schematic_id() { curl -fsS -X POST --data-binary @- "$LAB_FACTORY/schematics" | jq -r .id; }
 install_id=$(printf '%s\n' "$install_schematic" | schematic_id)
+# The upgrade scenario moves the nodes to this one: the same Talos with one more kernel
+# argument, so an upgrade needs no second Talos release and is easy to see in /proc/cmdline.
+upgrade_id=$(printf '%s\n' "$install_schematic" |
+  yq '.customization.extraKernelArgs += ["thyra.lab=upgraded"]' | schematic_id)
 config_url="http://$LAB_GATEWAY:$LAB_THYRA_PORT/v1/config"
 # ${uuid}, ${serial} and ${mac} stay literal: Talos fills them in at boot.
 # shellcheck disable=SC2016
@@ -48,7 +52,7 @@ if [ ! -f "$iso" ]; then
   curl -fL --progress-bar -o "$iso.part" "$LAB_FACTORY/image/$boot_id/$TALOS_VERSION/metal-$LAB_ARCH.iso"
   mv "$iso.part" "$iso"
 fi
-echo "   install schematic $install_id, boot ISO $iso"
+echo "   install schematic $install_id, upgrade schematic $upgrade_id, boot ISO $iso"
 
 echo "3. The lab's talos/ folder: the repo's common/, the lab's cluster and install disk"
 rm -rf "$LAB_DIR/talos"
@@ -75,6 +79,7 @@ THYRA_ADMIN_TOKEN=$admin_token
 THYRA_BIN=$LAB_DIR/thyra
 TALOS_VERSION=$TALOS_VERSION
 SCHEMATIC_ID=$install_id
+LAB_UPGRADE_SCHEMATIC_ID=$upgrade_id
 ENV
 chmod 600 "$LAB_DIR/lab.env"
 

@@ -7,4 +7,4 @@ lab_remote e2e "$@"
 lab_env
 run=TestLab
 [ -n "${1:-}" ] && run="TestLab/^$1\$"
-go -C thyra test -tags e2e ./e2e -run "$run" -v -count 1 -timeout 60m
+go -C thyra test -tags e2e ./e2e -run "$run" -v -count 1 -timeout 90m

@@ -34,6 +34,9 @@ type lab struct {
 	thyraURL   string
 	adminToken string
 	thyraBin   string
+	// upgradeSchematic is the schematic the upgrade scenario moves to; empty in a lab from
+	// before it existed.
+	upgradeSchematic string
 }
 
 func loadLab(t *testing.T) *lab {
@@ -63,6 +66,8 @@ func loadLab(t *testing.T) *lab {
 		thyraURL:   get("THYRA_URL"),
 		adminToken: get("THYRA_ADMIN_TOKEN"),
 		thyraBin:   get("THYRA_BIN"),
+
+		upgradeSchematic: os.Getenv("LAB_UPGRADE_SCHEMATIC_ID"),
 	}
 }
 

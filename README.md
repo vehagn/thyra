@@ -348,10 +348,13 @@ The scenarios run in order, each after the one before it:
 | `token` | Thyra serves an approved config only for the right token, and only once |
 | `enrol` | the VMs show up as pending with the lab's token; after `machines.yaml`, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the eMMC and Ceph disks alone |
 | `bootstrap` | `thyra bootstrap` starts etcd on lab-01, and a second run leaves it alone; `talosctl health` passes and etcd has one member per VM |
-| `sync-signed` | `thyra plan` refuses unsigned commits and commits signed by an unknown key; a trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value. Skips itself until Thyra has `plan` |
+| `sync-signed` | `thyra plan` refuses unsigned commits and commits signed by an unknown key; a trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
+| `gates` | A commit adds an `http` gate the test holds at 503: the rollout blocks at the first node's `gate_before` with no node changed, then finishes in node order once the gate opens. `paused: true` in `rollout.yaml` stops a sync from changing anything until it is lifted |
+| `upgrade` | `versions.env` gets a second schematic (the lab's plus `thyra.lab=upgraded`): every machine plans an upgrade, `thyra sync` drains, upgrades and uncordons them one at a time, and each comes back on a new boot with the argument in `/proc/cmdline` |
+| `handover` | `thyra handover` moves a copy of the lab's state to a second `thyra serve` (standing in for the in-cluster Thyra). Syncs from the old state are refused; lent the bundle with `thyra unlock`, the new Thyra rolls out the next commit by itself |
 
-Rollouts
-with reboots, gates, upgrades and the handover into the cluster join as Thyra gains them.
+`handover` runs last: its new Thyra stops with the test, and the lab's own state is untouched,
+so every scenario can run again on the same lab.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
 `LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_THYRA_PORT` (18080), `LAB_CIDR`

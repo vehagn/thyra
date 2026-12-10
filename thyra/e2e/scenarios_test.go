@@ -28,6 +28,9 @@ func TestLab(t *testing.T) {
 		{"enrol", scenarioEnrol},
 		{"bootstrap", scenarioBootstrap},
 		{"sync-signed", scenarioSyncSigned},
+		{"gates", scenarioGates},
+		{"upgrade", scenarioUpgrade},
+		{"handover", scenarioHandover},
 	} {
 		if !t.Run(s.name, func(t *testing.T) { s.fn(t, l) }) {
 			t.Fatalf("scenario %s failed; the ones after it need it", s.name)
@@ -276,7 +279,7 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 	}
 
 	if hasCommand(l, "bootstrap") {
-		r := newGitRepo(t, l)
+		r := l.repo(t)
 		args := []string{"bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
 			"--allowed-signers", r.allowed, "--state-dir", filepath.Join(l.dir, "thyra-state")}
 
