@@ -21,15 +21,15 @@
 # the Job again, or by `just node-flash` on a laptop.
 #
 # One Job per node. Before applying:
-#   kubectl create secret generic thyra-token-h5-1 -n boot-medium-flash \
-#     --from-file=token=.secrets/nodes/h5-1.token
+#   kubectl create secret generic thyra-token-node-1 -n boot-medium-flash \
+#     --from-file=token=.secrets/nodes/node-1.token
 #   talosctl -n <node> ls -l /dev/disk/by-id         # for BOOT_DISK_ID
 #   talosctl -n <node> get disks                     # size and transport, to set the bounds
 #
 # Open questions to settle in the lab:
 #   - Does the imager's `iso` output need privileged? (It does under podman on the Mac.)
 #   - Is /dev/disk/by-id populated on Talos 1.14 (udevd) for mmc and usb, and what do the
-#     names look like on the H5?
+#     names look like on your hardware?
 #   - Does anything in Talos (block discovery) hold the medium open while we write?
 apiVersion: v1
 kind: Namespace
@@ -42,14 +42,14 @@ metadata:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: boot-medium-flash-h5-1
+  name: boot-medium-flash-node-1
   namespace: boot-medium-flash
 spec:
   backoffLimit: 0            # never retry a disk write on its own
   ttlSecondsAfterFinished: 86400
   template:
     spec:
-      nodeName: h5-1         # pinned: no scheduler, no surprises
+      nodeName: node-1         # pinned: no scheduler, no surprises
       restartPolicy: Never
       hostPID: true          # to read the host's mount table
       automountServiceAccountToken: false
@@ -62,7 +62,7 @@ spec:
           env:
             - name: TOKEN
               valueFrom:
-                secretKeyRef: {name: thyra-token-h5-1, key: token}
+                secretKeyRef: {name: thyra-token-node-1, key: token}
           # $(TOKEN) is expanded by the kubelet. ${uuid} etc. are left for Talos.
           args:
             - iso
@@ -79,8 +79,8 @@ spec:
           env:
             # Stable id of this node's boot medium, from /dev/disk/by-id. Never /dev/sdX or /dev/mmcblkN.
             - {name: BOOT_DISK_ID, value: "mmc-TODO_0x00000000"}
-            # Bounds on its size in bytes. The H5's 64 GB eMMC is about 58 GiB; for a USB
-            # stick set these around its size. Anything outside is not the medium.
+            # Bounds on its size in bytes, set around the medium's size (`talosctl get disks`).
+            # Anything outside is not the medium. These fit a 64 GB eMMC (about 58 GiB).
             - {name: MIN_BYTES, value: "50000000000"}
             - {name: MAX_BYTES, value: "70000000000"}
             - {name: DRY_RUN, value: "true"}   # set to false to write

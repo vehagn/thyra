@@ -143,7 +143,7 @@ one Go package that CI, your laptop and Thyra all share, so they can't disagree 
 what a machine gets.
 
 ```
-just render h5-01        # build/cluster/h5-01.yaml (no name: every machine)
+just render node-1       # build/cluster/node-1.yaml (no name: every machine)
 just render-check        # every config, with throwaway secrets, as CI does
 ```
 
@@ -152,8 +152,8 @@ document before Thyra ever sees it, and CI never needs a real secret.
 
 ## Enrolment
 
-A new machine boots a Talos ISO from its boot medium: the eMMC on the H5s, or a USB stick
-or SD card. The ISO carries one kernel argument, which
+A new machine boots a Talos ISO from its boot medium: whatever it boots first, such as
+an eMMC, a USB stick or an SD card (the eMMC, on the H5s here). The ISO carries one kernel argument, which
 points Talos at Thyra with a token only that machine knows:
 
 ```
@@ -208,10 +208,13 @@ Each machine's boot medium (its eMMC, a USB stick, an SD card) holds an ISO buil
 argument above.
 
 ```
-just node-token h5-01            # once: prints the tokenSha256 for talos/machines.yaml
-just node-iso h5-01              # build/iso/h5-01-<version>.iso, built locally with the imager
-just node-flash h5-01 disk4      # write it to the medium and read it back
+just node-token node-1           # once: prints the tokenSha256 for talos/machines.yaml
+just node-iso node-1             # build/iso/node-1-<version>.iso, built locally with the imager
+just node-flash node-1 disk4     # write it to the medium and read it back
 ```
+
+`node-1` stands for any machine name in `talos/machines.yaml`; the recipes take it from
+there and know nothing about the hardware.
 
 The ISO is built on your laptop with the Talos imager rather than by Image Factory, so the
 token never leaves it. The factory's installer image is the base, so our extensions are

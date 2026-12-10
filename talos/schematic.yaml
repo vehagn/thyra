@@ -2,7 +2,7 @@
 # The ID it maps to goes in versions.env (`just talos-schematic` prints it).
 #
 # The per-node enrolment kernel argument (talos.config=...&token=...) is NOT here:
-# tokens are secret, so the eMMC ISOs are built locally with the imager instead.
+# tokens are secret, so the boot ISOs are built locally with the imager instead.
 customization:
   systemExtensions:
     officialExtensions:
