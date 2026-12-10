@@ -48,8 +48,16 @@ thyra-local tag="dev":
     {{lib}}
     require_file "$SECRETS/thyra.env" "run 'just thyra-init'"
     require_var THYRA_ADMIN_TOKEN "run 'just thyra-init'"
-    require_var CF_DNS_API_TOKEN "set it in $SECRETS/thyra.env"
-    require_var ACME_EMAIL "set it in $SECRETS/thyra.env"
+    tls=()
+    if [ "$THYRA_TLS" = files ]; then
+      require_file "$THYRA_TLS_CERT" "run 'just thyra-test-ca'"
+      tls=(-e THYRA_TLS=files -e THYRA_TLS_CERT=/tls/server.crt -e THYRA_TLS_KEY=/tls/server.key
+        -v "$(cd "$(dirname "$THYRA_TLS_CERT")" && pwd):/tls:ro")
+    else
+      require_var CF_DNS_API_TOKEN "set it in $SECRETS/thyra.env"
+      require_var ACME_EMAIL "set it in $SECRETS/thyra.env"
+      tls=(-e CF_DNS_API_TOKEN -e ACME_EMAIL)
+    fi
     require_var THYRA_ADMIN_PASSWORD_HASH "set a password for the web login with 'just thyra-password'"
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
     private_dir "$THYRA_STATE_DIR"
@@ -61,8 +69,21 @@ thyra-local tag="dev":
       -e THYRA_DOMAIN={{thyra_domain}} -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
       -e THYRA_REPO="$THYRA_REPO" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
       -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
-      -e CF_DNS_API_TOKEN -e ACME_EMAIL \
-      {{thyra_image}}:{{tag}}
+      "${tls[@]}" {{thyra_image}}:{{tag}}
+
+# THYRA_TLS=files (in .secrets/thyra.env or the environment) makes thyra-local serve this
+# certificate, the CLI trust the CA, and node-iso add the CA to the ISO's kernel arguments.
+# The CA is kept, the server certificate made anew. Names default to the Thyra domain.
+#
+# Mint a self-signed test CA and a certificate for Thyra, for testing without Let's Encrypt
+thyra-test-ca *names:
+    #!/usr/bin/env bash
+    {{lib}}
+    names=({{names}})
+    [ ${#names[@]} -gt 0 ] || names=({{thyra_domain}} localhost 127.0.0.1)
+    test_ca "$SECRETS/test-ca" "${names[@]}"
+    echo "$SECRETS/test-ca: ca.crt, server.crt for ${names[*]}"
+    echo "Set THYRA_TLS=files in $SECRETS/thyra.env to use it."
 
 # What the signed head of the repo would change (only reads; extra args go to thyra plan)
 thyra-plan *args:
@@ -203,6 +224,11 @@ node-iso name source=image_source: (node-token name)
     out=build/iso/{{name}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
     private_dir build/iso
+    # A self-signed Thyra: Talos trusts its CA before it fetches talos.config.
+    if [ "$THYRA_TLS" = files ]; then
+      require_file "$THYRA_CA_CERT" "run 'just thyra-test-ca'"
+      args+=(--extra-kernel-arg "talos.config.early=$(talos_trust_early "$THYRA_CA_CERT")")
+    fi
     imager "$out" iso --arch amd64 "${args[@]}" \
       --extra-kernel-arg "talos.config={{thyra_url}}/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
     mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"

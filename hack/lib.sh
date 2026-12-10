@@ -13,6 +13,14 @@ source talos/versions.env
 THYRA_REPO=${THYRA_REPO:-https://github.com/vehagn/thyra}
 THYRA_STATE_DIR=${THYRA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/thyra}
 THYRA_ALLOWED_SIGNERS=${THYRA_ALLOWED_SIGNERS:-${XDG_CONFIG_HOME:-$HOME/.config}/thyra/allowed_signers}
+# THYRA_TLS=files: Thyra serves the self-signed test certificate from `just thyra-test-ca`
+# instead of getting one from Let's Encrypt; the CLI trusts its CA, and node ISOs carry it.
+THYRA_TLS=${THYRA_TLS:-acme}
+if [ "$THYRA_TLS" = files ]; then
+  THYRA_TLS_CERT=${THYRA_TLS_CERT:-.secrets/test-ca/server.crt}
+  THYRA_TLS_KEY=${THYRA_TLS_KEY:-.secrets/test-ca/server.key}
+  THYRA_CA_CERT=${THYRA_CA_CERT:-.secrets/test-ca/ca.crt}
+fi
 set +a
 
 # shellcheck disable=SC2034 # used by the recipes that source this file
@@ -58,4 +66,52 @@ imager() {
 thyra_cli() {
   go build -C thyra -o "$PWD/build/bin/thyra" .
   build/bin/thyra "$@"
+}
+
+# test_ca <dir> <name or IP>...: a CA for testing (kept if <dir>/ca.crt exists) and a fresh
+# server certificate it signs for the given names, as ca.{crt,key} and server.{crt,key}.
+# ECDSA P-256, so the CA stays small enough for a kernel argument (talos_trust_early).
+test_ca() {
+  local dir=$1 san="" i=0 d=0 name
+  shift
+  [ $# -gt 0 ] || die "test_ca: name the server (a DNS name or IP address)"
+  private_dir "$dir"
+  for name in "$@"; do
+    if [[ $name =~ ^[0-9.]+$ || $name == *:* ]]; then i=$((i + 1)); san+="IP.$i = $name"$'\n'
+    else d=$((d + 1)); san+="DNS.$d = $name"$'\n'; fi
+  done
+  cat > "$dir/openssl.cnf" <<CNF
+[req]
+distinguished_name = dn
+[dn]
+[ca]
+basicConstraints = critical, CA:TRUE, pathlen:0
+keyUsage = critical, keyCertSign, cRLSign
+subjectKeyIdentifier = hash
+[server]
+basicConstraints = critical, CA:FALSE
+keyUsage = critical, digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = @alt
+[alt]
+$san
+CNF
+  if [ ! -f "$dir/ca.crt" ]; then
+    openssl ecparam -name prime256v1 -genkey -noout -out "$dir/ca.key"
+    openssl req -x509 -new -key "$dir/ca.key" -sha256 -days 3650 -subj "/CN=Thyra test CA" \
+      -config "$dir/openssl.cnf" -extensions ca -out "$dir/ca.crt"
+  fi
+  openssl ecparam -name prime256v1 -genkey -noout -out "$dir/server.key"
+  openssl req -new -key "$dir/server.key" -subj "/CN=$1" -config "$dir/openssl.cnf" -out "$dir/server.csr"
+  openssl x509 -req -in "$dir/server.csr" -CA "$dir/ca.crt" -CAkey "$dir/ca.key" -CAcreateserial \
+    -days 397 -sha256 -extfile "$dir/openssl.cnf" -extensions server -out "$dir/server.crt" 2> /dev/null
+  rm -f "$dir/server.csr"
+  chmod 600 "$dir"/*.key
+}
+
+# talos_trust_early <ca.crt>: the value of a talos.config.early kernel argument that makes
+# Talos trust the CA before it fetches talos.config (a TrustedRootsConfig, zstd and base64).
+talos_trust_early() {
+  { printf 'apiVersion: v1alpha1\nkind: TrustedRootsConfig\nname: thyra-test-ca\ncertificates: |\n'
+    sed 's/^/  /' "$1"; } | zstd -q -19 -c | base64 | tr -d '\n'
 }

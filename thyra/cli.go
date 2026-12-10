@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -50,7 +52,8 @@ cluster's secrets bundle while they run: they mint short-lived certificates from
 and keep nothing.
 
 The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
-THYRA_ADMIN_TOKEN, or take --url and --token.
+THYRA_ADMIN_TOKEN, or take --url and --token. THYRA_CA_CERT (--ca-cert) adds a CA
+to trust, for a Thyra with a self-signed test certificate (just thyra-test-ca).
 `
 
 func dispatch(args []string) error {
@@ -111,6 +114,7 @@ type client struct {
 func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 	u := fs.String("url", os.Getenv("THYRA_URL"), "Thyra URL (THYRA_URL)")
 	t := fs.String("token", os.Getenv("THYRA_ADMIN_TOKEN"), "admin token (THYRA_ADMIN_TOKEN)")
+	ca := fs.String("ca-cert", os.Getenv("THYRA_CA_CERT"), "PEM file of a CA to trust besides the system's, for a test certificate (THYRA_CA_CERT)")
 
 	return func() (*client, error) {
 		if *u == "" {
@@ -121,8 +125,40 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 			return nil, errors.New("set THYRA_ADMIN_TOKEN or --token")
 		}
 
-		return &client{base: strings.TrimRight(*u, "/"), token: *t, http: &http.Client{Timeout: 30 * time.Second}}, nil
+		transport, err := clientTransport(*ca)
+		if err != nil {
+			return nil, err
+		}
+
+		return &client{base: strings.TrimRight(*u, "/"), token: *t, http: &http.Client{Timeout: 30 * time.Second, Transport: transport}}, nil
 	}
+}
+
+// clientTransport is the default transport, also trusting the CA in caFile when it is set:
+// a self-signed Thyra in a test lab, without touching the system's trust store.
+func clientTransport(caFile string) (*http.Transport, error) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if caFile == "" {
+		return transport, nil
+	}
+
+	pem, err := os.ReadFile(caFile)
+	if err != nil {
+		return nil, fmt.Errorf("THYRA_CA_CERT: %w", err)
+	}
+
+	pool, err := x509.SystemCertPool()
+	if err != nil {
+		pool = x509.NewCertPool()
+	}
+
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, fmt.Errorf("THYRA_CA_CERT: no PEM certificate in %s", caFile)
+	}
+
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+
+	return transport, nil
 }
 
 func (c *client) do(method, path string, body io.Reader) ([]byte, error) {

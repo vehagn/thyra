@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -174,7 +176,7 @@ func (l *lab) fetchConfig(t *testing.T, uuid, token string) int {
 		t.Fatal(err)
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := l.httpClient(t).Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,6 +185,32 @@ func (l *lab) fetchConfig(t *testing.T, uuid, token string) int {
 	_, _ = io.Copy(io.Discard, resp.Body)
 
 	return resp.StatusCode
+}
+
+// httpClient talks to the lab's Thyra: over HTTPS it trusts the lab's CA (THYRA_CA_CERT),
+// as the VMs do, and nothing else.
+func (l *lab) httpClient(t *testing.T) *http.Client {
+	t.Helper()
+
+	ca := os.Getenv("THYRA_CA_CERT")
+	if ca == "" {
+		return http.DefaultClient
+	}
+
+	pem, err := os.ReadFile(ca)
+	if err != nil {
+		t.Fatalf("THYRA_CA_CERT: %v", err)
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		t.Fatalf("THYRA_CA_CERT: no certificate in %s", ca)
+	}
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+
+	return &http.Client{Transport: transport, Timeout: 30 * time.Second}
 }
 
 // nodeName is the lab's name for the n-th VM, counted from 0: lab-01 and up.

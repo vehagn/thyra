@@ -497,6 +497,23 @@ laptop's USB ports and a browser, so run those two outside it.
    token hash, commit, and `just thyra-unlock`.
 8. Once the first control plane is installed, `just cluster-bootstrap`.
 
+### A self-signed certificate for testing
+
+To try Thyra without Let's Encrypt or Cloudflare, `just thyra-test-ca [names...]` makes a
+test CA and a certificate for Thyra in `.secrets/test-ca/` (names default to the Thyra
+domain, `localhost` and `127.0.0.1`; add the laptop's IP address if nodes use it). Then set
+`THYRA_TLS=files` in `.secrets/thyra.env`:
+
+- `just thyra-local` serves that certificate and needs no Cloudflare token or ACME email.
+- The CLI trusts the CA through `THYRA_CA_CERT` (or `--ca-cert`), not the system's store.
+- `just node-iso` adds a `talos.config.early` kernel argument with the CA as a
+  `TrustedRootsConfig`, so the node trusts Thyra before it fetches its config. The CA's
+  certificate is public, so this is safe, but only the CA's holder can mint certificates
+  the nodes accept: keep `ca.key` in `.secrets/`.
+
+Make the node ISOs again after `just thyra-test-ca` makes a new CA. The CA stays unless
+`.secrets/test-ca/ca.crt` is removed; the server certificate is made anew each time.
+
 ### Secrets
 
 Nothing secret is committed. `.secrets/` holds the cluster's secrets bundle, Thyra's admin
@@ -624,8 +641,8 @@ The VMs run the host's architecture, so nothing is nested or emulated:
 
 | Host | VMs | Extensions | Needs |
 |---|---|---|---|
-| Apple silicon Mac | arm64, QEMU with `hvf` | none (`LAB_SCHEMATIC=plain`), as the H5 ones are x86 only | `brew install qemu siderolabs/tap/talosctl just yq jq go` |
-| x86_64 Linux | amd64, QEMU with KVM | the H5s' own, from `talos/schematic.yaml` | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, passwordless sudo |
+| Apple silicon Mac | arm64, QEMU with `hvf` | none (`LAB_SCHEMATIC=plain`), as the H5 ones are x86 only | `brew install qemu siderolabs/tap/talosctl just yq jq go zstd` |
+| x86_64 Linux | amd64, QEMU with KVM | the H5s' own, from `talos/schematic.yaml` | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, zstd, passwordless sudo |
 
 `talosctl cluster create` needs sudo on both, for the bridge and the VMs' network. With
 `LAB_HOST=<ssh host>`, the lab recipes copy this checkout to that machine and run there,
@@ -636,6 +653,12 @@ of the Ceph drive. They boot an Image Factory ISO whose kernel arguments point
 `talos.config` at Thyra on the bridge gateway (`10.5.0.1`), the way the eMMC ISO does. One
 enrolment token, made fresh by `lab-up`, serves every VM. `talosctl` only makes the
 network and the VMs (`--skip-injecting-config`), and every config comes from Thyra.
+
+Thyra serves HTTPS with a self-signed certificate from a CA that `lab-up` makes for the
+lab (`build/lab/tls/`). The VMs trust it the way a node with a test certificate would: a
+`talos.config.early` kernel argument carries a `TrustedRootsConfig` with the CA, which
+Talos loads before it fetches `talos.config`. The CLI and the scenarios trust it through
+`THYRA_CA_CERT`. `LAB_TLS=off` runs the lab over plain HTTP instead.
 
 The scenarios run in order, each building on the one before:
 
@@ -653,7 +676,7 @@ All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs l
 leaves the lab's own state untouched, so every scenario can run again on the same lab.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
-`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
+`LAB_ARCH`, `LAB_SCHEMATIC` (`h5` or `plain`), `LAB_TLS` (`self-signed` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
 (10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
 
 ## Caveats

@@ -10,7 +10,8 @@ source hack/lib.sh
 # .secrets/thyra.env at the real server). The lab's Thyra must not follow any of them: the
 # scenarios pass their own throwaway repo and keys.
 unset THYRA_REPO THYRA_BRANCH THYRA_ALLOWED_SIGNERS THYRA_STATE_DIR THYRA_TALOSCONFIG \
-  THYRA_KUBECONFIG THYRA_URL THYRA_ADMIN_TOKEN THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH
+  THYRA_KUBECONFIG THYRA_URL THYRA_ADMIN_TOKEN THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH \
+  THYRA_TLS THYRA_TLS_CERT THYRA_TLS_KEY THYRA_CA_CERT
 
 # Where the lab keeps its state: secrets, Thyra's data, the VMs. `just lab-destroy` removes
 # it. Downloaded ISOs go in build/lab-cache and survive a destroy.
@@ -25,6 +26,9 @@ LAB_CIDR=${LAB_CIDR:-10.5.0.0/24}
 LAB_GATEWAY=${LAB_GATEWAY:-10.5.0.1}
 LAB_THYRA_PORT=${LAB_THYRA_PORT:-18080}
 LAB_FACTORY=${LAB_FACTORY:-https://factory.talos.dev}
+# self-signed: Thyra serves HTTPS with a lab CA (made by lab-up) that the VMs trust through a
+# talos.config.early kernel argument and the CLI through THYRA_CA_CERT. off: plain HTTP.
+LAB_TLS=${LAB_TLS:-self-signed}
 
 # The VMs run the host's own architecture, so no CPU is emulated: arm64 on an Apple
 # silicon Mac (QEMU with hvf), amd64 on x86 Linux (QEMU with KVM).

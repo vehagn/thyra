@@ -11,7 +11,7 @@ ARG TARGETARCH
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       podman buildah fuse-overlayfs uidmap \
-      jq openssl perl curl ca-certificates git less \
+      jq openssl perl curl ca-certificates git less zstd \
  && rm -rf /var/lib/apt/lists/*
 
 # Tool versions and checksums. Update them together.

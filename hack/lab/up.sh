@@ -10,7 +10,7 @@ lab_remote lab-up "$@"
 
 require_tool talosctl "install talosctl $TALOS_VERSION"
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
-for t in curl jq yq go openssl; do require_tool "$t" "see README.md, Test lab"; done
+for t in curl jq yq go openssl zstd; do require_tool "$t" "see README.md, Test lab"; done
 if [ "$(uname -s)" = Linux ]; then
   [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable: the lab needs KVM, without nesting"
 fi
@@ -28,6 +28,14 @@ admin_token=$(openssl rand -hex 32)
 enrol_token=$(openssl rand -hex 32)
 talosctl gen secrets --talos-version "$TALOS_VERSION" -o "$LAB_DIR/secrets.yaml" > /dev/null
 chmod 600 "$LAB_DIR/secrets.yaml"
+case "$LAB_TLS" in
+  self-signed)
+    # A CA of the lab's own, and a certificate for Thyra on the bridge and on localhost.
+    test_ca "$LAB_DIR/tls" "$LAB_GATEWAY" 127.0.0.1 localhost
+    scheme=https ca_cert="$LAB_DIR/tls/ca.crt" ;;
+  off) scheme=http ca_cert="" ;;
+  *) die "LAB_TLS must be self-signed or off" ;;
+esac
 
 echo "2. Schematics and the boot ISO ($LAB_ARCH, $LAB_SCHEMATIC extensions)"
 case "$LAB_SCHEMATIC" in
@@ -41,12 +49,18 @@ install_id=$(printf '%s\n' "$install_schematic" | schematic_id)
 # argument, so an upgrade needs no second Talos release and is easy to see in /proc/cmdline.
 upgrade_id=$(printf '%s\n' "$install_schematic" |
   yq '.customization.extraKernelArgs += ["thyra.lab=upgraded"]' | schematic_id)
-config_url="http://$LAB_GATEWAY:$LAB_THYRA_PORT/v1/config"
+config_url="$scheme://$LAB_GATEWAY:$LAB_THYRA_PORT/v1/config"
 # ${uuid}, ${serial} and ${mac} stay literal: Talos fills them in at boot.
 # shellcheck disable=SC2016
 kernel_arg="talos.config=$config_url"'?uuid=${uuid}&serial=${serial}&mac=${mac}'"&token=$enrol_token"
-boot_id=$(printf '%s\n' "$install_schematic" |
-  KARG="$kernel_arg" yq '.customization.extraKernelArgs = [strenv(KARG)]' | schematic_id)
+boot_args='.customization.extraKernelArgs = [strenv(KARG)]'
+early=""
+if [ "$LAB_TLS" = self-signed ]; then
+  # The CA is public, so it may go to Image Factory; Talos trusts it before it fetches.
+  early="talos.config.early=$(talos_trust_early "$LAB_DIR/tls/ca.crt")"
+  boot_args='.customization.extraKernelArgs = [strenv(KARG), strenv(EARLY)]'
+fi
+boot_id=$(printf '%s\n' "$install_schematic" | KARG="$kernel_arg" EARLY="$early" yq "$boot_args" | schematic_id)
 iso="$LAB_CACHE/boot-$boot_id-$TALOS_VERSION-$LAB_ARCH.iso"
 if [ ! -f "$iso" ]; then
   curl -fL --progress-bar -o "$iso.part" "$LAB_FACTORY/image/$boot_id/$TALOS_VERSION/metal-$LAB_ARCH.iso"
@@ -74,7 +88,8 @@ LAB_TALOS_DIR=$LAB_DIR/talos
 LAB_SECRETS=$LAB_DIR/secrets.yaml
 LAB_ENROL_TOKEN=$enrol_token
 LAB_CONFIG_URL=$config_url
-THYRA_URL=http://127.0.0.1:$LAB_THYRA_PORT
+THYRA_URL=$scheme://127.0.0.1:$LAB_THYRA_PORT
+THYRA_CA_CERT=$ca_cert
 THYRA_ADMIN_TOKEN=$admin_token
 THYRA_BIN=$LAB_DIR/thyra
 TALOS_VERSION=$TALOS_VERSION
@@ -83,16 +98,18 @@ LAB_UPGRADE_SCHEMATIC_ID=$upgrade_id
 ENV
 chmod 600 "$LAB_DIR/lab.env"
 
-echo "4. Thyra on :$LAB_THYRA_PORT, plain HTTP (the lab bridge is private to this machine)"
+echo "4. Thyra on $scheme://$LAB_GATEWAY:$LAB_THYRA_PORT"
 go build -C thyra -o "$LAB_DIR/thyra" .
-THYRA_TLS=off nohup "$LAB_DIR/thyra" serve --listen ":$LAB_THYRA_PORT" --data "$LAB_DIR/thyra-data" \
+tls=(--tls off)
+[ -z "$ca_cert" ] || tls=(--tls files --cert "$LAB_DIR/tls/server.crt" --key "$LAB_DIR/tls/server.key")
+nohup "$LAB_DIR/thyra" serve --listen ":$LAB_THYRA_PORT" --data "$LAB_DIR/thyra-data" "${tls[@]}" \
   --admin-token-sha256 "$(sha256 "$admin_token")" > "$LAB_DIR/thyra.log" 2>&1 &
 echo $! > "$LAB_DIR/thyra.pid"
 for _ in $(seq 50); do
-  curl -fs "http://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null && break
+  curl -fs ${ca_cert:+--cacert "$ca_cert"} "$scheme://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null && break
   sleep 0.2
 done
-if ! curl -fs "http://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null; then
+if ! curl -fs ${ca_cert:+--cacert "$ca_cert"} "$scheme://127.0.0.1:$LAB_THYRA_PORT/healthz" > /dev/null; then
   tail -n 20 "$LAB_DIR/thyra.log" >&2
   die "Thyra did not start: see $LAB_DIR/thyra.log"
 fi

@@ -113,11 +113,12 @@ func cmdHandover(args []string) error {
 
 	if *connect != "" {
 		dialer := &net.Dialer{Timeout: 10 * time.Second}
-		c.http.Transport = &http.Transport{
-			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, *connect)
-			},
+		// Keep the transport's TLS settings (THYRA_CA_CERT); only where it dials changes.
+		transport := c.http.Transport.(*http.Transport).Clone()
+		transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, *connect)
 		}
+		c.http.Transport = transport
 	}
 
 	body, err := json.Marshal(e)

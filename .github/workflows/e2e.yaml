@@ -53,17 +53,21 @@ jobs:
       - name: Vet the scenarios
         working-directory: thyra
         run: go vet -tags e2e ./e2e
-      # The token scenario needs Thyra alone, not the VMs.
+      # The token scenario needs Thyra alone, not the VMs. It runs over HTTPS with a test CA,
+      # as the lab does.
       - name: Token scenario against a local Thyra
         run: |
+          source hack/lib.sh
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
+          test_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
           token=$(openssl rand -hex 32)
-          THYRA_TLS=off "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 --data "$RUNNER_TEMP/data" \
-            --admin-token-sha256 "$(printf %s "$token" | sha256sum | cut -d' ' -f1)" &
+          "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 --data "$RUNNER_TEMP/data" \
+            --tls files --cert "$RUNNER_TEMP/tls/server.crt" --key "$RUNNER_TEMP/tls/server.key" \
+            --admin-token-sha256 "$(sha256 "$token")" &
           sleep 1
           LAB_DIR=$RUNNER_TEMP LAB_NODES=1 LAB_TALOS_DIR=unused LAB_SECRETS=unused LAB_ENROL_TOKEN=unused \
-          LAB_CONFIG_URL=unused THYRA_URL=http://127.0.0.1:18080 THYRA_ADMIN_TOKEN=$token \
-          THYRA_BIN=$RUNNER_TEMP/thyra \
+          LAB_CONFIG_URL=unused THYRA_URL=https://127.0.0.1:18080 THYRA_ADMIN_TOKEN=$token \
+          THYRA_CA_CERT=$RUNNER_TEMP/tls/ca.crt THYRA_BIN=$RUNNER_TEMP/thyra \
             go -C thyra test -tags e2e ./e2e -run 'TestLab/^token$' -v -count 1
 
   lab:
@@ -88,7 +92,7 @@ jobs:
       - name: Install QEMU, talosctl, just and yq
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf zstd
           fetch() { curl -fsSL "$1" -o "$3" && echo "$2  $3" | sha256sum -c -; }
           gh=https://github.com
           fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl
