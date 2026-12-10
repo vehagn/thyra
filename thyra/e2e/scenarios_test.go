@@ -4,7 +4,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -289,24 +288,30 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 		t.Fatalf("health: %v\n%s", err, out)
 	}
 
+	// Each node's EtcdMembers resource holds its own member ID, once it has joined.
 	eventually(t, fmt.Sprintf("%d etcd members", len(nodes)), 5*time.Minute, 10*time.Second, func() error {
-		out, err := l.talosctl(t, "-n", first, "-e", first, "get", "etcdmembers", "-o", "json")
-		if err != nil {
-			return err
+		ids := map[string]string{}
+
+		for _, n := range nodes {
+			out, err := l.talosctl(t, "-n", n.addr, "-e", first, "get", "etcdmembers", "-o", "json")
+			if err != nil {
+				return fmt.Errorf("%s: %w", n.name, err)
+			}
+
+			rs, err := resources(out)
+			if err != nil {
+				return err
+			}
+
+			if len(rs) == 0 || spec(rs[0], "memberID") == "" {
+				return fmt.Errorf("%s is not an etcd member yet", n.name)
+			}
+
+			ids[spec(rs[0], "memberID")] = n.name
 		}
 
-		rs, err := resources(out)
-		if err != nil {
-			return err
-		}
-
-		if len(rs) == 0 {
-			return errors.New("no etcd members resource")
-		}
-
-		ids, _ := rs[0]["spec"].(map[string]any)["memberIds"].([]any)
 		if len(ids) != len(nodes) {
-			return fmt.Errorf("%d members", len(ids))
+			return fmt.Errorf("%d distinct members for %d nodes", len(ids), len(nodes))
 		}
 
 		return nil
