@@ -57,7 +57,8 @@ jobs:
       # as the lab does.
       - name: Token scenario against a local Thyra
         run: |
-          source hack/lib.sh
+          # The lab's settings: hack/lib.sh, minus the real repo, signers and state.
+          source hack/lab/lib.sh
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
           private_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
           token=$(openssl rand -hex 32)
@@ -97,9 +98,10 @@ jobs:
           gh=https://github.com
           fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl
           fetch "$gh/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64" "$YQ_SHA256" yq
-          fetch "$gh/casey/just/releases/download/$JUST_VERSION/just-$JUST_VERSION-x86_64-unknown-linux-musl.tar.gz" "$JUST_SHA256" just.tgz
-          tar -xzf just.tgz just && rm just.tgz
-          sudo install talosctl yq just /usr/local/bin/ && rm talosctl yq just
+          fetch "$gh/casey/just/releases/download/$JUST_VERSION/just-$JUST_VERSION-x86_64-unknown-linux-musl.tar.gz" "$JUST_SHA256" "$RUNNER_TEMP/just.tgz"
+          # Not into the checkout: it has a just/ folder of recipe modules.
+          tar -xzf "$RUNNER_TEMP/just.tgz" -C "$RUNNER_TEMP" just
+          sudo install talosctl yq "$RUNNER_TEMP/just" /usr/local/bin/ && rm talosctl yq
       # A hosted runner has 4 CPUs and 16 GB: three VMs fit, four is for a bigger machine.
       - name: Lab up
         env:
