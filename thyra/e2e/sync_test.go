@@ -65,6 +65,10 @@ func newGitRepo(t *testing.T, l *lab) *gitRepo {
 		t.Fatal(err)
 	}
 
+	if err := os.MkdirAll(r.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
 	run(t, "cp", "-R", l.talosDir, filepath.Join(r.dir, "talos"))
 	r.git(t, "init", "-q", "-b", "main")
 	r.git(t, "config", "user.name", "Thyra lab")
