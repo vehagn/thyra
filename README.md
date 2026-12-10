@@ -88,7 +88,8 @@ thyra/                Thyra (Go)
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
 deploy/thyra/         Thyra in the cluster, for Flux
 hack/lab/             the test lab: Talos VMs that boot like the H5s
-docs/sketches/        untested designs (the in-cluster eMMC writer)
+docs/sketches/        untested designs (the in-cluster boot medium writer)
+hack/flash.sh         writes and verifies a boot medium (`just node-flash`)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
 .secrets/             gitignored: secrets bundle, Thyra's tokens and password hash, node tokens
@@ -151,7 +152,8 @@ document before Thyra ever sees it, and CI never needs a real secret.
 
 ## Enrolment
 
-A new machine boots a Talos ISO from its eMMC. The ISO carries one kernel argument, which
+A new machine boots a Talos ISO from its boot medium: the eMMC on the H5s, or a USB stick
+or SD card. The ISO carries one kernel argument, which
 points Talos at Thyra with a token only that machine knows:
 
 ```
@@ -200,15 +202,15 @@ A few Talos 1.14.7 behaviours, read from its source, shape this:
 - Talos only fills in `uuid`, `serial`, `mac`, `hostname` and `code`. It can't report
   disks or a TPM key on this path.
 
-### The bootstrap image on the eMMC
+### The bootstrap image on the boot medium
 
-Each machine's eMMC holds an ISO built for that machine: our schematic plus the kernel
+Each machine's boot medium (its eMMC, a USB stick, an SD card) holds an ISO built for that machine: our schematic plus the kernel
 argument above.
 
 ```
 just node-token h5-01            # once: prints the tokenSha256 for talos/machines.yaml
 just node-iso h5-01              # build/iso/h5-01-<version>.iso, built locally with the imager
-just node-iso-flash h5-01 disk4  # write it to the eMMC through a USB adapter
+just node-flash h5-01 disk4      # write it to the medium and read it back
 ```
 
 The ISO is built on your laptop with the Talos imager rather than by Image Factory, so the
@@ -217,17 +219,25 @@ in.
 
 It rarely needs rebuilding. The ISO only runs until a machine has its config: what ends
 up on the OS disk is the installer named in the served config, and later Talos upgrades
-come from Thyra, never from the eMMC. Rebuild and reflash only when
+come from Thyra, never from the boot medium. Rebuild and reflash only when
 
 - the served config uses documents the ISO's Talos doesn't know (it validates the config
   before it installs, so keep it on the same minor version),
 - the machine's token is rotated, or Thyra's address changes,
 - or the ISO lacks a driver the machine needs to reach Thyra, in practice the NIC.
 
-Before the cluster exists, take the eMMC module out and write it with an eMMC-to-USB
-adapter. Talos has no shell, so there's no `dd` on the node itself. Once the cluster runs,
-a privileged Job pinned to the node can write it instead, sketched (untested) in
-[docs/sketches/emmc-flash-job.yaml](docs/sketches/emmc-flash-job.yaml).
+`just node-flash` writes any medium plugged into your laptop: an eMMC module in an
+eMMC-to-USB adapter, a USB stick, an SD card. It works on macOS (`disk4`) and Linux
+(`/dev/sdb`, or better a `/dev/disk/by-id/usb-…` name). It refuses internal disks, disks
+with anything mounted, the disk the laptop runs from and anything larger than 256 GB
+(`FLASH_ALLOW_INTERNAL=true`, `FLASH_MAX_GB`), makes you type the disk's name, and
+compares the written bytes with the ISO afterwards.
+
+Talos has no shell, so there's no `dd` on the node itself. Once the cluster runs, a
+privileged Job pinned to the node can write the medium in place, sketched (untested) in
+[docs/sketches/boot-medium-flash-job.yaml](docs/sketches/boot-medium-flash-job.yaml). It
+names the medium by its `/dev/disk/by-id` name, so eMMC, USB and SD are the same Job, and
+it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 
 ### Where Talos images come from
 
@@ -468,8 +478,8 @@ just etcd-snapshot --out etcd.snapshot
 You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
 `CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. The
 devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
-privileged so the Talos imager can run inside it. `node-iso-flash` and `thyra-ui` need a
-Mac and a browser, so run those two outside it.
+privileged so the Talos imager can run inside it. `node-flash` and `thyra-ui` need the
+laptop's USB ports and a browser, so run those two outside it.
 
 1. `just talos-schematic`, and put the ID in `talos/versions.env`.
 2. `just cluster-init` makes the cluster's secrets bundle in `.secrets/`.
@@ -483,7 +493,7 @@ Mac and a browser, so run those two outside it.
    the public DNS-01 challenge.
 6. `just thyra-image` builds the image (or use a published `thyra/v*` tag), and
    `just thyra-local` runs it. Its state stays in `~/.local/state/thyra`.
-7. Build and flash each machine's eMMC, add it to `machines.yaml` with its address and
+7. Build and flash each machine's boot medium (`just node-iso`, `just node-flash`), add it to `machines.yaml` with its address and
    token hash, commit, and `just thyra-unlock`.
 8. Once the first control plane is installed, `just cluster-bootstrap`.
 

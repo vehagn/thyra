@@ -1,31 +1,40 @@
-# SKETCH, untested. Rewrites one node's bootstrap ISO on its eMMC from inside the cluster,
-# so a new Talos minor doesn't mean pulling four eMMC modules and a USB adapter.
+# SKETCH, untested. Rewrites one node's boot medium from inside the cluster, so a new Talos
+# minor doesn't mean pulling modules or sticks out of four machines.
+#
+# The medium is whatever the node boots enrolment from: its eMMC, a USB stick, an SD card.
+# It is named by its stable /dev/disk/by-id name, so the same Job works for all of them:
+#   eMMC        mmc-<name>_0x<serial>
+#   USB stick   usb-<vendor>_<model>_<serial>-0:0
+#   NVMe/SATA   nvme-<model>_<serial>, ata-<model>_<serial>
+# (Writing to a by-id name for anything internal and big is exactly what MAX_BYTES is for.)
 #
 # What it does, on the node named in nodeName:
 #   1. init container: builds the node's ISO with the imager, with the node's Thyra token
 #      from a Secret (the token is in the ISO, so the ISO is never pushed anywhere).
-#   2. main container: resolves the eMMC by its stable /dev/disk/by-id name, refuses unless
-#      it is an mmcblk whole disk of the expected size with nothing on top of it,
-#      writes the ISO, flushes, and reads it back to compare.
+#   2. main container: resolves BOOT_DISK_ID, refuses unless it is a whole disk (not a
+#      partition, loop, device-mapper or RAID device) of the expected size, with nothing
+#      mounted or stacked on it and no Talos system partition on it, writes the ISO,
+#      flushes, and reads it back to compare.
 #
-# The node keeps running from its OS disk throughout; the eMMC only matters the next
+# The node keeps running from its OS disk throughout; the medium only matters the next
 # time the node is reset and boots into enrolment. A failed write is fixed by running
-# the Job again (or with the USB adapter).
+# the Job again, or by `just node-flash` on a laptop.
 #
 # One Job per node. Before applying:
-#   kubectl create secret generic thyra-token-h5-1 -n emmc-flash \
+#   kubectl create secret generic thyra-token-h5-1 -n boot-medium-flash \
 #     --from-file=token=.secrets/nodes/h5-1.token
-#   talosctl -n <node> ls -l /dev/disk/by-id | grep mmc     # for EMMC_ID
+#   talosctl -n <node> ls -l /dev/disk/by-id         # for BOOT_DISK_ID
+#   talosctl -n <node> get disks                     # size and transport, to set the bounds
 #
 # Open questions to settle in the lab:
 #   - Does the imager's `iso` output need privileged? (It does under podman on the Mac.)
-#   - Is /dev/disk/by-id populated for mmc on Talos 1.14 (udevd), and what does the name
-#     look like on the H5's eMMC (expected mmc-<name>_0x<serial>)?
-#   - Does anything in Talos (block discovery) hold the eMMC open while we write?
+#   - Is /dev/disk/by-id populated on Talos 1.14 (udevd) for mmc and usb, and what do the
+#     names look like on the H5?
+#   - Does anything in Talos (block discovery) hold the medium open while we write?
 apiVersion: v1
 kind: Namespace
 metadata:
-  name: emmc-flash
+  name: boot-medium-flash
   labels:
     # Writing a raw block device needs privileged; keep it to this namespace.
     pod-security.kubernetes.io/enforce: privileged
@@ -33,8 +42,8 @@ metadata:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: emmc-flash-h5-1
-  namespace: emmc-flash
+  name: boot-medium-flash-h5-1
+  namespace: boot-medium-flash
 spec:
   backoffLimit: 0            # never retry a disk write on its own
   ttlSecondsAfterFinished: 86400
@@ -68,9 +77,10 @@ spec:
           securityContext:
             privileged: true
           env:
-            # Stable id of this node's eMMC, from /dev/disk/by-id. Never /dev/mmcblkN.
-            - {name: EMMC_ID, value: "mmc-TODO_0x00000000"}
-            # The H5's 64 GB eMMC is about 58 GiB; anything outside this range is not it.
+            # Stable id of this node's boot medium, from /dev/disk/by-id. Never /dev/sdX or /dev/mmcblkN.
+            - {name: BOOT_DISK_ID, value: "mmc-TODO_0x00000000"}
+            # Bounds on its size in bytes. The H5's 64 GB eMMC is about 58 GiB; for a USB
+            # stick set these around its size. Anything outside is not the medium.
             - {name: MIN_BYTES, value: "50000000000"}
             - {name: MAX_BYTES, value: "70000000000"}
             - {name: DRY_RUN, value: "true"}   # set to false to write
@@ -80,26 +90,38 @@ spec:
               iso=/out/metal-amd64.iso
               [ -s "$iso" ] || { echo "no ISO from build-iso"; exit 1; }
 
-              link="/host/dev/disk/by-id/$EMMC_ID"
+              link="/host/dev/disk/by-id/$BOOT_DISK_ID"
               [ -L "$link" ] || { echo "$link not found"; ls /host/dev/disk/by-id; exit 1; }
               name="$(basename "$(readlink -f "$link")")"
               dev="/host/dev/$name"
+              sys="/sys/class/block/$name"
 
-              # A whole mmc disk, not a partition or a boot area (mmcblk0p1, mmcblk0boot0).
-              case "$name" in mmcblk[0-9]|mmcblk[0-9][0-9]) ;; *) echo "$name is not an mmc disk"; exit 1 ;; esac
+              # A whole disk: not a partition (sda1, mmcblk0p1), an mmc boot area
+              # (mmcblk0boot0), or a virtual device.
+              [ -d "$sys" ] || { echo "$sys not found"; exit 1; }
+              [ ! -e "$sys/partition" ] || { echo "$name is a partition"; exit 1; }
+              case "$name" in loop*|dm-*|md*|ram*|zram*|nbd*|mmcblk*boot*|mmcblk*rpmb) echo "$name is not a real disk"; exit 1 ;; esac
               [ -b "$dev" ] || { echo "$dev is not a block device"; exit 1; }
 
               size="$(blockdev --getsize64 "$dev")"
               [ "$size" -ge "$MIN_BYTES" ] && [ "$size" -le "$MAX_BYTES" ] || { echo "$name is $size bytes, outside the expected range"; exit 1; }
 
               # Nothing may sit on it: no device-mapper/md holders, no mounts of it or its partitions.
-              for h in /sys/class/block/$name/holders/* /sys/class/block/$name/$name*/holders/*; do
+              for h in "$sys"/holders/* "$sys"/"$name"*/holders/*; do
                 [ -e "$h" ] && { echo "$name is held by $(basename "$h")"; exit 1; }
               done
-              if grep -Eq "/dev/$name(p[0-9]+)? " /proc/1/mounts; then echo "$name is mounted on the host"; exit 1; fi
+              if grep -Eq "/dev/$name(p?[0-9]+)? " /proc/1/mounts; then echo "$name is mounted on the host"; exit 1; fi
+
+              # Never the Talos system disk, mounted or not.
+              for u in "$sys"/"$name"*/uevent; do
+                [ -e "$u" ] || continue
+                if grep -Eq '^PARTNAME=(META|STATE|EPHEMERAL)$' "$u"; then
+                  echo "$name has a Talos system partition ($(grep PARTNAME "$u")), refusing"; exit 1
+                fi
+              done
 
               isosize="$(stat -c %s "$iso")"
-              echo "writing $iso ($isosize bytes) to $name ($EMMC_ID, $size bytes)"
+              echo "writing $iso ($isosize bytes) to $name ($BOOT_DISK_ID, $size bytes)"
               [ "$DRY_RUN" = false ] || { echo "DRY_RUN: stopping here"; exit 0; }
 
               dd if="$iso" of="$dev" bs=4M conv=fsync

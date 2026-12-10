@@ -222,19 +222,18 @@ talos-installer:
     echo "Pushed $ref@$(crane digest --insecure "$ref")"
     echo "Use it as UnattendedInstallConfig .installer.image to install from the local build."
 
-# Write a node's ISO to its eMMC module in a USB adapter on this Mac (disk: e.g. disk4)
-node-iso-flash name disk:
+# The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a
+# USB stick, an SD card. disk is the whole disk: disk4 on macOS (`diskutil list external`),
+# /dev/sdb or /dev/disk/by-id/usb-... on Linux. It refuses internal, mounted or oversized
+# disks (FLASH_ALLOW_INTERNAL, FLASH_MAX_GB), asks before it erases, and reads the image back.
+#
+# Write a node's ISO to its boot medium (eMMC in an adapter, USB stick, SD card) and verify it
+node-flash name disk:
     #!/usr/bin/env bash
     {{lib}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
     require_file "$iso" "run 'just node-iso {{name}}'"
-    diskutil info {{disk}} | grep -Eq 'Device Location: +External' || die "{{disk}} is not an external disk, refusing"
-    diskutil info {{disk}} | grep -E 'Media Name|Disk Size'
-    read -rp "Erase {{disk}} and write $iso to it? Type the disk name to confirm: " ok
-    [ "$ok" = "{{disk}}" ] || die "aborted"
-    diskutil unmountDisk {{disk}}
-    sudo dd if="$iso" of=/dev/r{{disk}} bs=4m status=progress
-    sync && diskutil eject {{disk}}
+    hack/flash.sh "$iso" "{{disk}}"
 
 # Test lab (hack/lab/, see README.md): Talos VMs that boot like the H5s, with Thyra on this
 # machine. arm64 VMs on an Apple silicon Mac, amd64 on x86 Linux with KVM; no nesting.
