@@ -43,10 +43,17 @@ const TalosDir = "talos"
 
 // Plan is what a commit would change.
 type Plan struct {
-	Commit  *source.Commit `json:"commit,omitempty"`
-	Applied string         `json:"applied,omitempty"`
+	// Commit is the branch head, verified or not. Its fields are repeated flat below for
+	// JSON readers.
+	Commit    *source.Commit `json:"-"`
+	Hash      string         `json:"commit,omitempty"`
+	Subject   string         `json:"subject,omitempty"`
+	Author    string         `json:"author,omitempty"`
+	Signer    string         `json:"signer,omitempty"`
+	Committed time.Time      `json:"committed,omitzero"`
+	Applied   string         `json:"applied,omitempty"`
 	// Phase is state.PhaseIdle, PhaseWaitingForSync, PhasePaused or PhaseRefused.
-	Phase    string             `json:"phase"`
+	Phase    string             `json:"state"`
 	Machines []Machine          `json:"machines,omitempty"`
 	Gates    []state.GateResult `json:"gates,omitempty"`
 	Error    string             `json:"error,omitempty"`
@@ -112,7 +119,10 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 	}
 
 	head, err := p.Source.Head(ctx, plan.Applied)
-	plan.Commit = head
+	if head != nil {
+		plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Signer, plan.Committed =
+			head, head.Hash, head.Subject, head.Author, head.Signer, head.Committed
+	}
 
 	if errors.Is(err, source.ErrRefused) {
 		plan.Phase, plan.Error = state.PhaseRefused, err.Error()

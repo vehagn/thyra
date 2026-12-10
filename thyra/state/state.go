@@ -21,7 +21,7 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Rollout phases, as GET /v1/rollout and thyra status report them.
+// Rollout states, as GET /v1/rollout and thyra status report them (the "state" field).
 const (
 	PhaseIdle           = "idle"             // the cluster matches the last applied commit
 	PhaseWaitingForSync = "waiting_for_sync" // a verified commit has changes; a sync applies them
@@ -71,7 +71,7 @@ type Machine struct {
 // Rollout is the progress of a sync: which node, which step, which gates hold it.
 type Rollout struct {
 	Commit  string       `json:"commit"`
-	Phase   string       `json:"phase"`
+	Phase   string       `json:"state"`
 	Node    string       `json:"node,omitempty"`
 	Step    string       `json:"step,omitempty"`
 	Done    []string     `json:"done,omitempty"`

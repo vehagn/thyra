@@ -61,16 +61,23 @@ func cmdPlan(args []string) error {
 	defer res.Cleanup()
 
 	if *output == "json" {
-		return writeJSONTo(os.Stdout, res.Plan)
+		if err := writeJSONTo(os.Stdout, res.Plan); err != nil {
+			return err
+		}
+	} else {
+		printPlan(os.Stdout, res.Plan, *showDiff)
 	}
 
-	printPlan(os.Stdout, res.Plan, *showDiff)
+	// A refused head is still a plan (it says why), but scripts should see a failure.
+	if res.Plan.Phase == state.PhaseRefused {
+		return errors.New(res.Plan.Error)
+	}
 
 	return nil
 }
 
-// cmdStatus shows the rollout: from a running Thyra with --url, or worked out here from
-// the repository and the state folder.
+// cmdStatus shows the rollout: from a running Thyra with --url, worked out here from the
+// repository and the state folder with --repo, or from the state folder alone.
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	opts := addGitFlags(fs)
@@ -87,7 +94,8 @@ func cmdStatus(args []string) error {
 
 	var r state.Rollout
 
-	if opts.enabled() {
+	switch {
+	case opts.enabled():
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		defer stop()
 
@@ -109,10 +117,22 @@ func cmdStatus(args []string) error {
 		}
 
 		r = *status(st, res.Plan)
-	} else {
+	case opts.stateDir != "":
+		dir, err := state.Open(opts.stateDir)
+		if err != nil {
+			return err
+		}
+
+		st, err := dir.Load()
+		if err != nil {
+			return err
+		}
+
+		r = stored(st)
+	default:
 		c, err := newClient()
 		if err != nil {
-			return errors.New("give --repo (and --allowed-signers, --state-dir) to work it out here, or --url for a running Thyra")
+			return errors.New("give --url for a running Thyra, --repo (with --allowed-signers and --state-dir) to work it out here, or --state-dir alone")
 		}
 
 		body, err := c.do("GET", "/v1/rollout", nil)
@@ -134,6 +154,21 @@ func cmdStatus(args []string) error {
 	return nil
 }
 
+// stored is the rollout as the state folder alone knows it: the last sync, or idle at the
+// last applied commit.
+func stored(st *state.State) state.Rollout {
+	if st.Rollout != nil {
+		return *st.Rollout
+	}
+
+	r := state.Rollout{Phase: state.PhaseIdle}
+	if st.Applied != nil {
+		r.Commit, r.Updated = st.Applied.Commit, st.Applied.At
+	}
+
+	return r
+}
+
 func writeJSONTo(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -148,7 +183,7 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	}
 
 	fmt.Fprintf(w, "applied  %s\n", dash(shortHash(p.Applied)))
-	fmt.Fprintf(w, "phase    %s\n", p.Phase)
+	fmt.Fprintf(w, "state    %s\n", p.Phase)
 
 	if p.Error != "" {
 		fmt.Fprintf(w, "error    %s\n", p.Error)
@@ -180,7 +215,7 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 
 func printRollout(w io.Writer, r *state.Rollout) {
 	fmt.Fprintf(w, "commit  %s\n", dash(shortHash(r.Commit)))
-	fmt.Fprintf(w, "phase   %s\n", r.Phase)
+	fmt.Fprintf(w, "state   %s\n", r.Phase)
 
 	if r.Node != "" {
 		fmt.Fprintf(w, "node    %s (%s)\n", r.Node, r.Step)
