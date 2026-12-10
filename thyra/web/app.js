@@ -104,10 +104,72 @@ function render(machines) {
   }
 }
 
+function short(hash) { return hash ? hash.slice(0, 12) : "-"; }
+
+// get returns null for 404 (Thyra follows no repository) and 503 (no plan yet).
+async function get(path) {
+  const res = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+  if (res.status === 404 || res.status === 503) return null;
+  if (res.status === 401) { show(false, "Your session has ended. Log in again."); throw new Error("unauthorized"); }
+  if (!res.ok) throw new Error("GET " + path + ": " + res.status);
+  return res.json();
+}
+
+function phaseText(r) {
+  let text = r.state.replaceAll("_", " ");
+  if (r.node) text += ": " + r.node + " (" + r.step.replaceAll("_", " ") + ")";
+  if (r.done && r.done.length) text += ", done: " + r.done.join(", ");
+  return text;
+}
+
+async function renderRepo() {
+  const [plan, ro, unlock] = await Promise.all([get("/v1/plan"), get("/v1/rollout"), get("/v1/unlock")]);
+  $("repo").hidden = !plan;
+  if (!plan) return;
+
+  $("commit").textContent = short(plan.commit) + (plan.subject ? "  " + plan.subject : "");
+  $("signer").textContent = plan.signer || "-";
+  $("applied").textContent = short(plan.applied);
+
+  const r = ro || { state: plan.state };
+  $("phase").textContent = phaseText(r);
+  $("phase").className = "phase " + r.state;
+
+  const err = r.error || plan.error;
+  $("error").hidden = !err;
+  $("error").textContent = err || "";
+
+  const lent = unlock && unlock.unlocked;
+  $("unlock").textContent = lent
+    ? "lent until " + new Date(unlock.until).toLocaleTimeString() + ": Thyra syncs and approves by itself"
+    : "locked: changes wait for a sync";
+  $("lock").hidden = !lent;
+
+  const rows = $("plan");
+  rows.replaceChildren();
+  for (const m of plan.machines || []) {
+    const tr = document.createElement("tr");
+    tr.append(cell(m.name, "mono"), cell(m.role), cell(m.address, "mono"),
+      cell(m.action, m.action === "none" ? "" : "phase waiting_for_sync"), cell((m.reasons || []).join("; ")));
+    rows.append(tr);
+  }
+
+  const gates = (ro && ro.gates && ro.gates.length ? ro.gates : plan.gates) || [];
+  $("gatetable").hidden = gates.length === 0;
+  const gateRows = $("gates");
+  gateRows.replaceChildren();
+  for (const g of gates) {
+    const tr = document.createElement("tr");
+    tr.append(cell(g.name), cell(g.kind), cell(g.ok ? "yes" : "no", g.ok ? "ok" : "warn"), cell(g.detail));
+    gateRows.append(tr);
+  }
+}
+
 async function refresh() {
   try {
     const data = await api("GET", "/v1/machines");
     render(data.machines || []);
+    await renderRepo();
     $("status").textContent = "Updated " + new Date().toLocaleTimeString();
   } catch (e) {
     if (e.message !== "unauthorized") $("status").textContent = e.message;
@@ -117,6 +179,7 @@ async function refresh() {
 function show(loggedIn, message) {
   $("login").hidden = loggedIn;
   $("machines").hidden = !loggedIn;
+  if (!loggedIn) $("repo").hidden = true;
   $("logout").hidden = !loggedIn;
   if (message !== undefined) $("status").textContent = message;
   clearInterval(timer);
@@ -138,6 +201,8 @@ $("login").addEventListener("submit", async (e) => {
     $("status").textContent = err.message.replace(/^POST \/v1\/login: \d+ /, "");
   }
 });
+
+$("lock").addEventListener("click", () => act("DELETE", "/v1/unlock", "Locked: Thyra no longer holds the secrets"));
 
 $("logout").addEventListener("click", async () => {
   try { await api("POST", "/v1/logout"); } catch (_) { /* the session is gone either way */ }

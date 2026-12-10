@@ -34,3 +34,14 @@ code, .mono { font-family: ui-monospace, monospace; font-size: .92em; }
 .state.enrolled { color: var(--enrolled); }
 .warn { color: var(--warn); }
 .hint { color: var(--muted); }
+h2 { font-size: 1rem; margin: 1rem 0 .5rem; }
+section + section { margin-top: 1.5rem; }
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0 0 .75rem; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; }
+#gatetable { margin-top: .75rem; }
+.phase { font-weight: 600; }
+.phase.idle, .phase.done, .ok { color: var(--enrolled); }
+.phase.waiting_for_sync, .phase.paused, .phase.running { color: var(--approved); }
+.phase.blocked { color: var(--pending); }
+.phase.refused, .phase.failed { color: var(--warn); }
