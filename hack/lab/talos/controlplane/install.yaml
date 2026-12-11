@@ -3,7 +3,8 @@
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
-  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
+  # The factory installer for SCHEMATIC_ID at TALOS_VERSION, as Thyra derives it.
+  image: ${TALOS_INSTALLER_IMAGE}
 provisioning:
   diskSelector:
     match: disk.transport == "virtio"

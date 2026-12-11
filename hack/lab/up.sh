@@ -72,6 +72,9 @@ echo "3. The lab's talos/ folder: the repo's common/, the lab's cluster and inst
 rm -rf "$LAB_DIR/talos"
 mkdir -p "$LAB_DIR/talos/nodes" "$LAB_DIR/talos/worker"
 cp -R talos/common "$LAB_DIR/talos/common"
+# The H5s install onto their small NVMe drive; the lab installs onto its virtio disk
+# (hack/lab/talos/controlplane/install.yaml), and its NVMe disk stands in for Ceph.
+rm -f "$LAB_DIR/talos/common/install.yaml"
 cp -R hack/lab/talos/. "$LAB_DIR/talos/"
 echo "machines: []" > "$LAB_DIR/talos/machines.yaml"
 # What Thyra reads from a repository: the version and the lab's install schematic.
