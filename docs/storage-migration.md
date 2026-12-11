@@ -1,6 +1,7 @@
 # Moving the TrueNAS pool into the Talos cluster
 
-Status: plan, nothing done yet (2026-12-10). Research only; every command in sections 1 and 2
+Status: **deferred** (2026-12-11). Vegard is installing TrueNAS on bare metal instead; this plan
+is kept for a later move. Research only; every command in sections 1 and 2
 is read-only.
 
 Today Cantor (ASUS PRIME N100I-D D4, N100, 32 GB) runs Proxmox. On it, a TrueNAS VM owns
