@@ -78,9 +78,15 @@ imager() {
 }
 
 # thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.
+# It only builds when something in thyra/ is newer than the binary, and says so, since
+# the first build downloads and compiles every dependency (a minute or two).
 thyra_cli() {
-  go build -C thyra -o "$PWD/build/bin/thyra" .
-  build/bin/thyra "$@"
+  local bin=build/bin/thyra
+  if [ ! -x "$bin" ] || [ -n "$(find thyra -newer "$bin" -print -quit)" ]; then
+    echo "Building the Thyra CLI from thyra/ (the first build takes a minute or two)..." >&2
+    go build -C thyra -o "$PWD/$bin" .
+  fi
+  "$bin" "$@"
 }
 
 # private_ca <dir> <name or IP>...: a private CA (made once, kept while <dir>/ca.crt exists)
