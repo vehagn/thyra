@@ -494,7 +494,7 @@ just cluster snapshot --out etcd.snapshot
 
 ### Bring-up
 
-You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` or
+You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl`, `zstd` and `podman` or
 Docker (podman when both are there; `CONTAINER_CLI` picks). Local image builds also need `crane` and `yq`. The
 devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
 privileged so the Talos imager can run inside it, and `just in <command>` runs any
@@ -512,9 +512,11 @@ and `lab`), and `just thyra` lists what is in one. They live in `just/`.
    `just thyra ca` (see Certificates below). Set the web login password with `just thyra password`.
 4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
    `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign your commits with it.
-5. Point `thyra.stonegarden.dev` at the laptop's address on the node VLAN, and let the
-   nodes reach port 8443. A local DNS record is enough, since the certificate only needs
-   the public DNS-01 challenge.
+5. Point `THYRA_DOMAIN` (in `.secrets/thyra.env`, `thyra.stonegarden.dev` by default) at
+   the laptop's address on the node VLAN, and let the nodes reach port 8443. A local DNS
+   record is enough, since the certificate only needs the public DNS-01 challenge. With a
+   private CA, `THYRA_DOMAIN` may be the laptop's IP. Boot ISOs carry the address, and
+   `just node iso` refuses until Thyra's settings and certificate fit it.
 6. `just thyra image` builds the image (or use a published `thyra/v*` tag), and
    `just thyra local` runs it. Its state stays in `~/.local/state/thyra`.
 7. Build and flash each machine's boot medium (`just node iso`, `just node flash`), add it to `machines.yaml` with its address and

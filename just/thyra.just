@@ -12,6 +12,12 @@ init:
     {{lib}}
     private_dir "$SECRETS"
     [ -f "$SECRETS/thyra.env" ] || cat > "$SECRETS/thyra.env" <<ENV
+    # Where nodes and the CLI reach Thyra: a name your network resolves to it, or its IP.
+    # Boot ISOs carry it, so settle it before 'just node iso'.
+    THYRA_DOMAIN=thyra.stonegarden.dev
+    # acme: a Let's Encrypt certificate through Cloudflare DNS (set the two below).
+    # files: a certificate from your own CA ('just thyra ca'), e.g. for an IP.
+    THYRA_TLS=acme
     # Bearer token for the Thyra admin API (CLI). Thyra itself only gets its sha256.
     THYRA_ADMIN_TOKEN=$(openssl rand -hex 32)
     # Cloudflare API token with Zone:DNS:Edit, for Thyra's certificate (ACME DNS-01).
@@ -20,10 +26,11 @@ init:
     ACME_EMAIL=
     ENV
     chmod 600 "$SECRETS/thyra.env"
-    echo "Now set CF_DNS_API_TOKEN and ACME_EMAIL in $SECRETS/thyra.env, run 'just thyra password',"
+    echo "Now set THYRA_DOMAIN, and CF_DNS_API_TOKEN and ACME_EMAIL (or THYRA_TLS=files) in"
+    echo "$SECRETS/thyra.env, run 'just thyra password',"
     echo "and put your SSH signing key in $THYRA_ALLOWED_SIGNERS (see README: Following the repository)."
 
-# Run Thyra on this machine in a container, following the repo; nodes reach it at thyra_domain
+# Run Thyra on this machine in a container, following the repo; nodes reach it at THYRA_DOMAIN
 local tag="dev":
     #!/usr/bin/env bash
     {{lib}}
@@ -48,7 +55,7 @@ local tag="dev":
     [ "{{container_cli}}" != podman ] || user+=(--userns keep-id)
     exec {{container_cli}} run --rm --name thyra -p 8443:8443 "${user[@]}" \
       -v "$THYRA_STATE_DIR:/state" -v "$THYRA_ALLOWED_SIGNERS:/etc/thyra/allowed_signers:ro" \
-      -e THYRA_DOMAIN={{thyra_domain}} -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
+      -e THYRA_DOMAIN="$THYRA_DOMAIN" -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
       -e THYRA_REPO="$THYRA_REPO" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
       -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
       "${tls[@]}" {{thyra_image}}:{{tag}}
@@ -65,7 +72,7 @@ ca *names:
     #!/usr/bin/env bash
     {{lib}}
     names=({{names}})
-    [ ${#names[@]} -gt 0 ] || names=({{thyra_domain}} localhost 127.0.0.1)
+    [ ${#names[@]} -gt 0 ] || names=("$THYRA_DOMAIN" localhost 127.0.0.1)
     private_ca "$SECRETS/thyra-ca" "${names[@]}"
     echo "$SECRETS/thyra-ca: ca.crt, server.crt for ${names[*]}"
     openssl x509 -in "$SECRETS/thyra-ca/server.crt" -noout -enddate
@@ -107,7 +114,7 @@ image tag="dev":
 
 # Run the Thyra CLI against the running Thyra, e.g. `just thyra cli machines --output json`
 cli *args:
-    @{{lib}}; THYRA_URL={{thyra_url}} thyra_cli {{args}}
+    @{{lib}}; require_var THYRA_ADMIN_TOKEN "run 'just thyra init' (step 3 in 'just help')"; thyra_cli {{args}}
 
 # List machines Thyra has seen (pending, approved, enrolled)
 machines: (cli "machines")
@@ -123,7 +130,7 @@ forget uuid: (cli "forget" uuid)
 
 # Lend the cluster's secrets bundle to the running Thyra: it syncs and enrols from git until ttl
 unlock ttl="2h":
-    @{{lib}}; require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster init'"; THYRA_URL={{thyra_url}} thyra_cli unlock --secrets "$SECRETS/cluster-secrets.yaml" --ttl {{ttl}}
+    @{{lib}}; require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster init'"; thyra_cli unlock --secrets "$SECRETS/cluster-secrets.yaml" --ttl {{ttl}}
 
 # Take the secrets bundle back from the running Thyra
 lock: (cli "lock")
@@ -152,9 +159,9 @@ cluster-secret:
 
 # Move the laptop's Thyra state to the Thyra in the cluster; connect = its LB address:8443
 handover connect:
-    @{{lib}}; THYRA_URL={{thyra_url}} thyra_cli handover --state-dir "$THYRA_STATE_DIR" --connect {{connect}}
+    @{{lib}}; thyra_cli handover --state-dir "$THYRA_STATE_DIR" --connect {{connect}}
 
 # Open the Thyra web page
 ui:
-    open {{thyra_url}} 2>/dev/null || xdg-open {{thyra_url}}
+    @{{lib}}; open "$THYRA_URL" 2>/dev/null || xdg-open "$THYRA_URL"
 

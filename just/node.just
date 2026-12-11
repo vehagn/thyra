@@ -23,6 +23,7 @@ token name:
 iso name source=image_source: (token name)
     #!/usr/bin/env bash
     {{lib}}
+    require_thyra_setup
     token=$(tr -d '\n' < "$SECRETS/nodes/{{name}}.token")
     case "{{source}}" in
       factory)
@@ -34,6 +35,7 @@ iso name source=image_source: (token name)
         local_base_args ;;
       *) die "source must be factory or local" ;;
     esac
+    echo "The ISO will fetch its config from $THYRA_URL (THYRA_DOMAIN in $SECRETS/thyra.env)."
     out=build/iso/{{name}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
     private_dir build/iso
@@ -43,9 +45,10 @@ iso name source=image_source: (token name)
       args+=(--extra-kernel-arg "talos.config.early=$(talos_trust_early "$THYRA_CA_CERT")")
     fi
     imager "$out" iso --arch amd64 "${args[@]}" \
-      --extra-kernel-arg "talos.config={{thyra_url}}/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
+      --extra-kernel-arg "talos.config=$THYRA_URL/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
     mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"
     echo "$iso (contains the node's token: don't share it)"
+    echo "Nodes booting it fetch their config from $THYRA_URL ($THYRA_TLS certificate)."
 
 # The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a
 # USB stick, an SD card. disk is the whole disk: disk4 on macOS (`diskutil list external`),
