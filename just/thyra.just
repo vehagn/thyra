@@ -42,6 +42,7 @@ local tag="dev":
     require_var THYRA_ADMIN_PASSWORD_HASH "set a password for the web login with 'just thyra password'"
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
     private_dir "$THYRA_STATE_DIR"
+    require_container_cli
     # Rootless podman maps the container user to you, so it can write the state folder.
     user=(--user "$(id -u):$(id -g)")
     [ "{{container_cli}}" != podman ] || user+=(--userns keep-id)
@@ -102,7 +103,7 @@ test:
 
 # Build the Thyra container image locally (CI publishes tagged releases to ghcr.io)
 image tag="dev":
-    {{container_cli}} build -f thyra/Containerfile -t {{thyra_image}}:{{tag}} thyra
+    @{{lib}}; require_container_cli; {{container_cli}} build -f thyra/Containerfile -t {{thyra_image}}:{{tag}} thyra
 
 # Run the Thyra CLI against the running Thyra, e.g. `just thyra cli machines --output json`
 cli *args:

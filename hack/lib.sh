@@ -22,6 +22,11 @@ if [ "$THYRA_TLS" = files ]; then
   THYRA_TLS_KEY=${THYRA_TLS_KEY:-.secrets/thyra-ca/server.key}
   THYRA_CA_CERT=${THYRA_CA_CERT:-.secrets/thyra-ca/ca.crt}
 fi
+# The container engine for the imager and Thyra's image: podman, else docker.
+if [ -z "${CONTAINER_CLI:-}" ]; then
+  CONTAINER_CLI=podman
+  command -v podman > /dev/null 2>&1 || ! command -v docker > /dev/null 2>&1 || CONTAINER_CLI=docker
+fi
 set +a
 
 # shellcheck disable=SC2034 # used by the recipes that source this file
@@ -43,7 +48,7 @@ require_var() { [ -n "${!1:-}" ] || die "$1 is not set: $2"; }
 private_dir() { mkdir -p "$@" && chmod 700 "$@"; }
 
 require_schematic() {
-  [[ "$SCHEMATIC_ID" != *TODO* ]] || die "set SCHEMATIC_ID in talos/versions.env ('just talos schematic')"
+  [[ "$SCHEMATIC_ID" != *TODO* ]] || die "SCHEMATIC_ID in talos/versions.env is not set: run 'just talos schematic'"
 }
 
 # local_base_args: set the array args to the imager arguments that start from
@@ -55,12 +60,21 @@ local_base_args() {
   for ref in $refs; do args+=(--system-extension-image "$ref"); done
 }
 
+# require_container_cli: stop with a hint when there is no container engine to run.
+require_container_cli() {
+  command -v "$CONTAINER_CLI" > /dev/null 2>&1 && return
+  die "No container engine: $CONTAINER_CLI is not installed (looked for podman, then docker).
+Install one, e.g. on macOS: brew install podman && podman machine init --rootful &&
+podman machine start. Or set CONTAINER_CLI to the one you have."
+}
+
 # imager <output dir> <imager args...>: run the Talos imager with its output in <dir>.
 imager() {
   local out=$1
   shift
+  require_container_cli
   rm -rf "$out" && mkdir -p "$out"
-  "${CONTAINER_CLI:-podman}" run --rm --privileged -v "$PWD/$out:/out" "$IMAGER" "$@"
+  "$CONTAINER_CLI" run --rm --privileged -v "$PWD/$out:/out" "$IMAGER" "$@"
 }
 
 # thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.

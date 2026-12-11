@@ -7,7 +7,8 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 thyra_domain := env("THYRA_DOMAIN", "thyra.stonegarden.dev") # TODO: confirm the name
 thyra_url := "https://" + thyra_domain + ":8443"
 thyra_image := "ghcr.io/vehagn/thyra/thyra"
-container_cli := env("CONTAINER_CLI", "podman")
+# Container engine: CONTAINER_CLI, else podman, else docker (hack/lib.sh picks the same way)
+container_cli := env("CONTAINER_CLI", `command -v podman >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1 && echo podman || echo docker`)
 
 # Where Talos images come from: "factory" (Image Factory) or "local" (built here with the imager)
 image_source := env("IMAGE_SOURCE", "factory")

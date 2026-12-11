@@ -478,17 +478,17 @@ just cluster snapshot --out etcd.snapshot
 
 ### Bring-up
 
-You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` (or
-`CONTAINER_CLI=docker`). Local image builds also need `crane` and `yq`. The
+You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl` and `podman` or
+Docker (podman when both are there; `CONTAINER_CLI` picks). Local image builds also need `crane` and `yq`. The
 devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
 privileged so the Talos imager can run inside it, and `just in <command>` runs any
-command in it, e.g. `just in just node iso node-1`. `just node flash` and `just thyra ui`
+command or recipe in it, e.g. `just in node iso node-1`. `just node flash` and `just thyra ui`
 need the laptop's USB ports and a browser, so run those two outside it.
 
 The recipes come in groups: `just` lists the groups (`talos`, `cluster`, `thyra`, `node`
 and `lab`), and `just thyra` lists what is in one. They live in `just/`.
 
-1. `just talos schematic`, and put the ID in `talos/versions.env`.
+1. `just talos schematic` registers the schematic and writes its ID to `talos/versions.env`.
 2. `just cluster init` makes the cluster's secrets bundle in `.secrets/`.
 3. `just thyra init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
    that `_acme-challenge.thyra.stonegarden.dev` is a CNAME to) and the ACME email in

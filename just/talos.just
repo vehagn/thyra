@@ -6,9 +6,14 @@ set working-directory := ".."
 default:
     @just --list talos --unsorted
 
-# Register talos/schematic.yaml with the Image Factory and print its ID for versions.env
+# Register talos/schematic.yaml with the Image Factory and write its ID to talos/versions.env
 schematic:
-    curl -fsSX POST --data-binary @talos/schematic.yaml {{factory_url}}/schematics | jq -r .id
+    #!/usr/bin/env bash
+    set -euo pipefail
+    id=$(curl -fsSX POST --data-binary @talos/schematic.yaml {{factory_url}}/schematics | jq -r .id)
+    [[ "$id" =~ ^[0-9a-f]{64}$ ]] || { echo "unexpected schematic ID: $id" >&2; exit 1; }
+    perl -pi -e "s/^SCHEMATIC_ID=.*/SCHEMATIC_ID=$id/" talos/versions.env
+    echo "SCHEMATIC_ID=$id in talos/versions.env: commit it, so Thyra installs and upgrades with it."
 
 # Render machines from talos/machines.yaml into build/cluster (no names: all of them)
 render *names:

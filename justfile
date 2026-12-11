@@ -22,11 +22,14 @@ mod lab "just/lab.just"
 default:
     @just --list --unsorted
 
-# Run a command inside the development container, e.g. `just in just lab up`
+# Run a command or recipe inside the development container, e.g. `just in node iso node-1`
 [positional-arguments]
 in +cmd:
     #!/usr/bin/env bash
-    set -euo pipefail
+    source hack/lib.sh
+    require_container_cli
+    # `just in node iso x` means `just node iso x` when node is one of our recipes or groups.
+    if just --summary | tr ' ' '\n' | sed 's/::.*//' | grep -qxF -- "$1"; then set -- just "$@"; fi
     # The image from .devcontainer/, built once and cached by the container engine.
     image=localhost/thyra-devcontainer
     {{container_cli}} build -q -t "$image" -f .devcontainer/Containerfile .devcontainer > /dev/null
