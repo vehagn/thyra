@@ -22,28 +22,35 @@ mod lab "just/lab.just"
 default:
     @just --list --unsorted
 
-# Every recipe in every group, and the order to bring up a first node in
+# Every recipe in every group, then a step-by-step guide to the first node
 help:
-    @just --list --list-submodules --unsorted
-    @echo
-    @echo 'First node (THYRA_TLS and THYRA_DOMAIN in .secrets/thyra.env, see README: Bring-up):'
-    @echo '  just talos schematic          write the Image Factory schematic ID to talos/versions.env'
-    @echo '  just cluster init             the cluster secrets bundle, once'
-    @echo '  just thyra init               admin token and .secrets/thyra.env, once'
-    @echo '  just thyra ca <name or IP>    with THYRA_TLS=files: a private CA and certificate'
-    @echo '  just thyra password           the web login'
-    @echo '  allowed_signers               your SSH signing key in ~/.config/thyra/allowed_signers'
-    @echo '  just thyra image              then: just thyra local (keep it running)'
-    @echo '  just node iso <name>          the boot ISO with the node token'
-    @echo '  just node flash <name> <disk> write it to a USB stick, SD card or eMMC'
-    @echo '  boot the node                 just thyra machines shows it as pending'
-    @echo '  edit talos/machines.yaml      add it (tokenSha256, uuid, address), and the endpoint in'
-    @echo '                                talos/cluster.yaml; commit signed, push'
-    @echo '  just thyra unlock             Thyra hands it its config; it installs and reboots'
-    @echo '  just cluster bootstrap        start etcd, once per cluster'
-    @echo '  just thyra sync               from now on: commit signed, then sync (or unlock)'
-    @echo
-    @echo 'Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.'
+    #!/usr/bin/env bash
+    just --list --list-submodules --unsorted
+    cat <<'EOF'
+
+    Step by step, the first node (README.md: Bring-up has the details):
+       1. just talos schematic              register talos/schematic.yaml; writes SCHEMATIC_ID to talos/versions.env (commit it)
+       2. just cluster init                 make the cluster's secrets bundle in .secrets/ (once)
+       3. just thyra init                   make the admin token and .secrets/thyra.env (once)
+       4. edit .secrets/thyra.env           public cert: CF_DNS_API_TOKEN and ACME_EMAIL; private CA: THYRA_TLS=files
+       5. just thyra ca <names or IPs>      private CA only: the CA and Thyra's certificate (THYRA_DOMAIN too if an IP)
+       6. just thyra password               set the web login password
+       7. ~/.config/thyra/allowed_signers   add your SSH signing key; Thyra applies only commits it signed
+       8. just thyra image                  build Thyra's container image
+       9. just thyra local                  run Thyra on this machine (keep it running, use another terminal)
+      10. just node iso <name>              make the node's token and its boot ISO
+      11. just node flash <name> <disk>     write the ISO to a USB stick, SD card or eMMC
+      12. boot the node from it             NVMe before USB in the firmware; the blank drive falls through
+      13. just thyra machines               the node shows as pending: note its uuid, serial and mac
+      14. edit talos/machines.yaml          add the node (tokenSha256 from step 10, uuid, address)
+      15. edit talos/cluster.yaml           endpoint: https://<first control plane's address>:6443
+      16. git commit -S && git push         Thyra follows only signed commits
+      17. just thyra unlock                 lend the secrets: Thyra hands out the config, the node installs
+      18. just cluster bootstrap            start etcd on the first control plane (once per cluster)
+      19. just thyra sync                   later changes: commit signed, push, then sync (or unlock)
+
+    Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.
+    EOF
 
 # Run a command or recipe inside the development container, e.g. `just in node iso node-1`
 [positional-arguments]
