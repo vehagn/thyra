@@ -22,6 +22,29 @@ mod lab "just/lab.just"
 default:
     @just --list --unsorted
 
+# Every recipe in every group, and the order to bring up a first node in
+help:
+    @just --list --list-submodules --unsorted
+    @echo
+    @echo 'First node (THYRA_TLS and THYRA_DOMAIN in .secrets/thyra.env, see README: Bring-up):'
+    @echo '  just talos schematic          write the Image Factory schematic ID to talos/versions.env'
+    @echo '  just cluster init             the cluster secrets bundle, once'
+    @echo '  just thyra init               admin token and .secrets/thyra.env, once'
+    @echo '  just thyra ca <name or IP>    with THYRA_TLS=files: a private CA and certificate'
+    @echo '  just thyra password           the web login'
+    @echo '  allowed_signers               your SSH signing key in ~/.config/thyra/allowed_signers'
+    @echo '  just thyra image              then: just thyra local (keep it running)'
+    @echo '  just node iso <name>          the boot ISO with the node token'
+    @echo '  just node flash <name> <disk> write it to a USB stick, SD card or eMMC'
+    @echo '  boot the node                 just thyra machines shows it as pending'
+    @echo '  edit talos/machines.yaml      add it (tokenSha256, uuid, address), and the endpoint in'
+    @echo '                                talos/cluster.yaml; commit signed, push'
+    @echo '  just thyra unlock             Thyra hands it its config; it installs and reboots'
+    @echo '  just cluster bootstrap        start etcd, once per cluster'
+    @echo '  just thyra sync               from now on: commit signed, then sync (or unlock)'
+    @echo
+    @echo 'Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.'
+
 # Run a command or recipe inside the development container, e.g. `just in node iso node-1`
 [positional-arguments]
 in +cmd:
