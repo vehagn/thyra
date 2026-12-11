@@ -52,6 +52,7 @@ help:
     Any other OS (Debian, a rescue system): just node flash-image <file or URL> <disk> [checksum]
     writes it with the same disk checks, e.g. a Debian netinst ISO with its SHA512SUMS URL.
 
+    Secure Boot (optional): docs/secure-boot.md, starting with just talos keys.
     Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.
     EOF
 

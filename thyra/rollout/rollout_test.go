@@ -389,11 +389,13 @@ func TestUpgrade(t *testing.T) {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
+	// The config names the installer with its version (common/install.yaml), so each
+	// upgrade is followed by an apply.
 	want := []string{
 		"gates", `patch h5-01 {"spec":{"unschedulable":true}}`, "evict app", "upgrade 10.0.10.11",
-		`patch h5-01 {"spec":{"unschedulable":false}}`, "gates",
+		`patch h5-01 {"spec":{"unschedulable":false}}`, "apply 10.0.10.11", "gates",
 		"gates", `patch h5-02 {"spec":{"unschedulable":true}}`, "evict other", "upgrade 10.0.10.12",
-		`patch h5-02 {"spec":{"unschedulable":false}}`, "gates",
+		`patch h5-02 {"spec":{"unschedulable":false}}`, "apply 10.0.10.12", "gates",
 	}
 	if !slices.Equal(f.events, want) {
 		t.Fatalf("events\n%s\nwant\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))

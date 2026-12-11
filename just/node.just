@@ -44,11 +44,21 @@ iso name source=image_source: (token name)
       require_file "$THYRA_CA_CERT" "run 'just thyra ca'"
       args+=(--extra-kernel-arg "talos.config.early=$(talos_trust_early "$THYRA_CA_CERT")")
     fi
-    imager "$out" iso --arch amd64 "${args[@]}" \
+    # Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
+    # part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
+    kind=iso file=metal-amd64.iso
+    if secureboot; then
+      require_secureboot_installer
+      kind=secureboot-iso file=metal-amd64-secureboot.iso
+      args+=(--secureboot-enroll-keys "${SECUREBOOT_ENROLL_KEYS:-force}")
+      [ "${SECUREBOOT_MS_CERTS:-false}" != true ] || args+=(--secureboot-include-well-known-certs)
+    fi
+    imager "$out" "$kind" --arch amd64 "${args[@]}" \
       --extra-kernel-arg "talos.config=$THYRA_URL/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
-    mv "$out/metal-amd64.iso" "$iso" && rm -rf "$out"
+    mv "$out/$file" "$iso" && rm -rf "$out"
     echo "$iso (contains the node's token: don't share it)"
     echo "Nodes booting it fetch their config from $THYRA_URL ($THYRA_TLS certificate)."
+    ! secureboot || echo "Secure Boot: it enrols our keys if the firmware is in setup mode (see docs/secure-boot.md)."
 
 # The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a
 # USB stick, an SD card. disk is the whole disk: disk4 on macOS (`diskutil list external`),

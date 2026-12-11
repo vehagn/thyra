@@ -504,6 +504,8 @@ need the laptop's USB ports and a browser, so run those two outside it.
 The recipes come in groups: `just` lists the groups (`talos`, `cluster`, `thyra`, `node`
 and `lab`), and `just thyra` lists what is in one. They live in `just/`.
 
+Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/secure-boot.md).
+
 1. `just talos schematic` registers the schematic and writes its ID to `talos/versions.env`.
 2. `just cluster init` makes the cluster's secrets bundle in `.secrets/`.
 3. `just thyra init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone

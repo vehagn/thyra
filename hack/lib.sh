@@ -89,13 +89,35 @@ Install one, e.g. on macOS: brew install podman && podman machine init --rootful
 podman machine start. Or set CONTAINER_CLI to the one you have."
 }
 
+# secureboot: whether SECUREBOOT=true in talos/versions.env.
+secureboot() { [ "${SECUREBOOT:-false}" = true ]; }
+
+# require_secureboot_keys: stop unless the Secure Boot keys exist ('just talos keys').
+require_secureboot_keys() {
+  require_file "$SECRETS/secureboot/uki-signing-key.pem" "run 'just talos keys' (docs/secure-boot.md)"
+  require_file "$SECRETS/secureboot/pcr-signing-key.pem" "run 'just talos keys' (docs/secure-boot.md)"
+}
+
+# require_secureboot_installer: with Secure Boot, machines must install an installer
+# signed with our keys, since the firmware trusts nothing else.
+require_secureboot_installer() {
+  require_var TALOS_INSTALLER "with SECUREBOOT=true, set it in talos/versions.env to the installer 'just talos installer' pushes"
+  [[ "$TALOS_INSTALLER" != factory.talos.dev/* ]] ||
+    die "TALOS_INSTALLER is the Image Factory's, but Secure Boot needs one signed with our keys ('just talos installer')"
+}
+
 # imager <output dir> <imager args...>: run the Talos imager with its output in <dir>.
 imager() {
   local out=$1
   shift
   require_container_cli
   rm -rf "$out" && mkdir -p "$out"
-  "$CONTAINER_CLI" run --rm --privileged -v "$PWD/$out:/out" "$IMAGER" "$@"
+  local keys=()
+  if secureboot; then
+    require_secureboot_keys
+    keys=(-v "$PWD/$SECRETS/secureboot:/secureboot:ro")
+  fi
+  "$CONTAINER_CLI" run --rm --privileged -v "$PWD/$out:/out" "${keys[@]}" "$IMAGER" "$@"
 }
 
 # thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.

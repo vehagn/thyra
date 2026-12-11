@@ -4,7 +4,9 @@
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
-  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
+  # The Image Factory installer for SCHEMATIC_ID, or TALOS_INSTALLER from versions.env
+  # (Secure Boot), tagged TALOS_VERSION. Upgrades use the same one.
+  image: ${TALOS_INSTALLER_IMAGE}
 provisioning:
   diskSelector:
     match: disk.transport == "nvme" && disk.size < 300u * GB

@@ -194,6 +194,24 @@ func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType
 	return &Result{Config: data, TalosConfig: b.TalosConfig()}, nil
 }
 
+// InstallerImageVar names the installer image in documents, e.g. an
+// UnattendedInstallConfig's installer.image. It is InstallerImage of the other vars
+// unless set itself.
+const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
+
+// InstallerImage is the installer machines install and upgrade from: TALOS_INSTALLER from
+// versions.env (a registry path without the tag), by default the Image Factory's metal
+// installer for SCHEMATIC_ID, tagged with TALOS_VERSION. With Secure Boot it must be an
+// installer signed with the same keys as the boot media (`just talos installer`).
+func InstallerImage(vars map[string]string) string {
+	repo := vars["TALOS_INSTALLER"]
+	if repo == "" {
+		repo = "factory.talos.dev/metal-installer/" + vars["SCHEMATIC_ID"]
+	}
+
+	return repo + ":" + vars["TALOS_VERSION"]
+}
+
 // substitute fills in ${UPPER_CASE} names from Vars. A document that ends up empty is an
 // error: Talos would read an empty patch as a no-op JSON patch and hide the mistake.
 func (r *Renderer) substitute(d Document) ([]byte, error) {
@@ -203,6 +221,10 @@ func (r *Renderer) substitute(d Document) ([]byte, error) {
 		name := string(varPattern.FindSubmatch(m)[1])
 
 		v, ok := r.Vars[name]
+		if name == InstallerImageVar && v == "" && r.Vars["TALOS_VERSION"] != "" {
+			v, ok = InstallerImage(r.Vars), true
+		}
+
 		if !ok || v == "" {
 			missing = append(missing, name)
 

@@ -89,17 +89,9 @@ type Runner struct {
 	Holder string
 }
 
-// InstallerImage is the installer an upgrade boots into: TALOS_INSTALLER from
-// versions.env (a registry path without the tag), by default the Image Factory's
-// metal installer for SCHEMATIC_ID, tagged with TALOS_VERSION.
-func InstallerImage(vars map[string]string) string {
-	repo := vars["TALOS_INSTALLER"]
-	if repo == "" {
-		repo = "factory.talos.dev/metal-installer/" + vars["SCHEMATIC_ID"]
-	}
-
-	return repo + ":" + vars["TALOS_VERSION"]
-}
+// InstallerImage is the installer an upgrade boots into, the same one machines install
+// from (render.InstallerImage).
+func InstallerImage(vars map[string]string) string { return render.InstallerImage(vars) }
 
 // Render renders every listed machine with the cluster's real secrets.
 func Render(res *plan.Result, bundle *secrets.Bundle) (map[string][]byte, error) {
