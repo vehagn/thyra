@@ -12,7 +12,7 @@ mod cluster "just/cluster.just"
 # Thyra: run it, follow the repo, sync, lend the secrets, hand over
 mod thyra "just/thyra.just"
 
-# Nodes: enrolment tokens, boot ISOs, flashing boot media
+# Nodes: enrolment tokens, boot ISOs, flashing boot media (Talos or any other OS image)
 mod node "just/node.just"
 
 # Test lab: Talos VMs that boot like the H5s, and the end-to-end scenarios
@@ -48,6 +48,9 @@ help:
       17. just thyra unlock                 lend the secrets: Thyra hands out the config, the node installs
       18. just cluster bootstrap            start etcd on the first control plane (once per cluster)
       19. just thyra sync                   later changes: commit signed, push, then sync (or unlock)
+
+    Any other OS (Debian, a rescue system): just node flash-image <file or URL> <disk> [checksum]
+    writes it with the same disk checks, e.g. a Debian netinst ISO with its SHA512SUMS URL.
 
     Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.
     EOF

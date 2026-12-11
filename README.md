@@ -90,6 +90,7 @@ deploy/thyra/         Thyra in the cluster, for Flux
 hack/lab/             the test lab: Talos VMs that boot like the H5s
 docs/sketches/        untested designs (the in-cluster boot medium writer)
 hack/flash.sh         writes and verifies a boot medium (`just node flash`)
+hack/fetch-image.sh   downloads, checks and decompresses other OS images (`just node flash-image`)
 .devcontainer/        development container with every tool the recipes need
 justfile              everything you run (`just` lists the recipes)
 .secrets/             gitignored: secrets bundle, Thyra's tokens and password hash, node tokens
@@ -235,6 +236,21 @@ eMMC-to-USB adapter, a USB stick, an SD card. It works on macOS (`disk4`) and Li
 with anything mounted, the disk the laptop runs from and anything larger than 256 GB
 (`FLASH_ALLOW_INTERNAL=true`, `FLASH_MAX_GB`), makes you type the disk's name, and
 compares the written bytes with the ISO afterwards.
+
+`just node flash-image <image> <disk> [checksum]` writes any other OS the same way, say a
+Debian installer for a machine outside the cluster, or a rescue system. The image is a
+local file or an http(s) URL, a hybrid ISO or a raw disk image, optionally compressed
+(`.xz`, `.gz`, `.zst`, `.bz2`). The checksum checks the file as published: a sha256 or
+sha512 hash, or the path or URL of a `SHA256SUMS`/`SHA512SUMS` list, in which it finds
+the image's file name. Downloads and decompressed copies are cached in `build/images/`
+(`FLASH_CACHE`). Virtual machine disks (`.qcow2`, `.vmdk`, …) and archives are refused:
+convert or unpack them first.
+
+```
+just node flash-image \
+  https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-<version>-amd64-netinst.iso disk4 \
+  https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA512SUMS
+```
 
 Talos has no shell, so there's no `dd` on the node itself. Once the cluster runs, a
 privileged Job pinned to the node can write the medium in place, sketched (untested) in

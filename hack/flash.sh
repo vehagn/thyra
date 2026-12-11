@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Write a boot image (a node's ISO) to a removable boot medium and read it back.
+# Write a raw disk image or hybrid ISO (a node's Talos ISO, a Debian installer, anything
+# else bootable) to a removable boot medium and read it back.
 #
 #   hack/flash.sh <image> <disk>
+#
+# <image> is an uncompressed local file: hack/fetch-image.sh downloads, checks and
+# decompresses one first (`just node flash-image`).
 #
 # The medium can be anything the machine boots from: an eMMC module in a USB adapter, a USB
 # stick, an SD card. <disk> is the whole disk:

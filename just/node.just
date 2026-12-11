@@ -60,3 +60,17 @@ flash name disk:
     require_file "$iso" "run 'just node iso {{name}}'"
     hack/flash.sh "$iso" "{{disk}}"
 
+
+# image is a local file or an http(s) URL: a hybrid ISO or a raw disk image, optionally
+# .xz, .gz, .zst or .bz2 (decompressed into build/images/ first). checksum checks the file
+# as published: a sha256 or sha512 hash, or the path or URL of a SHA256SUMS/SHA512SUMS list.
+# Downloads are cached in build/images/. The disk checks are the same as for `flash`, e.g.
+#   just node flash-image https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/debian-<version>-amd64-netinst.iso disk4 \
+#     https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA512SUMS
+#
+# Write any OS image (Debian, a rescue system, ...) from a file or URL to a boot medium and verify it
+flash-image image disk checksum="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    raw=$(hack/fetch-image.sh "{{image}}" "{{checksum}}")
+    hack/flash.sh "$raw" "{{disk}}"
