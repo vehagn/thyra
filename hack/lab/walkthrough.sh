@@ -30,6 +30,7 @@ WALK_DIR="$PWD/build/walkthrough"
 WALK_STATE=${WALK_STATE:-/tmp/thyra-walkthrough}
 repo="$WALK_DIR/cluster"
 registry_port=5000
+zot_port=5443
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
@@ -54,6 +55,7 @@ commit() {
 }
 
 if [ "${1:-}" = destroy ]; then
+  if [ -d "$repo/.thyra" ]; then (cd "$repo" && "$WALK_DIR/bin/thyra" zot down > /dev/null 2>&1) || true; fi
   for p in "$WALK_DIR"/*.pid; do
     [ ! -f "$p" ] || kill "$(cat "$p")" 2> /dev/null || true
   done
@@ -125,21 +127,19 @@ run talos schematic --register
 
 if [ "$WALK_SECUREBOOT" = true ]; then
   step "Secure Boot: thyra init made the keys; thyra talos installer signs and pushes the installer"
-  # The registry here speaks plain HTTP, so the machines are told so.
-  cat > "$repo/talos/common/registry.yaml" <<EOF
-# The installer comes from a registry of our own that speaks plain HTTP.
-apiVersion: v1alpha1
-kind: RegistryMirrorConfig
-name: $LAB_GATEWAY:$registry_port
-endpoints:
-  - url: http://$LAB_GATEWAY:$registry_port
-EOF
   note "a registry on this machine, as the place the machines pull the installer from"
   nohup crane registry serve --address "0.0.0.0:$registry_port" > "$WALK_DIR/registry.log" 2>&1 &
   echo $! > "$WALK_DIR/registry.pid"
   wait_for "the registry answers" 30 curl -fs "http://127.0.0.1:$registry_port/v2/"
   # The bridge the machines will reach it on doesn't exist yet: push through localhost.
   run talos installer --push-to "127.0.0.1:$registry_port/talos/installer"
+
+  step "A registry cache: thyra zot up, in front of every registry and of this one"
+  # The machines pull everything through zot, over TLS from the private CA, with zot's own
+  # read-only login. This registry speaks plain HTTP: --upstream says so, and its mirror
+  # falls back to it over http.
+  run zot up --address "$LAB_GATEWAY:$zot_port" --upstream "http://$LAB_GATEWAY:$registry_port"
+  sed 's/^/   | /' "$repo/talos/common/registry-cache.yaml" | grep -E 'name:|url:'
 fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
@@ -196,6 +196,14 @@ for a in "${addrs[@]}"; do
   [[ ",$ext," == *,util-linux-tools,* ]] || die "$a lacks the schematic's extension: $ext"
 done
 
+# zot_holds <repository>: zot has cached it, so the machines pulled through zot.
+zot_holds() { (cd "$repo" && thyra zot status) | grep -q -- "$1"; }
+if [ "$WALK_SECUREBOOT" = true ]; then
+  step "Check: the machines pulled the installer through zot"
+  run zot status | sed 's/^/   | /'
+  zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
+fi
+
 step "A second thyra bootstrap finds everything done and changes nothing"
 before=$(cd "$repo" && git rev-parse HEAD)
 (cd "$repo" && thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 10m 2>&1 | sed 's/^/   | /')
@@ -241,6 +249,8 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
     [[ "$cmdline" == *thyra.walkthrough=upgraded* ]] || die "$a did not boot the second installer: $cmdline"
     note "$a: upgraded, secureBoot=$sb"
   done
+  zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer-2" || die "the upgrade's installer didn't come through zot"
+  note "the upgrade's installer came through zot too"
 fi
 
 step "Done"

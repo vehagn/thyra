@@ -1,0 +1,606 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
+	"github.com/vehagn/thyra/thyra/zot"
+)
+
+// MirrorsFile is where thyra zot config writes the machines' mirrors, in common/.
+const mirrorsFile = "registry-cache.yaml"
+
+// upstreamFlags collects repeated --upstream flags.
+type upstreamFlags []string
+
+func (u *upstreamFlags) String() string { return strings.Join(*u, ",") }
+
+func (u *upstreamFlags) Set(s string) error {
+	if _, err := zot.ParseUpstream(s); err != nil {
+		return err
+	}
+
+	*u = append(*u, s)
+
+	return nil
+}
+
+// zotFlags are thyra zot config's (and up's) flags.
+func zotFlags(fs *flag.FlagSet) (address *string, upstreams *upstreamFlags) {
+	address = fs.String("address", "", "Where the machines reach zot, host or host:port (port "+zot.DefaultPort+"); default: this machine's address, or the one set before")
+	upstreams = &upstreamFlags{}
+	fs.Var(upstreams, "upstream", "Another registry to cache, besides "+strings.Join(zot.DefaultUpstreams, ", ")+
+		" and the installer's: a host, or http://host:port for one without TLS (repeatable)")
+
+	return address, upstreams
+}
+
+// cmdZotConfig writes zot's settings in .thyra/zot and the machines' mirrors in common/.
+func cmdZotConfig(args []string) error {
+	fs := flag.NewFlagSet("zot config", flag.ContinueOnError)
+	address, upstreams := zotFlags(fs)
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	section("Registry cache")
+
+	_, err = configureZot(w, *address, *upstreams)
+
+	return err
+}
+
+// configureZotQuietly is configureZot for thyra init, which lists the files itself.
+func configureZotQuietly(w *workspace.Workspace, address string) (string, error) {
+	quiet = true
+	defer func() { quiet = false }()
+
+	return configureZot(w, address, nil)
+}
+
+// quiet keeps configureZot from listing what it wrote.
+var quiet bool
+
+// configureZot sets the cache up in the workspace, keeping its logins and certificate
+// when they still fit: .thyra/zot (config.json, htpasswd, credentials.json, tls/), zot's
+// login for the machines in registry-auth.yaml, and common/registry-cache.yaml. It
+// returns zot's address, host:port.
+func configureZot(w *workspace.Workspace, address string, extra []string) (string, error) {
+	spec := w.Context.Spec.Zot
+	if spec == nil {
+		spec = &v1alpha1.ZotSpec{}
+	}
+
+	if address != "" {
+		spec.Address = address
+	}
+
+	if spec.Address == "" {
+		spec.Address = localAddress()
+	}
+
+	addr, err := zot.Address(spec.Address)
+	if err != nil {
+		return "", err
+	}
+
+	host, port, _ := zot.SplitAddress(addr)
+	spec.Address = addr
+
+	for _, u := range extra {
+		if !slices.Contains(spec.Upstreams, u) {
+			spec.Upstreams = append(spec.Upstreams, u)
+		}
+	}
+
+	ups := slices.Clone(spec.Upstreams)
+
+	// The installer's registry too, unless zot is where it lives.
+	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && inv.Spec.Talos.Installer != "" {
+		if h := registryHost(inv.Spec.Talos.Installer); h != addr && !slices.ContainsFunc(ups, func(s string) bool {
+			u, _ := zot.ParseUpstream(s)
+			return u.Host == h
+		}) {
+			ups = append(ups, h)
+		}
+	}
+
+	upstreams, err := zot.Upstreams(ups...)
+	if err != nil {
+		return "", err
+	}
+
+	dir := w.File(workspace.ZotDir)
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o700); err != nil {
+		return "", err
+	}
+
+	// Logins: the machines read, you (admin) may push.
+	machinePw, _, err := w.EnsureToken(workspace.ZotDir, "machine-password")
+	if err != nil {
+		return "", err
+	}
+
+	adminPw, _, err := w.EnsureToken(workspace.ZotDir, "admin-password")
+	if err != nil {
+		return "", err
+	}
+
+	var htpasswd strings.Builder
+
+	for _, l := range []struct{ user, pw string }{{zot.MachineUser, machinePw}, {zot.AdminUser, adminPw}} {
+		h, err := bcryptHash(l.pw)
+		if err != nil {
+			return "", err
+		}
+
+		fmt.Fprintf(&htpasswd, "%s:%s\n", l.user, h)
+	}
+
+	// zot's own logins for private upstreams: the machines' logins for them.
+	logins, err := registryLogins(w.File(workspace.RegistryAuth))
+	if err != nil {
+		return "", err
+	}
+
+	creds, err := zot.CredentialsFile(upstreams, logins)
+	if err != nil {
+		return "", err
+	}
+
+	cfg, err := zot.Config(port, upstreams)
+	if err != nil {
+		return "", err
+	}
+
+	// A certificate from the CA in .thyra/ca for the address, renewed a month early.
+	tlsDir := filepath.Join(dir, "tls")
+	if names, notAfter, err := keys.CertNames(filepath.Join(tlsDir, keys.ServerCert)); err != nil ||
+		!slices.Contains(names, host) || time.Until(notAfter) < 30*24*time.Hour {
+		if err := keys.IssueCert(w.File(workspace.CADir), tlsDir, host); err != nil {
+			return "", err
+		}
+	}
+
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{zot.ConfigFile, cfg},
+		{zot.Htpasswd, []byte(htpasswd.String())},
+		{zot.Credentials, creds},
+	} {
+		if err := workspace.WritePrivate(filepath.Join(dir, f.name), f.data); err != nil {
+			return "", err
+		}
+	}
+
+	caPEM, err := os.ReadFile(w.File(workspace.CADir, keys.CACert))
+	if err != nil {
+		return "", err
+	}
+
+	mirrors, err := zot.MirrorsFile(addr, upstreams, caPEM)
+	if err != nil {
+		return "", err
+	}
+
+	mirrorsPath := filepath.Join(w.ClusterDir(), "common", mirrorsFile)
+	if err := os.MkdirAll(filepath.Dir(mirrorsPath), 0o755); err != nil {
+		return "", err
+	}
+
+	if err := os.WriteFile(mirrorsPath, mirrors, 0o644); err != nil {
+		return "", err
+	}
+
+	if err := saveRegistryLogin(w.File(workspace.RegistryAuth), addr, zot.MachineUser, machinePw); err != nil {
+		return "", err
+	}
+
+	w.Context.Spec.Zot = spec
+	if err := w.Save(); err != nil {
+		return "", err
+	}
+
+	hosts := make([]string, len(upstreams))
+	for i, u := range upstreams {
+		hosts[i] = u.Host
+	}
+
+	if quiet {
+		return addr, nil
+	}
+
+	rel, _ := filepath.Rel(w.Root, mirrorsPath)
+
+	item(rel, "every machine pulls through zot at "+addr+", straight from the registry when zot is down")
+	item(".thyra/zot/", "zot's config, logins (admin-password is yours) and certificate from .thyra/ca")
+	item(".thyra/"+workspace.RegistryAuth, "zot's read-only login for the machines")
+	infof("caches %s", strings.Join(hosts, ", "))
+
+	return addr, nil
+}
+
+// registryLogins are the logins in the registry-auth files, by registry.
+func registryLogins(file string) (map[string]zot.Login, error) {
+	data, err := registryAuthDocs(file)
+	if err != nil {
+		return nil, err
+	}
+
+	defer clear(data)
+
+	out := map[string]zot.Login{}
+
+	docs, err := render.ParseSecretDocuments("registry logins", data)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, d := range docs {
+		var l registryLogin
+		if err := yaml.Unmarshal(d.Data, &l); err != nil {
+			return nil, err
+		}
+
+		if l.Kind == "RegistryAuthConfig" && l.Username != "" {
+			out[l.Name] = zot.Login{Username: l.Username, Password: l.Password}
+		}
+	}
+
+	return out, nil
+}
+
+// zotContainer is the name of the workspace's zot container.
+func zotContainer(w *workspace.Workspace) string {
+	return "thyra-zot-" + workspaceClusterName(w)
+}
+
+// cmdZotUp sets zot up (when it isn't yet, or with flags) and runs it here.
+func cmdZotUp(args []string) error {
+	fs := flag.NewFlagSet("zot up", flag.ContinueOnError)
+	address, upstreams := zotFlags(fs)
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+
+	section("Registry cache")
+
+	if _, err := configureZot(w, *address, *upstreams); err != nil {
+		return err
+	}
+
+	return startZot(ctx, w)
+}
+
+// startZot runs zot here with podman or docker, replacing a container from before, and
+// waits until it answers with the machines' login.
+func startZot(ctx context.Context, w *workspace.Workspace) error {
+	engine, err := imager.Engine()
+	if err != nil {
+		return err
+	}
+
+	_, port, err := zot.SplitAddress(w.Context.Spec.Zot.Address)
+	if err != nil {
+		return err
+	}
+
+	dir := w.File(workspace.ZotDir)
+	name := zotContainer(w)
+
+	// Root in a rootless podman is you; docker gets your own user, which owns the folder.
+	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
+	if filepath.Base(engine) == "podman" || os.Getuid() < 0 {
+		user = "0:0"
+	}
+
+	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run()
+
+	s := begin("starting zot (%s, container %s)", engine, name)
+
+	run := []string{
+		"run", "-d", "--name", name, "--restart", "unless-stopped",
+		"-p", port + ":" + port,
+		"-v", dir + ":" + zot.ConfigDir + ":ro",
+		"-v", filepath.Join(dir, "data") + ":" + zot.StorageDir,
+		"--user", user, "--read-only", "--tmpfs", "/tmp",
+		zot.Image, "serve", zot.ConfigDir + "/" + zot.ConfigFile,
+	}
+
+	if out, err := exec.CommandContext(ctx, engine, run...).CombinedOutput(); err != nil {
+		s.fail("zot didn't start")
+
+		return fmt.Errorf("%s run: %w\n%s", engine, err, strings.TrimSpace(string(out)))
+	}
+
+	machinePw, err := w.ReadSecret(filepath.Join(workspace.ZotDir, "machine-password"))
+	if err != nil {
+		return err
+	}
+
+	local := net.JoinHostPort("127.0.0.1", port)
+
+	deadline := time.Now().Add(90 * time.Second)
+
+	for {
+		status, err := zotGet(ctx, w, local, "/v2/", zot.MachineUser, machinePw, nil)
+		if err == nil && status == http.StatusOK {
+			break
+		}
+
+		if time.Now().After(deadline) {
+			s.fail("zot doesn't answer")
+
+			logs, _ := exec.CommandContext(ctx, engine, "logs", "--tail", "20", name).CombinedOutput()
+
+			return fmt.Errorf("zot at %s: %v (status %d)\n%s", local, err, status, strings.TrimSpace(string(logs)))
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+	}
+
+	s.succeed("zot answers at %s; the machines reach it at %s", local, w.Context.Spec.Zot.Address)
+	hintf("it keeps running, also after a restart, until %s", code("thyra zot down"))
+
+	return nil
+}
+
+// zotGet asks zot at address for path with a login, trusting the workspace's CA, and
+// decodes JSON into out when given.
+func zotGet(ctx context.Context, w *workspace.Workspace, address, path, user, pw string, out any) (int, error) {
+	pool := x509.NewCertPool()
+
+	if ca, err := os.ReadFile(w.File(workspace.CADir, keys.CACert)); err == nil {
+		pool.AppendCertsFromPEM(ca)
+	}
+
+	host, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
+
+	c := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			Proxy:           nil,
+			TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12},
+		},
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+address+path, nil)
+	if err != nil {
+		return 0, err
+	}
+
+	req.SetBasicAuth(user, pw)
+
+	resp, err := c.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+
+	if out != nil && resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+			return resp.StatusCode, err
+		}
+	}
+
+	return resp.StatusCode, nil
+}
+
+// cmdZotDown stops and removes zot's container; its data stays in .thyra/zot/data.
+func cmdZotDown(args []string) error {
+	fs := flag.NewFlagSet("zot down", flag.ContinueOnError)
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	engine, err := imager.Engine()
+	if err != nil {
+		return err
+	}
+
+	name := zotContainer(w)
+
+	if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
+		return fmt.Errorf("%s rm: %w\n%s", engine, err, strings.TrimSpace(string(out)))
+	}
+
+	okf("stopped zot (container %s); its images stay in .thyra/zot/data", name)
+	hintf("the machines pull straight from the registries now; %s removes the mirrors for good", code("rm "+filepath.Join(w.Path(), "common", mirrorsFile)))
+
+	return nil
+}
+
+// cmdZotStatus says whether zot runs here and answers, and what it holds.
+func cmdZotStatus(args []string) error {
+	fs := flag.NewFlagSet("zot status", flag.ContinueOnError)
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	if w.Context.Spec.Zot == nil {
+		return errors.New("no registry cache in this cluster yet: thyra zot up (here) or thyra zot bundle (for another host)")
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+
+	addr := w.Context.Spec.Zot.Address
+	say("zot for the machines at %s", addr)
+
+	if engine, err := imager.Engine(); err == nil {
+		state, err := exec.CommandContext(ctx, engine, "inspect", "-f", "{{.State.Status}}", zotContainer(w)).Output()
+		if err != nil {
+			infof("no container %s here", zotContainer(w))
+		} else {
+			okf("container %s: %s", zotContainer(w), strings.TrimSpace(string(state)))
+		}
+	}
+
+	adminPw, err := w.ReadSecret(filepath.Join(workspace.ZotDir, "admin-password"))
+	if err != nil {
+		return err
+	}
+
+	var catalog struct {
+		Repositories []string `json:"repositories"`
+	}
+
+	status, err := zotGet(ctx, w, addr, "/v2/_catalog", zot.AdminUser, adminPw, &catalog)
+	if err != nil || status != http.StatusOK {
+		warnf("zot at %s doesn't answer (%v, status %d): the machines pull straight from the registries", addr, err, status)
+
+		return nil
+	}
+
+	okf("zot answers at %s and holds %d %s", addr, len(catalog.Repositories), plural(len(catalog.Repositories), "repository", "repositories"))
+
+	for _, r := range catalog.Repositories {
+		infof("%s", r)
+	}
+
+	return nil
+}
+
+// cmdZotBundle writes a folder that runs zot on another host: the config, logins and
+// certificate, and a compose.yaml.
+func cmdZotBundle(args []string) error {
+	fs := flag.NewFlagSet("zot bundle", flag.ContinueOnError)
+	address, upstreams := zotFlags(fs)
+
+	rest, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+
+	if len(rest) != 1 {
+		return errors.New("usage: thyra zot bundle <folder> --address <host[:port]>: where zot will run, as the machines reach it")
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	if *address == "" && (w.Context.Spec.Zot == nil || w.Context.Spec.Zot.Address == "") {
+		return errors.New("--address: where the machines will reach zot on that host, host or host:port")
+	}
+
+	section("Registry cache for another host")
+
+	addr, err := configureZot(w, *address, *upstreams)
+	if err != nil {
+		return err
+	}
+
+	_, port, _ := zot.SplitAddress(addr)
+	out := rest[0]
+
+	if err := os.MkdirAll(filepath.Join(out, "data"), 0o700); err != nil {
+		return err
+	}
+
+	dir := w.File(workspace.ZotDir)
+
+	for _, f := range []string{zot.ConfigFile, zot.Htpasswd, zot.Credentials, zot.CertFile, zot.KeyFile} {
+		data, err := os.ReadFile(filepath.Join(dir, f))
+		if err != nil {
+			return err
+		}
+
+		if err := workspace.WritePrivate(filepath.Join(out, f), data); err != nil {
+			return err
+		}
+	}
+
+	if err := os.WriteFile(filepath.Join(out, "compose.yaml"), zot.Compose(port), 0o644); err != nil {
+		return err
+	}
+
+	item(out+"/", "copy it to that host and run "+code("docker compose up -d")+" (or podman compose) there")
+	warnf("it holds zot's logins and its certificate's key: copy it over ssh, and keep it from others")
+	hintf("commit and sync %s so the machines use it", filepath.Join(w.Path(), "common", mirrorsFile))
+
+	return nil
+}
+
+// isLocalAddress reports whether host is one of this machine's addresses.
+func isLocalAddress(host string) bool {
+	if host == "localhost" || host == localAddress() {
+		return true
+	}
+
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+
+	for _, a := range addrs {
+		if n, ok := a.(*net.IPNet); ok && n.IP.String() == host {
+			return true
+		}
+	}
+
+	return false
+}
+
+// plural is one when n is 1, else many.
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+
+	return many
+}

@@ -1,0 +1,351 @@
+// Package zot is a registry cache for a cluster's machines: zot (zotregistry.dev), run as
+// a container by thyra, that pulls each image from its upstream the first time a machine
+// asks for it and keeps it. The machines reach it through RegistryMirrorConfig documents,
+// one per upstream, and fall back to the upstream itself when zot is down or doesn't
+// answer, so a cache that has gone away never stops an install or an upgrade.
+//
+// Each upstream lands under its own prefix: ghcr.io/siderolabs/installer is
+// <zot>/ghcr.io/siderolabs/installer, which a mirror reaches as
+// https://<zot>/v2/ghcr.io with overridePath.
+package zot
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net"
+	"slices"
+	"strings"
+
+	"go.yaml.in/yaml/v4"
+)
+
+// Image is zot's container image, pinned.
+const Image = "ghcr.io/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"
+
+// DefaultPort is where zot listens unless the address says otherwise.
+const DefaultPort = "5000"
+
+// Users in zot's htpasswd.
+const (
+	// MachineUser may only read: the machines pull with it.
+	MachineUser = "talos"
+	// AdminUser may push and delete: yours, for images of your own.
+	AdminUser = "admin"
+)
+
+// Paths inside zot's container.
+const (
+	ConfigDir   = "/etc/zot"
+	StorageDir  = "/var/lib/registry"
+	ConfigFile  = "config.json"
+	Htpasswd    = "htpasswd"
+	Credentials = "credentials.json"
+	CertFile    = "tls/server.crt"
+	KeyFile     = "tls/server.key"
+)
+
+// DefaultUpstreams are the registries a Kubernetes cluster on Talos pulls from.
+var DefaultUpstreams = []string{"docker.io", "ghcr.io", "registry.k8s.io", "quay.io", "factory.talos.dev"}
+
+// Upstream is a registry zot caches.
+type Upstream struct {
+	// Host is the registry as image references name it: docker.io, or host:port.
+	Host string
+	// Insecure: it speaks plain HTTP (a lab's registry).
+	Insecure bool
+}
+
+// ParseUpstream reads ghcr.io, or http://host:port for a registry without TLS.
+func ParseUpstream(s string) (Upstream, error) {
+	u := Upstream{Host: s}
+
+	switch {
+	case strings.HasPrefix(s, "http://"):
+		u = Upstream{Host: strings.TrimPrefix(s, "http://"), Insecure: true}
+	case strings.HasPrefix(s, "https://"):
+		u.Host = strings.TrimPrefix(s, "https://")
+	}
+
+	u.Host = strings.TrimSuffix(u.Host, "/")
+
+	if u.Host == "" || strings.ContainsAny(u.Host, "/ ") {
+		return Upstream{}, fmt.Errorf("%q: want a registry, e.g. ghcr.io or http://192.0.2.1:5000", s)
+	}
+
+	return u, nil
+}
+
+// String is the form ParseUpstream reads.
+func (u Upstream) String() string {
+	if u.Insecure {
+		return "http://" + u.Host
+	}
+
+	return u.Host
+}
+
+// Prefix is where zot keeps the upstream's images, and the path its mirror asks under:
+// the host, with a port's colon as a dash, since repository names can't hold a colon.
+func (u Upstream) Prefix() string { return strings.ReplaceAll(u.Host, ":", "-") }
+
+// URL is where zot pulls from: Docker Hub's registry is registry-1.docker.io.
+func (u Upstream) URL() string {
+	if u.Insecure {
+		return "http://" + u.Host
+	}
+
+	if u.Host == "docker.io" {
+		return "https://registry-1.docker.io"
+	}
+
+	return "https://" + u.Host
+}
+
+// CredentialsHost is the key zot's credentials file has for the upstream.
+func (u Upstream) CredentialsHost() string {
+	h := strings.TrimPrefix(strings.TrimPrefix(u.URL(), "https://"), "http://")
+
+	return h
+}
+
+// Upstreams turns the strings into upstreams, the defaults first, without repeats.
+func Upstreams(extra ...string) ([]Upstream, error) {
+	var out []Upstream
+
+	seen := map[string]bool{}
+
+	for _, s := range slices.Concat(DefaultUpstreams, extra) {
+		u, err := ParseUpstream(s)
+		if err != nil {
+			return nil, err
+		}
+
+		if seen[u.Host] {
+			continue
+		}
+
+		seen[u.Host] = true
+
+		out = append(out, u)
+	}
+
+	return out, nil
+}
+
+// SplitAddress is the host and port of host[:port], DefaultPort when none is given.
+func SplitAddress(address string) (host, port string, err error) {
+	if address == "" {
+		return "", "", fmt.Errorf("zot needs the address the machines reach it at, host or host:port")
+	}
+
+	host, port, err = net.SplitHostPort(address)
+	if err != nil {
+		if strings.Contains(err.Error(), "missing port") {
+			return strings.Trim(address, "[]"), DefaultPort, nil
+		}
+
+		return "", "", fmt.Errorf("zot's address %q: %w", address, err)
+	}
+
+	return host, port, nil
+}
+
+// Address is host:port with the default port filled in.
+func Address(address string) (string, error) {
+	host, port, err := SplitAddress(address)
+	if err != nil {
+		return "", err
+	}
+
+	return net.JoinHostPort(host, port), nil
+}
+
+// Config is zot's config.json: TLS, the htpasswd login (the machines may read, the admin
+// may do anything, nobody else anything), and an on-demand sync for every upstream.
+func Config(port string, upstreams []Upstream) ([]byte, error) {
+	type content struct {
+		Prefix      string `json:"prefix"`
+		Destination string `json:"destination"`
+	}
+
+	type registry struct {
+		URLs       []string  `json:"urls"`
+		OnDemand   bool      `json:"onDemand"`
+		TLSVerify  bool      `json:"tlsVerify"`
+		MaxRetries int       `json:"maxRetries"`
+		RetryDelay string    `json:"retryDelay"`
+		Content    []content `json:"content"`
+	}
+
+	registries := make([]registry, 0, len(upstreams))
+
+	for _, u := range upstreams {
+		registries = append(registries, registry{
+			URLs:       []string{u.URL()},
+			OnDemand:   true,
+			TLSVerify:  !u.Insecure,
+			MaxRetries: 3,
+			RetryDelay: "10s",
+			Content:    []content{{Prefix: "**", Destination: "/" + u.Prefix()}},
+		})
+	}
+
+	cfg := map[string]any{
+		"distSpecVersion": "1.1.1",
+		"storage": map[string]any{
+			"rootDirectory": StorageDir,
+			"dedupe":        true,
+			"gc":            true,
+			"gcDelay":       "1h",
+			"gcInterval":    "24h",
+		},
+		"http": map[string]any{
+			"address": "0.0.0.0",
+			"port":    port,
+			// Many images upstream are Docker v2 manifests, not OCI: keep them as they are.
+			"compat": []string{"docker2s2"},
+			"tls": map[string]string{
+				"cert": ConfigDir + "/" + CertFile,
+				"key":  ConfigDir + "/" + KeyFile,
+			},
+			"auth": map[string]any{
+				"htpasswd":  map[string]string{"path": ConfigDir + "/" + Htpasswd},
+				"failDelay": 5,
+			},
+			"accessControl": map[string]any{
+				"repositories": map[string]any{
+					"**": map[string]any{
+						"policies":      []map[string]any{{"users": []string{MachineUser}, "actions": []string{"read"}}},
+						"defaultPolicy": []string{},
+					},
+				},
+				"adminPolicy": map[string]any{
+					"users":   []string{AdminUser},
+					"actions": []string{"read", "create", "update", "delete"},
+				},
+			},
+		},
+		"log": map[string]string{"level": "info"},
+		"extensions": map[string]any{
+			"sync": map[string]any{
+				"enable":          true,
+				"credentialsFile": ConfigDir + "/" + Credentials,
+				"registries":      registries,
+			},
+		},
+	}
+
+	return json.MarshalIndent(cfg, "", "  ")
+}
+
+// Login is a user name and password for a registry.
+type Login struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+// CredentialsFile is zot's credentials.json: its logins for upstreams, by the host it
+// pulls from. Upstreams without a login are pulled anonymously.
+func CredentialsFile(upstreams []Upstream, logins map[string]Login) ([]byte, error) {
+	creds := map[string]Login{}
+
+	for _, u := range upstreams {
+		if l, ok := logins[u.Host]; ok {
+			creds[u.CredentialsHost()] = l
+		}
+	}
+
+	return json.MarshalIndent(creds, "", "  ")
+}
+
+// MirrorsFile is the Talos documents that send every machine's pulls through zot at
+// address: a RegistryMirrorConfig per upstream, and zot's CA as a TrustedRootsConfig
+// when it is a CA of your own (caPEM). None of it is secret: zot's login for the
+// machines is a RegistryAuthConfig, kept with the secrets.
+func MirrorsFile(address string, upstreams []Upstream, caPEM []byte) ([]byte, error) {
+	var docs []any
+
+	type endpoint struct {
+		URL          string `yaml:"url"`
+		OverridePath bool   `yaml:"overridePath,omitempty"`
+	}
+
+	type mirror struct {
+		APIVersion string     `yaml:"apiVersion"`
+		Kind       string     `yaml:"kind"`
+		Name       string     `yaml:"name"`
+		Endpoints  []endpoint `yaml:"endpoints"`
+	}
+
+	for _, u := range upstreams {
+		m := mirror{
+			APIVersion: "v1alpha1", Kind: "RegistryMirrorConfig", Name: u.Host,
+			Endpoints: []endpoint{{URL: "https://" + address + "/v2/" + u.Prefix(), OverridePath: true}},
+		}
+
+		// Talos falls back to https://<host> by itself; a plain-HTTP upstream needs saying.
+		if u.Insecure {
+			m.Endpoints = append(m.Endpoints, endpoint{URL: "http://" + u.Host})
+		}
+
+		docs = append(docs, m)
+	}
+
+	if len(caPEM) > 0 {
+		docs = append(docs, map[string]string{
+			"apiVersion":   "v1alpha1",
+			"kind":         "TrustedRootsConfig",
+			"name":         "registry-cache",
+			"certificates": string(caPEM),
+		})
+	}
+
+	var b strings.Builder
+
+	b.WriteString("# The registry cache (thyra zot): every pull goes through zot at " + address + ",\n")
+	b.WriteString("# and straight to the registry when zot is down or doesn't answer.\n")
+	b.WriteString("# Written by thyra zot config; run it again rather than edit this file.\n")
+
+	var body bytes.Buffer
+
+	enc := yaml.NewEncoder(&body)
+	enc.SetIndent(2)
+
+	for _, d := range docs {
+		if err := enc.Encode(d); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+
+	b.Write(body.Bytes())
+
+	return []byte(b.String()), nil
+}
+
+// Compose is a compose.yaml that runs zot from the folder it is in: for a NAS or any
+// other host with docker compose or podman compose.
+func Compose(port string) []byte {
+	return []byte(`# zot, the cluster's registry cache: docker compose up -d (or podman compose up -d)
+# in this folder. Its storage is ./data.
+services:
+  zot:
+    image: ` + Image + `
+    command: ["serve", "` + ConfigDir + "/" + ConfigFile + `"]
+    restart: unless-stopped
+    # root in the container, without extra capabilities, so it can write ./data
+    # whoever owns it on the host
+    user: "0:0"
+    read_only: true
+    tmpfs: [/tmp]
+    ports:
+      - "` + port + ":" + port + `"
+    volumes:
+      - ./:` + ConfigDir + `:ro
+      - ./data:` + StorageDir + `
+`)
+}

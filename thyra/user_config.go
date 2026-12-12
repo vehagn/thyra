@@ -139,6 +139,7 @@ func applyUserDefaults(o *bootstrapOptions) error {
 	str("tls", &o.tlsMode, d.TLS)
 	str("acme-email", &o.acmeEmail, d.ACMEEmail)
 	str("installer", &o.installer, d.Installer)
+	str("zot", &o.zot, d.Zot)
 
 	if !o.set["secure-boot"] && d.SecureBoot != nil {
 		o.secureBoot, o.set["secure-boot"] = *d.SecureBoot, true

@@ -30,6 +30,7 @@ import (
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/workspace"
+	"github.com/vehagn/thyra/thyra/zot"
 )
 
 const initUsage = `thyra init [folder] [flags]: start a cluster repository, or add Thyra to one
@@ -74,6 +75,7 @@ type bootstrapOptions struct {
 	installer    string
 	flux         bool
 	fluxPath     string
+	zot          string
 	yes          bool
 	set          map[string]bool // the flags given
 
@@ -103,6 +105,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). Needed with --secure-boot, as that installer is signed with your keys; without it, machines use the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
+	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
 
 	if full {
@@ -425,6 +428,19 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		return written, err
 	}
 
+	if o.zot != "" && w.Context.Spec.Zot == nil {
+		address := o.zot
+		if address == "here" {
+			address = localAddress()
+		}
+
+		if _, err := configureZotQuietly(w, address); err != nil {
+			return written, err
+		}
+
+		written = append(written, filepath.ToSlash(filepath.Join(w.Path(), "common", mirrorsFile)))
+	}
+
 	fileTree(written)
 
 	return written, nil
@@ -469,6 +485,24 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 
 		checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
+	}
+
+	if !o.set["zot"] && w.Context.Spec.Zot == nil && p.interactive() {
+		hintf("a registry cache keeps every image the machines pull, so installs and upgrades")
+		hintf("don't fetch them again; the machines fall back to the registries when it's down")
+
+		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", false)
+		if err != nil {
+			return err
+		}
+
+		if cache {
+			hintf("here: this machine runs it with podman or docker; for a NAS, thyra zot bundle later")
+
+			if o.zot, err = p.ask("Where the machines reach it, host[:port], or here", "here"); err != nil {
+				return err
+			}
+		}
 	}
 
 	if !o.set["flux-operator"] && w.Context.Spec.Repository.URL != "" {
@@ -683,6 +717,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	if err := b.registryCache(ctx); err != nil {
+		return err
+	}
+
 	section("Thyra")
 
 	stopServer, err := b.startThyra(ctx)
@@ -704,6 +742,42 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	b.done()
+
+	return nil
+}
+
+// registryCache runs zot here when the cluster has one at this machine's address, and
+// otherwise checks that the one elsewhere answers.
+func (b *bootstrapper) registryCache(ctx context.Context) error {
+	spec := b.w.Context.Spec.Zot
+	if spec == nil {
+		return nil
+	}
+
+	section("Registry cache")
+
+	host, _, err := zot.SplitAddress(spec.Address)
+	if err != nil {
+		return err
+	}
+
+	if isLocalAddress(host) {
+		return startZot(ctx, b.w)
+	}
+
+	pw, err := b.w.ReadSecret(filepath.Join(workspace.ZotDir, "machine-password"))
+	if err != nil {
+		return err
+	}
+
+	if status, err := zotGet(ctx, b.w, spec.Address, "/v2/", zot.MachineUser, pw, nil); err != nil || status != http.StatusOK {
+		warnf("zot at %s doesn't answer yet: the machines pull straight from the registries until it does", spec.Address)
+		hintf("%s writes a folder that runs it there", code("thyra zot bundle <folder>"))
+
+		return nil
+	}
+
+	okf("zot answers at %s", spec.Address)
 
 	return nil
 }

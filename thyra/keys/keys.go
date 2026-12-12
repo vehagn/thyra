@@ -64,17 +64,26 @@ const (
 // addresses) every time. ECDSA P-256 keeps the CA small enough to carry in a kernel
 // argument (TrustEarly).
 func PrivateCA(dir string, names ...string) error {
+	return IssueCert(dir, dir, names...)
+}
+
+// IssueCert makes the CA in caDir once (kept while caDir/ca.crt exists) and a fresh
+// server certificate for names in outDir, as server.crt and server.key: Thyra's own in
+// the CA's folder, others (a registry cache) in theirs.
+func IssueCert(caDir, outDir string, names ...string) error {
 	if len(names) == 0 {
 		return errors.New("name the server: a DNS name or an IP address")
 	}
 
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	for _, d := range []string{caDir, outDir} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
 	}
 
-	caCert, caKey, err := loadCA(dir)
+	caCert, caKey, err := loadCA(caDir)
 	if errors.Is(err, os.ErrNotExist) {
-		caCert, caKey, err = newCA(dir)
+		caCert, caKey, err = newCA(caDir)
 	}
 
 	if err != nil {
@@ -109,11 +118,11 @@ func PrivateCA(dir string, names ...string) error {
 		return err
 	}
 
-	if err := writePEM(filepath.Join(dir, ServerKey), key); err != nil {
+	if err := writePEM(filepath.Join(outDir, ServerKey), key); err != nil {
 		return err
 	}
 
-	return writeFile(filepath.Join(dir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	return writeFile(filepath.Join(outDir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func newCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {

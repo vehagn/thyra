@@ -10,6 +10,8 @@
 //	  ca/                   a private CA and Thyra's certificate (private-ca)
 //	  cloudflare-token      for a Let's Encrypt certificate through Cloudflare DNS (acme)
 //	  repo-token            read access to a private repository, for Thyra
+//	  registry-auth.yaml    logins the machines pull images with
+//	  zot/                  the registry cache's config, logins, certificate and data
 //	  secureboot/           Secure Boot signing keys (back them up)
 //	  nodes/<name>.token    enrolment tokens, one per machine
 //	  talosconfig, kubeconfig  your own access, minted for a few hours
@@ -46,6 +48,7 @@ const (
 	CloudflareToken = "cloudflare-token"
 	RepoToken       = "repo-token"
 	RegistryAuth    = "registry-auth.yaml"
+	ZotDir          = "zot"
 	SecureBootDir   = "secureboot"
 	NodesDir        = "nodes"
 	TalosConfig     = "talosconfig"

@@ -369,6 +369,17 @@ type ContextSpec struct {
 	Repository RepositorySpec `yaml:"repository" json:"repository"`
 	// Thyra is the running Thyra the CLI talks to.
 	Thyra ThyraSpec `yaml:"thyra,omitempty" json:"thyra,omitzero"`
+	// Zot is the registry cache thyra runs for the machines (thyra zot), if any.
+	Zot *ZotSpec `yaml:"zot,omitempty" json:"zot,omitempty"`
+}
+
+// ZotSpec is the registry cache: zot, run by thyra here or from a bundle on another host.
+type ZotSpec struct {
+	// Address the machines reach zot at, host or host:port (port 5000 by default).
+	Address string `yaml:"address" json:"address"`
+	// Upstreams it caches besides docker.io, ghcr.io, registry.k8s.io, quay.io and
+	// factory.talos.dev: a registry, or http://host:port for one without TLS.
+	Upstreams []string `yaml:"upstreams,omitempty" json:"upstreams,omitempty"`
 }
 
 // RepositorySpec is a git repository, a branch and the folder in it.
@@ -434,6 +445,8 @@ type InitDefaults struct {
 	SecureBoot   *bool  `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`
 	Installer    string `yaml:"installer,omitempty" json:"installer,omitempty"`
 	FluxOperator *bool  `yaml:"fluxOperator,omitempty" json:"fluxOperator,omitempty"`
+	// Zot is the registry cache's address, or here.
+	Zot string `yaml:"zot,omitempty" json:"zot,omitempty"`
 }
 
 // NewContext is a Context with its type filled in.
