@@ -51,6 +51,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
+          # The module is in thyra/, not at the top, so say where the cache key comes from.
+          cache-dependency-path: thyra/go.sum
       - name: Lint the lab scripts
         run: shellcheck -x hack/lib.sh hack/lab/*.sh
       - name: Vet the scenarios
@@ -86,6 +88,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
+          # The module is in thyra/, not at the top, so say where the cache key comes from.
+          cache-dependency-path: thyra/go.sum
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
@@ -171,6 +175,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
+          # The module is in thyra/, not at the top, so say where the cache key comes from.
+          cache-dependency-path: thyra/go.sum
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |

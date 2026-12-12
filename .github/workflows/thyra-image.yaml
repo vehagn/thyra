@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
+          # The module is in thyra/, not at the top, so say where the cache key comes from.
+          cache-dependency-path: thyra/go.sum
       - name: Test
         working-directory: thyra
         run: go vet ./... && go test ./...
