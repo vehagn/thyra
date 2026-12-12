@@ -12,18 +12,13 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-const (
-	schematic = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	machines  = `machines:
-  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}
-  - {name: node-2, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 192.0.2.12}
-`
-)
+var machines = testdocs.Machines(testdocs.Node1, testdocs.Node2)
 
 // talosFiles is a minimal talos/ folder: the repository's common/ documents, a cluster
 // and two machines.
@@ -31,9 +26,8 @@ func talosFiles(t *testing.T) map[string]string {
 	t.Helper()
 
 	files := map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
-		"talos/machines.yaml": machines,
-		"talos/versions.env":  "# comment\nTALOS_VERSION=v1.14.7\nSCHEMATIC_ID=" + schematic + "\n",
+		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
+		testdocs.MachinesPath: machines,
 	}
 
 	common, err := filepath.Glob("../../talos/common/*.yaml")
@@ -154,8 +148,8 @@ func TestPlan(t *testing.T) {
 
 	// An upgrade, and a machine removed.
 	f.repo.Commit("upgrade, drop node-2", f.key, map[string]string{
-		"talos/versions.env":  "TALOS_VERSION=v1.14.8\nSCHEMATIC_ID=" + schematic + "\n",
-		"talos/machines.yaml": strings.SplitAfter(machines, "address: 192.0.2.11}\n")[0],
+		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8"),
+		testdocs.MachinesPath: testdocs.Machines(testdocs.Node1),
 	})
 
 	res = f.plan(t)
@@ -170,7 +164,7 @@ func TestPlan(t *testing.T) {
 	}
 
 	f.repo.Commit("our own installer", f.key, map[string]string{
-		"talos/versions.env": "TALOS_VERSION=v1.14.8\nSCHEMATIC_ID=" + schematic + "\nTALOS_INSTALLER=registry.example.com/talos/installer\n",
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer"),
 	})
 
 	res = f.plan(t)
@@ -179,14 +173,14 @@ func TestPlan(t *testing.T) {
 	}
 
 	// Paused: the plan stands, the phase says so.
-	f.repo.Commit("pause", f.key, map[string]string{"talos/rollout.yaml": "paused: true\n"})
+	f.repo.Commit("pause", f.key, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true")})
 
 	if res := f.plan(t); res.Plan.Phase != state.PhasePaused {
 		t.Errorf("phase %s", res.Plan.Phase)
 	}
 
 	// An unsigned commit on top is refused, with the reason.
-	f.repo.Commit("sneaky", nil, map[string]string{"talos/rollout.yaml": "paused: false\n"})
+	f.repo.Commit("sneaky", nil, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: false")})
 
 	res = f.plan(t)
 	if res.Plan.Phase != state.PhaseRefused || !strings.Contains(res.Plan.Error, "not signed") {
@@ -216,26 +210,38 @@ func TestPlanGates(t *testing.T) {
 	}
 }
 
-func TestReadEnvFile(t *testing.T) {
-	p := filepath.Join(t.TempDir(), "versions.env")
-	if err := os.WriteFile(p, []byte("# x\n\nexport TALOS_VERSION=\"v1.14.7\"\nSCHEMATIC_ID='abc'\n"), 0o600); err != nil {
-		t.Fatal(err)
+// The folder Thyra reads can be anywhere in the repository, e.g. one per cluster.
+func TestPath(t *testing.T) {
+	key, pub := gittest.NewKey(t)
+	repo := gittest.New(t, formatcfg.SHA256)
+
+	files := map[string]string{}
+	for k, v := range talosFiles(t) {
+		files["clusters/home/talos/"+strings.TrimPrefix(k, "talos/")] = v
 	}
 
-	vars, err := ReadEnvFile(p)
+	repo.Commit("initial", key, files)
+
+	signers, err := source.LoadSigners(gittest.SignersFile(t, "dev "+pub))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if vars["TALOS_VERSION"] != "v1.14.7" || vars["SCHEMATIC_ID"] != "abc" {
-		t.Errorf("vars: %v", vars)
-	}
-
-	if err := os.WriteFile(p, []byte("nonsense\n"), 0o600); err != nil {
+	dir, err := state.Open(t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := ReadEnvFile(p); err == nil {
-		t.Error("a line without = should be an error")
+	src := &source.Source{Repo: repo.Dir, Branch: "main", Signers: signers, CacheDir: dir.GitCache()}
+	t.Cleanup(func() { src.Close() })
+
+	f := &fixture{repo: repo, key: key, planner: &Planner{Source: src, State: dir, Path: "clusters/home/talos"}}
+	if a := actions(f.plan(t).Plan); a["node-1"] != ActionInstall || a["node-2"] != ActionInstall {
+		t.Fatalf("actions: %v", a)
+	}
+
+	f.planner.Path = ""
+	if _, err := f.planner.Make(context.Background()); err == nil {
+		t.Error("the default path talos/ isn't in this repository, so planning it should fail")
 	}
 }

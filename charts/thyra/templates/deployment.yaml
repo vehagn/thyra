@@ -49,6 +49,8 @@ spec:
               value: {{ required "repo.url is the repository Thyra follows" .Values.repo.url | quote }}
             - name: THYRA_BRANCH
               value: {{ .Values.repo.branch | quote }}
+            - name: THYRA_PATH
+              value: {{ .Values.repo.path | default "talos" | quote }}
             - name: THYRA_ALLOWED_SIGNERS
               value: /etc/thyra/allowed_signers
             {{- with .Values.extraEnv }}

@@ -3,68 +3,105 @@ package render
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"net"
-	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 
-	"gopkg.in/yaml.v3"
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 )
 
-// Roles a machine in machines.yaml can have.
+// Roles a machine can have.
 const (
-	RoleControlPlane = "controlplane"
-	RoleWorker       = "worker"
+	RoleControlPlane = v1alpha1.RoleControlPlane
+	RoleWorker       = v1alpha1.RoleWorker
+)
+
+// The files and folders of Thyra's own documents, in the folder Thyra follows. The Talos
+// documents are in common/, controlplane/, worker/ and nodes/<name>/.
+const (
+	ClusterFile    = "cluster.yaml"
+	MachinesFolder = "machines"
 )
 
 var (
 	namePattern     = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 	hostnamePattern = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	versionPattern  = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 )
 
-// Cluster is talos/cluster.yaml: what every cluster node shares.
+// Cluster is what the renderer needs of the Cluster: its name and Kubernetes settings.
 type Cluster struct {
-	Name              string `yaml:"name"`
-	Endpoint          string `yaml:"endpoint"`
-	KubernetesVersion string `yaml:"kubernetesVersion,omitempty"`
+	Name              string
+	Endpoint          string
+	KubernetesVersion string
 }
 
-// Machine is one entry in talos/machines.yaml. Nothing here is secret.
+// Machine is one Machine, flattened. Nothing here is secret.
 type Machine struct {
-	Name        string `yaml:"name"`
-	Role        string `yaml:"role"`
-	UUID        string `yaml:"uuid"`
-	Serial      string `yaml:"serial,omitempty"`
-	MAC         string `yaml:"mac,omitempty"`
-	TokenSHA256 string `yaml:"tokenSha256,omitempty"`
+	Name        string
+	Role        string
+	UUID        string
+	Serial      string
+	MAC         string
+	TokenSHA256 string
 	// Address is where Thyra reaches the machine's Talos API once it is installed: an
 	// IP or a DNS name. Gates and syncs need it; enrolment does not.
-	Address string `yaml:"address,omitempty"`
+	Address string
 }
 
 // Inventory is the cluster and its machines, as committed in git.
 type Inventory struct {
 	Cluster  Cluster
 	Machines []Machine
+	// Spec is the Cluster's whole spec: Talos version, schematic, installer, enrolment.
+	Spec v1alpha1.ClusterSpec
 }
 
-// LoadInventory reads cluster.yaml and machines.yaml from the talos/ folder.
-func LoadInventory(talosDir string) (*Inventory, error) {
-	inv := &Inventory{}
+// LoadInventory reads the Cluster in cluster.yaml and every Machine in machines/*.yaml
+// from the folder Thyra follows.
+func LoadInventory(dir string) (*Inventory, error) {
+	clusters, err := v1alpha1.DecodeFile(filepath.Join(dir, ClusterFile), v1alpha1.KindCluster,
+		func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%s: no %s here: is this the folder with your cluster's documents?", dir, ClusterFile)
+	}
 
-	if err := readYAML(filepath.Join(talosDir, "cluster.yaml"), &inv.Cluster); err != nil {
+	if err != nil {
 		return nil, err
 	}
 
-	var list struct {
-		Machines []Machine `yaml:"machines"`
+	if len(clusters) != 1 {
+		return nil, fmt.Errorf("%s: want one Cluster, not %d", ClusterFile, len(clusters))
 	}
 
-	if err := readYAML(filepath.Join(talosDir, "machines.yaml"), &list); err != nil {
+	c := clusters[0]
+	inv := &Inventory{
+		Cluster: Cluster{Name: c.Metadata.Name, Endpoint: c.Spec.Endpoint, KubernetesVersion: c.Spec.KubernetesVersion},
+		Spec:    c.Spec,
+	}
+
+	files, err := filepath.Glob(filepath.Join(dir, MachinesFolder, "*.yaml"))
+	if err != nil {
 		return nil, err
 	}
 
-	inv.Machines = list.Machines
+	for _, f := range files {
+		machines, err := v1alpha1.DecodeFile(f, v1alpha1.KindMachine, func() *v1alpha1.Machine { return &v1alpha1.Machine{} })
+		if err != nil {
+			return nil, err
+		}
+
+		for _, m := range machines {
+			inv.Machines = append(inv.Machines, Machine{
+				Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
+				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address,
+			})
+		}
+	}
 
 	return inv, inv.validate()
 }
@@ -93,9 +130,66 @@ func (inv *Inventory) Machine(name string) (Machine, bool) {
 	return Machine{}, false
 }
 
+// Built-in variables for ${NAME} in Talos documents.
+const (
+	VarTalosVersion   = "TALOS_VERSION"
+	VarSchematicID    = "SCHEMATIC_ID"
+	VarInstaller      = "TALOS_INSTALLER"
+	VarInstallerImage = "TALOS_INSTALLER_IMAGE"
+	VarClusterName    = "CLUSTER_NAME"
+	VarArch           = "TALOS_ARCH"
+	VarSecureBoot     = "SECUREBOOT"
+)
+
+var varNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
+
+// Vars are the values for ${NAME} in the Talos documents: the built-in ones from the
+// Cluster, then its own variables.
+func (inv *Inventory) Vars() (map[string]string, error) {
+	id, err := inv.Spec.Talos.SchematicID()
+	if err != nil {
+		return nil, fmt.Errorf("%s: schematic: %w", ClusterFile, err)
+	}
+
+	vars := map[string]string{
+		VarTalosVersion: inv.Spec.Talos.Version,
+		VarSchematicID:  id,
+		VarInstaller:    inv.Spec.Talos.Installer,
+		VarClusterName:  inv.Cluster.Name,
+		VarArch:         inv.Spec.Talos.ArchOrDefault(),
+		VarSecureBoot:   strconv.FormatBool(inv.Spec.Talos.SecureBoot),
+	}
+	vars[VarInstallerImage] = InstallerImage(vars)
+
+	for _, k := range slices.Sorted(maps.Keys(inv.Spec.Variables)) {
+		if _, builtin := vars[k]; builtin {
+			return nil, fmt.Errorf("%s: variable %s is built in", ClusterFile, k)
+		}
+
+		if !varNamePattern.MatchString(k) {
+			return nil, fmt.Errorf("%s: variable %q: want upper case, digits and underscores", ClusterFile, k)
+		}
+	}
+
+	maps.Copy(vars, inv.Spec.Variables)
+
+	return vars, nil
+}
+
 func (inv *Inventory) validate() error {
-	if inv.Cluster.Name == "" || inv.Cluster.Endpoint == "" {
-		return errors.New("cluster.yaml needs name and endpoint")
+	switch {
+	case inv.Cluster.Name == "" || inv.Cluster.Endpoint == "":
+		return fmt.Errorf("%s needs metadata.name and spec.endpoint", ClusterFile)
+	case !namePattern.MatchString(inv.Cluster.Name):
+		return fmt.Errorf("%s: %q is not a valid cluster name", ClusterFile, inv.Cluster.Name)
+	case !versionPattern.MatchString(inv.Spec.Talos.Version):
+		return fmt.Errorf("%s: spec.talos.version %q: want e.g. v1.14.7", ClusterFile, inv.Spec.Talos.Version)
+	}
+
+	switch inv.Spec.Talos.ArchOrDefault() {
+	case "amd64", "arm64":
+	default:
+		return fmt.Errorf("%s: spec.talos.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.Talos.Arch)
 	}
 
 	names, uuids := map[string]bool{}, map[string]bool{}
@@ -103,33 +197,20 @@ func (inv *Inventory) validate() error {
 	for _, m := range inv.Machines {
 		switch {
 		case !namePattern.MatchString(m.Name):
-			return fmt.Errorf("machines.yaml: %q is not a valid machine name", m.Name)
+			return fmt.Errorf("machines: %q is not a valid machine name", m.Name)
 		case names[m.Name]:
-			return fmt.Errorf("machines.yaml: %s is listed twice", m.Name)
+			return fmt.Errorf("machines: %s is listed twice", m.Name)
 		case m.Role != RoleControlPlane && m.Role != RoleWorker:
-			return fmt.Errorf("machines.yaml: %s has role %q, want %s or %s", m.Name, m.Role, RoleControlPlane, RoleWorker)
+			return fmt.Errorf("machines: %s has role %q, want %s or %s", m.Name, m.Role, RoleControlPlane, RoleWorker)
 		case m.UUID == "":
-			return fmt.Errorf("machines.yaml: %s has no uuid", m.Name)
+			return fmt.Errorf("machines: %s has no uuid", m.Name)
 		case uuids[m.UUID]:
-			return fmt.Errorf("machines.yaml: %s has the uuid of another machine", m.Name)
+			return fmt.Errorf("machines: %s has the uuid of another machine", m.Name)
 		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
-			return fmt.Errorf("machines.yaml: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
+			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
 		}
 
 		names[m.Name], uuids[m.UUID] = true, true
-	}
-
-	return nil
-}
-
-func readYAML(path string, v any) error {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-
-	if err := yaml.Unmarshal(data, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
 	}
 
 	return nil

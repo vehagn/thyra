@@ -10,11 +10,13 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 )
 
 const talosVersion = "v1.14.7"
 
-// repoTalos is the real talos/ folder, so the tests also check the committed documents.
+// repoTalos is the example folder in this repository, so the tests also check the committed documents.
 const repoTalos = "../../talos"
 
 func newRenderer(t *testing.T, dir string) *Renderer {
@@ -31,7 +33,7 @@ func newRenderer(t *testing.T, dir string) *Renderer {
 	}
 
 	return &Renderer{
-		TalosDir:     dir,
+		Dir:          dir,
 		TalosVersion: talosVersion,
 		Secrets:      sb,
 		Vars: map[string]string{
@@ -55,8 +57,8 @@ func load(t *testing.T, data []byte) config.Provider {
 func TestMachine(t *testing.T) {
 	dir := t.TempDir()
 	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
-	write(t, dir, "cluster.yaml", "name: test\nendpoint: https://192.0.2.10:6443\n")
-	write(t, dir, "machines.yaml", "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080009}\n")
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
+	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080009"}))
 	write(t, dir, "nodes/node-1/install.yaml", "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\nprovisioning:\n  diskSelector:\n    match: disk.model.contains(\"DC2000B\")\n")
 
 	inv, err := LoadInventory(dir)
@@ -97,23 +99,81 @@ func TestMissingVariable(t *testing.T) {
 }
 
 func TestInventoryRejects(t *testing.T) {
-	for name, machines := range map[string]string{
-		"bad role":       "  - {name: a, role: boss, uuid: u1}\n",
-		"duplicate name": "  - {name: a, role: worker, uuid: u1}\n  - {name: a, role: worker, uuid: u2}\n",
-		"duplicate uuid": "  - {name: a, role: worker, uuid: u1}\n  - {name: b, role: worker, uuid: u1}\n",
-		"no uuid":        "  - {name: a, role: worker}\n",
-		"bad name":       "  - {name: Node_01, role: worker, uuid: u1}\n",
-		"bad address":    "  - {name: a, role: worker, uuid: u1, address: 'not an address'}\n",
+	a := testdocs.M{Name: "a", Role: "worker", UUID: "u1"}
+	cluster := testdocs.Cluster("https://x:6443", talosVersion)
+
+	for name, files := range map[string]map[string]string{
+		"bad role":       {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "boss", UUID: "u1"})},
+		"duplicate name": {"machines/m.yaml": testdocs.Machines(a, testdocs.M{Name: "a", Role: "worker", UUID: "u2"})},
+		"duplicate uuid": {"machines/m.yaml": testdocs.Machines(a, testdocs.M{Name: "b", Role: "worker", UUID: "u1"})},
+		"no uuid":        {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker"})},
+		"bad name":       {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "Node_01", Role: "worker", UUID: "u1"})},
+		"bad address":    {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Address: "'not an address'"})},
+		"unknown field":  {"machines/m.yaml": testdocs.Machines(a) + "  rack: 3\n"},
+		"wrong kind":     {"machines/m.yaml": strings.Replace(testdocs.Machines(a), "kind: Machine", "kind: Cluster", 1)},
+		"old apiVersion": {"machines/m.yaml": strings.Replace(testdocs.Machines(a), "thyroros.dev/v1alpha1", "v1", 1)},
+		"no cluster":     {"cluster.yaml": ""},
+		"two clusters":   {"cluster.yaml": cluster + "---\n" + cluster},
+		"bad version":    {"cluster.yaml": testdocs.Cluster("https://x:6443", "1.14")},
+		"bad arch":       {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "arch: riscv64")},
+		"bad schematic":  {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "schematic:\n  customisation: {}")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			write(t, dir, "cluster.yaml", "name: test\nendpoint: https://x:6443\n")
-			write(t, dir, "machines.yaml", "machines:\n"+machines)
+			write(t, dir, "cluster.yaml", cluster)
+
+			for name, content := range files {
+				write(t, dir, name, content)
+			}
 
 			if _, err := LoadInventory(dir); err == nil {
 				t.Fatal("accepted")
 			}
 		})
+	}
+}
+
+func TestVars(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion,
+		"schematic:\n  customization:\n    systemExtensions:\n      officialExtensions: [siderolabs/intel-ucode, siderolabs/i915, siderolabs/realtek-firmware]")+
+		"  variables:\n    NTP_SERVER: time.example.com\n")
+
+	inv, err := LoadInventory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	vars, err := inv.Vars()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const id = "611c46fd514a0cbc412c3945e3a9b1c8ff49f3408a9ada6c170e936ad97cbe6d"
+	if vars[VarSchematicID] != id || vars[VarInstallerImage] != "factory.talos.dev/metal-installer/"+id+":"+talosVersion ||
+		vars["NTP_SERVER"] != "time.example.com" || vars[VarClusterName] != "test" || vars[VarArch] != "amd64" {
+		t.Errorf("vars: %v", vars)
+	}
+
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion)+"  variables:\n    TALOS_VERSION: v0.0.1\n")
+
+	if inv, err = LoadInventory(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := inv.Vars(); err == nil {
+		t.Error("a variable may not replace a built-in one")
+	}
+}
+
+// A Thyra document among the Talos documents is a mistake, not a patch.
+func TestThyraDocumentInTalosFolder(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "nodes/node-1/machine.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: "u1"}))
+
+	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
+	if err == nil || !strings.Contains(err.Error(), "belongs in") {
+		t.Fatalf("want an error, got %v", err)
 	}
 }
 

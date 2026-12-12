@@ -8,11 +8,12 @@ image:
 # also the name of the certificate.
 domain: ""
 
-# The repository with your cluster's talos/ folder that Thyra follows (required), e.g.
-# https://github.com/example/cluster, and its branch.
+# The repository Thyra follows (required), e.g. https://github.com/example/cluster, its
+# branch, and the folder in it with cluster.yaml.
 repo:
   url: ""
   branch: main
+  path: talos
 
 # The Secret made outside git (`just thyra cluster-secret`): the admin token hash, the
 # web password hash, allowed_signers, and either the Cloudflare token and ACME email
@@ -43,7 +44,7 @@ service:
   externalTrafficPolicy: Local
 
 rbac:
-  # Rules for condition gates in talos/rollout.yaml: one for every resource a gate reads.
+  # Rules for condition gates in the RolloutPolicy (rollout.yaml): one for every resource a gate reads.
   # E.g. for a Rook Ceph health gate:
   #   - apiGroups: [ceph.rook.io]
   #     resources: [cephclusters]

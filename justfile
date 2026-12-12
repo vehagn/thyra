@@ -29,7 +29,7 @@ help:
     cat <<'EOF'
 
     Step by step, the first node (README.md: Bring-up has the details):
-       1. just talos schematic              register talos/schematic.yaml; writes SCHEMATIC_ID to talos/versions.env (commit it)
+       1. edit talos/cluster.yaml           name, Talos version, schematic (extensions); then just talos schematic registers it
        2. just cluster init                 make the cluster's secrets bundle in .secrets/ (once)
        3. just thyra init                   make the admin token and .secrets/thyra.env (once)
        4. edit .secrets/thyra.env           THYRA_DOMAIN and THYRA_REPO; public cert: CF_DNS_API_TOKEN and ACME_EMAIL; private CA: THYRA_TLS=files
@@ -42,8 +42,8 @@ help:
       11. just node flash <name> <disk>     write the ISO to its boot medium (USB stick, SD card, eMMC)
       12. boot the node from it             NVMe before USB in the firmware; the blank drive falls through
       13. just thyra machines               the node shows as pending: note its uuid and where it was seen from
-      14. edit talos/machines.yaml          add the node (tokenSha256 from step 10, uuid, address)
-      15. edit talos/cluster.yaml           endpoint: https://<first control plane's address>:6443
+      14. add talos/machines/<name>.yaml    a Machine: role, uuid, address, tokenSha256 from step 10
+      15. edit talos/cluster.yaml           spec.endpoint: https://<first control plane's address>:6443
       16. git commit -S && git push         Thyra follows only signed commits
       17. just thyra unlock                 lend the secrets: Thyra hands out the config, the node installs
       18. just cluster bootstrap            start etcd on the first control plane (once per cluster)
@@ -53,8 +53,8 @@ help:
     Any other OS (Debian, a rescue system): just node flash-image <file or URL> <disk> [checksum]
     writes it with the same disk checks, e.g. a Debian netinst ISO with its SHA512SUMS URL.
 
-    Secure Boot (optional, docs/secure-boot.md): before step 10, just talos keys, set SECUREBOOT=true
-    and TALOS_INSTALLER in talos/versions.env, then just talos installer.
+    Secure Boot (optional, docs/secure-boot.md): before step 10, just talos keys, set secureBoot: true
+    and installer in talos/cluster.yaml (spec.talos), then just talos installer.
     Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.
     EOF
 
@@ -77,7 +77,7 @@ in +cmd:
     state=${XDG_STATE_HOME:-$HOME/.local/state}/thyra
     [ ! -d "$config" ] || args+=(-v "$config:/root/.config/thyra:ro")
     [ ! -d "$state" ] || args+=(-v "$state:/root/.local/state/thyra")
-    for v in THYRA_DOMAIN THYRA_URL_SERIAL TALOS_ARCH TALOS_FACTORY TALOS_REGISTRY SECUREBOOT_ENROLL_KEYS SECUREBOOT_MS_CERTS LAB_HOST; do
+    for v in THYRA_DOMAIN THYRA_PATH THYRA_URL_SERIAL TALOS_FACTORY TALOS_REGISTRY SECUREBOOT_ENROLL_KEYS SECUREBOOT_MS_CERTS LAB_HOST; do
       [ -z "${!v:-}" ] || args+=(-e "$v")
     done
     [ ! -t 0 ] || args+=(-it)

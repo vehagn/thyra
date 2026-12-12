@@ -1,12 +1,32 @@
 # Shared helpers for justfile recipes: `source hack/lib.sh` at the top of a recipe.
-# Loads talos/versions.env and .secrets/thyra.env (if present) into the environment.
+# Loads the Cluster in talos/cluster.yaml (its Talos version, schematic ID, installer and
+# so on, through `thyra cluster env`) and .secrets/thyra.env (if present) into the
+# environment.
 # shellcheck shell=bash
 
 set -euo pipefail
 shopt -s inherit_errexit # so a failure inside $(...) stops the recipe too
 
+# thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.
+# It only builds when something in thyra/ is newer than the binary, and says so, since
+# the first build downloads and compiles every dependency (a minute or two).
+thyra_cli() {
+  local bin=build/bin/thyra
+  if [ ! -x "$bin" ] || [ -n "$(find thyra -newer "$bin" -print -quit)" ]; then
+    echo "Building the Thyra CLI from thyra/ (the first build takes a minute or two)..." >&2
+    go build -C thyra -o "$PWD/$bin" .
+  fi
+  "$bin" "$@"
+}
+
+# The folder with cluster.yaml.
+THYRA_PATH=${THYRA_PATH:-talos}
+export THYRA_PATH
+
 set -a
-source talos/versions.env
+cluster_env=$(thyra_cli cluster env --dir "$THYRA_PATH")
+eval "$cluster_env"
+unset cluster_env
 # shellcheck source=/dev/null
 [ -f .secrets/thyra.env ] && source .secrets/thyra.env
 # Where Thyra follows the repo from (set THYRA_REPO in .secrets/thyra.env: the repository
@@ -27,8 +47,6 @@ if [ "$THYRA_TLS" = files ]; then
   THYRA_TLS_KEY=${THYRA_TLS_KEY:-.secrets/thyra-ca/server.key}
   THYRA_CA_CERT=${THYRA_CA_CERT:-.secrets/thyra-ca/ca.crt}
 fi
-# The machines' architecture, for boot ISOs and installer images: amd64 or arm64.
-TALOS_ARCH=${TALOS_ARCH:-amd64}
 # The container engine for the imager and Thyra's image: podman, else docker.
 if [ -z "${CONTAINER_CLI:-}" ]; then
   CONTAINER_CLI=podman
@@ -55,24 +73,22 @@ require_var() { [ -n "${!1:-}" ] || die "$1 is not set: $2"; }
 # private_dir <dir>...: create folders only this user can read (secrets, rendered configs).
 private_dir() { mkdir -p "$@" && chmod 700 "$@"; }
 
-require_schematic() {
-  [[ "$SCHEMATIC_ID" != *TODO* ]] || die "SCHEMATIC_ID in talos/versions.env is not set: run 'just talos schematic'"
-}
-
-# schematic_args: set the array args to the imager arguments that stand for
-# talos/schematic.yaml: every official extension, pinned, and its extra kernel arguments.
+# schematic_args: set the array args to the imager arguments that stand for the Cluster's
+# schematic: every official extension, pinned, and its extra kernel arguments.
 # The imager builds boot media from its own kernel and initramfs and takes nothing from an
 # installer image, so whatever the schematic adds has to be named here.
 schematic_args() {
-  local refs ref karg
+  local refs ref karg schematic=build/schematic.yaml
   args=()
-  refs=$(hack/extension-images.sh "$TALOS_VERSION")
+  mkdir -p build
+  thyra_cli cluster schematic --dir "$THYRA_PATH" > "$schematic"
+  refs=$(hack/extension-images.sh "$TALOS_VERSION" "$schematic")
   for ref in $refs; do args+=(--system-extension-image "$ref"); done
-  grep -Eq '^[^#]*extraKernelArgs' talos/schematic.yaml || return 0
-  command -v yq > /dev/null || die "yq is missing: talos/schematic.yaml has extraKernelArgs ('just in <recipe>' has yq)"
+  grep -Eq '^[^#]*extraKernelArgs' "$schematic" || return 0
+  command -v yq > /dev/null || die "yq is missing: the schematic has extraKernelArgs ('just in <recipe>' has yq)"
   while read -r karg; do
     [ -z "$karg" ] || args+=(--extra-kernel-arg "$karg")
-  done < <(yq -r '.customization.extraKernelArgs // [] | .[]' talos/schematic.yaml)
+  done < <(yq -r '.customization.extraKernelArgs // [] | .[]' "$schematic")
 }
 
 # require_thyra_setup: stop unless .secrets/thyra.env holds what Thyra needs to serve, and
@@ -101,7 +117,7 @@ Install one, e.g. on macOS: brew install podman && podman machine init --rootful
 podman machine start. Or set CONTAINER_CLI to the one you have."
 }
 
-# secureboot: whether SECUREBOOT=true in talos/versions.env.
+# secureboot: whether the Cluster has spec.talos.secureBoot: true.
 secureboot() { [ "${SECUREBOOT:-false}" = true ]; }
 
 # require_secureboot_keys: stop unless the Secure Boot keys exist ('just talos keys').
@@ -113,7 +129,7 @@ require_secureboot_keys() {
 # require_secureboot_installer: with Secure Boot, machines must install an installer
 # signed with our keys, since the firmware trusts nothing else.
 require_secureboot_installer() {
-  require_var TALOS_INSTALLER "with SECUREBOOT=true, set it in talos/versions.env to the installer 'just talos installer' pushes"
+  require_var TALOS_INSTALLER "with secureBoot: true, set spec.talos.installer in $THYRA_PATH/cluster.yaml to the installer 'just talos installer' pushes"
   [[ "$TALOS_INSTALLER" != factory.talos.dev/* ]] ||
     die "TALOS_INSTALLER is the Image Factory's, but Secure Boot needs one signed with our keys ('just talos installer')"
 }
@@ -130,18 +146,6 @@ imager() {
     keys=(-v "$PWD/$SECRETS/secureboot:/secureboot:ro")
   fi
   "$CONTAINER_CLI" run --rm --privileged -v "$PWD/$out:/out" "${keys[@]}" "$IMAGER" "$@"
-}
-
-# thyra_cli <args...>: build Thyra from thyra/ and run it here, so relative paths work.
-# It only builds when something in thyra/ is newer than the binary, and says so, since
-# the first build downloads and compiles every dependency (a minute or two).
-thyra_cli() {
-  local bin=build/bin/thyra
-  if [ ! -x "$bin" ] || [ -n "$(find thyra -newer "$bin" -print -quit)" ]; then
-    echo "Building the Thyra CLI from thyra/ (the first build takes a minute or two)..." >&2
-    go build -C thyra -o "$PWD/$bin" .
-  fi
-  "$bin" "$@"
 }
 
 # private_ca <dir> <name or IP>...: a private CA (made once, kept while <dir>/ca.crt exists)
@@ -194,10 +198,10 @@ talos_trust_early() {
     sed 's/^/  /' "$1"; } | zstd -q -19 -c | base64 | tr -d '\n'
 }
 
-# thyra_repo_cli <command> <args...>: thyra_cli with the repo, state and trusted signers
-# that the plan, sync, bootstrap and etcd-snapshot commands follow.
+# thyra_repo_cli <command> <args...>: thyra_cli with the repo, path, state and trusted
+# signers that the plan, sync and etcd commands follow.
 thyra_repo_cli() {
   require_var THYRA_REPO "set it in $SECRETS/thyra.env: the repository with your cluster's talos/ folder"
-  thyra_cli "$1" --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" \
-    --allowed-signers "$THYRA_ALLOWED_SIGNERS" "${@:2}"
+  thyra_cli "$@" --repo "$THYRA_REPO" --path "$THYRA_PATH" --state-dir "$THYRA_STATE_DIR" \
+    --allowed-signers "$THYRA_ALLOWED_SIGNERS"
 }

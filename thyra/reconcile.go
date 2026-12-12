@@ -31,14 +31,15 @@ import (
 // gitOptions are the flags that point Thyra at a repository, its signers, a state
 // folder, and read-only access to the cluster. serve, plan and status share them.
 type gitOptions struct {
-	repo, branch, signers, stateDir string
-	talosconfig, kubeconfig         string
+	repo, branch, path, signers, stateDir string
+	talosconfig, kubeconfig               string
 }
 
 func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	o := &gitOptions{}
 	fs.StringVar(&o.repo, "repo", env("THYRA_REPO", ""), "git repository to follow: URL or local path (THYRA_REPO)")
 	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "branch to follow (THYRA_BRANCH)")
+	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "folder in the repository with cluster.yaml (THYRA_PATH)")
 	fs.StringVar(&o.signers, "allowed-signers", env("THYRA_ALLOWED_SIGNERS", ""), "allowed_signers file: the SSH keys whose signed commits are trusted (THYRA_ALLOWED_SIGNERS)")
 	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "folder for Thyra's state (THYRA_STATE_DIR)")
 	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig with read access (os:reader), for the gates (THYRA_TALOSCONFIG)")
@@ -83,6 +84,7 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 			// From the environment only: a flag would show the token in the process list.
 			Token: os.Getenv("THYRA_REPO_TOKEN"), User: os.Getenv("THYRA_REPO_USER"),
 		},
+		Path:  o.path,
 		State: dir,
 		Checker: func(inv *render.Inventory) *gates.Checker {
 			return &gates.Checker{

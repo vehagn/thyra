@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"gopkg.in/yaml.v3"
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 )
 
 // TestLab runs the scenarios in order; each needs the ones before it. `just lab e2e <name>`
@@ -81,7 +81,7 @@ func scenarioToken(t *testing.T, l *lab) {
 }
 
 // scenarioEnrol: the VMs boot their ISO and wait in Thyra as pending. The operator's steps
-// follow: list them in machines.yaml, render, approve. Each VM then fetches its config,
+// follow: a Machine each, render, approve. Each VM then fetches its config,
 // installs onto its OS disk and comes back with its name.
 func scenarioEnrol(t *testing.T, l *lab) {
 	want := hash(l.enrolToken)
@@ -112,34 +112,38 @@ func scenarioEnrol(t *testing.T, l *lab) {
 		}
 	}
 
-	t.Log("Write machines.yaml, as the operator would: one control plane per VM, by address")
+	t.Log("Write a Machine per VM, as the operator would: one control plane each, by address")
 
 	type entry struct {
-		Name        string `yaml:"name" json:"name"`
-		Role        string `yaml:"role" json:"-"`
-		UUID        string `yaml:"uuid" json:"uuid"`
-		MAC         string `yaml:"mac,omitempty" json:"-"`
-		TokenSHA256 string `yaml:"tokenSha256" json:"-"`
-		Addr        string `yaml:"address" json:"addr"`
+		Name string `json:"name"`
+		UUID string `json:"uuid"`
+		Addr string `json:"addr"`
 	}
 
 	entries := make([]entry, 0, len(pending))
 	for i, m := range pending {
-		entries = append(entries, entry{nodeName(i), "controlplane", m.UUID, m.MAC, want, m.RemoteAddr})
+		entries = append(entries, entry{nodeName(i), m.UUID, m.RemoteAddr})
 		t.Logf("  %s  %s  %s", nodeName(i), m.UUID, m.RemoteAddr)
-	}
 
-	data, err := yaml.Marshal(map[string]any{"machines": entries})
-	if err != nil {
-		t.Fatal(err)
-	}
+		data, err := v1alpha1.Marshal(v1alpha1.NewMachine(nodeName(i), v1alpha1.MachineSpec{
+			Role: v1alpha1.RoleControlPlane, UUID: m.UUID, MAC: m.MAC, TokenSHA256: want, Address: m.RemoteAddr,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
 
-	if err := os.WriteFile(filepath.Join(l.talosDir, "machines.yaml"), data, 0o600); err != nil {
-		t.Fatal(err)
+		path := filepath.Join(l.talosDir, "machines", nodeName(i)+".yaml")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Log("Render every machine's config, and a talosconfig for the first one")
-	run(t, l.thyraBin, "render", "--talos", l.talosDir, "--secrets", l.secrets, "--out", l.configsDir(),
+	run(t, l.thyraBin, "render", "--dir", l.talosDir, "--secrets", l.secrets, "--out", l.configsDir(),
 		"--talosconfig-endpoint", entries[0].Addr, "--all")
 
 	for _, e := range entries {
@@ -267,8 +271,8 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 }
 
 // scenarioBootstrap: bootstrap etcd on the first node; every node becomes a healthy
-// control plane and an etcd member. thyra bootstrap does it, and refuses to do it twice;
-// talosctl stands in for a Thyra that has no bootstrap command.
+// control plane and an etcd member. thyra etcd bootstrap does it, and refuses to do it twice;
+// talosctl stands in for a Thyra that has no etcd command.
 func scenarioBootstrap(t *testing.T, l *lab) {
 	nodes := l.enrolled(t)
 	first := nodes[0].addr
@@ -278,15 +282,15 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 		addrs = append(addrs, n.addr)
 	}
 
-	if hasCommand(l, "bootstrap") {
+	if hasCommand(l, "etcd") {
 		r := l.repo(t)
-		args := []string{"bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
+		args := []string{"etcd", "bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
 			"--allowed-signers", r.allowed, "--state-dir", filepath.Join(l.dir, "thyra-state")}
 
-		t.Logf("thyra bootstrap: etcd starts on the first control plane in machines.yaml, %s", nodes[0].name)
+		t.Logf("thyra etcd bootstrap: etcd starts on the first control plane, %s", nodes[0].name)
 		run(t, l.thyraBin, args...)
 
-		t.Log("A second thyra bootstrap finds etcd running and leaves it alone")
+		t.Log("A second thyra etcd bootstrap finds etcd running and leaves it alone")
 
 		out := run(t, l.thyraBin, args...)
 		if !strings.Contains(string(out), "already bootstrapped") {

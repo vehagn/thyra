@@ -31,12 +31,11 @@ jobs:
       - name: Test
         working-directory: thyra
         run: go vet ./... && go test ./...
-      # Every config in talos/, with throwaway secrets and dummy values, must render and
+      # Every config in talos/, with throwaway secrets, must render and
       # validate. Same check as `just talos check`.
       - name: Render check
         run: |
-          set -a; source talos/versions.env; set +a
-          SCHEMATIC_ID=check go run -C thyra . render --talos ../talos --check --throwaway-secrets --all
+          go run -C thyra . render --dir ../talos --check --throwaway-secrets --all
       # thyra/v0.1.0 is image v0.1.0 and chart 0.1.0; other runs build "dev".
       - name: Image tag
         id: tag

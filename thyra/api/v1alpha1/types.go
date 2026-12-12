@@ -1,0 +1,361 @@
+// Package v1alpha1 is Thyra's configuration: Kubernetes-style documents in the group
+// thyroros.dev (θυρωρός, the doorkeeper).
+//
+// Three kinds live in the cluster's git repository, in the folder Thyra follows:
+//
+//   - Cluster (cluster.yaml): what every machine shares: the Kubernetes endpoint, the
+//     Talos version, the Image Factory schematic, the installer, Secure Boot, and where
+//     machines enrol.
+//   - Machine (machines/<name>.yaml): one machine: its role, identity and address.
+//   - RolloutPolicy (rollout.yaml, optional): how changes roll out: gates and drains.
+//
+// One kind is local to a workstation and never committed:
+//
+//   - Context (.thyra/context.yaml): where the repository and Thyra are, and where the
+//     secrets are kept.
+//
+// Nothing secret goes in any of them. The Talos documents themselves (common/,
+// controlplane/, worker/, nodes/<name>/) stay plain Talos documents.
+package v1alpha1
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/internal/schematic"
+)
+
+// Group, Version and APIVersion of every kind here.
+const (
+	Group      = "thyroros.dev"
+	Version    = "v1alpha1"
+	APIVersion = Group + "/" + Version
+)
+
+// The kinds.
+const (
+	KindCluster       = "Cluster"
+	KindMachine       = "Machine"
+	KindRolloutPolicy = "RolloutPolicy"
+	KindContext       = "Context"
+)
+
+// Roles a Machine can have.
+const (
+	RoleControlPlane = "controlplane"
+	RoleWorker       = "worker"
+)
+
+// TypeMeta is apiVersion and kind, as in Kubernetes.
+type TypeMeta struct {
+	APIVersion string `yaml:"apiVersion" json:"apiVersion"`
+	Kind       string `yaml:"kind" json:"kind"`
+}
+
+// ObjectMeta is the part of Kubernetes' metadata that makes sense in git.
+type ObjectMeta struct {
+	Name        string            `yaml:"name" json:"name"`
+	Labels      map[string]string `yaml:"labels,omitempty" json:"labels,omitempty"`
+	Annotations map[string]string `yaml:"annotations,omitempty" json:"annotations,omitempty"`
+}
+
+// Cluster is what every machine of one cluster shares.
+type Cluster struct {
+	TypeMeta `yaml:",inline" json:",inline"`
+	Metadata ObjectMeta  `yaml:"metadata" json:"metadata"`
+	Spec     ClusterSpec `yaml:"spec" json:"spec"`
+}
+
+// ClusterSpec is a Cluster's settings.
+type ClusterSpec struct {
+	// Endpoint is the Kubernetes API: a VIP or load balancer in front of the control
+	// planes, or until there is one, the first control plane's own address. Thyra's gates
+	// and drains reach Kubernetes here, so it must answer.
+	Endpoint string `yaml:"endpoint" json:"endpoint"`
+	// KubernetesVersion, e.g. v1.35.0. Empty: the one Talos ships with.
+	KubernetesVersion string `yaml:"kubernetesVersion,omitempty" json:"kubernetesVersion,omitempty"`
+	// Talos is what the machines run and where it comes from.
+	Talos TalosSpec `yaml:"talos" json:"talos"`
+	// Enrolment is how machines reach Thyra from their boot media.
+	Enrolment EnrolmentSpec `yaml:"enrolment,omitempty" json:"enrolment,omitzero"`
+	// Variables fill ${NAME} in the Talos documents, besides the built-in ones
+	// (TALOS_VERSION, SCHEMATIC_ID, TALOS_INSTALLER_IMAGE, CLUSTER_NAME). Names are
+	// upper case, digits and underscores, and can't replace a built-in.
+	Variables map[string]string `yaml:"variables,omitempty" json:"variables,omitempty"`
+}
+
+// TalosSpec is the Talos every machine runs.
+type TalosSpec struct {
+	// Version, e.g. v1.14.7. Changing it upgrades the machines, one at a time.
+	Version string `yaml:"version" json:"version"`
+	// Arch of the machines: amd64 (the default) or arm64.
+	Arch string `yaml:"arch,omitempty" json:"arch,omitempty"`
+	// Schematic is an Image Factory schematic, as the Factory takes it: the system
+	// extensions and extra kernel arguments. Thyra works out its ID; changing it upgrades
+	// the machines. Empty is vanilla Talos.
+	Schematic schematic.Schematic `yaml:"schematic,omitempty" json:"schematic,omitzero"`
+	// Installer is the repository (without a tag) machines install and upgrade from.
+	// Empty: the Image Factory's metal installer for the schematic. Secure Boot needs an
+	// installer of your own, signed with your keys.
+	Installer string `yaml:"installer,omitempty" json:"installer,omitempty"`
+	// SecureBoot builds signed boot media with your own keys.
+	SecureBoot bool `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`
+}
+
+// EnrolmentSpec is how a machine finds Thyra when it boots its boot medium.
+type EnrolmentSpec struct {
+	// URL of Thyra as machines reach it, e.g. https://thyra.example.com:8443. Boot media
+	// carry it, so settle it before making them.
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
+	// Serial puts ${serial} in the enrolment URL (the default). Set false for machines
+	// without a serial number, such as most VMs: Talos waits 90 seconds for one first.
+	Serial *bool `yaml:"serial,omitempty" json:"serial,omitempty"`
+	// CAFile is a private CA's certificate that boot media trust, relative to this
+	// folder. Empty: Thyra has a public certificate.
+	CAFile string `yaml:"caFile,omitempty" json:"caFile,omitempty"`
+}
+
+// Machine is one machine of the cluster. Its name is its hostname.
+type Machine struct {
+	TypeMeta `yaml:",inline" json:",inline"`
+	Metadata ObjectMeta  `yaml:"metadata" json:"metadata"`
+	Spec     MachineSpec `yaml:"spec" json:"spec"`
+}
+
+// MachineSpec is a machine's role and identity. Nothing here is secret.
+type MachineSpec struct {
+	// Role is controlplane or worker.
+	Role string `yaml:"role" json:"role"`
+	// UUID is the machine's SMBIOS UUID, as it reported when it enrolled.
+	UUID string `yaml:"uuid" json:"uuid"`
+	// Serial and MAC are shown for a human to compare; Thyra doesn't match on them.
+	Serial string `yaml:"serial,omitempty" json:"serial,omitempty"`
+	MAC    string `yaml:"mac,omitempty" json:"mac,omitempty"`
+	// TokenSHA256 is the sha256 of the enrolment token on its boot medium.
+	TokenSHA256 string `yaml:"tokenSha256,omitempty" json:"tokenSha256,omitempty"`
+	// Address is where Thyra reaches the installed machine's Talos API: an IP or a DNS
+	// name. Gates and syncs need it; enrolment does not.
+	Address string `yaml:"address,omitempty" json:"address,omitempty"`
+}
+
+// RolloutPolicy is how changes roll out: one machine at a time, behind gates.
+type RolloutPolicy struct {
+	TypeMeta `yaml:",inline" json:",inline"`
+	Metadata ObjectMeta        `yaml:"metadata" json:"metadata"`
+	Spec     RolloutPolicySpec `yaml:"spec" json:"spec"`
+}
+
+// RolloutPolicySpec is a RolloutPolicy's settings. Package gates fills in the defaults.
+type RolloutPolicySpec struct {
+	// Paused stops applies and upgrades; plans and gate reports keep running.
+	Paused bool `yaml:"paused,omitempty" json:"paused,omitempty"`
+	// Drain cordons and evicts a node before a reboot. Default true.
+	Drain *bool `yaml:"drain,omitempty" json:"drain,omitempty"`
+	// DrainTimeout stops the rollout if a drain takes longer. Default 15m.
+	DrainTimeout Duration `yaml:"drainTimeout,omitempty" json:"drainTimeout,omitempty"`
+	// GateTimeout is how long a rollout waits for the gates before it stops. Default 30m.
+	GateTimeout Duration `yaml:"gateTimeout,omitempty" json:"gateTimeout,omitempty"`
+	// Gates are checked before and after each machine. Default: etcd and nodes.
+	Gates []Gate `yaml:"gates,omitempty" json:"gates,omitempty"`
+}
+
+// Gate is one health check. A gate is a typed check compiled into Thyra, never a script
+// from the repository, so a commit can't make Thyra run code.
+type Gate struct {
+	// Name defaults to the type.
+	Name string `yaml:"name,omitempty" json:"name,omitempty"`
+	// Type is etcd, nodes, condition or http.
+	Type string `yaml:"type" json:"type"`
+
+	// condition: a field of any Kubernetes object, picked by JSONPath, equals a value.
+	APIVersion string `yaml:"apiVersion,omitempty" json:"apiVersion,omitempty"`
+	Resource   string `yaml:"resource,omitempty" json:"resource,omitempty"`
+	Namespace  string `yaml:"namespace,omitempty" json:"namespace,omitempty"`
+	Object     string `yaml:"object,omitempty" json:"object,omitempty"`
+	JSONPath   string `yaml:"jsonPath,omitempty" json:"jsonPath,omitempty"`
+	Equals     string `yaml:"equals,omitempty" json:"equals,omitempty"`
+
+	// http: a URL answers with the expected status (200 by default).
+	URL          string `yaml:"url,omitempty" json:"url,omitempty"`
+	ExpectStatus int    `yaml:"expectStatus,omitempty" json:"expectStatus,omitempty"`
+}
+
+// Duration is a time.Duration written as "15m".
+type Duration time.Duration
+
+// UnmarshalYAML reads "15m"-style durations.
+func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
+	v, err := time.ParseDuration(n.Value)
+	if err != nil {
+		return fmt.Errorf("line %d: %w", n.Line, err)
+	}
+
+	*d = Duration(v)
+
+	return nil
+}
+
+// MarshalYAML writes "15m"-style durations.
+func (d Duration) MarshalYAML() (any, error) {
+	return time.Duration(d).String(), nil
+}
+
+// Object is any document here: what Decode needs to check it.
+type Object interface {
+	typeMeta() *TypeMeta
+	name() string
+}
+
+func (c *Cluster) typeMeta() *TypeMeta       { return &c.TypeMeta }
+func (c *Cluster) name() string              { return c.Metadata.Name }
+func (m *Machine) typeMeta() *TypeMeta       { return &m.TypeMeta }
+func (m *Machine) name() string              { return m.Metadata.Name }
+func (r *RolloutPolicy) typeMeta() *TypeMeta { return &r.TypeMeta }
+func (r *RolloutPolicy) name() string        { return r.Metadata.Name }
+func (c *Context) typeMeta() *TypeMeta       { return &c.TypeMeta }
+func (c *Context) name() string              { return c.Metadata.Name }
+
+// SchematicID is the Image Factory ID of the cluster's schematic.
+func (s *TalosSpec) SchematicID() (string, error) {
+	return s.Schematic.ID()
+}
+
+// ArchOrDefault is Arch, amd64 when empty.
+func (s *TalosSpec) ArchOrDefault() string {
+	if s.Arch == "" {
+		return "amd64"
+	}
+
+	return s.Arch
+}
+
+// SerialOrDefault is whether the enrolment URL asks for the serial number.
+func (e *EnrolmentSpec) SerialOrDefault() bool {
+	return e.Serial == nil || *e.Serial
+}
+
+// ErrNotThyra is returned by Peek for a document of another apiVersion.
+var ErrNotThyra = errors.New("not a " + Group + " document")
+
+// Peek reads the apiVersion and kind of the first document in data.
+func Peek(data []byte) (TypeMeta, error) {
+	var tm TypeMeta
+
+	if err := yaml.Unmarshal(data, &tm); err != nil {
+		return tm, err
+	}
+
+	if !strings.HasPrefix(tm.APIVersion, Group+"/") {
+		return tm, ErrNotThyra
+	}
+
+	return tm, nil
+}
+
+// Decode reads every document in data as kind, strictly: unknown fields are errors, so a
+// typo never silently does nothing. newObj makes one empty object per document.
+func Decode[T Object](name string, data []byte, kind string, newObj func() T) ([]T, error) {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+
+	var out []T
+
+	for i := 1; ; i++ {
+		obj := newObj()
+
+		err := dec.Decode(obj)
+		if errors.Is(err, io.EOF) {
+			return out, nil
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("%s: document %d: %w", name, i, err)
+		}
+
+		tm := obj.typeMeta()
+		if tm.APIVersion != APIVersion || tm.Kind != kind {
+			return nil, fmt.Errorf("%s: document %d is %s %s, want %s %s", name, i, tm.APIVersion, tm.Kind, APIVersion, kind)
+		}
+
+		if obj.name() == "" {
+			return nil, fmt.Errorf("%s: document %d has no metadata.name", name, i)
+		}
+
+		out = append(out, obj)
+	}
+}
+
+// DecodeFile reads one file with Decode.
+func DecodeFile[T Object](path, kind string, newObj func() T) ([]T, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+
+	return Decode(path, data, kind, newObj)
+}
+
+// Marshal writes an object as YAML, two-space indented as Kubernetes manifests are.
+func Marshal(v any) ([]byte, error) {
+	var buf bytes.Buffer
+
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// NewMachine is a Machine with its type filled in.
+func NewMachine(name string, spec MachineSpec) *Machine {
+	return &Machine{TypeMeta: TypeMeta{APIVersion: APIVersion, Kind: KindMachine},
+		Metadata: ObjectMeta{Name: name}, Spec: spec}
+}
+
+// Context is a workstation's view of one cluster: where its repository and Thyra are.
+// It lives in .thyra/context.yaml beside the secrets, never in git.
+type Context struct {
+	TypeMeta `yaml:",inline" json:",inline"`
+	Metadata ObjectMeta  `yaml:"metadata" json:"metadata"`
+	Spec     ContextSpec `yaml:"spec" json:"spec"`
+}
+
+// ContextSpec is a Context's settings. Paths are relative to the .thyra folder.
+type ContextSpec struct {
+	// Repository is what Thyra follows.
+	Repository RepositorySpec `yaml:"repository" json:"repository"`
+	// Thyra is the running Thyra the CLI talks to.
+	Thyra ThyraSpec `yaml:"thyra,omitempty" json:"thyra,omitzero"`
+}
+
+// RepositorySpec is a git repository, a branch and the folder in it.
+type RepositorySpec struct {
+	// URL Thyra fetches from: https, ssh, git or a local path.
+	URL string `yaml:"url" json:"url"`
+	// Branch, default main.
+	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
+	// Path of the folder with cluster.yaml, default talos.
+	Path string `yaml:"path,omitempty" json:"path,omitempty"`
+}
+
+// ThyraSpec is how the CLI reaches a running Thyra.
+type ThyraSpec struct {
+	// URL, e.g. https://thyra.example.com:8443.
+	URL string `yaml:"url,omitempty" json:"url,omitempty"`
+	// TLS is acme (a public certificate from Let's Encrypt) or private-ca.
+	TLS string `yaml:"tls,omitempty" json:"tls,omitempty"`
+}

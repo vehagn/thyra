@@ -6,7 +6,7 @@ set working-directory := ".."
 default:
     @just --list node --unsorted
 
-# Create a node's enrolment token (once) and print its sha256 for talos/machines.yaml
+# Create a node's enrolment token (once) and print its sha256 for its Machine (spec.tokenSha256)
 token name:
     #!/usr/bin/env bash
     {{lib}}
@@ -16,7 +16,7 @@ token name:
     echo "tokenSha256 for {{name}}: $(sha256 "$(tr -d '\n' < "$t")")"
 
 # The Talos imager builds it on this machine, so the token is never sent anywhere. The
-# extensions and extra kernel arguments in talos/schematic.yaml go in (extensions need
+# extensions and extra kernel arguments of the Cluster's schematic go in (extensions need
 # crane and yq, which `just in node iso <name>` has).
 #
 # Build a node's bootstrap ISO: our extensions plus a talos.config pointing at Thyra with its token
@@ -56,7 +56,7 @@ iso name: (token name)
     echo "Nodes booting it fetch their config from $THYRA_URL ($THYRA_TLS certificate)."
     if secureboot; then
       echo "Secure Boot: it enrols our keys if the firmware is in setup mode (see docs/secure-boot.md)."
-      echo "Machines install $TALOS_INSTALLER:$TALOS_VERSION: push it with 'just talos installer' before they enrol."
+      echo "Machines install $TALOS_INSTALLER_IMAGE: push it with 'just talos installer' before they enrol."
     fi
 
 # The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a

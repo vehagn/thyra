@@ -6,34 +6,33 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
+	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 )
 
 const renderUsage = "render [flags] <machine>... | --all"
 
-// cmdRender renders configs from talos/ on this machine. Variables (${TALOS_VERSION} and
-// the like) come from the environment, which the justfile fills from versions.env and
-// .secrets/.
+// cmdRender renders configs from the cluster's folder on this machine, with the
+// variables its Cluster gives (${TALOS_VERSION} and the like).
 func cmdRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
-	talosDir := fs.String("talos", "talos", "the talos/ folder")
+	dir := fs.String("dir", env("THYRA_PATH", plan.DefaultPath), "the folder with cluster.yaml (THYRA_PATH)")
 	secretsFile := fs.String("secrets", "", "Talos secrets bundle (talosctl gen secrets)")
 	throwaway := fs.Bool("throwaway-secrets", false, "use a fresh secrets bundle; for checks, never for real machines")
 	out := fs.String("out", "build", "folder for <target>.yaml (and talosconfig)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
 	check := fs.Bool("check", false, "render and validate only, write nothing")
-	all := fs.Bool("all", false, "every machine in machines.yaml")
+	all := fs.Bool("all", false, "every machine in machines/")
 
 	targets, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 
-	inv, err := render.LoadInventory(*talosDir)
+	inv, err := render.LoadInventory(*dir)
 	if err != nil {
 		return err
 	}
@@ -57,7 +56,12 @@ func cmdRender(args []string) error {
 		return errors.New("usage: thyra " + renderUsage)
 	}
 
-	r := &render.Renderer{TalosDir: *talosDir, TalosVersion: os.Getenv("TALOS_VERSION"), Vars: environ()}
+	vars, err := inv.Vars()
+	if err != nil {
+		return err
+	}
+
+	r := &render.Renderer{Dir: *dir, TalosVersion: inv.Spec.Talos.Version, Vars: vars}
 
 	if r.Secrets, err = loadSecrets(*secretsFile, *throwaway, r.TalosVersion); err != nil {
 		return err
@@ -86,7 +90,7 @@ func cmdRender(args []string) error {
 func renderTarget(r *render.Renderer, inv *render.Inventory, target string) (*render.Result, error) {
 	m, ok := inv.Machine(target)
 	if !ok {
-		return nil, errors.New("not in machines.yaml")
+		return nil, errors.New("no such machine in machines/")
 	}
 
 	return r.Machine(inv.Cluster, m)
@@ -144,17 +148,4 @@ func writeResult(out, target, endpoint string, res *render.Result) error {
 	fmt.Println(path)
 
 	return nil
-}
-
-// environ is the environment as a map, for ${VAR} substitution.
-func environ() map[string]string {
-	env := map[string]string{}
-
-	for _, kv := range os.Environ() {
-		if k, v, ok := strings.Cut(kv, "="); ok {
-			env[k] = v
-		}
-	}
-
-	return env
 }

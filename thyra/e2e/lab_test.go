@@ -216,7 +216,7 @@ func (l *lab) httpClient(t *testing.T) *http.Client {
 // nodeName is the lab's name for the n-th VM, counted from 0: lab-01 and up.
 func nodeName(n int) string { return fmt.Sprintf("lab-%02d", n+1) }
 
-// nodes reads the lab's machines.yaml back: name, address and UUID of each enrolled VM.
+// nodes reads the lab's enrolled machines back: name, address and UUID of each enrolled VM.
 type labNode struct{ name, addr, uuid string }
 
 func (l *lab) enrolled(t *testing.T) []labNode {

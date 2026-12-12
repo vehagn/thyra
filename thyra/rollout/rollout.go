@@ -95,7 +95,7 @@ func InstallerImage(vars map[string]string) string { return render.InstallerImag
 
 // Render renders every listed machine with the cluster's real secrets.
 func Render(res *plan.Result, bundle *secrets.Bundle) (map[string][]byte, error) {
-	r := &render.Renderer{TalosDir: res.TalosDir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars}
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars}
 	out := map[string][]byte{}
 
 	for _, m := range res.Inventory.Machines {
@@ -187,14 +187,14 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	if m.Address == "" {
 		if m.Action == plan.ActionInstall {
-			log.Info("skipped: no address in machines.yaml; its config is served when it enrols")
+			log.Info("skipped: no address in its Machine; its config is served when it enrols")
 
 			outcome.Skip[m.Name] = true
 
 			return nil
 		}
 
-		return errors.New("no address in machines.yaml")
+		return errors.New("no address in its Machine")
 	}
 
 	node, err := r.Machines.Node(ctx, m.Address)

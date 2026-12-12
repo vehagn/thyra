@@ -82,8 +82,8 @@ fi
 # so your own Thyra state and signers are left alone.
 export XDG_CONFIG_HOME="$WALK_DIR/config" XDG_STATE_HOME="$WALK_DIR/state-home"
 # hack/lib.sh exported this checkout's settings: the recipes must read the repository's own.
-unset THYRA_DOMAIN TALOS_INSTALLER SECUREBOOT SCHEMATIC_ID
-export TALOS_ARCH="$LAB_ARCH" CONTAINER_CLI
+unset THYRA_DOMAIN TALOS_INSTALLER TALOS_INSTALLER_IMAGE SECUREBOOT SCHEMATIC_ID TALOS_ARCH THYRA_URL_SERIAL
+export CONTAINER_CLI LAB_ARCH
 mkdir -p "$WALK_DIR" "$XDG_CONFIG_HOME/thyra" "$XDG_STATE_HOME"
 
 step "0. Your cluster repository: a copy of this one, with a signing key, pushed to a git server"
@@ -106,24 +106,22 @@ git daemon --reuseaddr --base-path="$WALK_DIR/git" --export-all --listen=0.0.0.0
 thyra_repo="git://$host_ip/cluster.git"
 note "the repository Thyra follows: $thyra_repo"
 
-step "1. just talos schematic"
+step "1. edit talos/cluster.yaml, then just talos schematic"
 # One extension and one kernel argument, so the walkthrough sees that boot media and the
-# installer carry what the schematic asks for.
-cat > "$repo/talos/schematic.yaml" <<'EOF'
-customization:
-  extraKernelArgs:
-    - thyra.walkthrough=1
-  systemExtensions:
-    officialExtensions:
-      - siderolabs/util-linux-tools
-EOF
+# installer carry what the schematic asks for. VMs have no serial number, and Talos would
+# wait 90 seconds for one before each ask: enrolment.serial false leaves it out.
+cluster="$repo/talos/cluster.yaml"
+yq -i '.spec.talos.arch = strenv(LAB_ARCH) | .spec.enrolment.serial = false |
+  .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
+    "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
+sed -n '/^spec:/,$p' "$cluster" | sed 's/^/   /'
 run talos schematic
 
 if [ "$WALK_SECUREBOOT" = true ]; then
-  step "Secure Boot (docs/secure-boot.md): just talos keys, then SECUREBOOT and TALOS_INSTALLER in talos/versions.env"
+  step "Secure Boot (docs/secure-boot.md): just talos keys, then secureBoot and installer in talos/cluster.yaml"
   run talos keys
   installer="$LAB_GATEWAY:$registry_port/talos/installer"
-  perl -pi -e "s|^SECUREBOOT=.*|SECUREBOOT=true|; s|^TALOS_INSTALLER=.*|TALOS_INSTALLER=$installer|" "$repo/talos/versions.env"
+  INSTALLER=$installer yq -i '.spec.talos.secureBoot = true | .spec.talos.installer = strenv(INSTALLER)' "$cluster"
   # The registry here speaks plain HTTP, so the machines are told so.
   cat > "$repo/talos/common/registry.yaml" <<EOF
 # The installer comes from a registry of our own that speaks plain HTTP.
@@ -172,8 +170,7 @@ ca="$repo/.secrets/thyra-ca/ca.crt"
 wait_for "Thyra answers on https://127.0.0.1:8443" 120 curl -fs --cacert "$ca" https://127.0.0.1:8443/healthz
 
 step "10. just node iso node-1"
-note "VMs have no serial number, and Talos would wait 90 seconds for one before each ask: THYRA_URL_SERIAL=false"
-THYRA_URL_SERIAL=false run node iso node-1
+run node iso node-1
 iso="$repo/build/iso/node-1-$TALOS_VERSION.iso"
 token_hash=$(cd "$repo" && just node token node-1 | sed -n 's/^tokenSha256 for node-1: //p')
 
@@ -194,12 +191,16 @@ pending() { [ "$(cd "$repo" && just thyra cli machines --output json | jq '[.mac
 wait_for "$WALK_NODES machines show as pending" 900 pending
 run thyra machines
 
-step "14. edit talos/machines.yaml, 15. edit talos/cluster.yaml, 16. git commit -S && git push"
+step "14. add talos/machines/<name>.yaml, 15. edit talos/cluster.yaml, 16. git commit -S && git push"
 machines=$(cd "$repo" && just thyra cli machines --output json | jq -c '[.machines[] | select(.state == "pending")] | sort_by(.remoteAddr | split(".") | map(tonumber))')
-jq -r --arg hash "$token_hash" 'to_entries | "machines:", (.[] |
-  "  - name: node-\(.key + 1)", "    role: controlplane", "    uuid: \(.value.uuid)",
-  "    address: \(.value.remoteAddr)", "    tokenSha256: \($hash)")' <<< "$machines" > "$repo/talos/machines.yaml"
-sed 's/^/   /' "$repo/talos/machines.yaml"
+mkdir -p "$repo/talos/machines"
+for i in $(seq 0 $(($(jq length <<< "$machines") - 1))); do
+  jq -r --arg hash "$token_hash" --argjson i "$i" '.[$i] |
+    "apiVersion: thyroros.dev/v1alpha1", "kind: Machine", "metadata:", "  name: node-\($i + 1)", "spec:",
+    "  role: controlplane", "  uuid: \(.uuid)", "  address: \(.remoteAddr)", "  tokenSha256: \($hash)"' \
+    <<< "$machines" > "$repo/talos/machines/node-$((i + 1)).yaml"
+  sed 's/^/   /' "$repo/talos/machines/node-$((i + 1)).yaml"
+done
 first=$(jq -r '.[0].remoteAddr' <<< "$machines")
 mapfile -t addrs < <(jq -r '.[].remoteAddr' <<< "$machines")
 # The address Thyra saw a machine from is the machine's own only when nothing sits in
@@ -208,7 +209,7 @@ for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] ||
     die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}: take the addresses from the machines' consoles instead"
 done
-perl -pi -e "s|^name: .*|name: walkthrough|; s|^endpoint: .*|endpoint: https://$first:6443|" "$repo/talos/cluster.yaml"
+ENDPOINT="https://$first:6443" yq -i '.metadata.name = "walkthrough" | .spec.endpoint = strenv(ENDPOINT)' "$cluster"
 commit "walkthrough: enrol $WALK_NODES machines"
 run thyra plan
 
@@ -259,9 +260,9 @@ note "every node has the new value"
 
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   step "An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
-  yq -i '.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"]' "$repo/talos/schematic.yaml"
   installer2="$LAB_GATEWAY:$registry_port/talos/installer-2"
-  perl -pi -e "s|^TALOS_INSTALLER=.*|TALOS_INSTALLER=$installer2|" "$repo/talos/versions.env"
+  INSTALLER=$installer2 yq -i '.spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
+    .spec.talos.installer = strenv(INSTALLER)' "$cluster"
   TALOS_REGISTRY="127.0.0.1:$registry_port/talos/installer-2" run talos installer
   commit "walkthrough: upgrade to the second installer"
   run thyra plan

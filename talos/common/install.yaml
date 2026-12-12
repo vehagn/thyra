@@ -6,8 +6,8 @@
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
-  # The Image Factory installer for SCHEMATIC_ID, or TALOS_INSTALLER from versions.env
-  # (Secure Boot), tagged TALOS_VERSION. Upgrades use the same one.
+  # The Image Factory's installer for the Cluster's schematic, or spec.talos.installer
+  # (Secure Boot), tagged with spec.talos.version. Upgrades use the same one.
   image: ${TALOS_INSTALLER_IMAGE}
 provisioning:
   diskSelector:

@@ -7,8 +7,6 @@
 package plan
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -38,8 +36,8 @@ const (
 	ActionRemove  = "remove"  // no longer listed
 )
 
-// TalosDir is the folder in the repository that Thyra reads.
-const TalosDir = "talos"
+// DefaultPath is the folder in the repository Thyra reads when none is given.
+const DefaultPath = "talos"
 
 // Plan is what a commit would change.
 type Plan struct {
@@ -83,6 +81,8 @@ func (p *Plan) Changes() bool {
 type Planner struct {
 	Source *source.Source
 	State  state.Dir
+	// Path is the folder in the repository with cluster.yaml (DefaultPath if empty).
+	Path string
 	// Checker, if set, evaluates the rollout gates for the plan. It is given the
 	// inventory so it can find the control planes.
 	Checker func(*render.Inventory) *gates.Checker
@@ -93,15 +93,15 @@ type Result struct {
 	Plan      *Plan
 	Inventory *render.Inventory
 	Rollout   *gates.Rollout
-	// TalosDir is the commit's talos/ folder, extracted. Remove it with Cleanup.
-	TalosDir string
-	Vars     map[string]string
+	// Dir is the commit's folder, extracted. Remove it with Cleanup.
+	Dir  string
+	Vars map[string]string
 }
 
 // Cleanup removes the extracted folder.
 func (r *Result) Cleanup() {
-	if r != nil && r.TalosDir != "" {
-		os.RemoveAll(filepath.Dir(r.TalosDir))
+	if r != nil && r.Dir != "" {
+		os.RemoveAll(filepath.Dir(r.Dir))
 	}
 }
 
@@ -139,7 +139,7 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 
-	res := &Result{Plan: plan, TalosDir: filepath.Join(tmp, TalosDir)}
+	res := &Result{Plan: plan, Dir: filepath.Join(tmp, "tree")}
 
 	if err := p.plan(ctx, res, st); err != nil {
 		res.Cleanup()
@@ -153,21 +153,21 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error {
 	plan := res.Plan
 
-	if err := p.Source.Extract(plan.Commit, TalosDir, res.TalosDir); err != nil {
+	if err := p.Source.Extract(plan.Commit, p.path(), res.Dir); err != nil {
 		return err
 	}
 
-	inv, err := render.LoadInventory(res.TalosDir)
+	inv, err := render.LoadInventory(res.Dir)
 	if err != nil {
 		return err
 	}
 
-	rollout, err := gates.Load(res.TalosDir)
+	rollout, err := gates.Load(res.Dir)
 	if err != nil {
 		return err
 	}
 
-	vars, err := ReadEnvFile(filepath.Join(res.TalosDir, "versions.env"))
+	vars, err := inv.Vars()
 	if err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 		return err
 	}
 
-	r := &render.Renderer{TalosDir: res.TalosDir, TalosVersion: vars["TALOS_VERSION"], Secrets: bundle, Vars: vars}
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: vars["TALOS_VERSION"], Secrets: bundle, Vars: vars}
 
 	for _, m := range inv.Machines {
 		pm, err := p.machine(r, inv, m, st, vars)
@@ -193,7 +193,7 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 	for name, old := range st.Machines {
 		if _, ok := inv.Machine(name); !ok {
 			plan.Machines = append(plan.Machines, Machine{Name: name, Role: old.Role, Action: ActionRemove,
-				Reasons: []string{"no longer in machines.yaml"}})
+				Reasons: []string{"no longer among the machines"}})
 		}
 	}
 
@@ -317,36 +317,13 @@ func (p *Planner) Record(res *Result, out Outcome) error {
 	return p.State.Save(st)
 }
 
-// ReadEnvFile reads KEY=VALUE lines, as talos/versions.env has them. Comments and blank
-// lines are skipped; quotes around a value are removed.
-func ReadEnvFile(path string) (map[string]string, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
+// path is the folder Thyra reads in the repository.
+func (p *Planner) path() string {
+	if p.Path == "" {
+		return DefaultPath
 	}
 
-	vars := map[string]string{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-
-	for n := 1; sc.Scan(); n++ {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-
-		k, v, ok := strings.Cut(strings.TrimPrefix(line, "export "), "=")
-		if !ok || k == "" {
-			return nil, fmt.Errorf("%s:%d: want KEY=VALUE", path, n)
-		}
-
-		vars[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"'`)
-	}
-
-	if vars["TALOS_VERSION"] == "" {
-		return nil, fmt.Errorf("%s: no TALOS_VERSION", path)
-	}
-
-	return vars, sc.Err()
+	return p.Path
 }
 
 func diff(name string, a, b []byte) string {

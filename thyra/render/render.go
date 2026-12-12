@@ -1,4 +1,4 @@
-// Package render turns the documents under talos/ into one machine config per machine.
+// Package render turns the folder Thyra follows into one machine config per machine.
 //
 // Thyra's server, the `thyra render` CLI on a workstation and the CI check all use this
 // package, so they always agree on what a machine's config is.
@@ -7,9 +7,10 @@
 // with the documents of its folders merged on top in order: common/, a HostnameConfig
 // with its name, <role>/, then nodes/<name>/.
 //
-// Every file is a plain Talos document. ${UPPER_CASE} names in them are filled in from
-// Vars, and a name that isn't there is an error; Talos's own ${uuid}-style placeholders
-// are lower case and left alone.
+// Every file there is a plain Talos document; one of Thyra's own (thyroros.dev) is an
+// error. ${UPPER_CASE} names in them are filled in from Vars (Inventory.Vars), and a name
+// that isn't there is an error; Talos's own ${uuid}-style placeholders are lower case and
+// left alone.
 package render
 
 import (
@@ -33,13 +34,15 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
 	"github.com/siderolabs/talos/pkg/machinery/config/validation"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 )
 
 var varPattern = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]*)\}`)
 
-// Renderer renders configs from one talos/ folder with one secrets bundle.
+// Renderer renders configs from one folder with one secrets bundle.
 type Renderer struct {
-	TalosDir     string
+	Dir          string
 	TalosVersion string // e.g. v1.14.7; sets the config version contract
 	Secrets      *secrets.Bundle
 	Vars         map[string]string
@@ -74,7 +77,7 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 		return nil, err
 	}
 
-	// The hostname comes from machines.yaml, so a node folder doesn't have to repeat it.
+	// The hostname is the Machine's name, so a node folder doesn't have to repeat it.
 	hostname := Document{Name: "hostname", Data: []byte("apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: " + m.Name + "\n")}
 	docs := slices.Concat(common, []Document{hostname}, own)
 
@@ -116,6 +119,11 @@ func ReadDocuments(paths ...string) ([]Document, error) {
 			return nil, err
 		}
 
+		if tm, err := v1alpha1.Peek(data); err == nil {
+			return nil, fmt.Errorf("%s: %s %s belongs in %s or %s/, not with the Talos documents",
+				p, tm.APIVersion, tm.Kind, ClusterFile, MachinesFolder)
+		}
+
 		docs = append(docs, Document{Name: p, Data: data})
 	}
 
@@ -129,7 +137,7 @@ func (r *Renderer) folderDocs(folders ...string) ([]Document, error) {
 
 	for _, folder := range folders {
 		// Glob returns names in lexical order.
-		matches, err := filepath.Glob(filepath.Join(r.TalosDir, folder, "*.yaml"))
+		matches, err := filepath.Glob(filepath.Join(r.Dir, folder, "*.yaml"))
 		if err != nil {
 			return nil, err
 		}
@@ -199,10 +207,10 @@ func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType
 // unless set itself.
 const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
 
-// InstallerImage is the installer machines install and upgrade from: TALOS_INSTALLER from
-// versions.env (a registry path without the tag), by default the Image Factory's metal
-// installer for SCHEMATIC_ID, tagged with TALOS_VERSION. With Secure Boot it must be an
-// installer signed with the same keys as the boot media (`just talos installer`).
+// InstallerImage is the installer machines install and upgrade from: the Cluster's
+// spec.talos.installer (a repository without the tag), by default the Image Factory's
+// metal installer for the schematic, tagged with the Talos version. With Secure Boot it
+// must be an installer signed with the same keys as the boot media.
 func InstallerImage(vars map[string]string) string {
 	repo := vars["TALOS_INSTALLER"]
 	if repo == "" {

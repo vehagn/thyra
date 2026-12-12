@@ -1,4 +1,13 @@
 # The lab cluster. Its endpoint is the first VM: the lab has no VIP, because the VMs' link
-# names differ between amd64 and arm64.
-name: thyra-lab
-endpoint: https://10.5.0.2:6443
+# names differ between amd64 and arm64. `just lab up` fills in the Talos version and the
+# schematic.
+apiVersion: thyroros.dev/v1alpha1
+kind: Cluster
+metadata:
+  name: thyra-lab
+spec:
+  endpoint: https://10.5.0.2:6443
+  talos:
+    version: TALOS_VERSION
+    schematic:
+      customization: {}

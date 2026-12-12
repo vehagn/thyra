@@ -16,6 +16,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/state"
 )
@@ -26,10 +27,9 @@ func TestRolloutEndpoint(t *testing.T) {
 	repo := gittest.New(t, formatcfg.SHA256)
 
 	files := map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
-		"talos/machines.yaml": "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}\n",
-		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
-		"talos/rollout.yaml":  "gates: [{kind: nodes}]\n",
+		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
+		testdocs.MachinesPath: testdocs.Machines(testdocs.Node1),
+		testdocs.RolloutPath:  testdocs.Rollout("gates: [{type: nodes}]"),
 	}
 
 	common, _ := filepath.Glob("../talos/common/*.yaml")
@@ -122,9 +122,9 @@ func TestSyncCommand(t *testing.T) {
 	repo := gittest.New(t, formatcfg.SHA256)
 
 	files := map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://127.0.0.1:6443\n",
-		"talos/machines.yaml": "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 127.0.0.1}\n",
-		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
+		testdocs.ClusterPath: testdocs.Cluster("https://127.0.0.1:6443", "v1.14.7"),
+		testdocs.MachinesPath: testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane",
+			UUID: "03000200-0400-0500-0006-000700080001", Address: "127.0.0.1"}),
 	}
 
 	common, _ := filepath.Glob("../talos/common/*.yaml")

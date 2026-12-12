@@ -39,7 +39,7 @@ esac
 
 echo "2. Schematics and the boot ISO ($LAB_ARCH, $LAB_SCHEMATIC extensions)"
 case "$LAB_SCHEMATIC" in
-  repo) install_schematic=$(cat talos/schematic.yaml) ;;
+  repo) install_schematic=$(thyra_cli cluster schematic --dir talos) ;;
   plain) install_schematic='customization: {}' ;;
   *) die "LAB_SCHEMATIC must be repo or plain" ;;
 esac
@@ -68,7 +68,7 @@ if [ ! -f "$iso" ]; then
 fi
 echo "   install schematic $install_id, upgrade schematic $upgrade_id, boot ISO $iso"
 
-echo "3. The lab's talos/ folder: the repo's common/, the lab's cluster and install disk"
+echo "3. The lab's talos/ folder: the repo's common/, the lab's Cluster and install disk"
 rm -rf "$LAB_DIR/talos"
 mkdir -p "$LAB_DIR/talos/nodes" "$LAB_DIR/talos/worker"
 cp -R talos/common "$LAB_DIR/talos/common"
@@ -76,9 +76,13 @@ cp -R talos/common "$LAB_DIR/talos/common"
 # disk (hack/lab/talos/controlplane/install.yaml), and its NVMe disk stands in for a data disk.
 rm -f "$LAB_DIR/talos/common/install.yaml"
 cp -R hack/lab/talos/. "$LAB_DIR/talos/"
-echo "machines: []" > "$LAB_DIR/talos/machines.yaml"
+mkdir -p "$LAB_DIR/talos/machines"
 # What Thyra reads from a repository: the version and the lab's install schematic.
-printf 'TALOS_VERSION=%s\nSCHEMATIC_ID=%s\n' "$TALOS_VERSION" "$install_id" > "$LAB_DIR/talos/versions.env"
+printf '%s\n' "$install_schematic" > "$LAB_DIR/schematic.yaml"
+yq -i ".spec.talos.version = \"$TALOS_VERSION\" | .spec.talos.arch = \"$LAB_ARCH\" | .spec.talos.schematic = load(\"$LAB_DIR/schematic.yaml\")" \
+  "$LAB_DIR/talos/cluster.yaml"
+[ "$(thyra_cli cluster schematic --id --dir "$LAB_DIR/talos")" = "$install_id" ] ||
+  die "Thyra works out another schematic ID than the Image Factory's $install_id"
 
 cat > "$LAB_DIR/lab.env" <<ENV
 LAB_DIR=$LAB_DIR

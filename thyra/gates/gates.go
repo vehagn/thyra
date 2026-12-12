@@ -1,4 +1,4 @@
-// Package gates reads talos/rollout.yaml and answers whether the cluster is healthy
+// Package gates reads the RolloutPolicy (rollout.yaml) and answers whether the cluster is healthy
 // enough for the next node to change.
 //
 // A gate is a typed check compiled into Thyra, never a script from the repo, so a commit
@@ -21,13 +21,11 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/client"
-	"go.yaml.in/yaml/v4"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -35,82 +33,47 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/jsonpath"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// Gate kinds.
+// Gate types.
 const (
-	KindEtcd      = "etcd"
-	KindNodes     = "nodes"
-	KindCondition = "condition"
-	KindHTTP      = "http"
+	TypeEtcd      = "etcd"
+	TypeNodes     = "nodes"
+	TypeCondition = "condition"
+	TypeHTTP      = "http"
 )
 
-// Rollout is talos/rollout.yaml.
-type Rollout struct {
-	// Paused stops applies and upgrades; plans and gate reports keep running.
-	Paused bool `yaml:"paused"`
-	// Drain cordons and evicts a node before a reboot. Default true.
-	Drain *bool `yaml:"drain,omitempty"`
-	// DrainTimeout stops the rollout if a drain takes longer. Default 15m.
-	DrainTimeout Duration `yaml:"drainTimeout,omitempty"`
-	// GateTimeout is how long a rollout waits for the gates before it stops. Default 30m.
-	GateTimeout Duration `yaml:"gateTimeout,omitempty"`
-	// Gates are checked before and after each node. Default: etcd and nodes.
-	Gates []Gate `yaml:"gates,omitempty"`
-}
+// Rollout is a RolloutPolicy's spec, with the defaults filled in by Load.
+type Rollout = v1alpha1.RolloutPolicySpec
 
 // Gate is one check.
-type Gate struct {
-	// Name defaults to the kind.
-	Name string `yaml:"name,omitempty"`
-	Kind string `yaml:"kind"`
-
-	// condition
-	APIVersion string `yaml:"apiVersion,omitempty"`
-	Resource   string `yaml:"resource,omitempty"`
-	Namespace  string `yaml:"namespace,omitempty"`
-	Object     string `yaml:"object,omitempty"`
-	JSONPath   string `yaml:"jsonPath,omitempty"`
-	Equals     string `yaml:"equals,omitempty"`
-
-	// http
-	URL          string `yaml:"url,omitempty"`
-	ExpectStatus int    `yaml:"expectStatus,omitempty"`
-}
+type Gate = v1alpha1.Gate
 
 // Duration is a time.Duration written as "15m" in YAML.
-type Duration time.Duration
+type Duration = v1alpha1.Duration
 
-// UnmarshalYAML reads "15m"-style durations.
-func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
-	v, err := time.ParseDuration(n.Value)
-	if err != nil {
-		return fmt.Errorf("line %d: %w", n.Line, err)
-	}
+// File is the RolloutPolicy's file in the folder Thyra follows.
+const File = "rollout.yaml"
 
-	*d = Duration(v)
-
-	return nil
-}
-
-// Load reads talos/rollout.yaml from the talos/ folder. A missing file means the
-// defaults: not paused, drain, etcd and nodes gates.
-func Load(talosDir string) (*Rollout, error) {
+// Load reads the RolloutPolicy in rollout.yaml from the folder Thyra follows. A missing
+// file means the defaults: not paused, drain, etcd and nodes gates.
+func Load(dir string) (*Rollout, error) {
 	r := &Rollout{}
 
-	data, err := os.ReadFile(filepath.Join(talosDir, "rollout.yaml"))
+	policies, err := v1alpha1.DecodeFile(filepath.Join(dir, File), v1alpha1.KindRolloutPolicy,
+		func() *v1alpha1.RolloutPolicy { return &v1alpha1.RolloutPolicy{} })
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
 
-	if len(data) > 0 {
-		dec := yaml.NewDecoder(bytes.NewReader(data))
-		dec.KnownFields(true)
-
-		if err := dec.Decode(r); err != nil {
-			return nil, fmt.Errorf("rollout.yaml: %w", err)
-		}
+	switch len(policies) {
+	case 0:
+	case 1:
+		r = &policies[0].Spec
+	default:
+		return nil, fmt.Errorf("%s: one RolloutPolicy, not %d", File, len(policies))
 	}
 
 	if r.Drain == nil {
@@ -127,7 +90,7 @@ func Load(talosDir string) (*Rollout, error) {
 	}
 
 	if len(r.Gates) == 0 {
-		r.Gates = []Gate{{Kind: KindEtcd}, {Kind: KindNodes}}
+		r.Gates = []Gate{{Type: TypeEtcd}, {Type: TypeNodes}}
 	}
 
 	seen := map[string]bool{}
@@ -135,28 +98,28 @@ func Load(talosDir string) (*Rollout, error) {
 	for i := range r.Gates {
 		g := &r.Gates[i]
 		if g.Name == "" {
-			g.Name = g.Kind
+			g.Name = g.Type
 		}
 
 		if seen[g.Name] {
-			return nil, fmt.Errorf("rollout.yaml: two gates named %q", g.Name)
+			return nil, fmt.Errorf("%s: two gates named %q", File, g.Name)
 		}
 
 		seen[g.Name] = true
 
-		if err := g.validate(); err != nil {
-			return nil, fmt.Errorf("rollout.yaml: gate %q: %w", g.Name, err)
+		if err := validate(g); err != nil {
+			return nil, fmt.Errorf("%s: gate %q: %w", File, g.Name, err)
 		}
 	}
 
 	return r, nil
 }
 
-func (g *Gate) validate() error {
-	switch g.Kind {
-	case KindEtcd, KindNodes:
+func validate(g *Gate) error {
+	switch g.Type {
+	case TypeEtcd, TypeNodes:
 		return nil
-	case KindCondition:
+	case TypeCondition:
 		if g.APIVersion == "" || g.Resource == "" || g.Object == "" || g.JSONPath == "" {
 			return errors.New("condition needs apiVersion, resource, object and jsonPath")
 		}
@@ -166,14 +129,14 @@ func (g *Gate) validate() error {
 		}
 
 		return nil
-	case KindHTTP:
+	case TypeHTTP:
 		if !strings.HasPrefix(g.URL, "http://") && !strings.HasPrefix(g.URL, "https://") {
 			return errors.New("http needs an http:// or https:// url")
 		}
 
 		return nil
 	default:
-		return fmt.Errorf("unknown kind %q (etcd, nodes, condition or http)", g.Kind)
+		return fmt.Errorf("unknown type %q (etcd, nodes, condition or http)", g.Type)
 	}
 }
 
@@ -195,7 +158,7 @@ func (c *Checker) Check(ctx context.Context, gates []Gate) []state.GateResult {
 	out := make([]state.GateResult, 0, len(gates))
 
 	for _, g := range gates {
-		res := state.GateResult{Name: g.Name, Kind: g.Kind}
+		res := state.GateResult{Name: g.Name, Kind: g.Type}
 
 		res.Detail, res.OK = c.check(ctx, g)
 		out = append(out, res)
@@ -229,17 +192,17 @@ func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 		err    error
 	)
 
-	switch g.Kind {
-	case KindEtcd:
+	switch g.Type {
+	case TypeEtcd:
 		detail, err = c.etcd(ctx)
-	case KindNodes:
+	case TypeNodes:
 		detail, err = c.nodes(ctx)
-	case KindCondition:
+	case TypeCondition:
 		detail, err = c.condition(ctx, g)
-	case KindHTTP:
+	case TypeHTTP:
 		detail, err = c.http(ctx, g)
 	default:
-		err = fmt.Errorf("unknown kind %q", g.Kind)
+		err = fmt.Errorf("unknown type %q", g.Type)
 	}
 
 	if err != nil {
@@ -251,7 +214,7 @@ func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 
 func (c *Checker) etcd(ctx context.Context) (string, error) {
 	if c.Talos == nil || len(c.ControlPlanes) == 0 {
-		return "", errors.New("no Talos access (--talosconfig and control-plane addresses in machines.yaml)")
+		return "", errors.New("no Talos access (--talosconfig and control-plane addresses in the Machines)")
 	}
 
 	resp, err := c.Talos.EtcdStatus(client.WithNodes(ctx, c.ControlPlanes...))

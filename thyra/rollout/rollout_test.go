@@ -25,16 +25,17 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-const machinesYAML = `machines:
-  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}
-  - {name: node-2, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 192.0.2.12}
-`
+var machinesYAML = testdocs.Machines(testdocs.Node1, testdocs.Node2)
+
+// vanilla is the schematic ID of vanilla Talos, which an empty schematic means.
+const vanilla = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
 
 // fakeMachines is a cluster in memory: each address has a live config, or doesn't answer.
 type fakeMachines struct {
@@ -155,7 +156,7 @@ func (g *fakeGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult
 	out := make([]state.GateResult, 0, len(gs))
 
 	for _, gate := range gs {
-		out = append(out, state.GateResult{Name: gate.Name, Kind: gate.Kind, OK: ok, Detail: "fake"})
+		out = append(out, state.GateResult{Name: gate.Name, Kind: gate.Type, OK: ok, Detail: "fake"})
 	}
 
 	return out
@@ -176,9 +177,8 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 	t.Helper()
 
 	f := &fixture{files: map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
-		"talos/machines.yaml": machinesYAML,
-		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=" + strings.Repeat("a", 64) + "\n",
+		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
+		testdocs.MachinesPath: machinesYAML,
 	}}
 
 	common, err := filepath.Glob("../../talos/common/*.yaml")
@@ -307,12 +307,12 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatalf("rollout %+v", ro)
 	}
 
-	// On another Talos version than versions.env: upgraded first, then given its config.
+	// On another Talos version than the Cluster: upgraded first, then given its config.
 	if want := []string{"gates", "upgrade 192.0.2.11", "apply 192.0.2.11", "gates"}; !slices.Equal(f.events, want) {
 		t.Fatalf("events %v, want %v", f.events, want)
 	}
 
-	if want := "factory.talos.dev/metal-installer/" + strings.Repeat("a", 64) + ":v1.14.7"; f.machines.images[0] != want {
+	if want := "factory.talos.dev/metal-installer/" + vanilla + ":v1.14.7"; f.machines.images[0] != want {
 		t.Fatalf("installer %s, want %s", f.machines.images[0], want)
 	}
 
@@ -375,7 +375,7 @@ func TestUpgrade(t *testing.T) {
 	})
 	f.runner.Kube = kube
 
-	f.files["talos/versions.env"] = strings.Replace(f.files["talos/versions.env"], "v1.14.7", "v1.14.8", 1)
+	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8")
 	f.repo.Commit("talos 1.14.8", f.key, f.files)
 
 	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade {
@@ -461,7 +461,7 @@ func TestAdoptUnchanged(t *testing.T) {
 // A gate that never passes blocks the rollout, then fails it after the gate timeout,
 // before anything is applied. Nothing is recorded.
 func TestGateTimeout(t *testing.T) {
-	f := newFixture(t, map[string]string{"talos/rollout.yaml": "gateTimeout: 5ms\n"})
+	f := newFixture(t, map[string]string{testdocs.RolloutPath: testdocs.Rollout("gateTimeout: 5ms")})
 	f.machines.live["192.0.2.11"] = []byte("old")
 	f.gates.ok = func() bool { return false }
 
@@ -540,7 +540,7 @@ func TestRefusedAndPaused(t *testing.T) {
 		t.Fatalf("unsigned: %+v %v", ro, err)
 	}
 
-	f.repo.Commit("paused", f.key, map[string]string{"talos/rollout.yaml": "paused: true\n"})
+	f.repo.Commit("paused", f.key, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true")})
 	f.machines.live["192.0.2.11"] = []byte("old")
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhasePaused || len(f.events) != 0 {

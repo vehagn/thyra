@@ -17,13 +17,15 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 )
 
 func writeRollout(t *testing.T, contents string) string {
 	t.Helper()
 
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "rollout.yaml"), []byte(contents), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rollout.yaml"), []byte(testdocs.Rollout(contents)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -51,9 +53,9 @@ paused: true
 drain: false
 drainTimeout: 5m
 gates:
-  - kind: etcd
+  - type: etcd
   - name: ceph
-    kind: condition
+    type: condition
     apiVersion: ceph.rook.io/v1
     resource: cephclusters
     namespace: rook-ceph
@@ -72,12 +74,12 @@ gates:
 
 func TestLoadRejects(t *testing.T) {
 	for name, doc := range map[string]string{
-		"unknown kind":     "gates: [{kind: exec}]",
+		"unknown type":     "gates: [{type: exec}]",
 		"unknown field":    "pause: true",
-		"duplicate":        "gates: [{kind: etcd}, {kind: etcd}]",
-		"condition fields": "gates: [{kind: condition, apiVersion: v1}]",
-		"bad jsonpath":     "gates: [{kind: condition, apiVersion: v1, resource: nodes, object: a, jsonPath: '{.a['}]",
-		"http url":         "gates: [{kind: http, url: ftp://x}]",
+		"duplicate":        "gates: [{type: etcd}, {type: etcd}]",
+		"condition fields": "gates: [{type: condition, apiVersion: v1}]",
+		"bad jsonpath":     "gates: [{type: condition, apiVersion: v1, resource: nodes, object: a, jsonPath: '{.a['}]",
+		"http url":         "gates: [{type: http, url: ftp://x}]",
 		"bad duration":     "drainTimeout: soon",
 	} {
 		if _, err := Load(writeRollout(t, doc)); err == nil {
@@ -117,15 +119,15 @@ func TestCheck(t *testing.T) {
 		Dynamic: dyn,
 	}
 
-	cephGate := Gate{Name: "ceph", Kind: KindCondition, APIVersion: "ceph.rook.io/v1", Resource: "cephclusters",
+	cephGate := Gate{Name: "ceph", Type: TypeCondition, APIVersion: "ceph.rook.io/v1", Resource: "cephclusters",
 		Namespace: "rook-ceph", Object: "rook-ceph", JSONPath: ".status.ceph.health", Equals: "HEALTH_OK"}
 
 	results := c.Check(context.Background(), []Gate{
-		{Name: "etcd", Kind: KindEtcd},
-		{Name: "nodes", Kind: KindNodes},
+		{Name: "etcd", Type: TypeEtcd},
+		{Name: "nodes", Type: TypeNodes},
 		cephGate,
-		{Name: "up", Kind: KindHTTP, URL: srv.URL + "/ok"},
-		{Name: "down", Kind: KindHTTP, URL: srv.URL + "/down"},
+		{Name: "up", Type: TypeHTTP, URL: srv.URL + "/ok"},
+		{Name: "down", Type: TypeHTTP, URL: srv.URL + "/down"},
 	})
 
 	want := map[string]struct {

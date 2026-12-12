@@ -25,7 +25,10 @@ Usage:
                                         hand a rendered config to one machine
   thyra revoke <uuid>                   drop a config that is still waiting
   thyra forget <uuid>                   remove a machine from the list
-  thyra render <target>... [--all]      render and validate machine configs from talos/
+  thyra render <machine>... [--all]     render and validate machine configs from the
+                                        cluster's folder (--dir)
+  thyra cluster env | schematic [--id]  the Cluster's variables as shell assignments, or
+                                        its Image Factory schematic (for scripts)
   thyra plan [--output json] [--diff]   what the signed head of the branch would change
   thyra status [--output json]          the rollout: phase, node, step and gates
   thyra sync --secrets <bundle> [--output json]
@@ -34,24 +37,24 @@ Usage:
                                         lend the bundle to a running Thyra: it then
                                         syncs and enrols machines from git by itself
   thyra lock                            take the bundle back before the ttl
-  thyra bootstrap --secrets <bundle> [--allow-unreachable]
+  thyra etcd bootstrap --secrets <bundle> [--allow-unreachable]
                                         start etcd on the first control plane, once
-  thyra etcd-snapshot --secrets <bundle> [--out <file>]
+  thyra etcd snapshot --secrets <bundle> [--out <file>]
                                         save an etcd snapshot
   thyra handover --url <other Thyra> [--connect host:port]
                                         move this state folder to another Thyra (the one
                                         in the cluster); syncs from here stop
   thyra talosconfig --secrets <bundle> [--ttl 12h] [--role os:admin] [--out file]
   thyra kubeconfig --secrets <bundle> [--ttl 12h] [--out file]
-                                        mint your own access to the machines in talos/
+                                        mint your own access to the machines in --dir
                                         (run in the repository): a certificate that lasts
                                         ttl, for talosctl or kubectl
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
-plan, status, sync, bootstrap and etcd-snapshot follow a repository: --repo, --branch,
---allowed-signers and --state-dir (THYRA_REPO, THYRA_BRANCH, THYRA_ALLOWED_SIGNERS,
-THYRA_STATE_DIR), with --talosconfig and --kubeconfig for the gates. status asks a
+plan, status, sync and etcd follow a repository: --repo, --branch, --path (the folder
+with cluster.yaml), --allowed-signers and --state-dir (THYRA_REPO, THYRA_BRANCH,
+THYRA_PATH, THYRA_ALLOWED_SIGNERS, THYRA_STATE_DIR), with --talosconfig and --kubeconfig for the gates. status asks a
 running Thyra instead when given only --url. Commands that take --secrets borrow the
 cluster's secrets bundle while they run: they mint short-lived certificates from it
 and keep nothing.
@@ -91,10 +94,12 @@ func dispatch(args []string) error {
 		return cmdUnlock(rest)
 	case "lock":
 		return cmdLock(rest)
+	case "etcd":
+		return cmdEtcd(rest)
+	case "cluster":
+		return cmdCluster(rest)
 	case "bootstrap":
-		return cmdBootstrap(rest)
-	case "etcd-snapshot":
-		return cmdEtcdSnapshot(rest)
+		return errors.New("thyra bootstrap is being rebuilt as the guided setup of a new cluster; to start etcd, run thyra etcd bootstrap")
 	case "handover":
 		return cmdHandover(rest)
 	case "talosconfig":

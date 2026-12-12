@@ -11,13 +11,14 @@ import (
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 
 	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
 func TestHandover(t *testing.T) {
 	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
-	repo.Commit("initial", key, map[string]string{"talos/cluster.yaml": "name: test\nendpoint: https://192.0.2.10:6443\n"})
+	repo.Commit("initial", key, map[string]string{testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7")})
 
 	// The cluster's Thyra, with an empty state folder.
 	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "dev "+pub), stateDir: t.TempDir()}

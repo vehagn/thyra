@@ -1,7 +1,40 @@
-# The cluster every node in machines.yaml belongs to.
-name: example
-# The Kubernetes API endpoint: a VIP or load balancer in front of the control planes.
-# Thyra's gates and drain reach Kubernetes here, so it must answer: until a VIP is
-# configured, use the first control plane's own address (with one node, that node's).
-endpoint: https://192.0.2.10:6443
-# kubernetesVersion: v1.35.0  # optional; defaults to the one Talos ships with
+# The cluster every Machine in machines/ belongs to, and what they all share.
+apiVersion: thyroros.dev/v1alpha1
+kind: Cluster
+metadata:
+  name: example
+spec:
+  # The Kubernetes API endpoint: a VIP or load balancer in front of the control planes.
+  # Thyra's gates and drain reach Kubernetes here, so it must answer: until a VIP is
+  # configured, use the first control plane's own address (with one node, that node's).
+  endpoint: https://192.0.2.10:6443
+  # kubernetesVersion: v1.35.0  # optional; defaults to the one Talos ships with
+  talos:
+    # Changing the version upgrades the machines, one at a time behind the gates.
+    # renovate: datasource=github-releases depName=siderolabs/talos
+    version: v1.14.7
+    arch: amd64
+    # An Image Factory schematic, as the Factory takes it. Thyra works out its ID, and
+    # changing it upgrades the machines too. Empty is vanilla Talos. Add what your
+    # hardware needs, for example
+    #
+    #   schematic:
+    #     customization:
+    #       systemExtensions:
+    #         officialExtensions:
+    #           - siderolabs/intel-ucode       # or siderolabs/amd-ucode
+    #           - siderolabs/realtek-firmware  # NICs whose driver needs a firmware blob
+    #
+    # Check `talosctl get links` on the first boot: the boot medium needs the NIC's
+    # driver to reach Thyra at all. The per-machine enrolment kernel argument is NOT
+    # here: tokens are secret, so boot media are built locally with the imager.
+    schematic:
+      customization: {}
+    # Where machines install and upgrade from, without the tag. Empty: the Image
+    # Factory's installer for the schematic. Secure Boot needs your own signed one.
+    installer: ""
+    # Secure Boot with your own keys (docs/secure-boot.md): signed boot media and installer.
+    secureBoot: false
+  enrolment:
+    # Where machines reach Thyra from their boot media.
+    url: https://thyra.example.com:8443

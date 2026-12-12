@@ -20,6 +20,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
@@ -75,7 +76,7 @@ type passGates struct{}
 func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 	out := []state.GateResult{}
 	for _, g := range gs {
-		out = append(out, state.GateResult{Name: g.Name, Kind: g.Kind, OK: true})
+		out = append(out, state.GateResult{Name: g.Name, Kind: g.Type, OK: true})
 	}
 
 	return out
@@ -90,11 +91,10 @@ func TestUnlock(t *testing.T) {
 
 	token := "node-2-token"
 	files := map[string]string{
-		"talos/cluster.yaml": "name: test\nendpoint: https://192.0.2.10:6443\n",
-		"talos/machines.yaml": "machines:\n" +
-			"  - {name: node-1, role: controlplane, uuid: " + uuid1 + ", address: 192.0.2.11}\n" +
-			"  - {name: node-2, role: worker, uuid: " + uuid2 + ", address: 192.0.2.12, tokenSha256: " + HashToken(token) + "}\n",
-		"talos/versions.env": "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
+		testdocs.MachinesPath: testdocs.Machines(
+			testdocs.M{Name: "node-1", Role: "controlplane", UUID: uuid1, Address: "192.0.2.11"},
+			testdocs.M{Name: "node-2", Role: "worker", UUID: uuid2, Address: "192.0.2.12", TokenSHA256: HashToken(token)}),
 	}
 
 	common, _ := filepath.Glob("../talos/common/*.yaml")

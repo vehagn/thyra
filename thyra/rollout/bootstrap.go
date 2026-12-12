@@ -17,7 +17,7 @@ import (
 // ErrAlreadyBootstrapped means a control plane already has etcd members.
 var ErrAlreadyBootstrapped = errors.New("etcd is already bootstrapped")
 
-// Bootstrapper starts etcd, once, on the first control plane in machines.yaml.
+// Bootstrapper starts etcd, once, on the first control plane in machines/ (by file name).
 //
 // Bootstrapping twice starts a second etcd cluster, so it is careful: every control plane
 // that answers is asked for etcd members first, and one that doesn't answer stops it,

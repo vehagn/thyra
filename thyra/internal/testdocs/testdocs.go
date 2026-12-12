@@ -1,0 +1,78 @@
+// Package testdocs writes Thyra's documents (thyroros.dev/v1alpha1) for tests.
+package testdocs
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Paths of the documents in a test repository whose folder is talos/.
+const (
+	ClusterPath  = "talos/cluster.yaml"
+	MachinesPath = "talos/machines/machines.yaml"
+	RolloutPath  = "talos/rollout.yaml"
+)
+
+// Cluster is a cluster.yaml for the cluster "test" at endpoint, running Talos version.
+// talos is more YAML for spec.talos, e.g. "installer: registry.example.com/installer".
+func Cluster(endpoint, version string, talos ...string) string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "apiVersion: thyroros.dev/v1alpha1\nkind: Cluster\nmetadata:\n  name: test\nspec:\n  endpoint: %s\n  talos:\n    version: %s\n", endpoint, version)
+
+	for _, t := range talos {
+		for line := range strings.Lines(strings.TrimRight(t, "\n") + "\n") {
+			b.WriteString("    " + line)
+		}
+	}
+
+	return b.String()
+}
+
+// M is one machine.
+type M struct {
+	Name, Role, UUID, Address, TokenSHA256 string
+}
+
+// Machines is a file of Machine documents.
+func Machines(ms ...M) string {
+	docs := make([]string, 0, len(ms))
+
+	for _, m := range ms {
+		doc := fmt.Sprintf("apiVersion: thyroros.dev/v1alpha1\nkind: Machine\nmetadata:\n  name: %s\nspec:\n  role: %s\n  uuid: %s\n", m.Name, m.Role, m.UUID)
+		if m.Address != "" {
+			doc += "  address: " + m.Address + "\n"
+		}
+
+		if m.TokenSHA256 != "" {
+			doc += "  tokenSha256: " + m.TokenSHA256 + "\n"
+		}
+
+		docs = append(docs, doc)
+	}
+
+	if len(docs) == 0 {
+		return ""
+	}
+
+	return strings.Join(docs, "---\n")
+}
+
+// Rollout is a rollout.yaml whose spec is the given YAML.
+func Rollout(spec string) string {
+	var b strings.Builder
+
+	b.WriteString("apiVersion: thyroros.dev/v1alpha1\nkind: RolloutPolicy\nmetadata:\n  name: rollout\nspec:\n")
+
+	for line := range strings.Lines(strings.TrimRight(spec, "\n") + "\n") {
+		b.WriteString("  " + line)
+	}
+
+	return b.String()
+}
+
+// Two machines most tests use.
+var (
+	Node1 = M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080001", Address: "192.0.2.11"}
+	Node2 = M{Name: "node-2", Role: "worker", UUID: "03000200-0400-0500-0006-000700080002", Address: "192.0.2.12"}
+)

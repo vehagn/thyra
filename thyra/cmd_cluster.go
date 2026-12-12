@@ -19,7 +19,23 @@ import (
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// clusterCommand is what bootstrap and etcd-snapshot share: the secrets bundle and the
+// cmdEtcd runs thyra etcd bootstrap | snapshot.
+func cmdEtcd(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: thyra etcd bootstrap | snapshot")
+	}
+
+	switch args[0] {
+	case "bootstrap":
+		return cmdEtcdBootstrap(args[1:])
+	case "snapshot":
+		return cmdEtcdSnapshot(args[1:])
+	default:
+		return fmt.Errorf("thyra etcd: unknown command %q (bootstrap or snapshot)", args[0])
+	}
+}
+
+// clusterCommand is what etcd bootstrap and etcd snapshot share: the secrets bundle and the
 // inventory at the signed head of the branch.
 type clusterCommand struct {
 	bundle  *secrets.Bundle
@@ -63,9 +79,9 @@ func (c *clusterCommand) Close() {
 	c.planner.Source.Close()
 }
 
-// cmdBootstrap starts etcd on the first control plane in machines.yaml, once.
-func cmdBootstrap(args []string) error {
-	fs := flag.NewFlagSet("bootstrap", flag.ExitOnError)
+// cmdEtcdBootstrap starts etcd on the first control plane in machines/, once.
+func cmdEtcdBootstrap(args []string) error {
+	fs := flag.NewFlagSet("etcd bootstrap", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	allowUnreachable := fs.Bool("allow-unreachable", false, "bootstrap although some control planes don't answer (they are not installed yet)")
@@ -115,7 +131,7 @@ func cmdBootstrap(args []string) error {
 // cmdEtcdSnapshot saves an etcd snapshot from the first control plane that answers. It
 // mints an os:etcd:backup certificate, which can do nothing else.
 func cmdEtcdSnapshot(args []string) error {
-	fs := flag.NewFlagSet("etcd-snapshot", flag.ExitOnError)
+	fs := flag.NewFlagSet("etcd snapshot", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	out := fs.String("out", "", "file to write (default etcd-<cluster>-<time>.snapshot in the current folder)")

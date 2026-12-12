@@ -20,6 +20,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 )
 
 // The sysctl the scenarios change to see a config reach the nodes. Each scenario sets its
@@ -136,7 +138,13 @@ func names(nodes []labNode) []string {
 }
 
 func gateYAML(extra string) string {
-	return "gateTimeout: 10m\ngates:\n  - kind: etcd\n  - kind: nodes\n" + extra
+	return "gateTimeout: 10m\ngates:\n  - type: etcd\n  - type: nodes\n" + extra
+}
+
+// rolloutYAML is a RolloutPolicy with this spec.
+func rolloutYAML(spec string) string {
+	return "apiVersion: thyroros.dev/v1alpha1\nkind: RolloutPolicy\nmetadata:\n  name: rollout\nspec:\n" +
+		regexp.MustCompile(`(?m)^`).ReplaceAllString(strings.TrimRight(spec, "\n"), "  ") + "\n"
 }
 
 // scenarioGates: a rollout goes one node at a time, and only while every gate passes.
@@ -170,11 +178,11 @@ func scenarioGates(t *testing.T, l *lab) {
 
 	t.Cleanup(func() { _ = srv.Close() })
 
-	gate := fmt.Sprintf("  - name: lab-switch\n    kind: http\n    url: http://%s/\n", ln.Addr())
+	gate := fmt.Sprintf("  - name: lab-switch\n    type: http\n    url: http://%s/\n", ln.Addr())
 	before := l.sysctl(t, nodes[0])
 
 	t.Log("A commit adds a gate that answers 503, and changes the sysctl")
-	r.write(t, "talos/rollout.yaml", gateYAML(gate))
+	r.write(t, "talos/rollout.yaml", rolloutYAML(gateYAML(gate)))
 	r.setSysctl(t, "602")
 	r.commit(t, r.trusted, "lab: a gate the test holds shut, and "+sysctlParam+" 602")
 
@@ -240,7 +248,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.waitSysctl(t, nodes, "602")
 
 	t.Log("paused: true in rollout.yaml: Thyra plans, but a sync changes nothing")
-	r.write(t, "talos/rollout.yaml", "paused: true\n"+gateYAML(gate))
+	r.write(t, "talos/rollout.yaml", rolloutYAML("paused: true\n"+gateYAML(gate)))
 	r.setSysctl(t, "603")
 	r.commit(t, r.trusted, "lab: pause, and "+sysctlParam+" 603")
 
@@ -260,7 +268,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.wantSysctl(t, nodes, "602", "the rollout is paused")
 
 	t.Log("Lift the pause: the change rolls out")
-	r.write(t, "talos/rollout.yaml", gateYAML(gate))
+	r.write(t, "talos/rollout.yaml", rolloutYAML(gateYAML(gate)))
 	r.commit(t, r.trusted, "lab: resume")
 
 	if ro := l.sync(t, r); ro.State != "done" {
@@ -278,9 +286,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.wantIdle(t, r)
 }
 
-var schematicLine = regexp.MustCompile(`(?m)^SCHEMATIC_ID=.*$`)
-
-// scenarioUpgrade: a new schematic in versions.env is an upgrade. Thyra drains each node,
+// scenarioUpgrade: a new schematic in cluster.yaml is an upgrade. Thyra drains each node,
 // upgrades it with the factory installer, waits for it to come back on a new boot, and
 // uncordons it, one node at a time. The new schematic adds a kernel argument, so the
 // upgrade shows in /proc/cmdline.
@@ -305,15 +311,28 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 		boots[n.name] = id
 	}
 
-	versions := filepath.Join(r.dir, "talos", "versions.env")
+	path := filepath.Join(r.dir, "talos", "cluster.yaml")
 
-	env, err := os.ReadFile(versions)
+	clusters, err := v1alpha1.DecodeFile(path, v1alpha1.KindCluster, func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
+	if err != nil || len(clusters) != 1 {
+		t.Fatalf("cluster.yaml: %v", err)
+	}
+
+	c := clusters[0]
+	c.Spec.Talos.Schematic.Customization.ExtraKernelArgs = append(c.Spec.Talos.Schematic.Customization.ExtraKernelArgs, "thyra.lab=upgraded")
+
+	// The lab registered this schematic with the Image Factory: Thyra must arrive at the same ID.
+	if id, err := c.Spec.Talos.SchematicID(); err != nil || id != l.upgradeSchematic {
+		t.Fatalf("the upgrade schematic's ID is %s (%v), the Image Factory said %s", id, err, l.upgradeSchematic)
+	}
+
+	data, err := v1alpha1.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	t.Logf("versions.env gets the upgrade schematic %s", l.upgradeSchematic)
-	r.write(t, "talos/versions.env", schematicLine.ReplaceAllString(string(env), "SCHEMATIC_ID="+l.upgradeSchematic))
+	t.Logf("cluster.yaml gets the upgrade schematic %s", l.upgradeSchematic)
+	r.write(t, "talos/cluster.yaml", string(data))
 	r.commit(t, r.trusted, "lab: upgrade to the schematic with thyra.lab=upgraded")
 
 	p, err := l.plan(t, r)
