@@ -218,8 +218,10 @@ just node flash node-1 disk4     # write it to the medium and read it back
 there and know nothing about the hardware.
 
 The ISO is built on your laptop with the Talos imager rather than by Image Factory, so the
-token never leaves it. The factory's installer image is the base, so our extensions are
-in.
+token never leaves it. The imager builds boot media from its own kernel and initramfs, so
+the recipe hands it every extension in `talos/schematic.yaml` (pinned through the
+extensions catalog, which needs `crane` and `yq`) and the schematic's `extraKernelArgs`.
+A schematic without extensions needs neither tool.
 
 It rarely needs rebuilding. The ISO only runs until a machine has its config: what ends
 up on the OS disk is the installer named in the served config, and later Talos upgrades
@@ -260,16 +262,25 @@ it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 
 ### Where Talos images come from
 
-By default from [Image Factory](https://factory.talos.dev): `just node iso` starts from
-the factory's installer for our schematic, and upgrades use
-`factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`. `TALOS_FACTORY`
-points the recipes at a self-hosted Image Factory instead.
+A machine runs two images in its life, and both come from `talos/schematic.yaml`.
 
-With `IMAGE_SOURCE=local`, no Image Factory is involved at all. `just node iso` starts
-from Sidero's `installer-base` and adds the extensions itself, with their pinned
-references from `hack/extension-images.sh`. `just talos installer` builds the installer
-image the same way and pushes it to `TALOS_REGISTRY`. Set `TALOS_INSTALLER` in
-`versions.env` (the repository path, without the tag) and Thyra upgrades from it.
+- **The boot ISO** is always built here (`just node iso`), as above. `TALOS_ARCH` is the
+  machines' architecture, `amd64` unless you set `arm64`.
+- **The installer**, which is what ends up on the OS disk and what upgrades install, is
+  `TALOS_INSTALLER_IMAGE` in `talos/common/install.yaml`. By default that is the
+  [Image Factory](https://factory.talos.dev)'s:
+  `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`, with the ID that
+  `just talos schematic` wrote. `TALOS_FACTORY` points that recipe at a self-hosted Image
+  Factory instead.
+
+To run without Image Factory, or with Secure Boot, build the installer yourself: set
+`TALOS_INSTALLER` in `versions.env` to a repository the machines can pull from (the path,
+without the tag), and `just talos installer` builds it from Sidero's `installer-base`
+plus the schematic and pushes it as `TALOS_INSTALLER:TALOS_VERSION`. `TALOS_REGISTRY`
+overrides where it is pushed, for when your laptop reaches the registry by another name
+than the machines do. A `host:port` registry is taken to speak plain HTTP, and the
+machines then need a `RegistryMirrorConfig` saying so
+([docs/secure-boot.md](docs/secure-boot.md) has one).
 
 ## Following the repository
 
@@ -438,7 +449,9 @@ gates:
 ### Upgrades
 
 A new `TALOS_VERSION` or `SCHEMATIC_ID` in `versions.env` plans as `upgrade` on every
-machine.
+machine, and so does another `TALOS_INSTALLER`. Thyra compares the image reference, not
+its content: an installer pushed again under the same name and version is not noticed, so
+push a changed one to a new repository (`.../talos-installer-2`) and name that.
 
 ```mermaid
 sequenceDiagram
@@ -495,7 +508,8 @@ just cluster snapshot --out etcd.snapshot
 ### Bring-up
 
 You need Go, `talosctl` 1.14, `just`, `jq`, `curl`, `openssl`, `perl`, `zstd` and `podman` or
-Docker (podman when both are there; `CONTAINER_CLI` picks). Local image builds also need `crane` and `yq`. The
+Docker (podman when both are there; `CONTAINER_CLI` picks). Extensions in the schematic and
+`just talos installer` also need `crane` and `yq`. The
 devcontainer (`.devcontainer/`) has all of them pinned and checksummed. It runs
 privileged so the Talos imager can run inside it, and `just in <command>` runs any
 command or recipe in it, e.g. `just in node iso node-1`. `just node flash` and `just thyra ui`
@@ -511,7 +525,9 @@ Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/se
 3. `just thyra init`, then put a Cloudflare token (Zone:DNS:Edit, ideally on a spare zone
    that `_acme-challenge.thyra.example.com` is a CNAME to) and the ACME email in
    `.secrets/thyra.env`, and set `THYRA_REPO` there to the repository with your cluster's
-   `talos/` folder. Or use a private CA instead: `THYRA_TLS=files` there and
+   `talos/` folder. Thyra fetches it from a container, so give an `https://` URL. For a
+   private repository add `THYRA_REPO_TOKEN`, a read-only access token (it is only ever
+   sent over https). Or use a private CA instead: `THYRA_TLS=files` there and
    `just thyra ca` (see Certificates below). Set the web login password with `just thyra password`.
 4. Put your SSH signing key in `~/.config/thyra/allowed_signers` as
    `you@example.com namespaces="git" ssh-ed25519 AAAA…`, and sign your commits with it.
@@ -525,6 +541,10 @@ Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/se
 7. Build and flash each machine's boot medium (`just node iso`, `just node flash`), add it to `machines.yaml` with its address and
    token hash, commit, and `just thyra unlock`.
 8. Once the first control plane is installed, `just cluster bootstrap`.
+9. `just cluster talosconfig` and `just cluster kubeconfig` write your own access to
+   `.secrets/`, for `talosctl` and `kubectl`. Like Thyra's, the certificates are minted
+   from the secrets bundle and can't be revoked, so they expire: after 12 hours unless
+   you ask for longer (a week at most). Run the recipe again for a new one.
 
 ### Certificates: public or private CA
 
@@ -643,6 +663,7 @@ failed logins lock an address out for 15 minutes. The CLI uses the admin token i
 | `thyra bootstrap --secrets <bundle>` | start etcd, once |
 | `thyra etcd-snapshot --secrets <bundle>` | save an etcd snapshot |
 | `thyra handover --url <other> [--connect host:port]` | move the state folder to another Thyra |
+| `thyra talosconfig --secrets <bundle>`, `thyra kubeconfig --secrets <bundle>` | mint your own short-lived access for `talosctl` and `kubectl` |
 | `thyra machines`, `approve`, `revoke`, `forget` | the machine table, by hand |
 | `thyra hash-password` | bcrypt a password for the web login |
 
@@ -655,6 +676,7 @@ on. The client commands take `--url` and `--token`, or `THYRA_URL` and
 just thyra plan [--diff]       just thyra unlock [ttl]      just cluster bootstrap
 just thyra sync                just thyra lock              just cluster snapshot
 just thyra machines            just thyra handover <addr>   just thyra cli <anything>
+just cluster talosconfig [ttl] just cluster kubeconfig [ttl]
 ```
 
 ## Test lab
@@ -739,6 +761,49 @@ leaves the lab's own state untouched, so every scenario can run again on the sam
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
 `LAB_ARCH`, `LAB_SCHEMATIC` (`repo` or `plain`), `LAB_TLS` (`private-ca` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
 (10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
+
+### The walkthrough
+
+`just lab walkthrough` is the other way round from the scenarios: instead of driving
+Thyra's binary with settings of its own, it runs the recipes from `just help` in order,
+in a scratch copy of this checkout that plays your cluster repository, with Secure Boot
+on. It makes the keys, the signed installer (pushed to a registry it starts) and the boot
+ISO, runs Thyra in its container, boots VMs that have UEFI firmware in setup mode and a
+TPM, commits signed, unlocks, bootstraps and syncs. In the end every node must report
+`secureBoot: true`, run the schematic's extension and kernel argument, take a config
+change, and upgrade to a second signed installer. It needs Linux with KVM, `swtpm`,
+`crane`, `kubectl` and a container engine that can run privileged containers, and CI runs
+it next to the lab. `WALK_SECUREBOOT=false` leaves Secure Boot out, and
+`just lab walkthrough destroy` removes everything.
+
+## Security notes
+
+What each secret lets its holder do, and what Thyra doesn't protect against:
+
+- **A signing key** decides what the cluster runs. Thyra checks the signature of the
+  branch's head commit only, and a head must descend from the last applied commit. So
+  anyone who can push to the repository can move the branch to *any* commit a trusted key
+  ever signed on top of the applied one, such as an unmerged feature branch. Sign only
+  what you would deploy.
+- **Removing a key from `allowed_signers` is how you revoke it.** The `valid-before`
+  option is checked against the commit's own date, as git does, and whoever holds the key
+  chooses that date.
+- **The admin token and the web password** are equal: either can approve any config for
+  a machine that is waiting to enrol, lock, and replace Thyra's state (the handover).
+  Neither can read the secrets bundle or reach an installed machine.
+- **The secrets bundle** is the cluster. Certificates minted from it (by a sync, an
+  unlock, `just cluster talosconfig`) can't be revoked, only left to expire.
+- **A boot medium holds its node's enrolment token**, with Secure Boot too: the token is
+  signed, not hidden. Until the node has enrolled, whoever reads the medium can ask for
+  its config, cluster keys included, while it is approved. After that Thyra serves that
+  uuid nothing without a human.
+- `GET /v1/config` is open to the network by design and isn't rate limited. The token is
+  256 bits, so guessing isn't the worry; filling the machine table (256 entries, pending
+  ones evicted first) is only a nuisance. The web login is limited to five failures per
+  address in 15 minutes, which behind a load balancer that hides client addresses is
+  shared by everyone.
+- An `http` gate fetches a URL from wherever Thyra runs. Gates come from signed commits,
+  so that is as trusted as the rest of `talos/`.
 
 ## Caveats
 

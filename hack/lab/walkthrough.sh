@@ -229,7 +229,7 @@ for a in "${addrs[@]}"; do
   [[ ",$ext," == *,util-linux-tools,* ]] || die "$a lacks the schematic's extension: $ext"
 done
 
-step "19. just thyra sync: a later change"
+step "20. just thyra sync: a later change"
 cat > "$repo/talos/common/sysctl.yaml" <<'EOF'
 apiVersion: v1alpha1
 kind: SysctlConfig

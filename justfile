@@ -47,12 +47,14 @@ help:
       16. git commit -S && git push         Thyra follows only signed commits
       17. just thyra unlock                 lend the secrets: Thyra hands out the config, the node installs
       18. just cluster bootstrap            start etcd on the first control plane (once per cluster)
-      19. just thyra sync                   later changes: commit signed, push, then sync (or unlock)
+      19. just cluster talosconfig          your own talosctl access for 12 hours (just cluster kubeconfig for kubectl)
+      20. just thyra sync                   later changes: commit signed, push, then sync (or unlock)
 
     Any other OS (Debian, a rescue system): just node flash-image <file or URL> <disk> [checksum]
     writes it with the same disk checks, e.g. a Debian netinst ISO with its SHA512SUMS URL.
 
-    Secure Boot (optional): docs/secure-boot.md, starting with just talos keys.
+    Secure Boot (optional, docs/secure-boot.md): before step 10, just talos keys, set SECUREBOOT=true
+    and TALOS_INSTALLER in talos/versions.env, then just talos installer.
     Any recipe runs in the devcontainer with just in, e.g. just in node iso node-1.
     EOF
 
