@@ -44,9 +44,13 @@ iso name: (token name)
       args+=(--secureboot-enroll-keys "${SECUREBOOT_ENROLL_KEYS:-force}")
       [ "${SECUREBOOT_MS_CERTS:-false}" != true ] || args+=(--secureboot-include-well-known-certs)
     fi
+    # A machine without a serial number (most VMs) waits 90 seconds for one before each
+    # ask, so the serial can be left out. It is only shown, for a human to compare.
+    serial='&serial=${serial}'
+    [ "${THYRA_URL_SERIAL:-true}" = true ] || serial=
     echo "Building the ISO with the Talos imager (it pulls the imager image the first time)..."
     imager "$out" "$kind" --arch "$TALOS_ARCH" "${args[@]}" \
-      --extra-kernel-arg "talos.config=$THYRA_URL/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
+      --extra-kernel-arg "talos.config=$THYRA_URL/v1/config?uuid=\${uuid}$serial&mac=\${mac}&token=$token"
     mv "$out/$file" "$iso" && rm -rf "$out"
     echo "$iso (contains the node's token: don't share it)"
     echo "Nodes booting it fetch their config from $THYRA_URL ($THYRA_TLS certificate)."

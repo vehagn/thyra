@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -242,5 +243,22 @@ func TestTableIsBoundedAndKeepsApprovals(t *testing.T) {
 
 	if code, _ := e.fetch(approved, testNodeToken); code != http.StatusOK {
 		t.Fatalf("approved machine was evicted: %d", code)
+	}
+}
+
+// A machine without a serial number sends the variable as it stands: Thyra shows no
+// serial and says why that machine is slow to ask.
+func TestNoSerial(t *testing.T) {
+	e := newTestEnv(t)
+	uuid := "03000200-0400-0500-0006-0007000800aa"
+
+	resp, err := http.Get(e.srv.URL + "/v1/config?uuid=" + uuid + "&serial=" + url.QueryEscape("${serial}") + "&mac=02:00:00:aa:bb:cc&token=t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if m, ok := e.store.Get(uuid); !ok || m.Serial != "" || !m.NoSerial {
+		t.Fatalf("machine: %+v", m)
 	}
 }

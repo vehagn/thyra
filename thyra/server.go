@@ -112,6 +112,12 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		RemoteAddr: remoteIP(r),
 	}
 
+	// Talos sends a variable it has no value for as it stands, e.g. "${serial}" from a
+	// machine without a serial number, after waiting 90 seconds for one.
+	if req.Serial == "${serial}" {
+		req.Serial, req.NoSerial = "", true
+	}
+
 	if !uuidPattern.MatchString(req.UUID) || !labelPattern.MatchString(req.Serial) ||
 		!labelPattern.MatchString(req.MAC) || len(req.Token) > 256 {
 		http.Error(w, "bad request", http.StatusBadRequest)

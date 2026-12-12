@@ -155,9 +155,15 @@ git commit -S -am "installer with the new extension" && git push
 just thyra sync        # plans an upgrade on every machine, one at a time
 ```
 
-## Not verified yet
+## What has been verified
 
-The pieces come from the Talos 1.14.7 imager and talosctl sources: the `secureboot-iso`
-and `secureboot-installer` outputs, the keys in `/secureboot`, `--secureboot-enroll-keys`,
-and the database built from the signing certificate. None of it has run on real hardware
-or in the lab yet.
+`just lab walkthrough` runs this whole document in CI on every push, on three amd64 VMs
+with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.14.7): keys made with
+`just talos keys`, a signed installer with a system extension pushed to a registry of
+our own, a signed boot ISO that enrols the keys, an unattended install, and
+`SecurityState` reporting Secure Boot on every machine. It then upgrades all three to a
+second signed installer, one at a time, and checks that Secure Boot is still on.
+
+Not verified yet: real hardware (firmware differs in how it reaches setup mode and
+whether it accepts the enrolment), arm64, `SECUREBOOT_MS_CERTS=true`, enrolment modes
+other than `force`, and the TPM disk encryption snippet above.

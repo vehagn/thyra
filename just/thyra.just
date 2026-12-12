@@ -118,7 +118,13 @@ password:
 
 # What the signed head of the repo would change (only reads; extra args go to thyra plan)
 plan *args:
-    @{{lib}}; thyra_repo_cli plan {{args}}
+    #!/usr/bin/env bash
+    {{lib}}
+    # The gates are checked with your own access, once 'just cluster talosconfig' and
+    # 'just cluster kubeconfig' have written it. Without it they show as not passing.
+    [ -n "${THYRA_TALOSCONFIG:-}" ] || [ ! -f "$SECRETS/talosconfig" ] || export THYRA_TALOSCONFIG="$SECRETS/talosconfig"
+    [ -n "${THYRA_KUBECONFIG:-}${KUBECONFIG:-}" ] || [ ! -f "$SECRETS/kubeconfig" ] || export THYRA_KUBECONFIG="$SECRETS/kubeconfig"
+    thyra_repo_cli plan {{args}}
 
 # Apply the signed head of the repo, one machine at a time behind the gates (extra args go to thyra sync)
 sync *args:

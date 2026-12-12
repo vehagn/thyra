@@ -49,6 +49,7 @@ function notes(m) {
   if (m.reenrol) out.push("asked again after enrolling");
   if (m.tokenMismatches) out.push(m.tokenMismatches + " wrong token(s)");
   if (!m.tokenSha256 && m.requests) out.push("no token");
+  if (m.noSerial) out.push("no serial number: Talos waits 90s for one before each ask");
   return out.join(", ");
 }
 

@@ -161,6 +161,11 @@ Talos at Thyra with a token only that machine knows:
 talos.config=https://thyra.example.com:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
 ```
 
+Talos fills in the variables. The serial number and MAC are only shown, for you to
+compare with the machine in front of you. A machine without a serial number (most
+VMs) makes Talos wait 90 seconds for one before each ask; `thyra machines` says so, and
+`THYRA_URL_SERIAL=false just node iso …` builds an ISO that doesn't ask for it.
+
 ```mermaid
 sequenceDiagram
   autonumber

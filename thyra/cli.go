@@ -306,6 +306,10 @@ func printMachines(w io.Writer, machines []Machine, now time.Time) {
 			notes = append(notes, "no token")
 		}
 
+		if m.NoSerial {
+			notes = append(notes, "no serial number: Talos waits 90s for one before each ask (THYRA_URL_SERIAL=false leaves it out of the ISO)")
+		}
+
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
 			m.UUID, m.State, dash(m.Serial), dash(m.MAC), dash(m.RemoteAddr),
 			ago(now, m.FirstSeen), ago(now, m.LastSeen), strings.Join(notes, ", "))

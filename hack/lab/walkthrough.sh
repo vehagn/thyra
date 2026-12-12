@@ -172,7 +172,8 @@ ca="$repo/.secrets/thyra-ca/ca.crt"
 wait_for "Thyra answers on https://127.0.0.1:8443" 120 curl -fs --cacert "$ca" https://127.0.0.1:8443/healthz
 
 step "10. just node iso node-1"
-run node iso node-1
+note "VMs have no serial number, and Talos would wait 90 seconds for one before each ask: THYRA_URL_SERIAL=false"
+THYRA_URL_SERIAL=false run node iso node-1
 iso="$repo/build/iso/node-1-$TALOS_VERSION.iso"
 token_hash=$(cd "$repo" && just node token node-1 | sed -n 's/^tokenSha256 for node-1: //p')
 

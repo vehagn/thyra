@@ -40,6 +40,9 @@ type Machine struct {
 	// Reenrol is set when a machine that already fetched its config asks again. That is
 	// normal after a reinstall, and an alarm otherwise.
 	Reenrol bool `json:"reenrol,omitempty"`
+	// NoSerial is set when the machine's URL asks for a serial number it doesn't have.
+	// Talos waits 90 seconds for one before each ask.
+	NoSerial bool `json:"noSerial,omitempty"`
 	// TokenMismatches counts fetches of an approved config with the wrong token.
 	TokenMismatches int `json:"tokenMismatches,omitempty"`
 
@@ -54,6 +57,8 @@ type Request struct {
 	MAC        string
 	Token      string
 	RemoteAddr string
+	// NoSerial: the machine was asked for its serial number and has none.
+	NoSerial bool
 }
 
 // Outcome of a config fetch, used for logging.
@@ -123,6 +128,7 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 	}
 
 	m.Serial, m.MAC, m.RemoteAddr, m.TokenSHA256 = req.Serial, req.MAC, req.RemoteAddr, tokenHash
+	m.NoSerial = req.NoSerial
 	m.LastSeen = now
 	m.Requests++
 
