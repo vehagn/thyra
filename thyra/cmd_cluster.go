@@ -49,7 +49,7 @@ type clusterCommand struct {
 
 func openCluster(ctx context.Context, opts *gitOptions, secretsFile string) (*clusterCommand, error) {
 	if secretsFile == "" {
-		return nil, errors.New("set --secrets (THYRA_SECRETS)")
+		return nil, errors.New("set --secrets (THYRA_SECRETS) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	}
 
 	bundle, err := secrets.LoadBundle(secretsFile)

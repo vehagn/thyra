@@ -45,7 +45,7 @@ Talos and boot media:
   thyra cluster env                     the Cluster's variables, as shell assignments
 
 Thyra itself:
-  thyra [serve] [flags]                 run the server (the default)
+  thyra serve [flags]                   run the server
   thyra ca [name or IP...]              a private CA (once) and Thyra's certificate
   thyra password                        set the web login's password (user admin)
   thyra machines [--output json]        list machines the server has seen
@@ -82,12 +82,14 @@ repository, so that no commit can change whom Thyra trusts.
 `
 
 func dispatch(args []string) error {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-		if err := applyWorkspace(); err != nil {
-			return err
-		}
+	if len(args) == 0 {
+		fmt.Print(usage)
 
-		return serve(args)
+		return nil
+	}
+
+	if strings.HasPrefix(args[0], "-") && args[0] != "-h" && args[0] != "--help" && args[0] != "--version" {
+		return fmt.Errorf("%s: name a command first, e.g. thyra serve %s (thyra help lists them)", args[0], strings.Join(args, " "))
 	}
 
 	cmd, rest := args[0], args[1:]
@@ -171,11 +173,11 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 
 	return func() (*client, error) {
 		if *u == "" {
-			return nil, errors.New("set THYRA_URL or --url")
+			return nil, errors.New("set THYRA_URL or --url (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 		}
 
 		if *t == "" {
-			return nil, errors.New("set THYRA_ADMIN_TOKEN or --token")
+			return nil, errors.New("set THYRA_ADMIN_TOKEN or --token (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 		}
 
 		transport, err := clientTransport(*ca)

@@ -54,9 +54,9 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	switch {
 	case o.repo == "":
-		return nil, errors.New("set --repo (THYRA_REPO)")
+		return nil, errors.New("set --repo (THYRA_REPO) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	case o.signers == "":
-		return nil, errors.New("set --allowed-signers (THYRA_ALLOWED_SIGNERS): Thyra acts only on signed commits")
+		return nil, errors.New("set --allowed-signers (THYRA_ALLOWED_SIGNERS), or put your SSH signing key in ~/.config/thyra/allowed_signers (thyra bootstrap offers to): Thyra acts only on signed commits")
 	}
 
 	signers, err := source.LoadSigners(o.signers)

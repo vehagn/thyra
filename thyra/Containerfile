@@ -18,3 +18,4 @@ COPY --from=build /thyra /thyra
 USER 65532:65532
 EXPOSE 8443
 ENTRYPOINT ["/thyra"]
+CMD ["serve"]

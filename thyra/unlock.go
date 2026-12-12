@@ -172,7 +172,7 @@ func cmdUnlock(args []string) error {
 	}
 
 	if *secretsFile == "" {
-		return errors.New("set --secrets (THYRA_SECRETS)")
+		return errors.New("set --secrets (THYRA_SECRETS) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	}
 
 	data, err := os.ReadFile(*secretsFile)

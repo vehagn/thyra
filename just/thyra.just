@@ -9,10 +9,19 @@ chart_check_values := "domain=thyra.example.com,repo.url=https://github.com/exam
 default:
     @just --list thyra --unsorted
 
-# Build the thyra CLI from this checkout and install it (go install: into $(go env GOBIN), else ~/go/bin)
+# Build the thyra CLI from this checkout and install it (go install: into $(go env GOBIN), else $(go env GOPATH)/bin)
 install:
-    cd thyra && go install -ldflags "-X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" .
-    @echo "Installed $(go env GOBIN || true)thyra: $(PATH="$(go env GOPATH)/bin:$PATH" thyra version)"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd thyra
+    go install -ldflags "-X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" .
+    bin=$(go env GOBIN)
+    [ -n "$bin" ] || bin=$(go env GOPATH)/bin
+    echo "Installed $bin/thyra: $("$bin/thyra" version)"
+    case ":$PATH:" in
+      *":$bin:"*) ;;
+      *) echo "$bin is not on your PATH: add it, e.g. export PATH=\"$bin:\$PATH\" in your shell's profile." ;;
+    esac
 
 # Run Thyra's tests
 test:

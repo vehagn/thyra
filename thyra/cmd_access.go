@@ -46,7 +46,7 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 
 	switch {
 	case *secretsFile == "":
-		return nil, errors.New("set --secrets (THYRA_SECRETS)")
+		return nil, errors.New("set --secrets (THYRA_SECRETS) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	case *ttl <= 0 || *ttl > maxAccessTTL:
 		return nil, fmt.Errorf("--ttl must be between 1s and %s", maxAccessTTL)
 	}

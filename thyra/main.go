@@ -15,7 +15,7 @@
 // Given a repository (THYRA_REPO) and trusted signers (THYRA_ALLOWED_SIGNERS), the server
 // also follows a branch: it verifies the head's SSH signature, plans what it would change
 // and checks the rollout gates, and serves that at GET /v1/plan and GET /v1/rollout.
-// With no subcommand it runs the server, which is how the container starts it.
+// thyra serve runs the server, which is how the container starts it.
 package main
 
 import (
@@ -111,6 +111,11 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 
 	*adminHash = strings.ToLower(strings.TrimSpace(*adminHash))
 	if !sha256Pattern.MatchString(*adminHash) {
+		if *adminHash == "" {
+			return errors.New("no admin token: run thyra serve in a cluster repository (thyra init makes one, with .thyra/admin-token), " +
+				"or set THYRA_ADMIN_TOKEN_SHA256 to the hex sha256 of the admin token")
+		}
+
 		return errors.New("THYRA_ADMIN_TOKEN_SHA256 must be the hex sha256 of the admin token")
 	}
 

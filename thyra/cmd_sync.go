@@ -31,7 +31,7 @@ func cmdSync(args []string) error {
 	}
 
 	if *secretsFile == "" {
-		return errors.New("set --secrets (THYRA_SECRETS): a sync needs the cluster's secrets bundle")
+		return errors.New("set --secrets (THYRA_SECRETS): a sync needs the cluster's secrets bundle (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	}
 
 	bundle, err := secrets.LoadBundle(*secretsFile)
