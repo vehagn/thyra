@@ -285,7 +285,7 @@ func printMachines(w io.Writer, machines []Machine, now time.Time) {
 	}
 
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "UUID\tSTATE\tSERIAL\tMAC\tADDRESS\tFIRST SEEN\tLAST SEEN\tNOTES")
+	fmt.Fprintln(tw, "UUID\tSTATE\tSERIAL\tMAC\tSEEN FROM\tFIRST SEEN\tLAST SEEN\tNOTES")
 
 	for _, m := range machines {
 		var notes []string

@@ -212,6 +212,19 @@ func TestUnlock(t *testing.T) {
 		t.Fatalf("fetch: %d", code)
 	}
 
+	// node-2 has its config now, but is still installing: a sync skips it, and must not
+	// ask for the next one right away.
+	res, err := planner.Make(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if again := w.act(context.Background(), res); again {
+		t.Fatal("a sync that only skipped a machine asked for another at once")
+	}
+
+	res.Cleanup()
+
 	// Asked again after enrolling: not approved again by itself.
 	fetch(uuid2, token)
 	w.refresh(context.Background())

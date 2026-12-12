@@ -41,7 +41,7 @@ help:
       10. just node iso <name>              make the node's token and its boot ISO
       11. just node flash <name> <disk>     write the ISO to its boot medium (USB stick, SD card, eMMC)
       12. boot the node from it             NVMe before USB in the firmware; the blank drive falls through
-      13. just thyra machines               the node shows as pending: note its uuid, serial and mac
+      13. just thyra machines               the node shows as pending: note its uuid and where it was seen from
       14. edit talos/machines.yaml          add the node (tokenSha256 from step 10, uuid, address)
       15. edit talos/cluster.yaml           endpoint: https://<first control plane's address>:6443
       16. git commit -S && git push         Thyra follows only signed commits

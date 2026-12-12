@@ -65,7 +65,16 @@ local tag="dev":
     # Rootless podman maps the container user to you, so it can write the state folder.
     user=(--user "$(id -u):$(id -g)")
     [ "{{container_cli}}" != podman ] || user+=(--userns keep-id)
-    exec {{container_cli}} run --rm --name thyra -p 8443:8443 "${user[@]}" \
+    # On the host's network Thyra sees each machine's own address. Behind a published
+    # port it often sees the container gateway's instead (rootless podman, a VM-backed
+    # container runtime as on macOS), and elsewhere than Linux there is no other way.
+    network=(-p 8443:8443)
+    case "${THYRA_LOCAL_NETWORK:-$([ "$(uname -s)" = Linux ] && echo host || echo publish)}" in
+      host) network=(--network host) ;;
+      publish) echo "Thyra runs behind a published port: 'just thyra machines' may show the container gateway's address, not the machines' own." >&2 ;;
+      *) die "THYRA_LOCAL_NETWORK is host or publish" ;;
+    esac
+    exec {{container_cli}} run --rm --name thyra "${network[@]}" "${user[@]}" \
       -v "$THYRA_STATE_DIR:/state" -v "$THYRA_ALLOWED_SIGNERS:/etc/thyra/allowed_signers:ro" \
       -e THYRA_DOMAIN="$THYRA_DOMAIN" -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
       -e THYRA_REPO="$THYRA_REPO" -e THYRA_BRANCH="${THYRA_BRANCH:-main}" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \

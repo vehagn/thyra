@@ -352,7 +352,8 @@ func (w *watcher) show(res *plan.Result) bool {
 }
 
 // act approves enrolling machines and syncs, if the bundle is lent and the plan has
-// something to do. It reports whether it synced, so the plan is refreshed at once.
+// something to do. It reports whether a sync got somewhere, so the plan is refreshed at
+// once.
 func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	bundle, until, lends, ok := w.vault.get()
 	if !ok || res.Inventory == nil || res.Plan.Phase != state.PhaseWaitingForSync {
@@ -419,7 +420,9 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	w.rollout = ro
 	w.mu.Unlock()
 
-	return true
+	// A sync that only skipped machines (they have their config, but are still
+	// installing) changed nothing: the next one waits for the interval, or this spins.
+	return err != nil || len(ro.Done) > 0
 }
 
 // wantSync: something to apply or remove, or a machine that has fetched its config and

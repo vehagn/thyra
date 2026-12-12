@@ -540,7 +540,12 @@ Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/se
 6. `just thyra image` builds the image (or use a published `thyra/v*` tag), and
    `just thyra local` runs it. Its state stays in `~/.local/state/thyra`.
 7. Build and flash each machine's boot medium (`just node iso`, `just node flash`), add it to `machines.yaml` with its address and
-   token hash, commit, and `just thyra unlock`.
+   token hash, commit, and `just thyra unlock`. `just thyra machines` shows each machine
+   that asked, with the address it was seen from. That is the machine's own address when
+   nothing sits in between. `just thyra local` runs on the host's network on Linux for
+   that reason; on macOS, where containers live in a VM, it shows the VM's gateway
+   instead, as it would behind a proxy or a load balancer. Then take the address from
+   the machine's console or your DHCP server's leases, by the MAC that Thyra shows.
 8. Once the first control plane is installed, `just cluster bootstrap`.
 9. `just cluster talosconfig` and `just cluster kubeconfig` write your own access to
    `.secrets/`, for `talosctl` and `kubectl`. Like Thyra's, the certificates are minted
@@ -802,7 +807,7 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
   256 bits, so guessing isn't the worry; filling the machine table (256 entries, pending
   ones evicted first) is only a nuisance. The web login is limited to five failures per
   address in 15 minutes, which behind a load balancer that hides client addresses is
-  shared by everyone.
+  shared by everyone. The chart's Service keeps them (`externalTrafficPolicy: Local`).
 - An `http` gate fetches a URL from wherever Thyra runs. Gates come from signed commits,
   so that is as trusted as the rest of `talos/`.
 

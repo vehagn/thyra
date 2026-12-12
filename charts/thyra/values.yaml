@@ -37,6 +37,10 @@ service:
   # A fixed address for the DNS record, e.g. lbipam.cilium.io/ips: 192.0.2.20
   annotations: {}
   loadBalancerClass: ""
+  # Local keeps the address of whoever asks: Thyra shows where each machine was seen
+  # from, and limits failed logins per address. Cluster lets any node take the traffic,
+  # and Thyra then sees only node addresses.
+  externalTrafficPolicy: Local
 
 rbac:
   # Rules for condition gates in talos/rollout.yaml: one for every resource a gate reads.

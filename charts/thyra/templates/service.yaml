@@ -15,6 +15,9 @@ spec:
   {{- with .Values.service.loadBalancerClass }}
   loadBalancerClass: {{ . }}
   {{- end }}
+  {{- if and .Values.service.externalTrafficPolicy (ne .Values.service.type "ClusterIP") }}
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
+  {{- end }}
   selector:
     {{- include "thyra.selector" . | nindent 4 }}
   ports:

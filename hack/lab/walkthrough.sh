@@ -201,6 +201,12 @@ jq -r --arg hash "$token_hash" 'to_entries | "machines:", (.[] |
 sed 's/^/   /' "$repo/talos/machines.yaml"
 first=$(jq -r '.[0].remoteAddr' <<< "$machines")
 mapfile -t addrs < <(jq -r '.[].remoteAddr' <<< "$machines")
+# The address Thyra saw a machine from is the machine's own only when nothing sits in
+# between: 'just thyra local' runs on the host's network on Linux for that reason.
+for a in "${addrs[@]}"; do
+  [[ "$a" == "${LAB_GATEWAY%.*}."* ]] ||
+    die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}: take the addresses from the machines' consoles instead"
+done
 perl -pi -e "s|^name: .*|name: walkthrough|; s|^endpoint: .*|endpoint: https://$first:6443|" "$repo/talos/cluster.yaml"
 commit "walkthrough: enrol $WALK_NODES machines"
 run thyra plan
@@ -210,7 +216,7 @@ run thyra unlock
 run cluster talosconfig
 export TALOSCONFIG="$repo/.secrets/talosconfig"
 for a in "${addrs[@]}"; do
-  wait_for "$a fetched its config, installed and answers on the Talos API" 2400 talosctl -n "$a" -e "$a" version --short
+  wait_for "$a fetched its config, installed and answers on the Talos API" 1200 talosctl -n "$a" -e "$a" version --short
 done
 
 step "18. just cluster bootstrap"
