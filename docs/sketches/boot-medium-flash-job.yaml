@@ -18,11 +18,11 @@
 #
 # The node keeps running from its OS disk throughout; the medium only matters the next
 # time the node is reset and boots into enrolment. A failed write is fixed by running
-# the Job again, or by `just node flash` on a laptop.
+# the Job again, or by `thyra node flash` on a laptop.
 #
 # One Job per node. Before applying:
 #   kubectl create secret generic thyra-token-node-1 -n boot-medium-flash \
-#     --from-file=token=.secrets/nodes/node-1.token
+#     --from-file=token=.thyra/nodes/node-1.token
 #   talosctl -n <node> ls -l /dev/disk/by-id         # for BOOT_DISK_ID
 #   talosctl -n <node> get disks                     # size and transport, to set the bounds
 #

@@ -24,6 +24,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -71,7 +72,16 @@ func envInt(key string, fallback int) int {
 }
 
 func serve(args []string) error {
-	fs := flag.NewFlagSet("serve", flag.ExitOnError)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return serveContext(ctx, args, os.Stdout)
+}
+
+// serveContext runs the server until ctx ends, logging JSON to logOut. thyra bootstrap
+// runs it in the background this way.
+func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 
 	var (
 		listen     = fs.String("listen", env("THYRA_LISTEN", ":8443"), "address to listen on")
@@ -97,7 +107,7 @@ func serve(args []string) error {
 		return err
 	}
 
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	log := slog.New(slog.NewJSONHandler(logOut, nil))
 
 	*adminHash = strings.ToLower(strings.TrimSpace(*adminHash))
 	if !sha256Pattern.MatchString(*adminHash) {
@@ -111,9 +121,6 @@ func serve(args []string) error {
 	if *pwHash == "" {
 		log.Warn("web login disabled: THYRA_ADMIN_PASSWORD_HASH is not set")
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 
 	srv := &Server{
 		store:            NewStore(*maxEntries),

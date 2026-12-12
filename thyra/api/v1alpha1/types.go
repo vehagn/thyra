@@ -352,10 +352,28 @@ type RepositorySpec struct {
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 
-// ThyraSpec is how the CLI reaches a running Thyra.
+// ThyraSpec is how this workstation runs Thyra and reaches it.
 type ThyraSpec struct {
-	// URL, e.g. https://thyra.example.com:8443.
+	// URL the CLI reaches Thyra at. Empty: the Cluster's spec.enrolment.url.
 	URL string `yaml:"url,omitempty" json:"url,omitempty"`
-	// TLS is acme (a public certificate from Let's Encrypt) or private-ca.
+	// TLS is where Thyra's certificate comes from when it runs here: acme (a public
+	// certificate from Let's Encrypt through Cloudflare DNS) or private-ca (a CA of your
+	// own in .thyra/ca, whose certificate boot media carry).
 	TLS string `yaml:"tls,omitempty" json:"tls,omitempty"`
+	// ACMEEmail is the Let's Encrypt account's email (acme).
+	ACMEEmail string `yaml:"acmeEmail,omitempty" json:"acmeEmail,omitempty"`
+	// Listen is the address Thyra listens on here. Default :8443.
+	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
+}
+
+// TLS modes of ThyraSpec.
+const (
+	TLSACME      = "acme"
+	TLSPrivateCA = "private-ca"
+)
+
+// NewContext is a Context with its type filled in.
+func NewContext(name string, spec ContextSpec) *Context {
+	return &Context{TypeMeta: TypeMeta{APIVersion: APIVersion, Kind: KindContext},
+		Metadata: ObjectMeta{Name: name}, Spec: spec}
 }

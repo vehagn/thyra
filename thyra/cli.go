@@ -16,60 +16,87 @@ import (
 	"time"
 )
 
-const usage = `thyra: hands Talos configs to approved machines, and the CLI to drive it.
+const usage = `thyra: Talos machine configs from a git repository, handed to the machines that
+boot and ask for them, and the CLI around it.
 
-Usage:
+Start a cluster (in a new or existing git repository, like flux bootstrap):
+  thyra init [folder] [flags]           .thyra/, cluster.yaml and the Talos documents, the
+                                        secrets; edit them for your hardware, then
+  thyra bootstrap [folder] [flags]      commit, boot media, enrol, install, etcd: the whole
+                                        way to a running cluster (--help for the flags)
+
+In a cluster repository (a folder with .thyra/) the commands below need no flags: the
+repository, folder, secrets and Thyra's URL come from .thyra/context.yaml.
+
+Talos and boot media:
+  thyra talos schematic [--id] [--register]
+                                        the Cluster's Image Factory schematic, its ID, or
+                                        register it so the Factory serves its installer
+  thyra talos keys                      make the Secure Boot signing keys (once)
+  thyra talos installer [--push-to <repository>]
+                                        build our own installer (signed with Secure Boot)
+                                        and push it
+  thyra node token <name>               a machine's enrolment token: prints its sha256
+  thyra node iso <name> [--out file]    a machine's boot ISO, with its token
+  thyra node flash <name or file> <disk>
+                                        write it to a boot medium (USB stick, SD card,
+                                        eMMC in an adapter) and read it back
+  thyra render <machine>... [--all]     render and validate machine configs
+  thyra cluster env                     the Cluster's variables, as shell assignments
+
+Thyra itself:
   thyra [serve] [flags]                 run the server (the default)
+  thyra ca [name or IP...]              a private CA (once) and Thyra's certificate
+  thyra password                        set the web login's password (user admin)
   thyra machines [--output json]        list machines the server has seen
-  thyra approve <uuid> --config <file> --token-sha256 <hex> [--ttl 2h]
-                                        hand a rendered config to one machine
-  thyra revoke <uuid>                   drop a config that is still waiting
-  thyra forget <uuid>                   remove a machine from the list
-  thyra render <machine>... [--all]     render and validate machine configs from the
-                                        cluster's folder (--dir)
-  thyra cluster env | schematic [--id]  the Cluster's variables as shell assignments, or
-                                        its Image Factory schematic (for scripts)
-  thyra plan [--output json] [--diff]   what the signed head of the branch would change
-  thyra status [--output json]          the rollout: phase, node, step and gates
-  thyra sync --secrets <bundle> [--output json]
-                                        apply the signed head, one machine at a time
-  thyra unlock --secrets <bundle> [--ttl 2h]
-                                        lend the bundle to a running Thyra: it then
+  thyra unlock [--ttl 2h]               lend the secrets bundle to a running Thyra: it then
                                         syncs and enrols machines from git by itself
   thyra lock                            take the bundle back before the ttl
-  thyra etcd bootstrap --secrets <bundle> [--allow-unreachable]
-                                        start etcd on the first control plane, once
-  thyra etcd snapshot --secrets <bundle> [--out <file>]
-                                        save an etcd snapshot
   thyra handover --url <other Thyra> [--connect host:port]
                                         move this state folder to another Thyra (the one
                                         in the cluster); syncs from here stop
-  thyra talosconfig --secrets <bundle> [--ttl 12h] [--role os:admin] [--out file]
-  thyra kubeconfig --secrets <bundle> [--ttl 12h] [--out file]
-                                        mint your own access to the machines in --dir
-                                        (run in the repository): a certificate that lasts
-                                        ttl, for talosctl or kubectl
+  thyra approve <uuid> --config <file> --token-sha256 <hex> [--ttl 2h]
+  thyra revoke <uuid> | forget <uuid>   by hand: hand out, drop or forget one config
+
+Following the repository (signed commits only):
+  thyra plan [--output json] [--diff]   what the signed head of the branch would change
+  thyra status [--output json]          the rollout: phase, node, step and gates
+  thyra sync [--output json]            apply the signed head, one machine at a time
+  thyra etcd bootstrap [--allow-unreachable]
+                                        start etcd on the first control plane, once
+  thyra etcd snapshot [--out <file>]    save an etcd snapshot
+  thyra talosconfig [--ttl 12h] [--role os:admin] [--out file]
+  thyra kubeconfig [--ttl 12h] [--out file]
+                                        your own access to the machines: a certificate
+                                        that lasts ttl, for talosctl or kubectl
   thyra hash-password                   read a password on stdin, print its bcrypt hash
-                                        for THYRA_ADMIN_PASSWORD_HASH (the web login)
+  thyra version [--talos]               Thyra's version, and the Talos version it knows
 
-plan, status, sync and etcd follow a repository: --repo, --branch, --path (the folder
-with cluster.yaml), --allowed-signers and --state-dir (THYRA_REPO, THYRA_BRANCH,
-THYRA_PATH, THYRA_ALLOWED_SIGNERS, THYRA_STATE_DIR), with --talosconfig and --kubeconfig for the gates. status asks a
-running Thyra instead when given only --url. Commands that take --secrets borrow the
-cluster's secrets bundle while they run: they mint short-lived certificates from it
-and keep nothing.
-
-The client commands read THYRA_URL (e.g. https://thyra.example.com:8443) and
-THYRA_ADMIN_TOKEN, or take --url and --token. THYRA_CA_CERT (--ca-cert) adds a CA
-to trust, for a Thyra whose certificate comes from a private CA (just thyra ca).
+Outside a cluster repository: --repo, --branch, --path, --allowed-signers, --state-dir
+and --secrets (THYRA_REPO, THYRA_BRANCH, THYRA_PATH, THYRA_ALLOWED_SIGNERS,
+THYRA_STATE_DIR, THYRA_SECRETS), --dir for the folder with cluster.yaml (THYRA_DIR), and
+THYRA_URL, THYRA_ADMIN_TOKEN and THYRA_CA_CERT for a running Thyra. Commands that take
+the secrets borrow them while they run: they mint short-lived certificates and keep
+nothing. allowed_signers defaults to ~/.config/thyra/allowed_signers, outside every
+repository, so that no commit can change whom Thyra trusts.
 `
 
 func dispatch(args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		if err := applyWorkspace(); err != nil {
+			return err
+		}
+
 		return serve(args)
 	}
 
 	cmd, rest := args[0], args[1:]
+
+	if cmd != "help" && cmd != "hash-password" && cmd != "version" {
+		if err := applyWorkspace(); err != nil {
+			return err
+		}
+	}
 
 	switch cmd {
 	case "serve":
@@ -98,8 +125,20 @@ func dispatch(args []string) error {
 		return cmdEtcd(rest)
 	case "cluster":
 		return cmdCluster(rest)
+	case "version", "--version":
+		return cmdVersion(rest)
+	case "init":
+		return cmdInit(rest)
 	case "bootstrap":
-		return errors.New("thyra bootstrap is being rebuilt as the guided setup of a new cluster; to start etcd, run thyra etcd bootstrap")
+		return cmdBootstrap(rest)
+	case "talos":
+		return cmdTalos(rest)
+	case "node":
+		return cmdNode(rest)
+	case "ca":
+		return cmdCA(rest)
+	case "password":
+		return cmdPassword(rest)
 	case "handover":
 		return cmdHandover(rest)
 	case "talosconfig":
@@ -404,6 +443,30 @@ func cmdUUID(name, method, suffix string, args []string) error {
 	}
 
 	fmt.Printf("%s: done for %s\n", name, pos[0])
+
+	return nil
+}
+
+// version is Thyra's release, set at build time: -ldflags "-X main.version=v0.1.0".
+var version = "dev"
+
+// cmdVersion prints Thyra's version and the Talos version it was built against (and
+// thyra init uses by default); --talos prints only the latter, for scripts.
+func cmdVersion(args []string) error {
+	fs := flag.NewFlagSet("version", flag.ContinueOnError)
+	talos := fs.Bool("talos", false, "print only the Talos version")
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	if *talos {
+		fmt.Println(defaultTalosVersion())
+
+		return nil
+	}
+
+	fmt.Printf("thyra %s (Talos %s)\n", version, defaultTalosVersion())
 
 	return nil
 }

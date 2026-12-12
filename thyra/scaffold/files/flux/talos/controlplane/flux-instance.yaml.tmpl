@@ -1,0 +1,34 @@
+# Flux itself, as a FluxInstance the operator installs, syncing [[ .Flux.Path ]]/ from this
+# repository. Talos applies it once the operator's CRDs are there.
+#
+# Flux does not check commit signatures here, as Thyra does for [[ .TalosPath ]]/: anyone who can
+# push to [[ .Flux.Branch ]] changes what Flux applies. Protect the branch, or keep [[ .TalosPath ]]/ in a
+# repository Flux does not follow.
+apiVersion: v1alpha1
+kind: KubeInlineManifestConfig
+name: flux-instance
+manifest: |-
+  apiVersion: fluxcd.controlplane.io/v1
+  kind: FluxInstance
+  metadata:
+    name: flux
+    namespace: flux-system
+  spec:
+    distribution:
+      version: "2.x"
+      registry: ghcr.io/fluxcd
+      artifact: oci://ghcr.io/controlplaneio-fluxcd/flux-operator-manifests
+    components:
+      - source-controller
+      - kustomize-controller
+      - helm-controller
+      - notification-controller
+    cluster:
+      type: kubernetes
+      networkPolicy: true
+    sync:
+      kind: GitRepository
+      url: [[ .Flux.URL ]]
+      ref: refs/heads/[[ .Flux.Branch ]]
+      path: [[ .Flux.Path ]][[ if .Flux.PullSecret ]]
+      pullSecret: [[ .Flux.PullSecret ]][[ end ]]

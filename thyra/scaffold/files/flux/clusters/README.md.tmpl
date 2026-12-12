@@ -1,0 +1,9 @@
+# [[ .Flux.Path ]]
+
+What Flux applies to the cluster [[ .Name ]]: Kustomizations, HelmReleases, plain
+manifests. The FluxInstance in `[[ .TalosPath ]]/controlplane/flux-instance.yaml` syncs this folder
+from [[ .Flux.URL ]] ([[ .Flux.Branch ]]).
+
+Thyra does not read this folder, and Flux does not read `[[ .TalosPath ]]/`: Talos config stays
+Thyra's, the cluster's workloads Flux's. To let Flux upgrade the operator and itself,
+add them here too, e.g. a copy of the FluxInstance and a ResourceSet for the operator.

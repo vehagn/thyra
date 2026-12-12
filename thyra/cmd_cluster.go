@@ -26,6 +26,10 @@ func cmdEtcd(args []string) error {
 	}
 
 	switch args[0] {
+	case "help", "-h", "--help":
+		fmt.Println("usage: thyra etcd bootstrap [--allow-unreachable] [--wait 5m] | snapshot [--out <file>]")
+
+		return nil
 	case "bootstrap":
 		return cmdEtcdBootstrap(args[1:])
 	case "snapshot":

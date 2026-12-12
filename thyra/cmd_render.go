@@ -9,7 +9,6 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
-	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 )
 
@@ -19,8 +18,8 @@ const renderUsage = "render [flags] <machine>... | --all"
 // variables its Cluster gives (${TALOS_VERSION} and the like).
 func cmdRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
-	dir := fs.String("dir", env("THYRA_PATH", plan.DefaultPath), "the folder with cluster.yaml (THYRA_PATH)")
-	secretsFile := fs.String("secrets", "", "Talos secrets bundle (talosctl gen secrets)")
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
+	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	throwaway := fs.Bool("throwaway-secrets", false, "use a fresh secrets bundle; for checks, never for real machines")
 	out := fs.String("out", "build", "folder for <target>.yaml (and talosconfig)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
@@ -30,6 +29,10 @@ func cmdRender(args []string) error {
 	targets, err := parseArgs(fs, args)
 	if err != nil {
 		return err
+	}
+
+	if *throwaway && os.Getenv("THYRA_SECRETS") == *secretsFile {
+		*secretsFile = "" // the environment's (or the workspace's) bundle gives way to --throwaway-secrets
 	}
 
 	inv, err := render.LoadInventory(*dir)
@@ -46,6 +49,9 @@ func cmdRender(args []string) error {
 		// documents in common/ and the role folders are validated from day one.
 		if *check && len(inv.Machines) == 0 {
 			inv.Machines = sampleMachines()
+			if inv.Cluster.Endpoint == "" {
+				inv.Cluster.Endpoint = "https://192.0.2.10:6443"
+			}
 			for _, m := range inv.Machines {
 				targets = append(targets, m.Name)
 			}

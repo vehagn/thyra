@@ -271,8 +271,7 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 }
 
 // scenarioBootstrap: bootstrap etcd on the first node; every node becomes a healthy
-// control plane and an etcd member. thyra etcd bootstrap does it, and refuses to do it twice;
-// talosctl stands in for a Thyra that has no etcd command.
+// control plane and an etcd member. thyra etcd bootstrap does it, and refuses to do it twice.
 func scenarioBootstrap(t *testing.T, l *lab) {
 	nodes := l.enrolled(t)
 	first := nodes[0].addr
@@ -282,27 +281,18 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 		addrs = append(addrs, n.addr)
 	}
 
-	if hasCommand(l, "etcd") {
-		r := l.repo(t)
-		args := []string{"etcd", "bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
-			"--allowed-signers", r.allowed, "--state-dir", filepath.Join(l.dir, "thyra-state")}
+	r := l.repo(t)
+	args := []string{"etcd", "bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
+		"--allowed-signers", r.allowed, "--state-dir", filepath.Join(l.dir, "thyra-state")}
 
-		t.Logf("thyra etcd bootstrap: etcd starts on the first control plane, %s", nodes[0].name)
-		run(t, l.thyraBin, args...)
+	t.Logf("thyra etcd bootstrap: etcd starts on the first control plane, %s", nodes[0].name)
+	run(t, l.thyraBin, args...)
 
-		t.Log("A second thyra etcd bootstrap finds etcd running and leaves it alone")
+	t.Log("A second thyra etcd bootstrap finds etcd running and leaves it alone")
 
-		out := run(t, l.thyraBin, args...)
-		if !strings.Contains(string(out), "already bootstrapped") {
-			t.Fatalf("second bootstrap said: %s", out)
-		}
-	} else {
-		t.Logf("Bootstrap etcd on %s (%s) with talosctl: thyra has no bootstrap yet", nodes[0].name, first)
-
-		if out, err := l.talosctl(t, "-n", first, "-e", first, "bootstrap"); err != nil &&
-			!strings.Contains(err.Error(), "AlreadyExists") {
-			t.Fatalf("bootstrap: %v %s", err, out)
-		}
+	out := run(t, l.thyraBin, args...)
+	if !strings.Contains(string(out), "already bootstrapped") {
+		t.Fatalf("second bootstrap said: %s", out)
 	}
 
 	t.Log("Wait for talosctl health: etcd, control planes, Kubernetes nodes Ready")

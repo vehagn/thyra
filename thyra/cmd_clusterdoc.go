@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 )
 
@@ -26,7 +25,7 @@ func cmdCluster(args []string) error {
 	}
 
 	fs := flag.NewFlagSet("cluster "+args[0], flag.ExitOnError)
-	dir := fs.String("dir", env("THYRA_PATH", plan.DefaultPath), "the folder with cluster.yaml (THYRA_PATH)")
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	id := fs.Bool("id", false, "print the schematic's ID instead (schematic)")
 
 	if pos, err := parseArgs(fs, args[1:]); err != nil {

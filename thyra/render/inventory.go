@@ -178,8 +178,11 @@ func (inv *Inventory) Vars() (map[string]string, error) {
 
 func (inv *Inventory) validate() error {
 	switch {
-	case inv.Cluster.Name == "" || inv.Cluster.Endpoint == "":
-		return fmt.Errorf("%s needs metadata.name and spec.endpoint", ClusterFile)
+	case inv.Cluster.Name == "":
+		return fmt.Errorf("%s needs metadata.name", ClusterFile)
+	// Empty until the first machine enrols: thyra bootstrap fills in its address.
+	case inv.Cluster.Endpoint == "" && len(inv.Machines) > 0:
+		return fmt.Errorf("%s needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane>:6443", ClusterFile)
 	case !namePattern.MatchString(inv.Cluster.Name):
 		return fmt.Errorf("%s: %q is not a valid cluster name", ClusterFile, inv.Cluster.Name)
 	case !versionPattern.MatchString(inv.Spec.Talos.Version):

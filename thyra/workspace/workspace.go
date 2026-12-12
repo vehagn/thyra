@@ -1,0 +1,291 @@
+// Package workspace is a cluster repository's local side: the .thyra folder beside .git,
+// which holds this workstation's Context and every secret the cluster has. Git never sees
+// it: the folder is in .gitignore, and every file in it is readable only by you.
+//
+//	.thyra/
+//	  context.yaml          Context: the repository, branch and folder; how Thyra runs here
+//	  cluster-secrets.yaml  the Talos secrets bundle (back it up)
+//	  admin-token           the bearer token for Thyra's admin API
+//	  password.bcrypt       the bcrypt hash of the web login's password
+//	  ca/                   a private CA and Thyra's certificate (private-ca)
+//	  cloudflare-token      for a Let's Encrypt certificate through Cloudflare DNS (acme)
+//	  repo-token            read access to a private repository, for Thyra
+//	  secureboot/           Secure Boot signing keys (back them up)
+//	  nodes/<name>.token    enrolment tokens, one per machine
+//	  talosconfig, kubeconfig  your own access, minted for a few hours
+//	  state/                Thyra's state when it runs here (no secrets)
+//	  iso/<name>.iso        boot media; each holds its machine's token
+//	  build/                the imager's scratch space
+package workspace
+
+import (
+	"bytes"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+)
+
+// DirName is the local folder's name, beside .git.
+const DirName = ".thyra"
+
+// Files in the folder.
+const (
+	ContextFile     = "context.yaml"
+	SecretsBundle   = "cluster-secrets.yaml"
+	AdminToken      = "admin-token"
+	PasswordHash    = "password.bcrypt"
+	CADir           = "ca"
+	CloudflareToken = "cloudflare-token"
+	RepoToken       = "repo-token"
+	SecureBootDir   = "secureboot"
+	NodesDir        = "nodes"
+	TalosConfig     = "talosconfig"
+	KubeConfig      = "kubeconfig"
+	StateDir        = "state"
+	ISODir          = "iso"
+	BuildDir        = "build"
+)
+
+// Defaults for a Context's repository.
+const (
+	DefaultBranch = "main"
+	DefaultPath   = "talos"
+)
+
+// ErrNotFound means no .thyra folder in this folder or any above it.
+var ErrNotFound = errors.New("no " + DirName + " folder here or above: run thyra bootstrap first, or cd into your cluster's repository")
+
+// Workspace is a repository checkout with a .thyra folder.
+type Workspace struct {
+	// Root is the checkout: the folder that holds .thyra.
+	Root    string
+	Context *v1alpha1.Context
+}
+
+// Find looks for .thyra/context.yaml in start and the folders above it.
+func Find(start string) (*Workspace, error) {
+	dir, err := filepath.Abs(start)
+	if err != nil {
+		return nil, err
+	}
+
+	for {
+		if _, err := os.Stat(filepath.Join(dir, DirName, ContextFile)); err == nil {
+			return Open(dir)
+		}
+
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return nil, ErrNotFound
+		}
+
+		dir = parent
+	}
+}
+
+// Open reads the workspace whose checkout is root.
+func Open(root string) (*Workspace, error) {
+	ctxs, err := v1alpha1.DecodeFile(filepath.Join(root, DirName, ContextFile), v1alpha1.KindContext,
+		func() *v1alpha1.Context { return &v1alpha1.Context{} })
+	if err != nil {
+		return nil, err
+	}
+
+	if len(ctxs) != 1 {
+		return nil, fmt.Errorf("%s: want one Context, not %d", filepath.Join(root, DirName, ContextFile), len(ctxs))
+	}
+
+	return &Workspace{Root: root, Context: ctxs[0]}, nil
+}
+
+// Create makes the .thyra folder in root, private, saves the Context, and makes sure git
+// ignores the folder. An existing Context is overwritten with c.
+func Create(root string, c *v1alpha1.Context) (*Workspace, error) {
+	w := &Workspace{Root: root, Context: c}
+
+	if err := os.MkdirAll(w.Dir(), 0o700); err != nil {
+		return nil, err
+	}
+
+	if err := os.Chmod(w.Dir(), 0o700); err != nil {
+		return nil, err
+	}
+
+	if err := IgnoreInGit(root); err != nil {
+		return nil, err
+	}
+
+	return w, w.Save()
+}
+
+// Save writes the Context.
+func (w *Workspace) Save() error {
+	data, err := v1alpha1.Marshal(w.Context)
+	if err != nil {
+		return err
+	}
+
+	header := "# This workstation's view of the cluster. Not in git: .thyra/ holds the secrets.\n"
+
+	return WritePrivate(w.File(ContextFile), append([]byte(header), data...))
+}
+
+// Dir is the .thyra folder.
+func (w *Workspace) Dir() string { return filepath.Join(w.Root, DirName) }
+
+// File is a path inside the .thyra folder.
+func (w *Workspace) File(elem ...string) string {
+	return filepath.Join(append([]string{w.Dir()}, elem...)...)
+}
+
+// Branch is the branch Thyra follows.
+func (w *Workspace) Branch() string {
+	if b := w.Context.Spec.Repository.Branch; b != "" {
+		return b
+	}
+
+	return DefaultBranch
+}
+
+// Path is the folder in the repository with cluster.yaml.
+func (w *Workspace) Path() string {
+	if p := w.Context.Spec.Repository.Path; p != "" {
+		return p
+	}
+
+	return DefaultPath
+}
+
+// ClusterDir is the folder with cluster.yaml in this checkout.
+func (w *Workspace) ClusterDir() string { return filepath.Join(w.Root, filepath.FromSlash(w.Path())) }
+
+// Has reports whether a file in the .thyra folder exists.
+func (w *Workspace) Has(elem ...string) bool {
+	_, err := os.Stat(w.File(elem...))
+
+	return err == nil
+}
+
+// ReadSecret reads a one-line secret from the .thyra folder, trimmed.
+func (w *Workspace) ReadSecret(name string) (string, error) {
+	data, err := os.ReadFile(w.File(name))
+	if err != nil {
+		return "", err
+	}
+
+	return strings.TrimSpace(string(data)), nil
+}
+
+// EnsureToken returns the token in the named file, making a random one first if there is
+// none. created says whether it was made now.
+func (w *Workspace) EnsureToken(elem ...string) (token string, created bool, err error) {
+	path := w.File(elem...)
+
+	data, err := os.ReadFile(path)
+	if err == nil {
+		return strings.TrimSpace(string(data)), false, nil
+	}
+
+	if !errors.Is(err, fs.ErrNotExist) {
+		return "", false, err
+	}
+
+	token, err = NewToken()
+	if err != nil {
+		return "", false, err
+	}
+
+	if err := WritePrivate(path, []byte(token+"\n")); err != nil {
+		return "", false, err
+	}
+
+	return token, true, nil
+}
+
+// NodeToken is the enrolment token of the named machine, made the first time.
+func (w *Workspace) NodeToken(name string) (string, error) {
+	t, _, err := w.EnsureToken(NodesDir, name+".token")
+
+	return t, err
+}
+
+// NewToken is 32 random bytes as hex.
+func NewToken() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+
+	return hex.EncodeToString(b), nil
+}
+
+// SHA256 is the lowercase hex sha256 of s, as Thyra compares tokens.
+func SHA256(s string) string {
+	sum := sha256.Sum256([]byte(s))
+
+	return hex.EncodeToString(sum[:])
+}
+
+// WritePrivate writes a file only its owner can read, making its folders (private too).
+// It replaces the file rather than rewriting it, so it is never readable by others, even
+// if an older one was.
+func WritePrivate(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+
+		return err
+	}
+
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	return os.Rename(tmp.Name(), path)
+}
+
+// IgnoreInGit adds .thyra/ to root's .gitignore unless a line already covers it.
+func IgnoreInGit(root string) error {
+	path := filepath.Join(root, ".gitignore")
+
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+
+	for line := range strings.Lines(string(data)) {
+		switch strings.TrimSpace(line) {
+		case DirName, DirName + "/", "/" + DirName, "/" + DirName + "/":
+			return nil
+		}
+	}
+
+	var b bytes.Buffer
+
+	b.Write(data)
+
+	if len(data) > 0 && !bytes.HasSuffix(data, []byte("\n")) {
+		b.WriteByte('\n')
+	}
+
+	b.WriteString("# Thyra's local secrets and state: never in git.\n/" + DirName + "/\n")
+
+	return os.WriteFile(path, b.Bytes(), 0o644)
+}

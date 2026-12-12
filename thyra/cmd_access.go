@@ -12,7 +12,6 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
-	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 )
@@ -32,7 +31,7 @@ type access struct {
 
 func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access, error) {
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	dir := fs.String("dir", env("THYRA_PATH", plan.DefaultPath), "the folder with cluster.yaml (THYRA_PATH)")
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h: it can't be revoked)")
 	out := fs.String("out", "", "file to write, readable only by you (default: standard output)")

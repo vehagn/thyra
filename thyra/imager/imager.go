@@ -1,0 +1,319 @@
+// Package imager builds Talos boot media and installer images on this machine with the
+// Talos imager, run in a container (podman or docker), and pushes installer images.
+//
+// The imager builds from its own kernel and initramfs: whatever the Cluster's schematic
+// adds (official extensions, extra kernel arguments) is passed to it as arguments, so a
+// boot medium carries the same as the installer the machines go on to install. Nothing is
+// sent to an Image Factory: an ISO holds a machine's enrolment token.
+package imager
+
+import (
+	"archive/tar"
+	"bufio"
+	"context"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/crane"
+	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+
+	"github.com/vehagn/thyra/thyra/internal/schematic"
+)
+
+// Kinds of output.
+const (
+	ISO                 = "iso"
+	SecureBootISO       = "secureboot-iso"
+	Installer           = "installer"
+	SecureBootInstaller = "secureboot-installer"
+)
+
+// Engine is the container engine to run the imager with: CONTAINER_CLI, else podman,
+// else docker.
+func Engine() (string, error) {
+	if e := os.Getenv("CONTAINER_CLI"); e != "" {
+		if _, err := exec.LookPath(e); err != nil {
+			return "", fmt.Errorf("CONTAINER_CLI is %s, which is not installed", e)
+		}
+
+		return e, nil
+	}
+
+	for _, e := range []string{"podman", "docker"} {
+		if _, err := exec.LookPath(e); err == nil {
+			return e, nil
+		}
+	}
+
+	return "", errors.New("no container engine to run the Talos imager: install podman or docker " +
+		"(on macOS: brew install podman && podman machine init --rootful && podman machine start), " +
+		"or set CONTAINER_CLI to the one you have")
+}
+
+// Build is one run of the imager.
+type Build struct {
+	// Engine runs the container; empty: Engine().
+	Engine string
+	// TalosVersion picks the imager, ghcr.io/siderolabs/imager:<version>.
+	TalosVersion string
+	Arch         string
+	// Kind is ISO, SecureBootISO, Installer or SecureBootInstaller.
+	Kind string
+	// Out is the folder the imager writes to; it is emptied first.
+	Out string
+	// SecureBootDir holds uki-signing-key.pem, uki-signing-cert.pem and
+	// pcr-signing-key.pem: the secureboot kinds need it.
+	SecureBootDir string
+	// Args go to the imager after the kind and --arch.
+	Args []string
+	// Output gets the imager's output; nil: discarded.
+	Output io.Writer
+}
+
+// Image is the imager's container image.
+func (b *Build) Image() string { return "ghcr.io/siderolabs/imager:" + b.TalosVersion }
+
+// File is the name of what the imager writes for the kind.
+func (b *Build) File() string {
+	switch b.Kind {
+	case SecureBootISO:
+		return "metal-" + b.Arch + "-secureboot.iso"
+	case Installer:
+		return "installer-" + b.Arch + ".tar"
+	case SecureBootInstaller:
+		return "installer-" + b.Arch + "-secureboot.tar"
+	default:
+		return "metal-" + b.Arch + ".iso"
+	}
+}
+
+// SecureBoot reports whether the kind is signed with our keys.
+func (b *Build) SecureBoot() bool { return strings.HasPrefix(b.Kind, "secureboot-") }
+
+// Run runs the imager and returns the path of what it made.
+func (b *Build) Run(ctx context.Context) (string, error) {
+	engine := b.Engine
+	if engine == "" {
+		var err error
+		if engine, err = Engine(); err != nil {
+			return "", err
+		}
+	}
+
+	out, err := filepath.Abs(b.Out)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.RemoveAll(out); err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		return "", err
+	}
+
+	args := []string{"run", "--rm", "--privileged", "-v", out + ":/out"}
+
+	if b.SecureBoot() {
+		if b.SecureBootDir == "" {
+			return "", errors.New("a Secure Boot image needs the signing keys (thyra talos keys)")
+		}
+
+		keys, err := filepath.Abs(b.SecureBootDir)
+		if err != nil {
+			return "", err
+		}
+
+		for _, f := range []string{"uki-signing-key.pem", "uki-signing-cert.pem", "pcr-signing-key.pem"} {
+			if _, err := os.Stat(filepath.Join(keys, f)); err != nil {
+				return "", fmt.Errorf("Secure Boot keys: %w (thyra talos keys makes them)", err)
+			}
+		}
+
+		args = append(args, "-v", keys+":/secureboot:ro")
+	}
+
+	args = append(args, b.Image(), b.Kind, "--arch", b.Arch)
+	args = append(args, b.Args...)
+
+	cmd := exec.CommandContext(ctx, engine, args...)
+	cmd.Stdout, cmd.Stderr = b.Output, b.Output
+
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("the Talos imager (%s %s): %w", engine, b.Image(), err)
+	}
+
+	file := filepath.Join(out, b.File())
+	if _, err := os.Stat(file); err != nil {
+		return "", fmt.Errorf("the imager did not write %s: %w", b.File(), err)
+	}
+
+	return file, nil
+}
+
+// SchematicArgs are the imager arguments that stand for a schematic: every official
+// extension, pinned by digest from the Talos version's catalog, and the extra kernel
+// arguments.
+func SchematicArgs(ctx context.Context, talosVersion string, s *schematic.Schematic) ([]string, error) {
+	var args []string
+
+	if exts := s.Customization.SystemExtensions.OfficialExtensions; len(exts) > 0 {
+		refs, err := ExtensionImages(ctx, talosVersion, exts)
+		if err != nil {
+			return nil, err
+		}
+
+		for _, ref := range refs {
+			args = append(args, "--system-extension-image", ref)
+		}
+	}
+
+	for _, karg := range s.Customization.ExtraKernelArgs {
+		args = append(args, "--extra-kernel-arg", karg)
+	}
+
+	return args, nil
+}
+
+// ExtensionImages looks the named official extensions (siderolabs/i915, say) up in the
+// extensions catalog of a Talos version and returns their image references, pinned.
+func ExtensionImages(ctx context.Context, talosVersion string, names []string) ([]string, error) {
+	catalog, err := extensionCatalog(ctx, talosVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	refs := make([]string, 0, len(names))
+
+	for _, n := range names {
+		ref, ok := catalog["ghcr.io/"+n]
+		if !ok {
+			return nil, fmt.Errorf("extension %s is not in the Talos %s catalog", n, talosVersion)
+		}
+
+		refs = append(refs, ref)
+	}
+
+	return refs, nil
+}
+
+// extensionCatalog reads image-digests from ghcr.io/siderolabs/extensions:<version>: one
+// pinned reference a line, repository:tag@digest. The map is repository → reference.
+func extensionCatalog(ctx context.Context, talosVersion string) (map[string]string, error) {
+	image := "ghcr.io/siderolabs/extensions:" + talosVersion
+
+	img, err := crane.Pull(image, crane.WithContext(ctx))
+	if err != nil {
+		return nil, fmt.Errorf("the extensions catalog %s: %w", image, err)
+	}
+
+	pr, pw := io.Pipe()
+	exported := make(chan error, 1)
+
+	go func() {
+		err := crane.Export(img, pw)
+		exported <- err
+		pw.CloseWithError(err)
+	}()
+	defer pr.Close()
+
+	tr := tar.NewReader(pr)
+
+	for {
+		h, err := tr.Next()
+		if err != nil {
+			pr.Close()
+
+			if xerr := <-exported; xerr != nil {
+				err = xerr
+			}
+
+			return nil, fmt.Errorf("the extensions catalog %s: no image-digests: %w", image, err)
+		}
+
+		if strings.TrimPrefix(h.Name, "./") != "image-digests" {
+			continue
+		}
+
+		catalog := map[string]string{}
+		sc := bufio.NewScanner(tr)
+
+		for sc.Scan() {
+			ref := strings.TrimSpace(sc.Text())
+			repo, _, ok := strings.Cut(ref, ":")
+			if ok {
+				catalog[repo] = ref
+			}
+		}
+
+		return catalog, sc.Err()
+	}
+}
+
+// Insecure reports whether a registry is taken to speak plain HTTP: one named host:port,
+// as a registry of your own on the local network usually is.
+func Insecure(ref string) bool {
+	host, _, _ := strings.Cut(ref, "/")
+
+	return strings.Contains(host, ":")
+}
+
+// Push pushes an image tarball the imager wrote (an installer) to ref and returns its
+// digest.
+func Push(ctx context.Context, tarball, ref string) (string, error) {
+	img, err := crane.Load(tarball)
+	if err != nil {
+		return "", err
+	}
+
+	opts := []crane.Option{crane.WithContext(ctx)}
+	if Insecure(ref) {
+		opts = append(opts, crane.Insecure)
+	}
+
+	if err := crane.Push(img, ref, opts...); err != nil {
+		return "", err
+	}
+
+	return crane.Digest(ref, opts...)
+}
+
+// Exists reports whether ref is in its registry. An error means the registry could not
+// be asked.
+func Exists(ctx context.Context, ref string) (bool, error) {
+	opts := []crane.Option{crane.WithContext(ctx)}
+	if Insecure(ref) {
+		opts = append(opts, crane.Insecure)
+	}
+
+	if _, err := name.ParseReference(ref); err != nil {
+		return false, err
+	}
+
+	_, err := crane.Head(ref, opts...)
+	if err == nil {
+		return true, nil
+	}
+
+	var terr *transport.Error
+	if errors.As(err, &terr) && terr.StatusCode == http.StatusNotFound {
+		return false, nil
+	}
+
+	return false, err
+}
+
+// FlashScript writes an image to a removable boot medium and reads it back, with checks
+// against writing to the wrong disk; thyra node flash runs it with bash.
+//
+//go:embed flash.sh
+var FlashScript string

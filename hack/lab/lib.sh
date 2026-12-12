@@ -6,9 +6,9 @@
 # shellcheck source=hack/lib.sh
 source hack/lib.sh
 
-# hack/lib.sh points Thyra at the real repository, its signers and state (and
-# .secrets/thyra.env at the real server). The lab's Thyra must not follow any of them: the
-# scenarios pass their own throwaway repo and keys.
+# The lab's Thyra must follow nothing of yours: the scenarios pass their own throwaway
+# repo and keys, and no cluster repository's .thyra/ may fill in the rest.
+export THYRA_WORKSPACE=off
 unset THYRA_REPO THYRA_BRANCH THYRA_ALLOWED_SIGNERS THYRA_STATE_DIR THYRA_TALOSCONFIG \
   THYRA_KUBECONFIG THYRA_URL THYRA_ADMIN_TOKEN THYRA_ADMIN_TOKEN_SHA256 THYRA_ADMIN_PASSWORD_HASH \
   THYRA_TLS THYRA_TLS_CERT THYRA_TLS_KEY THYRA_CA_CERT
@@ -41,13 +41,9 @@ host_arch() {
 }
 LAB_ARCH=${LAB_ARCH:-$(host_arch)}
 
-# Which extensions the lab installs. repo is talos/schematic.yaml, the cluster's own (which
-# may hold x86-only extensions such as microcode). plain has none, for arm64 or a quick run.
-if [ "$LAB_ARCH" = amd64 ]; then
-  LAB_SCHEMATIC=${LAB_SCHEMATIC:-repo}
-else
-  LAB_SCHEMATIC=${LAB_SCHEMATIC:-plain}
-fi
+# The schematic the lab installs: LAB_SCHEMATIC names a file with one (as the Image
+# Factory takes it); empty is vanilla Talos.
+LAB_SCHEMATIC=${LAB_SCHEMATIC:-}
 
 # lab_remote <recipe> [args...]: with LAB_HOST set, run the recipe on that machine over SSH
 # instead, after copying this checkout there (secrets and build output stay here). Lets a
@@ -56,7 +52,7 @@ lab_remote() {
   [ -n "${LAB_HOST:-}" ] && [ -z "${LAB_REMOTE:-}" ] || return 0
   local dir=${LAB_HOST_DIR:-thyra-lab}
   echo "Running 'just $*' on $LAB_HOST:$dir"
-  rsync -a --delete --exclude /build/ --exclude /.secrets/ --exclude .git/ ./ "$LAB_HOST:$dir/"
+  rsync -a --delete --exclude /build/ --exclude /.thyra/ --exclude .git/ ./ "$LAB_HOST:$dir/"
   # shellcheck disable=SC2029 # expanded here on purpose
   ssh -t "$LAB_HOST" "cd $dir && LAB_REMOTE=1 just $(printf '%q ' "$@")"
   exit

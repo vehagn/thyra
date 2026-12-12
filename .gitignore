@@ -1,4 +1,5 @@
 # Secrets never go in git: Talos secrets bundles, tokens, talosconfigs, rendered configs.
+.thyra/
 .secrets/
 build/
 *.secrets.yaml

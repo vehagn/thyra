@@ -3,13 +3,13 @@ name: e2e
 # The test lab (hack/lab/, README "Test lab") in CI. `quick` needs no VMs and runs on every
 # change. `lab` boots Talos VMs with KVM on the runner, no nesting, and runs every scenario:
 # on changes to the lab or Thyra, every night, and by hand. `walkthrough` sets a cluster up
-# with the recipes from `just help`, with Secure Boot on, as a new user would.
+# as a new user would, with the thyra CLI (init, bootstrap, sync) and Secure Boot on.
 on:
   push:
     branches: [main]
-    paths: ["thyra/**", "talos/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
+    paths: ["thyra/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
   pull_request:
-    paths: ["thyra/**", "talos/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
+    paths: ["thyra/**", "hack/**", "justfile", "just/**", ".github/workflows/e2e.yaml"]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -54,7 +54,7 @@ jobs:
           # The module is in thyra/, not at the top, so say where the cache key comes from.
           cache-dependency-path: thyra/go.sum
       - name: Lint the lab scripts
-        run: shellcheck -x hack/lib.sh hack/lab/*.sh
+        run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh
       - name: Vet the scenarios
         working-directory: thyra
         run: go vet -tags e2e ./e2e

@@ -16,8 +16,8 @@ import (
 
 const talosVersion = "v1.14.7"
 
-// repoTalos is the example folder in this repository, so the tests also check the committed documents.
-const repoTalos = "../../talos"
+// repoTalos is the scaffold thyra bootstrap writes, so the tests also check its documents.
+const repoTalos = "../scaffold/files/talos"
 
 func newRenderer(t *testing.T, dir string) *Renderer {
 	t.Helper()
@@ -174,12 +174,6 @@ func TestThyraDocumentInTalosFolder(t *testing.T) {
 	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
 	if err == nil || !strings.Contains(err.Error(), "belongs in") {
 		t.Fatalf("want an error, got %v", err)
-	}
-}
-
-func TestRepoInventory(t *testing.T) {
-	if _, err := LoadInventory(repoTalos); err != nil {
-		t.Fatal(err)
 	}
 }
 

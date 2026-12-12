@@ -32,7 +32,7 @@ func TestRolloutEndpoint(t *testing.T) {
 		testdocs.RolloutPath:  testdocs.Rollout("gates: [{type: nodes}]"),
 	}
 
-	common, _ := filepath.Glob("../talos/common/*.yaml")
+	common, _ := filepath.Glob("scaffold/files/talos/common/*.yaml")
 	for _, p := range common {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -127,7 +127,7 @@ func TestSyncCommand(t *testing.T) {
 			UUID: "03000200-0400-0500-0006-000700080001", Address: "127.0.0.1"}),
 	}
 
-	common, _ := filepath.Glob("../talos/common/*.yaml")
+	common, _ := filepath.Glob("scaffold/files/talos/common/*.yaml")
 	for _, p := range common {
 		data, err := os.ReadFile(p)
 		if err != nil {

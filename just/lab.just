@@ -26,9 +26,9 @@ e2e scenario="":
 destroy:
     hack/lab/destroy.sh
 
-# Needs Linux with KVM, swtpm, crane, kubectl and a container engine (hack/lab/walkthrough.sh
+# Needs Linux with KVM, swtpm, crane, ssh-keygen, kubectl and a container engine (hack/lab/walkthrough.sh
 # lists it all). WALK_SECUREBOOT=false leaves Secure Boot out; `destroy` removes it again.
 #
-# Set up a whole cluster with the recipes from `just help`, Secure Boot on, against VMs
+# Set up a whole cluster as a new user does (thyra init, thyra bootstrap), Secure Boot on, against VMs
 walkthrough *args:
     hack/lab/walkthrough.sh {{args}}

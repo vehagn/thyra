@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ["thyra/v*"]
-    paths: ["thyra/**", "talos/**", "charts/**", ".github/workflows/thyra-image.yaml"]
+    paths: ["thyra/**", "charts/**", ".github/workflows/thyra-image.yaml"]
   pull_request:
-    paths: ["thyra/**", "talos/**", "charts/**", ".github/workflows/thyra-image.yaml"]
+    paths: ["thyra/**", "charts/**", ".github/workflows/thyra-image.yaml"]
 
 permissions:
   contents: read
@@ -31,11 +31,15 @@ jobs:
       - name: Test
         working-directory: thyra
         run: go vet ./... && go test ./...
-      # Every config in talos/, with throwaway secrets, must render and
-      # validate. Same check as `just talos check`.
-      - name: Render check
+      # What thyra init writes for a new cluster, Flux included, must render and validate
+      # with throwaway secrets. Same check as `just thyra check`.
+      - name: thyra init check
         run: |
-          go run -C thyra . render --dir ../talos --check --throwaway-secrets --all
+          go build -C thyra -o "$RUNNER_TEMP/thyra" .
+          export THYRA_WORKSPACE=off
+          "$RUNNER_TEMP/thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
+            --flux-operator --repo-url https://git.example.com/cluster.git
+          "$RUNNER_TEMP/thyra" render --dir "$RUNNER_TEMP/cluster/talos" --check --throwaway-secrets --all
       # thyra/v0.1.0 is image v0.1.0 and chart 0.1.0; other runs build "dev".
       - name: Image tag
         id: tag
@@ -65,6 +69,7 @@ jobs:
           context: thyra
           containerfiles: thyra/Containerfile
           platforms: linux/amd64,linux/arm64
+          build-args: VERSION=${{ steps.tag.outputs.tag }}
       - name: Push
         if: github.ref_type == 'tag'
         uses: redhat-actions/push-to-registry@v3
@@ -81,3 +86,41 @@ jobs:
         run: |
           echo "$TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
           helm push build/chart/thyra-${{ steps.tag.outputs.chart }}.tgz "oci://ghcr.io/${GITHUB_REPOSITORY}/charts"
+
+  # The thyra CLI for Linux and macOS: built on every run, attached to a GitHub release
+  # for thyra/v* tags, with their sha256 sums.
+  cli:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: thyra/go.mod
+          cache-dependency-path: thyra/go.sum
+      - name: Build
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#thyra/}; else version=dev-${GITHUB_SHA:0:12}; fi
+          mkdir -p dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*} arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -C thyra -trimpath \
+              -ldflags "-s -w -X main.version=$version" -o "../dist/thyra-$os-$arch" .
+          done
+          (cd dist && sha256sum thyra-* > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: thyra-cli
+          path: dist/
+      - name: Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --notes "thyra CLI ${GITHUB_REF_NAME#thyra/}: download the binary for your OS, chmod +x, put it on your PATH."

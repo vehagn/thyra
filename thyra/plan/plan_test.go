@@ -30,7 +30,7 @@ func talosFiles(t *testing.T) map[string]string {
 		testdocs.MachinesPath: machines,
 	}
 
-	common, err := filepath.Glob("../../talos/common/*.yaml")
+	common, err := filepath.Glob("../scaffold/files/talos/common/*.yaml")
 	if err != nil || len(common) == 0 {
 		t.Fatalf("no talos/common documents in the repo: %v", err)
 	}

@@ -22,10 +22,10 @@ image, and not a Linux USB stick signed by Microsoft (unless you choose otherwis
 
 | | Without Secure Boot | With Secure Boot |
 |---|---|---|
-| Boot ISO (`just node iso`) | `iso`, token added as a kernel argument | `secureboot-iso`, token in the signed UKI command line |
-| Installer | Image Factory's, for the schematic | Ours, signed: `just talos installer` pushes it to `spec.talos.installer` |
+| Boot ISO (`thyra node iso`) | `iso`, token added as a kernel argument | `secureboot-iso`, token in the signed UKI command line |
+| Installer | Image Factory's, for the schematic | Ours, signed: `thyra talos installer` pushes it to `spec.talos.installer` |
 | Upgrades | Thyra upgrades from the Factory installer | Thyra upgrades from `<installer>:<version>`, which must be pushed first |
-| Keys | none | `.secrets/secureboot/`, kept with the secrets bundle |
+| Keys | none | `.thyra/secureboot/`, kept with the secrets bundle |
 
 Every machine installs from `TALOS_INSTALLER_IMAGE` (`talos/common/install.yaml`), which
 Thyra makes from the Cluster's `spec.talos.installer` and `spec.talos.version`. The same image is used for
@@ -33,27 +33,31 @@ upgrades, so installs and upgrades always match.
 
 ## Turning it on
 
-1. Make the keys once with `just talos keys`. They go in `.secrets/secureboot`:
+For a new cluster, `thyra init --secure-boot --installer <repository>` (or the same flags
+on `thyra bootstrap`) does steps 1 and 2, and `thyra bootstrap` does 3 to 5, pushing the
+installer when its registry doesn't have it yet. By hand, in your cluster's repository:
+
+1. Make the keys once with `thyra talos keys`. They go in `.thyra/secureboot/`:
    `uki-signing-key.pem` and `uki-signing-cert.pem` sign the images,
-   `pcr-signing-key.pem` signs the TPM policy. Back them up with the secrets bundle.
-   Machines that enrolled them won't boot images signed with new ones, and a disk sealed
-   to the TPM only opens with them.
+   `pcr-signing-key.pem` signs the TPM policy (the same keys `talosctl gen secureboot`
+   makes). Back them up with the secrets bundle. Machines that enrolled them won't boot
+   images signed with new ones, and a disk sealed to the TPM only opens with them.
 2. In `talos/cluster.yaml`, set `secureBoot: true` and set `installer` (both under
    `spec.talos`) to a repository the machines can pull from without credentials. This is e.g.
    `ghcr.io/<you>/talos-installer` (public), or a registry of your own. The installer
    holds no secrets: only the public certificate. A `host:port` registry is taken to
    speak plain HTTP: see [A registry of your own](#a-registry-of-your-own).
-3. Run `just talos installer`. It builds the signed installer from installer-base and
-   the extensions in the Cluster's schematic, and pushes it as `<installer>:<version>`. It needs `crane` and `yq`, so `just in talos installer`
-   works too, and `crane auth login ghcr.io` comes first for ghcr.io.
+3. Run `thyra talos installer`. It builds the signed installer from installer-base and
+   the extensions in the Cluster's schematic with the Talos imager, and pushes it as
+   `<installer>:<version>`, with the credentials in your Docker config
+   (`crane auth login ghcr.io` or `docker login` first, for ghcr.io).
 4. Commit `cluster.yaml` signed and push.
-5. Run `just node iso <name>` and `just node flash <name> <disk>` for each node. The ISO
+5. Run `thyra node iso <name>` and `thyra node flash <name> <disk>` for each node. The ISO
    now enrols our keys when it boots.
 
-Do steps 1 to 3 before a node's first ISO, which is step 10 of `just help`. The order
-matters: `just node iso` refuses until `spec.talos.installer` is set, but it can't know
-whether the installer was pushed, and a node that enrols before it was will fail to
-install and try again every few minutes.
+Do steps 1 to 3 before a node's first ISO. The order matters: `thyra node iso` refuses
+until `spec.talos.installer` is set, but it can't know whether the installer was pushed,
+and a node that enrols before it was will fail to install and try again every few minutes.
 
 `SECUREBOOT_MS_CERTS=true` adds Microsoft's UEFI certificates to the keys the ISO
 enrols. You only need it for hardware whose option ROMs (e.g. a discrete GPU or a NIC
@@ -64,7 +68,7 @@ instead.
 
 ## A registry of your own
 
-`just talos installer` pushes over plain HTTP when `spec.talos.installer` (or `TALOS_REGISTRY`)
+`thyra talos installer` pushes over plain HTTP when `spec.talos.installer` (or `--push-to`)
 starts with `host:port`. Talos pulls over HTTPS unless told otherwise, so the machines
 need this document, e.g. as `talos/common/registry.yaml`, before they enrol:
 
@@ -77,7 +81,7 @@ endpoints:
 ```
 
 When your laptop reaches the registry by another name than the machines do, push with
-`TALOS_REGISTRY=<the laptop's name for it>/talos-installer just talos installer`, and keep
+`thyra talos installer --push-to <the laptop's name for it>/talos-installer`, and keep
 the machines' name in `spec.talos.installer`.
 
 ## In the firmware
@@ -139,7 +143,7 @@ the documents in `common/` apply to all of them.
 
 Thyra upgrades a machine to `<installer>:<version>`. With Secure Boot that image is ours,
 so it must exist before `spec.talos.version` changes in git. When Renovate (or
-you) bumps the version, run `just talos installer` with the new version first, then merge.
+you) bumps the version, run `thyra talos installer` with the new version first, then merge.
 Boot ISOs only need rebuilding for a new minor version, or to re-enrol a node.
 
 A change to the schematic (an extension, a kernel argument) needs a new installer too,
@@ -148,16 +152,16 @@ push the new installer to another repository and name that in `spec.talos.instal
 
 ```
 # talos/cluster.yaml, spec.talos: installer: ghcr.io/<you>/talos-installer-2
-just talos installer
+thyra talos installer
 git commit -S -am "installer with the new extension" && git push
-just thyra sync        # plans an upgrade on every machine, one at a time
+thyra sync             # plans an upgrade on every machine, one at a time
 ```
 
 ## What has been verified
 
 `just lab walkthrough` runs this whole document in CI on every push, on three amd64 VMs
-with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.14.7): keys made with
-`just talos keys`, a signed installer with a system extension pushed to a registry of
+with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.14.7): keys made by
+`thyra init --secure-boot`, a signed installer with a system extension pushed to a registry of
 our own, a signed boot ISO that enrols the keys, an unattended install, and
 `SecurityState` reporting Secure Boot on every machine. It then upgrades all three to a
 second signed installer, one at a time, and checks that Secure Boot is still on.

@@ -1,0 +1,627 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// The Image Factory, for thyra talos schematic --register.
+const defaultFactory = "https://factory.talos.dev"
+
+func signalContext() (context.Context, context.CancelFunc) {
+	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+}
+
+// needWorkspace is the workspace the current folder is in, or an error that says how to
+// make one.
+func needWorkspace() (*workspace.Workspace, error) {
+	w, err := findWorkspace()
+	if errors.Is(err, workspace.ErrNotFound) {
+		return nil, errors.New("not in a cluster repository with a .thyra folder: run thyra bootstrap (or thyra init), or cd into one")
+	}
+
+	return w, err
+}
+
+const talosUsage = "talos keys | schematic [--id] [--register] | installer [--push-to <repository>]"
+
+// cmdTalos runs thyra talos keys | schematic | installer.
+func cmdTalos(args []string) error {
+	if len(args) == 0 {
+		return errors.New("usage: thyra " + talosUsage)
+	}
+
+	switch args[0] {
+	case "keys":
+		return cmdTalosKeys(args[1:])
+	case "schematic":
+		return cmdSchematic(args[1:])
+	case "installer":
+		return cmdInstaller(args[1:])
+	default:
+		return errors.New("usage: thyra " + talosUsage)
+	}
+}
+
+// cmdTalosKeys makes the Secure Boot signing keys, once.
+func cmdTalosKeys(args []string) error {
+	fs := flag.NewFlagSet("talos keys", flag.ContinueOnError)
+	cn := fs.String("common-name", "Talos Secure Boot", "the signing certificate's common name")
+	out := fs.String("out", "", "folder for the keys (default: .thyra/secureboot)")
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	if *out == "" {
+		w, err := needWorkspace()
+		if err != nil {
+			return err
+		}
+
+		*out = w.File(workspace.SecureBootDir)
+	}
+
+	if err := keys.SecureBootKeys(*out, *cn); err != nil {
+		return err
+	}
+
+	say("%s: uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem.", *out)
+	say("Back them up with the secrets bundle: machines that enrol them boot nothing else, and a TPM-sealed disk opens only with them.")
+
+	return nil
+}
+
+// cmdSchematic prints the Cluster's schematic, its ID, or registers it with the Image
+// Factory so that the Factory serves its installer.
+func cmdSchematic(args []string) error {
+	fs := flag.NewFlagSet("talos schematic", flag.ContinueOnError)
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
+	id := fs.Bool("id", false, "print the schematic's ID")
+	register := fs.Bool("register", false, "register it with the Image Factory (--factory) and check the ID it answers")
+	factory := fs.String("factory", env("TALOS_FACTORY_URL", defaultFactory), "the Image Factory (TALOS_FACTORY_URL)")
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	inv, err := render.LoadInventory(*dir)
+	if err != nil {
+		return err
+	}
+
+	sid, err := inv.Spec.Talos.SchematicID()
+	if err != nil {
+		return err
+	}
+
+	if *register {
+		ctx, stop := signalContext()
+		defer stop()
+
+		got, err := registerSchematic(ctx, *factory, &inv.Spec)
+		if err != nil {
+			return err
+		}
+
+		if got != sid {
+			return fmt.Errorf("the Image Factory says the schematic is %s, Thyra worked out %s", got, sid)
+		}
+
+		say("Registered schematic %s: machines install and upgrade from %s", sid,
+			render.InstallerImage(map[string]string{"SCHEMATIC_ID": sid, "TALOS_VERSION": inv.Spec.Talos.Version}))
+
+		return nil
+	}
+
+	if *id {
+		fmt.Println(sid)
+
+		return nil
+	}
+
+	data, err := inv.Spec.Talos.Schematic.Marshal()
+	if err != nil {
+		return err
+	}
+
+	_, err = os.Stdout.Write(data)
+
+	return err
+}
+
+// registerSchematic posts the schematic to an Image Factory and returns the ID it gives.
+func registerSchematic(ctx context.Context, factory string, spec *v1alpha1.ClusterSpec) (string, error) {
+	data, err := spec.Talos.Schematic.Marshal()
+	if err != nil {
+		return "", err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(factory, "/")+"/schematics", bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+
+	resp, err := (&http.Client{Timeout: time.Minute}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return "", fmt.Errorf("the Image Factory: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+
+	var answer struct {
+		ID string `json:"id"`
+	}
+
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return "", fmt.Errorf("the Image Factory's answer: %w", err)
+	}
+
+	return answer.ID, nil
+}
+
+// cmdInstaller builds the installer image from installer-base and the schematic, signed
+// with our keys when the Cluster has secureBoot, and pushes it.
+func cmdInstaller(args []string) error {
+	fs := flag.NewFlagSet("talos installer", flag.ContinueOnError)
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	inv, err := render.LoadInventory(*dir)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+
+	_, err = buildInstaller(ctx, w, &inv.Spec, *pushTo)
+
+	return err
+}
+
+// buildInstaller builds and pushes the installer to pushTo, default spec.talos.installer,
+// tagged with the Talos version. It returns the reference pushed, with its digest.
+func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, pushTo string) (string, error) {
+	repo := pushTo
+	if repo == "" {
+		repo = spec.Talos.Installer
+	}
+
+	if repo == "" {
+		return "", errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
+	}
+
+	args, err := imager.SchematicArgs(ctx, spec.Talos.Version, &spec.Talos.Schematic)
+	if err != nil {
+		return "", err
+	}
+
+	b := &imager.Build{
+		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
+		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
+		Args:   append([]string{"--base-installer-image", "ghcr.io/siderolabs/installer-base:" + spec.Talos.Version}, args...),
+		Output: os.Stderr,
+	}
+
+	if spec.Talos.SecureBoot {
+		b.Kind = imager.SecureBootInstaller
+	}
+
+	say("Building the %s for Talos %s with the imager (%s; it is pulled the first time)...", b.Kind, spec.Talos.Version, b.Image())
+
+	file, err := b.Run(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	ref := repo + ":" + spec.Talos.Version
+
+	digest, err := imager.Push(ctx, file, ref)
+	if err != nil {
+		return "", fmt.Errorf("push %s: %w", ref, err)
+	}
+
+	os.RemoveAll(b.Out)
+	say("Pushed %s@%s", ref, digest)
+
+	if spec.Talos.Installer != repo {
+		say("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it.", spec.Talos.Installer)
+	}
+
+	return ref + "@" + digest, nil
+}
+
+const nodeUsage = "node token <name> | iso <name> [--out <file>] | flash <name or image file> <disk>"
+
+// cmdNode runs thyra node token | iso | flash.
+func cmdNode(args []string) error {
+	if len(args) < 2 {
+		return errors.New("usage: thyra " + nodeUsage)
+	}
+
+	if args[0] == "flash" {
+		return cmdFlash(args[1:])
+	}
+
+	fs := flag.NewFlagSet("node "+args[0], flag.ContinueOnError)
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
+
+	pos, err := parseArgs(fs, args[1:])
+	if err != nil {
+		return err
+	}
+
+	if len(pos) != 1 {
+		return errors.New("usage: thyra " + nodeUsage)
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	name := pos[0]
+
+	switch args[0] {
+	case "token":
+		token, err := w.NodeToken(name)
+		if err != nil {
+			return err
+		}
+
+		fmt.Printf("tokenSha256 for %s: %s\n", name, workspace.SHA256(token))
+
+		return nil
+	case "iso":
+		inv, err := render.LoadInventory(*dir)
+		if err != nil {
+			return err
+		}
+
+		ctx, stop := signalContext()
+		defer stop()
+
+		_, err = buildISO(ctx, w, &inv.Spec, *dir, name, *out)
+
+		return err
+	default:
+		return errors.New("usage: thyra " + nodeUsage)
+	}
+}
+
+// isoPath is where a machine's ISO goes by default.
+func isoPath(w *workspace.Workspace, name, version string) string {
+	return w.File(workspace.ISODir, name+"-"+version+".iso")
+}
+
+// buildISO builds a machine's boot ISO: Talos with the schematic's extensions and kernel
+// arguments, and a talos.config URL that asks Thyra for its config with the machine's
+// token. The imager runs here, so the token is never sent anywhere.
+func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
+	enrolURL := spec.Enrolment.URL
+	if err := checkEnrolURL(enrolURL); err != nil {
+		return "", err
+	}
+
+	token, err := w.NodeToken(name)
+	if err != nil {
+		return "", err
+	}
+
+	args, err := imager.SchematicArgs(ctx, spec.Talos.Version, &spec.Talos.Schematic)
+	if err != nil {
+		return "", err
+	}
+
+	// A Thyra with a private CA: Talos trusts the CA before it fetches talos.config.
+	if ca := enrolCA(spec, dir); ca != "" {
+		pem, err := os.ReadFile(ca)
+		if err != nil {
+			return "", fmt.Errorf("the CA boot media trust: %w", err)
+		}
+
+		if err := checkServerCert(filepath.Join(filepath.Dir(ca), "server.crt"), enrolURL); err != nil {
+			return "", err
+		}
+
+		early, err := keys.TrustEarly(pem)
+		if err != nil {
+			return "", err
+		}
+
+		args = append(args, "--extra-kernel-arg", "talos.config.early="+early)
+	}
+
+	b := &imager.Build{
+		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.ISO,
+		Out: w.File(workspace.BuildDir, "iso-"+name), SecureBootDir: w.File(workspace.SecureBootDir),
+		Output: os.Stderr,
+	}
+
+	// Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
+	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
+	if spec.Talos.SecureBoot {
+		if spec.Talos.Installer == "" || strings.HasPrefix(spec.Talos.Installer, "factory.talos.dev/") {
+			return "", errors.New("with secureBoot: true, set spec.talos.installer to the installer signed with our keys (thyra talos installer)")
+		}
+
+		b.Kind = imager.SecureBootISO
+		args = append(args, "--secureboot-enroll-keys", env("SECUREBOOT_ENROLL_KEYS", "force"))
+
+		if os.Getenv("SECUREBOOT_MS_CERTS") == "true" {
+			args = append(args, "--secureboot-include-well-known-certs")
+		}
+	}
+
+	// A machine without a serial number (most VMs) waits 90 seconds for one before each
+	// ask, so the serial can be left out. It is only shown, for a human to compare.
+	serial := "&serial=${serial}"
+	if !spec.Enrolment.SerialOrDefault() {
+		serial = ""
+	}
+
+	args = append(args, "--extra-kernel-arg",
+		"talos.config="+strings.TrimRight(enrolURL, "/")+"/v1/config?uuid=${uuid}"+serial+"&mac=${mac}&token="+token)
+	b.Args = args
+
+	if out == "" {
+		out = isoPath(w, name, spec.Talos.Version)
+	}
+
+	say("Building %s's ISO with the Talos imager (%s; it is pulled the first time)...", name, b.Image())
+
+	file, err := b.Run(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		return "", err
+	}
+
+	if err := os.Rename(file, out); err != nil {
+		return "", err
+	}
+
+	os.RemoveAll(b.Out)
+	say("%s: it holds %s's token, so keep it to yourself. It fetches its config from %s.", out, name, enrolURL)
+
+	if spec.Talos.SecureBoot {
+		say("Secure Boot: it enrols our keys while the firmware is in setup mode. Machines install %s.",
+			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "TALOS_VERSION": spec.Talos.Version}))
+	}
+
+	return out, nil
+}
+
+// enrolCA is the CA file boot media trust: the Cluster's enrolment.caFile, else this
+// workspace's private CA (THYRA_CA_CERT), else none.
+func enrolCA(spec *v1alpha1.ClusterSpec, dir string) string {
+	if f := spec.Enrolment.CAFile; f != "" {
+		if filepath.IsAbs(f) {
+			return f
+		}
+
+		return filepath.Join(dir, f)
+	}
+
+	if os.Getenv("THYRA_TLS") == "files" {
+		return os.Getenv("THYRA_CA_CERT")
+	}
+
+	return ""
+}
+
+// checkEnrolURL refuses a URL that boot media can't use.
+func checkEnrolURL(raw string) error {
+	u, err := url.Parse(raw)
+
+	switch {
+	case raw == "":
+		return errors.New("set spec.enrolment.url in cluster.yaml: where machines reach Thyra, e.g. https://192.0.2.5:8443")
+	case err != nil:
+		return fmt.Errorf("spec.enrolment.url: %w", err)
+	case u.Scheme != "https" || u.Host == "":
+		return fmt.Errorf("spec.enrolment.url %q: want https://<name or address>:<port>", raw)
+	case u.Hostname() == "example.com" || strings.HasSuffix(u.Hostname(), ".example.com"):
+		return fmt.Errorf("spec.enrolment.url is still %s: set it to where your machines reach Thyra", raw)
+	}
+
+	return nil
+}
+
+// checkServerCert refuses a private CA's server certificate that is not for the URL's
+// host, so that no boot medium points at a Thyra that can't answer it. A missing
+// certificate is left alone: Thyra may run elsewhere.
+func checkServerCert(certFile, rawURL string) error {
+	names, notAfter, err := keys.CertNames(certFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	u, _ := url.Parse(rawURL)
+	if !slices.Contains(names, u.Hostname()) {
+		return fmt.Errorf("%s is for %s, not %s: run thyra ca %s", certFile, strings.Join(names, ", "), u.Hostname(), u.Hostname())
+	}
+
+	if time.Until(notAfter) < 0 {
+		return fmt.Errorf("%s expired on %s: run thyra ca to make a new one", certFile, notAfter.Format(time.DateOnly))
+	}
+
+	return nil
+}
+
+// cmdCA makes this workspace's private CA (once) and a new server certificate for Thyra.
+func cmdCA(args []string) error {
+	fs := flag.NewFlagSet("ca", flag.ContinueOnError)
+
+	names, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	if len(names) == 0 {
+		names = defaultCertNames(w.Context.Spec.Thyra.URL)
+	}
+
+	if err := keys.PrivateCA(w.File(workspace.CADir), names...); err != nil {
+		return err
+	}
+
+	if w.Context.Spec.Thyra.TLS == "" {
+		w.Context.Spec.Thyra.TLS = v1alpha1.TLSPrivateCA
+		if err := w.Save(); err != nil {
+			return err
+		}
+	}
+
+	say("%s: ca.crt, and server.crt for %s (397 days; run thyra ca again to renew).", w.File(workspace.CADir), strings.Join(names, ", "))
+	say("Back up ca.key with the secrets bundle: boot media trust what it signs.")
+
+	if w.Context.Spec.Thyra.TLS != v1alpha1.TLSPrivateCA {
+		say("Thyra here uses %s certificates: set spec.thyra.tls: private-ca in %s to use this one.",
+			w.Context.Spec.Thyra.TLS, w.File(workspace.ContextFile))
+	}
+
+	return nil
+}
+
+// defaultCertNames are the names a certificate for Thyra at rawURL is for: its host,
+// localhost and 127.0.0.1.
+func defaultCertNames(rawURL string) []string {
+	names := []string{}
+
+	if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
+		names = append(names, u.Hostname())
+	}
+
+	for _, n := range []string{"localhost", "127.0.0.1"} {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+
+	return names
+}
+
+// cmdPassword sets the web login's password: only its bcrypt hash is kept, in
+// .thyra/password.bcrypt.
+func cmdPassword(args []string) error {
+	fs := flag.NewFlagSet("password", flag.ContinueOnError)
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return err
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	pw, err := newPrompter(false).password("New password for Thyra's web login, user admin (12 to 72 characters)")
+	if err != nil {
+		return err
+	}
+
+	h, err := bcryptHash(pw)
+	if err != nil {
+		return err
+	}
+
+	if err := workspace.WritePrivate(w.File(workspace.PasswordHash), []byte(h+"\n")); err != nil {
+		return err
+	}
+
+	say("Saved its hash in %s. A running Thyra uses it once restarted.", w.File(workspace.PasswordHash))
+
+	return nil
+}
+
+// localAddress is this machine's address on the network that leads to the internet: the
+// address machines on the same network reach it at, as a guess for Thyra's URL.
+func localAddress() string {
+	conn, err := net.Dial("udp", "192.0.2.1:9")
+	if err != nil {
+		return "127.0.0.1"
+	}
+	defer conn.Close()
+
+	return conn.LocalAddr().(*net.UDPAddr).IP.String()
+}
+
+// cmdFlash writes a machine's ISO (or any image file) to a boot medium and reads it back,
+// refusing internal, mounted and oversized disks and asking before it erases.
+func cmdFlash(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: thyra node flash <name or image file> <disk>\n" +
+			"  disk: disk4 on macOS (diskutil list external), /dev/sdb or /dev/disk/by-id/usb-... on Linux")
+	}
+
+	image := args[0]
+
+	if _, err := os.Stat(image); err != nil {
+		w, werr := needWorkspace()
+		if werr != nil {
+			return fmt.Errorf("%s: no such file, and %w", image, werr)
+		}
+
+		matches, _ := filepath.Glob(w.File(workspace.ISODir, image+"-v*.iso"))
+		if len(matches) == 0 {
+			return fmt.Errorf("no ISO for %s in %s: thyra node iso %s", image, w.File(workspace.ISODir), image)
+		}
+
+		slices.Sort(matches)
+		image = matches[len(matches)-1]
+	}
+
+	cmd := exec.Command("bash", "-c", imager.FlashScript, "thyra-node-flash", image, args[1])
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	return cmd.Run()
+}

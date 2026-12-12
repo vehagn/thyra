@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Turn an image (a local file or an http(s) URL) into a raw, uncompressed file that
-# hack/flash.sh can write, and print that file's path on stdout.
+# thyra node flash can write, and print that file's path on stdout.
 #
 #   hack/fetch-image.sh <image> [checksum]
 #

@@ -1,0 +1,9 @@
+# The Flux Operator, which Talos applies when the cluster starts. Thyra only hands Talos
+# its config: from here on Flux runs the cluster's workloads, from [[ .Flux.Path ]]/.
+# Talos creates what is missing and changes nothing that exists, so once Flux manages the
+# operator itself (a ResourceSet or HelmRelease in [[ .Flux.Path ]]/), its upgrades are Flux's.
+apiVersion: v1alpha1
+kind: KubeExternalManifestConfig
+name: flux-operator
+# renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
+url: https://github.com/controlplaneio-fluxcd/flux-operator/releases/download/[[ .Flux.OperatorVersion ]]/install.yaml

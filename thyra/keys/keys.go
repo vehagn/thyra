@@ -1,0 +1,314 @@
+// Package keys makes the keys and certificates a cluster needs, in Go, so setting one up
+// needs neither talosctl nor openssl: the Talos secrets bundle, a private CA for Thyra,
+// and Secure Boot signing keys.
+package keys
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+	sidero "github.com/siderolabs/crypto/x509"
+	"github.com/siderolabs/talos/pkg/machinery/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"go.yaml.in/yaml/v4"
+)
+
+// ClusterBundle is a new Talos secrets bundle for a Talos version, as YAML, the way
+// `talosctl gen secrets` writes it.
+func ClusterBundle(talosVersion string) ([]byte, error) {
+	contract, err := config.ParseContractFromVersion(talosVersion)
+	if err != nil {
+		return nil, fmt.Errorf("talos version %q: %w", talosVersion, err)
+	}
+
+	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
+	if err != nil {
+		return nil, err
+	}
+
+	return yaml.Marshal(bundle)
+}
+
+// Files of a private CA folder.
+const (
+	CACert     = "ca.crt"
+	CAKey      = "ca.key"
+	ServerCert = "server.crt"
+	ServerKey  = "server.key"
+)
+
+// Validity of the private CA and of the server certificates it signs. 397 days is the
+// longest a browser accepts.
+const (
+	CAValidity     = 10 * 365 * 24 * time.Hour
+	ServerValidity = 397 * 24 * time.Hour
+)
+
+// PrivateCA makes Thyra's certificate from a CA of your own, in dir: the CA once (kept
+// while dir/ca.crt exists), and a fresh server certificate for names (DNS names or IP
+// addresses) every time. ECDSA P-256 keeps the CA small enough to carry in a kernel
+// argument (TrustEarly).
+func PrivateCA(dir string, names ...string) error {
+	if len(names) == 0 {
+		return errors.New("name the server: a DNS name or an IP address")
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	caCert, caKey, err := loadCA(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		caCert, caKey, err = newCA(dir)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return err
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial(),
+		Subject:               pkix.Name{CommonName: names[0]},
+		NotBefore:             time.Now().Add(-time.Minute),
+		NotAfter:              time.Now().Add(ServerValidity),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+	}
+
+	for _, n := range names {
+		if ip := net.ParseIP(n); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else {
+			tmpl.DNSNames = append(tmpl.DNSNames, n)
+		}
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
+	if err != nil {
+		return err
+	}
+
+	if err := writePEM(filepath.Join(dir, ServerKey), key); err != nil {
+		return err
+	}
+
+	return writeFile(filepath.Join(dir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func newCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial(),
+		Subject:               pkix.Name{CommonName: "Thyra private CA"},
+		NotBefore:             time.Now().Add(-time.Minute),
+		NotAfter:              time.Now().Add(CAValidity),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLenZero:        true,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := writePEM(filepath.Join(dir, CAKey), key); err != nil {
+		return nil, nil, err
+	}
+
+	return cert, key, writeFile(filepath.Join(dir, CACert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+func loadCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	certPEM, err := os.ReadFile(filepath.Join(dir, CACert))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	keyPEM, err := os.ReadFile(filepath.Join(dir, CAKey))
+	if err != nil {
+		return nil, nil, err
+	}
+
+	cb, _ := pem.Decode(certPEM)
+	kb, _ := pem.Decode(keyPEM)
+
+	if cb == nil || kb == nil {
+		return nil, nil, fmt.Errorf("%s: not a PEM CA certificate and key", dir)
+	}
+
+	cert, err := x509.ParseCertificate(cb.Bytes)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	anyKey, err := parseKey(kb)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	key, ok := anyKey.(*ecdsa.PrivateKey)
+	if !ok {
+		return nil, nil, fmt.Errorf("%s: the CA key is not ECDSA", dir)
+	}
+
+	return cert, key, nil
+}
+
+func parseKey(b *pem.Block) (any, error) {
+	if k, err := x509.ParsePKCS8PrivateKey(b.Bytes); err == nil {
+		return k, nil
+	}
+
+	return x509.ParseECPrivateKey(b.Bytes)
+}
+
+// CertNames are the DNS names and IP addresses a certificate file is for.
+func CertNames(path string) ([]string, time.Time, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
+	b, _ := pem.Decode(data)
+	if b == nil {
+		return nil, time.Time{}, fmt.Errorf("%s: no PEM certificate", path)
+	}
+
+	cert, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
+	names := append([]string{}, cert.DNSNames...)
+	for _, ip := range cert.IPAddresses {
+		names = append(names, ip.String())
+	}
+
+	return names, cert.NotAfter, nil
+}
+
+func serial() *big.Int {
+	n, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		panic(err)
+	}
+
+	return n
+}
+
+func writePEM(path string, key *ecdsa.PrivateKey) error {
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return err
+	}
+
+	return writeFile(path, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
+}
+
+func writeFile(path string, data []byte) error {
+	_ = os.Remove(path)
+
+	return os.WriteFile(path, data, 0o600)
+}
+
+// Files of a Secure Boot keys folder, named as the Talos imager expects them in
+// /secureboot.
+const (
+	UKISigningKey  = "uki-signing-key.pem"
+	UKISigningCert = "uki-signing-cert.pem"
+	PCRSigningKey  = "pcr-signing-key.pem"
+)
+
+// SecureBootKeys makes the keys `talosctl gen secureboot uki` and `pcr` make: an RSA-4096
+// certificate that signs boot images (and is enrolled in the firmware), and an RSA-2048
+// key that signs the TPM PCR policy. It refuses to replace keys that exist, since
+// machines that enrolled them boot nothing else.
+func SecureBootKeys(dir, commonName string) error {
+	if _, err := os.Stat(filepath.Join(dir, UKISigningKey)); err == nil {
+		return fmt.Errorf("%s already has keys; they can't be replaced on machines that enrolled them", dir)
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	now := time.Now()
+
+	uki, err := sidero.NewSelfSignedCertificateAuthority(sidero.RSA(true), sidero.Bits(4096),
+		sidero.CommonName(commonName), sidero.Organization(commonName),
+		sidero.NotBefore(now), sidero.NotAfter(now.Add(secrets.CAValidityTime)))
+	if err != nil {
+		return err
+	}
+
+	pcr, err := sidero.NewSelfSignedCertificateAuthority(sidero.RSA(true), sidero.Bits(2048),
+		sidero.CommonName("dummy"), sidero.Organization("dummy"),
+		sidero.NotBefore(now), sidero.NotAfter(now.Add(secrets.CAValidityTime)))
+	if err != nil {
+		return err
+	}
+
+	for name, data := range map[string][]byte{
+		UKISigningCert: uki.CrtPEM,
+		UKISigningKey:  uki.KeyPEM,
+		PCRSigningKey:  pcr.KeyPEM,
+	} {
+		if err := writeFile(filepath.Join(dir, name), data); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// TrustEarly is the value of a talos.config.early kernel argument that makes Talos trust
+// the CA in caPEM before it fetches talos.config: a TrustedRootsConfig, zstd-compressed
+// and base64-encoded.
+func TrustEarly(caPEM []byte) (string, error) {
+	var doc bytes.Buffer
+
+	doc.WriteString("apiVersion: v1alpha1\nkind: TrustedRootsConfig\nname: thyra-ca\ncertificates: |\n")
+
+	for line := range strings.Lines(strings.TrimRight(string(caPEM), "\n") + "\n") {
+		doc.WriteString("  " + line)
+	}
+
+	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression))
+	if err != nil {
+		return "", err
+	}
+
+	return base64.StdEncoding.EncodeToString(enc.EncodeAll(doc.Bytes(), nil)), nil
+}

@@ -181,7 +181,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		testdocs.MachinesPath: machinesYAML,
 	}}
 
-	common, err := filepath.Glob("../../talos/common/*.yaml")
+	common, err := filepath.Glob("../scaffold/files/talos/common/*.yaml")
 	if err != nil || len(common) == 0 {
 		t.Fatalf("no talos/common documents in the repo: %v", err)
 	}

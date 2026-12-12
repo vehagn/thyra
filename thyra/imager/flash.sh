@@ -2,10 +2,9 @@
 # Write a raw disk image or hybrid ISO (a node's Talos ISO, a Debian installer, anything
 # else bootable) to a removable boot medium and read it back.
 #
-#   hack/flash.sh <image> <disk>
+#   thyra node flash <name or image> <disk>   (Thyra carries this script and runs it with bash)
 #
-# <image> is an uncompressed local file: hack/fetch-image.sh downloads, checks and
-# decompresses one first (`just node flash-image`).
+# <image> is an uncompressed local file.
 #
 # The medium can be anything the machine boots from: an eMMC module in a USB adapter, a USB
 # stick, an SD card. <disk> is the whole disk:

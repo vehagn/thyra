@@ -1,0 +1,153 @@
+package main
+
+import (
+	"errors"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// clusterDir is the default of every --dir flag: THYRA_DIR (set from the workspace, an
+// absolute path), else THYRA_PATH, else talos.
+func clusterDir() string {
+	return env("THYRA_DIR", env("THYRA_PATH", plan.DefaultPath))
+}
+
+// allowedSignersDefault is where the keys Thyra trusts live on this workstation: outside
+// every repository, so a commit can never change them.
+func allowedSignersDefault() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+
+		dir = filepath.Join(home, ".config")
+	}
+
+	return filepath.Join(dir, "thyra", "allowed_signers")
+}
+
+// findWorkspace is the workspace the current folder is in: THYRA_WORKSPACE if set (off:
+// none), else .thyra in this folder or one above it.
+func findWorkspace() (*workspace.Workspace, error) {
+	switch root := os.Getenv("THYRA_WORKSPACE"); root {
+	case "off":
+		return nil, workspace.ErrNotFound
+	case "":
+		return workspace.Find(".")
+	default:
+		return workspace.Open(root)
+	}
+}
+
+// applyWorkspace fills in, from the workspace the current folder is in, every THYRA_*
+// setting that is not set already: so in a cluster repository the commands need no flags.
+// What decides a setting is, in order: a flag, the environment, the workspace, a default.
+// Outside a workspace (Thyra in its container, say) nothing changes.
+func applyWorkspace() error {
+	setDefault("THYRA_ALLOWED_SIGNERS", existing(allowedSignersDefault()))
+
+	w, err := findWorkspace()
+	if errors.Is(err, workspace.ErrNotFound) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	for k, v := range workspaceEnv(w) {
+		setDefault(k, v)
+	}
+
+	return nil
+}
+
+// workspaceEnv is the settings a workspace stands for, as THYRA_* variables.
+func workspaceEnv(w *workspace.Workspace) map[string]string {
+	spec := w.Context.Spec
+	repo := spec.Repository.URL
+
+	if repo == "" {
+		repo = w.Root
+	}
+
+	e := map[string]string{
+		"THYRA_DIR":         w.ClusterDir(),
+		"THYRA_REPO":        repo,
+		"THYRA_BRANCH":      w.Branch(),
+		"THYRA_PATH":        w.Path(),
+		"THYRA_STATE_DIR":   w.File(workspace.StateDir),
+		"THYRA_DATA":        w.File(workspace.StateDir),
+		"THYRA_SECRETS":     existing(w.File(workspace.SecretsBundle)),
+		"THYRA_TALOSCONFIG": existing(w.File(workspace.TalosConfig)),
+		"THYRA_KUBECONFIG":  existing(w.File(workspace.KubeConfig)),
+		"THYRA_URL":         spec.Thyra.URL,
+		"THYRA_LISTEN":      spec.Thyra.Listen,
+		"ACME_EMAIL":        spec.Thyra.ACMEEmail,
+	}
+
+	if u, err := url.Parse(spec.Thyra.URL); err == nil && u.Hostname() != "" {
+		e["THYRA_DOMAIN"] = u.Hostname()
+
+		// Thyra here listens on the port machines reach it at, unless told otherwise.
+		if e["THYRA_LISTEN"] == "" && u.Port() != "" {
+			e["THYRA_LISTEN"] = ":" + u.Port()
+		}
+	}
+
+	if t, err := w.ReadSecret(workspace.AdminToken); err == nil && t != "" {
+		e["THYRA_ADMIN_TOKEN"] = t
+		e["THYRA_ADMIN_TOKEN_SHA256"] = workspace.SHA256(t)
+	}
+
+	for k, file := range map[string]string{
+		"THYRA_ADMIN_PASSWORD_HASH": workspace.PasswordHash,
+		"CF_DNS_API_TOKEN":          workspace.CloudflareToken,
+		"THYRA_REPO_TOKEN":          workspace.RepoToken,
+	} {
+		if v, err := w.ReadSecret(file); err == nil {
+			e[k] = v
+		}
+	}
+
+	switch spec.Thyra.TLS {
+	case v1alpha1.TLSPrivateCA:
+		e["THYRA_TLS"] = "files"
+		e["THYRA_TLS_CERT"] = w.File(workspace.CADir, "server.crt")
+		e["THYRA_TLS_KEY"] = w.File(workspace.CADir, "server.key")
+		e["THYRA_CA_CERT"] = existing(w.File(workspace.CADir, "ca.crt"))
+	case v1alpha1.TLSACME:
+		e["THYRA_TLS"] = "acme"
+	}
+
+	return e
+}
+
+// setDefault sets an environment variable unless it is set already or v is empty.
+func setDefault(k, v string) {
+	if v == "" {
+		return
+	}
+
+	if cur, ok := os.LookupEnv(k); ok && cur != "" {
+		return
+	}
+
+	os.Setenv(k, v)
+}
+
+// existing is path if it exists, else empty.
+func existing(path string) string {
+	if _, err := os.Stat(path); err != nil {
+		return ""
+	}
+
+	return path
+}
