@@ -7,7 +7,7 @@ time and behind health checks you choose. Thyra looks after Talos and nothing el
 what runs inside Kubernetes is for [Flux](https://fluxcd.io), Argo CD or `kubectl apply`,
 and `thyra bootstrap` can start the Flux Operator for you.
 
-Thyra is a CLI you install, like `flux` or `talosctl`. `thyra bootstrap` takes an empty
+Thyra is a CLI you install. `thyra bootstrap` takes an empty
 folder, a new repository or an existing one (on a new branch if you like) all the way to
 a running cluster. Thyra knows nothing about your hardware, and its health checks are
 pluggable, so it should fit any Talos cluster.
@@ -132,7 +132,7 @@ documents to `talos/controlplane/`, which Talos applies when the cluster starts:
 - `flux-instance.yaml`, a `KubeInlineManifestConfig` with a `FluxInstance` that syncs
   `clusters/<name>/` from the repository (`--flux-path`, `--repo-url`).
 
-So Flux comes up with the cluster, with no `flux bootstrap` and no credentials on your
+So Flux comes up with the cluster, with nothing to install by hand and no credentials on your
 machine. Talos creates what is missing and changes nothing that exists, so once Flux
 manages the operator and itself from `clusters/<name>/`, their upgrades are Flux's. For a
 private repository, set `THYRA_REPO_TOKEN` (a read-only token) when you run `thyra init`:

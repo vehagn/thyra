@@ -19,7 +19,7 @@ import (
 const usage = `thyra: Talos machine configs from a git repository, handed to the machines that
 boot and ask for them, and the CLI around it.
 
-Start a cluster (in a new or existing git repository, like flux bootstrap):
+Start a cluster, in a new or existing git repository:
   thyra init [folder] [flags]           .thyra/, cluster.yaml and the Talos documents, the
                                         secrets; edit them for your hardware, then
   thyra bootstrap [folder] [flags]      commit, boot media, enrol, install, etcd: the whole
