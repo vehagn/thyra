@@ -43,7 +43,7 @@ func banner(styled bool) string {
 
 	return fmt.Sprintf(`%[1]s ┌────┐%[4]s
 %[1]s │    │%[4]s  %[2]sthyra%[4]s %[5]s
-%[1]s │  ∘ │%[4]s  %[3]sθύρα, door: Talos configs from signed git commits%[4]s
+%[1]s │   ∘│%[4]s  %[3]sθύρα, door: Talos configs from signed git commits%[4]s
 %[1]s │    │%[4]s  %[3]sTalos %[6]s%[4]s
 %[1]s └────┘%[4]s
 
