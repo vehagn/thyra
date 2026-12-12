@@ -272,7 +272,7 @@ const nodeUsage = "node token <name> | iso <name> [--out <file>] | flash <name o
 
 // cmdNode runs thyra node token | iso | flash.
 func cmdNode(args []string) error {
-	if len(args) < 2 {
+	if len(args) < 1 {
 		return errors.New("usage: thyra " + nodeUsage)
 	}
 

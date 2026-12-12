@@ -37,12 +37,7 @@ import (
 )
 
 func main() {
-	if err := dispatch(os.Args[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return // --help: the flag set printed it
-		}
-
-		fmt.Fprintln(os.Stderr, ui.style(styleErr+styleBold, "thyra:"), err)
+	if err := execute(context.Background()); err != nil {
 		os.Exit(1)
 	}
 }
@@ -107,10 +102,10 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		gitOpts    = addGitFlags(fs)
 	)
 
-	fs.Usage = flagHelp(fs, "")
-
-	if err := fs.Parse(args); err != nil {
+	if pos, err := parseArgs(fs, args); err != nil {
 		return err
+	} else if len(pos) > 0 {
+		return fmt.Errorf("thyra serve takes flags only, not %q", pos[0])
 	}
 
 	log := slog.New(slog.NewJSONHandler(logOut, nil))
