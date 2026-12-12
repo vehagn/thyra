@@ -101,8 +101,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
 	fs.StringVar(&o.tlsMode, "tls", "", "Thyra's certificate: private-ca (a CA of your own) or acme (Let's Encrypt through Cloudflare DNS; set CF_DNS_API_TOKEN). Default: private-ca for an IP, acme for a name")
 	fs.StringVar(&o.acmeEmail, "acme-email", os.Getenv("ACME_EMAIL"), "Let's Encrypt account email (acme)")
-	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (needs --installer)")
-	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). Needed with --secure-boot, as that installer is signed with your keys; without it, machines use the Image Factory's")
+	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (needs --installer or --zot)")
+	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, in any OCI registry, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). With --secure-boot the installer is signed with your keys and needs a repository: with --zot it defaults to <zot>/talos/installer. Without it, machines use the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
 	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
@@ -402,7 +402,11 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 	}
 
 	if o.secureBoot && o.installer == "" {
-		return nil, errors.New("--secure-boot needs --installer: the repository your signed installer goes to, e.g. ghcr.io/<you>/talos-installer")
+		if cache := zotAddress(w, o); cache != "" {
+			o.installer = cache + "/talos/installer"
+		} else {
+			return nil, errors.New("Secure Boot (--secure-boot) needs --installer, the repository your signed installer goes to (e.g. ghcr.io/<you>/talos-installer), or --zot, which keeps it in the registry cache")
+		}
 	}
 
 	v := scaffold.Values{
@@ -446,8 +450,9 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 	return written, nil
 }
 
-// askImageOptions asks, when no flag said, for Secure Boot, the installer's repository and
-// the Flux Operator, and checks that the installer can be pushed.
+// askImageOptions asks, when no flag said, for Secure Boot, a registry cache, the
+// installer's repository (in the cache, by default) and the Flux Operator, and checks
+// that the installer can be pushed.
 func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, name string) error {
 	var err error
 
@@ -457,12 +462,43 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 	}
 
+	if !o.set["zot"] && w.Context.Spec.Zot == nil && p.interactive() {
+		hintf("a registry cache (zot) keeps every image the machines pull, so installs and upgrades")
+		hintf("don't fetch them again; the machines fall back to the registries when it's down")
+
+		if o.secureBoot {
+			hintf("it can hold your signed installer too, so you need no registry account")
+		}
+
+		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", o.secureBoot)
+		if err != nil {
+			return err
+		}
+
+		if cache {
+			hintf("here: this machine runs it with podman or docker; for a NAS or another host,")
+			hintf("give its address, and %s writes a folder that runs it there", code("thyra zot bundle"))
+
+			if o.zot, err = p.ask("Where the machines reach it, host[:port], or here", "here"); err != nil {
+				return err
+			}
+		}
+	}
+
+	cache := zotAddress(w, o)
+
 	if o.secureBoot && o.installer == "" && p.interactive() {
 		hintf("the installer is the image machines install and upgrade Talos from; with Secure Boot")
-		hintf("thyra builds it signed with your keys and pushes it to a registry repository of yours")
+		hintf("thyra builds it signed with your keys and pushes it to a repository in any OCI registry:")
+		hintf("zot, Harbor, ghcr.io/<you>/talos-installer, docker.io/<you>/talos-installer, ...")
+
+		def := ""
+		if cache != "" {
+			def = cache + "/talos/installer"
+		}
 
 		for o.installer == "" {
-			if o.installer, err = p.ask("Registry repository for it, without a tag (e.g. ghcr.io/<you>/talos-installer)", ""); err != nil {
+			if o.installer, err = p.ask("Registry repository for it, without a tag", def); err != nil {
 				return err
 			}
 		}
@@ -471,37 +507,24 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	if o.installer != "" {
 		host := registryHost(o.installer)
 
-		if p.interactive() && !hasRegistryLogin(w, host) {
-			private, err := p.yesNo("Is it private, so the machines need a login to pull it?", host == "ghcr.io")
-			if err != nil {
-				return err
-			}
-
-			if private {
-				if err := askRegistryLogin(p, w.File(workspace.RegistryAuth), host); err != nil {
+		switch {
+		case host == cache:
+			okf("the installer lives in zot: thyra pushes it with zot's admin login, the machines pull it with theirs")
+		default:
+			if p.interactive() && !hasRegistryLogin(w, host) {
+				private, err := p.yesNo("Is it private, so the machines need a login to pull it?", host == "ghcr.io")
+				if err != nil {
 					return err
 				}
+
+				if private {
+					if err := askRegistryLogin(p, w.File(workspace.RegistryAuth), host); err != nil {
+						return err
+					}
+				}
 			}
-		}
 
-		checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
-	}
-
-	if !o.set["zot"] && w.Context.Spec.Zot == nil && p.interactive() {
-		hintf("a registry cache keeps every image the machines pull, so installs and upgrades")
-		hintf("don't fetch them again; the machines fall back to the registries when it's down")
-
-		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", false)
-		if err != nil {
-			return err
-		}
-
-		if cache {
-			hintf("here: this machine runs it with podman or docker; for a NAS, thyra zot bundle later")
-
-			if o.zot, err = p.ask("Where the machines reach it, host[:port], or here", "here"); err != nil {
-				return err
-			}
+			checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
 		}
 	}
 
@@ -513,6 +536,29 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	}
 
 	return nil
+}
+
+// zotAddress is where the machines reach the registry cache, host:port: the one --zot
+// or the wizard chose, else the workspace's; empty without one.
+func zotAddress(w *workspace.Workspace, o *bootstrapOptions) string {
+	address := o.zot
+	if address == "here" {
+		address = localAddress()
+	}
+
+	if address == "" && w.Context.Spec.Zot != nil {
+		address = w.Context.Spec.Zot.Address
+	}
+
+	if address == "" {
+		return ""
+	}
+
+	if a, err := zot.Address(address); err == nil {
+		return a
+	}
+
+	return address
 }
 
 // checkInstallerRepo checks that the installer can be pushed, and reminds that machines
@@ -703,6 +749,11 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	// zot first: the installer may live in it.
+	if err := b.registryCache(ctx); err != nil {
+		return err
+	}
+
 	if err := b.installer(ctx); err != nil {
 		return err
 	}
@@ -714,10 +765,6 @@ func (b *bootstrapper) run(ctx context.Context) error {
 
 	isos, err := b.isos(ctx, names)
 	if err != nil {
-		return err
-	}
-
-	if err := b.registryCache(ctx); err != nil {
 		return err
 	}
 
@@ -923,7 +970,7 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 	askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	ok, err := imager.Exists(askCtx, ref)
+	ok, err := imager.Exists(askCtx, ref, registryOptions(b.w, spec.Talos.Installer)...)
 
 	switch {
 	case err != nil:

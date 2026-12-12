@@ -251,7 +251,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 
 	s := begin("pushing %s", ref)
 
-	digest, err := imager.Push(ctx, file, ref)
+	digest, err := imager.Push(ctx, file, ref, registryOptions(w, repo)...)
 	if err != nil {
 		s.fail("pushing %s", ref)
 

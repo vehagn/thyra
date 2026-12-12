@@ -34,7 +34,8 @@ upgrades, so installs and upgrades always match.
 ## Turning it on
 
 For a new cluster, `thyra init --secure-boot --installer <repository>` (or the same flags
-on `thyra bootstrap`) does steps 1 and 2, and `thyra bootstrap` does 3 to 5, pushing the
+on `thyra bootstrap`; with `--zot`, the installer goes to `<zot>/talos/installer` unless
+`--installer` says otherwise) does steps 1 and 2, and `thyra bootstrap` does 3 to 5, pushing the
 installer when its registry doesn't have it yet. By hand, in your cluster's repository:
 
 1. Make the keys once with `thyra talos keys`. They go in `.thyra/secureboot/`:
@@ -43,8 +44,10 @@ installer when its registry doesn't have it yet. By hand, in your cluster's repo
    makes). Back them up with the secrets bundle. Machines that enrolled them won't boot
    images signed with new ones, and a disk sealed to the TPM only opens with them.
 2. In `talos/cluster.yaml`, set `secureBoot: true` and set `installer` (both under
-   `spec.talos`) to a repository the machines can pull from without credentials. This is e.g.
-   `ghcr.io/<you>/talos-installer` (public), or a registry of your own. The installer
+   `spec.talos`) to a repository the machines can pull from, in any OCI registry: e.g.
+   `ghcr.io/<you>/talos-installer`, Harbor, Docker Hub, or the registry cache thyra runs
+   (`<zot>/talos/installer`, see the README's "A registry cache"). For a private one, keep
+   a login for the machines with `thyra talos registry-login <host>`. The installer
    holds no secrets: only the public certificate. A `host:port` registry is taken to
    speak plain HTTP: see [A registry of your own](#a-registry-of-your-own).
 3. Run `thyra talos installer`. It builds the signed installer from installer-base and
@@ -68,7 +71,10 @@ instead.
 
 ## A registry of your own
 
-`thyra talos installer` pushes over plain HTTP when `spec.talos.installer` (or `--push-to`)
+thyra's own zot speaks TLS with the workspace's CA, which the machines trust, and thyra
+pushes to it with zot's admin login: nothing below applies to it.
+
+For another registry, `thyra talos installer` pushes over plain HTTP when `spec.talos.installer` (or `--push-to`)
 starts with `host:port`. Talos pulls over HTTPS unless told otherwise, so the machines
 need this document, e.g. as `talos/common/registry.yaml`, before they enrol:
 

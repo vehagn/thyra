@@ -2,7 +2,7 @@
 # just lab walkthrough: set up a whole cluster the way the README tells a new user to,
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
 # repository, edit cluster.yaml, thyra bootstrap. Then a later change (thyra sync) and an
-# upgrade to a second signed installer.
+# upgrade to a second signed installer, kept in zot itself.
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -240,10 +240,12 @@ note "every node has the new value; node-1 alone has its own patch"
 
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   step "8. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
-  installer2="$LAB_GATEWAY:$registry_port/talos/installer-2"
+  # This one lives in zot itself, as thyra init offers with a cache: thyra pushes it with
+  # zot's admin login, the machines pull it with theirs.
+  installer2="$LAB_GATEWAY:$zot_port/talos/installer-2"
   INSTALLER=$installer2 yq -i '.spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
     .spec.talos.installer = strenv(INSTALLER)' "$cluster"
-  run talos installer --push-to "127.0.0.1:$registry_port/talos/installer-2"
+  run talos installer
   commit "walkthrough: upgrade to the second installer"
   run plan
   run sync
@@ -254,8 +256,8 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
     [[ "$cmdline" == *thyra.walkthrough=upgraded* ]] || die "$a did not boot the second installer: $cmdline"
     note "$a: upgraded, secureBoot=$sb"
   done
-  zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer-2" || die "the upgrade's installer didn't come through zot"
-  note "the upgrade's installer came through zot too"
+  zot_holds "talos/installer-2" || die "zot doesn't hold the upgrade's installer"
+  note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
 fi
 
 step "Done"

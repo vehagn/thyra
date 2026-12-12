@@ -21,7 +21,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -271,13 +270,13 @@ func Insecure(ref string) bool {
 
 // Push pushes an image tarball the imager wrote (an installer) to ref and returns its
 // digest.
-func Push(ctx context.Context, tarball, ref string) (string, error) {
+func Push(ctx context.Context, tarball, ref string, extra ...crane.Option) (string, error) {
 	img, err := crane.Load(tarball)
 	if err != nil {
 		return "", err
 	}
 
-	opts := []crane.Option{crane.WithContext(ctx)}
+	opts := append([]crane.Option{crane.WithContext(ctx)}, extra...)
 	if Insecure(ref) {
 		opts = append(opts, crane.Insecure)
 	}
@@ -291,8 +290,8 @@ func Push(ctx context.Context, tarball, ref string) (string, error) {
 
 // Exists reports whether ref is in its registry. An error means the registry could not
 // be asked.
-func Exists(ctx context.Context, ref string) (bool, error) {
-	opts := []crane.Option{crane.WithContext(ctx)}
+func Exists(ctx context.Context, ref string, extra ...crane.Option) (bool, error) {
+	opts := append([]crane.Option{crane.WithContext(ctx)}, extra...)
 	if Insecure(ref) {
 		opts = append(opts, crane.Insecure)
 	}
@@ -315,24 +314,25 @@ func Exists(ctx context.Context, ref string) (bool, error) {
 }
 
 // CanPush checks that this machine may push to repo, with the credentials docker login
-// or podman login keep. An error says why not.
-func CanPush(ctx context.Context, repo string) error {
-	var opts []name.Option
+// or podman login keep, or the ones extra gives. An error says why not.
+func CanPush(ctx context.Context, repo string, extra ...crane.Option) error {
 	if Insecure(repo) {
-		opts = append(opts, name.Insecure)
+		extra = append(extra, crane.Insecure)
 	}
 
-	ref, err := name.ParseReference(repo+":thyra-push-check", opts...)
+	o := crane.GetOptions(extra...)
+
+	ref, err := name.ParseReference(repo+":thyra-push-check", o.Name...)
 	if err != nil {
 		return err
 	}
 
-	t := remote.DefaultTransport
+	t := o.Transport
 	if tr, ok := t.(*http.Transport); ok {
 		t = tr.Clone()
 	}
 
-	err = remote.CheckPushPermission(ref, authn.DefaultKeychain, t)
+	err = remote.CheckPushPermission(ref, o.Keychain, t)
 
 	var terr *transport.Error
 	if errors.As(err, &terr) && (terr.StatusCode == http.StatusUnauthorized || terr.StatusCode == http.StatusForbidden) {

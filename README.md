@@ -35,8 +35,8 @@ $EDITOR talos/common/install.yaml  # which disk Talos installs onto
 thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kubernetes
 ```
 
-Without flags, `thyra init` asks: the cluster's name, Secure Boot and the installer, a
-registry cache, Flux. Your answers can be defaults in `~/.config/thyra/config.yaml`:
+Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
+installer (in the cache, by default), Flux. Your answers can be defaults in `~/.config/thyra/config.yaml`:
 [Your own settings](#your-own-settings-for-every-cluster).
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
@@ -74,7 +74,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--tls private-ca` or `acme` | Thyra's certificate: a CA of your own (the default for an IP; boot media trust it), or Let's Encrypt through Cloudflare DNS (`CF_DNS_API_TOKEN`, `--acme-email`) |
-| `--secure-boot --installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)) |
+| `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or with `--zot` by default to `<zot>/talos/installer` |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
 | `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; up to three are control planes, the rest workers |
@@ -526,6 +526,14 @@ never stops an install. zot speaks TLS with a certificate from `.thyra/ca` and l
 one in without a login: the machines' own, read only, is in `.thyra/registry-auth.yaml`
 with the secrets; `admin` (`.thyra/zot/admin-password`) is yours. For private registries
 zot uses the logins in `registry-auth.yaml` too, so the machines only need zot's.
+
+zot can hold your own installer too, so Secure Boot needs no registry account: with a
+cache, `thyra init` offers `<zot>/talos/installer` as the installer's repository (and
+`--secure-boot --zot here` takes it without asking). thyra pushes it with the `admin`
+login and the CA in `.thyra`, so docker or podman need no login, and the machines pull it
+with theirs. It is zot's own repository, not a cached one: it lives in `.thyra/zot/data`,
+and a zot that moves (into the cluster, say) needs it pushed again, with
+`thyra talos installer` after you change `spec.talos.installer`.
 
 Where it runs:
 

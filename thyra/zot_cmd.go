@@ -17,6 +17,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/crane"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -388,21 +390,7 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 // zotGet asks zot at address for path with a login, trusting the workspace's CA, and
 // decodes JSON into out when given.
 func zotGet(ctx context.Context, w *workspace.Workspace, address, path, user, pw string, out any) (int, error) {
-	pool := x509.NewCertPool()
-
-	if ca, err := os.ReadFile(w.File(workspace.CADir, keys.CACert)); err == nil {
-		pool.AppendCertsFromPEM(ca)
-	}
-
-	host, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
-
-	c := &http.Client{
-		Timeout: 5 * time.Second,
-		Transport: &http.Transport{
-			Proxy:           nil,
-			TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12},
-		},
-	}
+	c := &http.Client{Timeout: 5 * time.Second, Transport: zotTransport(w)}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+address+path, nil)
 	if err != nil {
@@ -424,6 +412,62 @@ func zotGet(ctx context.Context, w *workspace.Workspace, address, path, user, pw
 	}
 
 	return resp.StatusCode, nil
+}
+
+// zotTransport reaches the workspace's zot: straight, not through a proxy, as it is on
+// the local network, trusting the workspace's CA.
+func zotTransport(w *workspace.Workspace) *http.Transport {
+	pool := x509.NewCertPool()
+
+	if ca, err := os.ReadFile(w.File(workspace.CADir, keys.CACert)); err == nil {
+		pool.AppendCertsFromPEM(ca)
+	}
+
+	host, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
+
+	return &http.Transport{
+		Proxy:               nil,
+		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12},
+		TLSHandshakeTimeout: 10 * time.Second,
+	}
+}
+
+// inZot reports whether an image repository is in the workspace's zot, rather than
+// one zot caches.
+func inZot(w *workspace.Workspace, repo string) bool {
+	return w.Context.Spec.Zot != nil && registryHost(repo) == w.Context.Spec.Zot.Address
+}
+
+// registryOptions are how thyra reaches repo's registry: for the workspace's zot, with
+// zot's admin login and the workspace's CA; otherwise as docker login or podman login
+// keep it.
+func registryOptions(w *workspace.Workspace, repo string) []crane.Option {
+	if !inZot(w, repo) {
+		return nil
+	}
+
+	pw, err := w.ReadSecret(filepath.Join(workspace.ZotDir, "admin-password"))
+	if err != nil {
+		return nil
+	}
+
+	login := authn.FromConfig(authn.AuthConfig{Username: zot.AdminUser, Password: pw})
+
+	return []crane.Option{
+		crane.WithTransport(zotTransport(w)),
+		crane.WithAuthFromKeychain(authn.NewMultiKeychain(staticKeychain{registryHost(repo): login}, authn.DefaultKeychain)),
+	}
+}
+
+// staticKeychain gives a login per registry host.
+type staticKeychain map[string]authn.Authenticator
+
+func (k staticKeychain) Resolve(r authn.Resource) (authn.Authenticator, error) {
+	if a, ok := k[r.RegistryStr()]; ok {
+		return a, nil
+	}
+
+	return authn.Anonymous, nil
 }
 
 // cmdZotDown stops and removes zot's container; its data stays in .thyra/zot/data.
