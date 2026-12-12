@@ -48,7 +48,7 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
       - name: Lint the lab scripts
@@ -83,7 +83,7 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
       - name: Enable KVM
@@ -147,7 +147,7 @@ jobs:
           cp build/lab/thyra.log logs/ 2>/dev/null || true
           sudo find build/lab/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
           sudo chown -R "$USER" logs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: lab-logs
@@ -168,7 +168,7 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
       - name: Enable KVM
@@ -205,7 +205,7 @@ jobs:
           sudo find build/walkthrough/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
           sudo chown -R "$USER" logs
           for f in logs/*.log; do echo "::group::$f"; tail -n 150 "$f"; echo "::endgroup::"; done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: walkthrough-logs

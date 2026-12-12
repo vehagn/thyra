@@ -23,7 +23,7 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
       - name: Test
@@ -42,7 +42,7 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag=${GITHUB_REF_NAME#thyra/}; else tag=dev; fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           if [ "$tag" = dev ]; then echo "chart=0.0.0-dev"; else echo "chart=${tag#v}"; fi >> "$GITHUB_OUTPUT"
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
       # The Helm chart, published next to the image as an OCI artifact:
       # oci://ghcr.io/vehagn/thyra/charts/thyra
       - name: Chart
@@ -57,7 +57,7 @@ jobs:
       # stage, so no emulation is needed for arm64.
       - name: Build
         id: build
-        uses: redhat-actions/buildah-build@v2
+        uses: redhat-actions/buildah-build@v3
         with:
           image: thyra
           tags: ${{ steps.tag.outputs.tag }}
@@ -66,7 +66,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
       - name: Push
         if: github.ref_type == 'tag'
-        uses: redhat-actions/push-to-registry@v2
+        uses: redhat-actions/push-to-registry@v3
         with:
           image: ${{ steps.build.outputs.image }}
           tags: ${{ steps.build.outputs.tags }}
