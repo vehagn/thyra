@@ -92,7 +92,7 @@ func TestConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if cfg.HTTP.Port != "5443" || cfg.HTTP.TLS.Cert != "/etc/zot/tls/server.crt" {
+	if cfg.HTTP.Port != "5443" || cfg.HTTP.TLS.Cert != "/etc/zot/server.crt" {
 		t.Errorf("http: %+v", cfg.HTTP)
 	}
 
@@ -195,5 +195,55 @@ func TestMirrorsFile(t *testing.T) {
 
 	if got := mirrors["192.0.2.1:5000"]; len(got) != 2 || got[0] != "https://192.0.2.5:5443/v2/192.0.2.1-5000" || got[1] != "http://192.0.2.1:5000" {
 		t.Errorf("a plain-HTTP upstream falls back over http: %v", got)
+	}
+}
+
+func TestInCluster(t *testing.T) {
+	c := InCluster{Address: "192.0.2.240", StorageClass: "local-path"}
+
+	data, err := c.FluxManifests()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	dec := yaml.NewDecoder(strings.NewReader(string(data)))
+
+	var kinds []string
+
+	for {
+		var doc map[string]any
+		if err := dec.Decode(&doc); err != nil {
+			break
+		}
+
+		kinds = append(kinds, doc["kind"].(string))
+
+		if doc["kind"] != "HelmRelease" {
+			continue
+		}
+
+		values := doc["spec"].(map[string]any)["values"].(map[string]any)
+		svc := values["service"].(map[string]any)
+
+		if svc["type"] != "LoadBalancer" || svc["port"] != 5000 ||
+			svc["annotations"].(map[string]any)["lbipam.cilium.io/ips"] != "192.0.2.240" {
+			t.Errorf("service: %v", svc)
+		}
+
+		if values["persistence"] != true || values["httpGet"].(map[string]any)["scheme"] != "HTTPS" {
+			t.Errorf("values: %v", values)
+		}
+
+		if s := values["externalSecrets"].([]any)[0].(map[string]any); s["secretName"] != SecretName || s["mountPath"] != ConfigDir {
+			t.Errorf("zot's config comes from the Secret: %v", s)
+		}
+	}
+
+	if strings.Join(kinds, ",") != "Namespace,OCIRepository,HelmRelease" {
+		t.Fatalf("kinds: %v", kinds)
+	}
+
+	if _, err := (InCluster{}).FluxManifests(); err == nil {
+		t.Error("no address: want an error")
 	}
 }

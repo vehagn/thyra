@@ -180,10 +180,9 @@ func configureZot(w *workspace.Workspace, address string, extra []string) (strin
 	}
 
 	// A certificate from the CA in .thyra/ca for the address, renewed a month early.
-	tlsDir := filepath.Join(dir, "tls")
-	if names, notAfter, err := keys.CertNames(filepath.Join(tlsDir, keys.ServerCert)); err != nil ||
+	if names, notAfter, err := keys.CertNames(filepath.Join(dir, zot.CertFile)); err != nil ||
 		!slices.Contains(names, host) || time.Until(notAfter) < 30*24*time.Hour {
-		if err := keys.IssueCert(w.File(workspace.CADir), tlsDir, host); err != nil {
+		if err := keys.IssueCert(w.File(workspace.CADir), dir, host); err != nil {
 			return "", err
 		}
 	}
