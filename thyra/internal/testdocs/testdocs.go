@@ -32,6 +32,8 @@ func Cluster(endpoint, version string, talos ...string) string {
 // M is one machine.
 type M struct {
 	Name, Role, UUID, Address, TokenSHA256 string
+	// Patches is YAML for spec.patches: a list of Talos documents.
+	Patches string
 }
 
 // Machines is a file of Machine documents.
@@ -46,6 +48,13 @@ func Machines(ms ...M) string {
 
 		if m.TokenSHA256 != "" {
 			doc += "  tokenSha256: " + m.TokenSHA256 + "\n"
+		}
+
+		if m.Patches != "" {
+			doc += "  patches:\n"
+			for line := range strings.Lines(strings.TrimRight(m.Patches, "\n") + "\n") {
+				doc += "    " + line
+			}
 		}
 
 		docs = append(docs, doc)

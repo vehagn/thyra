@@ -58,8 +58,9 @@ func TestMachine(t *testing.T) {
 	dir := t.TempDir()
 	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
 	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
-	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080009"}))
-	write(t, dir, "nodes/node-1/install.yaml", "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\nprovisioning:\n  diskSelector:\n    match: disk.model.contains(\"DC2000B\")\n")
+	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080009",
+		Patches: "# its own install disk\n- apiVersion: v1alpha1\n  kind: UnattendedInstallConfig\n  installer:\n    image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\n  provisioning:\n    diskSelector:\n      match: disk.model.contains(\"DC2000B\")\n" +
+			"- apiVersion: v1alpha1\n  kind: TimeSyncConfig\n  ntp:\n    servers: [time.example.com]\n"}))
 
 	inv, err := LoadInventory(dir)
 	if err != nil {
@@ -84,15 +85,32 @@ func TestMachine(t *testing.T) {
 	}
 
 	if !strings.Contains(string(res.Config), "metal-installer/"+strings.Repeat("a", 64)+":"+talosVersion) {
-		t.Error("variables were not filled in from the node folder")
+		t.Error("variables were not filled in from spec.patches")
+	}
+
+	if !strings.Contains(string(res.Config), "DC2000B") || !strings.Contains(string(res.Config), "time.example.com") {
+		t.Error("spec.patches were not applied")
+	}
+}
+
+// A machine's own documents moved from nodes/<name>/ to spec.patches: the old folder is
+// an error that says so, not silently ignored.
+func TestOldNodeFolder(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "nodes/node-1/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [time.example.com]\n")
+
+	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
+	if err == nil || !strings.Contains(err.Error(), "spec.patches") {
+		t.Fatalf("want an error naming spec.patches, got %v", err)
 	}
 }
 
 func TestMissingVariable(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "nodes/node-1/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [${NOT_SET}]\n")
+	m := Machine{Name: "node-1", Role: RoleWorker, UUID: "u1",
+		Patches: []Document{{Name: "patch", Data: []byte("apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [${NOT_SET}]\n")}}}
 
-	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
+	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, m)
 	if err == nil || !strings.Contains(err.Error(), "NOT_SET") {
 		t.Fatalf("want an error naming NOT_SET, got %v", err)
 	}
@@ -117,6 +135,7 @@ func TestInventoryRejects(t *testing.T) {
 		"bad version":    {"cluster.yaml": testdocs.Cluster("https://x:6443", "1.14")},
 		"bad arch":       {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "arch: riscv64")},
 		"bad schematic":  {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "schematic:\n  customisation: {}")},
+		"patch a string": {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Patches: "- not a document"})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -169,11 +188,26 @@ func TestVars(t *testing.T) {
 // A Thyra document among the Talos documents is a mistake, not a patch.
 func TestThyraDocumentInTalosFolder(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "nodes/node-1/machine.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: "u1"}))
+	write(t, dir, "worker/machine.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: "u1"}))
 
 	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
 	if err == nil || !strings.Contains(err.Error(), "belongs in") {
 		t.Fatalf("want an error, got %v", err)
+	}
+
+	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: "u1",
+		Patches: "- apiVersion: thyroros.dev/v1alpha1\n  kind: Machine\n  metadata: {name: x}\n"}))
+	os.Remove(filepath.Join(dir, "worker/machine.yaml"))
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion))
+
+	inv, err := LoadInventory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m, _ := inv.Machine("node-1")
+	if _, err := newRenderer(t, dir).Machine(inv.Cluster, m); err == nil || !strings.Contains(err.Error(), "not a Talos document") {
+		t.Fatalf("want an error for a Thyra document in spec.patches, got %v", err)
 	}
 }
 

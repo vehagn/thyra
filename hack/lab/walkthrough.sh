@@ -208,14 +208,22 @@ kind: SysctlConfig
 params:
   net.ipv4.tcp_keepalive_time: "601"
 EOF
-commit "walkthrough: a sysctl"
+# One machine's own documents are in its Machine's spec.patches.
+yq -i '.spec.patches = [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "params": {"net.ipv4.tcp_keepalive_probes": "7"}}]' \
+  "$repo/talos/machines/node-1.yaml"
+commit "walkthrough: a sysctl, and one for node-1 alone"
 run plan
 run sync
+node1=$(yq '.spec.address' "$repo/talos/machines/node-1.yaml")
 for a in "${addrs[@]}"; do
   v=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_time)
   [ "$v" = 601 ] || die "$a has tcp_keepalive_time=$v, not 601"
+  p=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_probes)
+  want=9
+  [ "$a" = "$node1" ] && want=7
+  [ "$p" = "$want" ] || die "$a has tcp_keepalive_probes=$p, not $want"
 done
-note "every node has the new value"
+note "every node has the new value; node-1 alone has its own patch"
 
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   step "8. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"

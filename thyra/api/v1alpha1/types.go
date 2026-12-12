@@ -6,7 +6,8 @@
 //   - Cluster (cluster.yaml): what every machine shares: the Kubernetes endpoint, the
 //     Talos version, the Image Factory schematic, the installer, Secure Boot, and where
 //     machines enrol.
-//   - Machine (machines/<name>.yaml): one machine: its role, identity and address.
+//   - Machine (machines/<name>.yaml): one machine: its role, identity, address, and the
+//     Talos documents only it gets (spec.patches).
 //   - RolloutPolicy (rollout.yaml, optional): how changes roll out: gates and drains.
 //
 // One kind is local to a workstation and never committed:
@@ -15,7 +16,7 @@
 //     secrets are kept.
 //
 // Nothing secret goes in any of them. The Talos documents themselves (common/,
-// controlplane/, worker/, nodes/<name>/) stay plain Talos documents.
+// controlplane/, worker/, and a Machine's spec.patches) stay plain Talos documents.
 package v1alpha1
 
 import (
@@ -143,6 +144,31 @@ type MachineSpec struct {
 	// Address is where Thyra reaches the installed machine's Talos API: an IP or a DNS
 	// name. Gates and syncs need it; enrolment does not.
 	Address string `yaml:"address,omitempty" json:"address,omitempty"`
+	// Patches are Talos documents only this machine gets, such as its static addresses
+	// or a disk of its own, applied after common/ and its role's folder. Each is a plain
+	// Talos document (apiVersion v1alpha1 and a kind, or a v1alpha1 patch), written as
+	// Talos documents them. They are kept as written: order, comments and all.
+	Patches []yaml.Node `yaml:"patches,omitempty" json:"-"`
+}
+
+// PatchDocuments are the Machine's patches, each as a YAML document.
+func (s *MachineSpec) PatchDocuments() ([][]byte, error) {
+	out := make([][]byte, 0, len(s.Patches))
+
+	for i := range s.Patches {
+		if s.Patches[i].Kind != yaml.MappingNode {
+			return nil, fmt.Errorf("spec.patches[%d]: want a Talos document (a mapping), not %s", i, s.Patches[i].ShortTag())
+		}
+
+		data, err := Marshal(&s.Patches[i])
+		if err != nil {
+			return nil, fmt.Errorf("spec.patches[%d]: %w", i, err)
+		}
+
+		out = append(out, data)
+	}
+
+	return out, nil
 }
 
 // RolloutPolicy is how changes roll out: one machine at a time, behind gates.

@@ -5,7 +5,7 @@
 //
 // A machine's config is the v1alpha1 document generated from the cluster's secrets bundle,
 // with the documents of its folders merged on top in order: common/, a HostnameConfig
-// with its name, <role>/, then nodes/<name>/.
+// with its name, <role>/, then the Machine's own spec.patches.
 //
 // Every file there is a plain Talos document; one of Thyra's own (thyroros.dev) is an
 // error. ${UPPER_CASE} names in them are filled in from Vars (Inventory.Vars), and a name
@@ -72,14 +72,25 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 		return nil, err
 	}
 
-	own, err := r.folderDocs(m.Role, filepath.Join("nodes", m.Name))
+	role, err := r.folderDocs(m.Role)
+	if err != nil {
+		return nil, err
+	}
+
+	// Before spec.patches, a machine's own documents were in nodes/<name>/.
+	if old, _ := filepath.Glob(filepath.Join(r.Dir, "nodes", m.Name, "*.yaml")); len(old) > 0 {
+		return nil, fmt.Errorf("%s: a machine's own Talos documents go in spec.patches of %s/%s.yaml now, not in nodes/%s/",
+			m.Name, MachinesFolder, m.Name, m.Name)
+	}
+
+	own, err := checkPatches(m.Patches)
 	if err != nil {
 		return nil, err
 	}
 
 	// The hostname is the Machine's name, so a node folder doesn't have to repeat it.
 	hostname := Document{Name: "hostname", Data: []byte("apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: " + m.Name + "\n")}
-	docs := slices.Concat(common, []Document{hostname}, own)
+	docs := slices.Concat(common, []Document{hostname}, role, own)
 
 	machineType := machine.TypeWorker
 	if m.Role == RoleControlPlane {
@@ -125,6 +136,17 @@ func ReadDocuments(paths ...string) ([]Document, error) {
 		}
 
 		docs = append(docs, Document{Name: p, Data: data})
+	}
+
+	return docs, nil
+}
+
+// checkPatches refuses one of Thyra's own documents among a Machine's patches.
+func checkPatches(docs []Document) ([]Document, error) {
+	for _, d := range docs {
+		if tm, err := v1alpha1.Peek(d.Data); err == nil {
+			return nil, fmt.Errorf("%s: %s %s is not a Talos document", d.Name, tm.APIVersion, tm.Kind)
+		}
 	}
 
 	return docs, nil

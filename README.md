@@ -90,12 +90,12 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 talos/
   cluster.yaml           Cluster: endpoint, Talos version, schematic, installer, Secure Boot,
                          enrolment URL (a new version or schematic is an upgrade)
-  machines/<name>.yaml   Machine: role, uuid, address, enrolment token hash (no secrets)
+  machines/<name>.yaml   Machine: role, uuid, address, enrolment token hash (no secrets),
+                         and spec.patches: the Talos documents only this machine gets
   rollout.yaml           optional RolloutPolicy: health gates, drain and pause
   common/                Talos documents every machine gets
   controlplane/          Talos documents for control-plane nodes
   worker/                Talos documents for worker nodes
-  nodes/<name>/          per-node Talos documents
 clusters/<name>/         with --flux-operator: what Flux syncs
 ```
 
@@ -195,8 +195,10 @@ Three ideas shape the rest of this document.
 
 Thyra's own documents are Kubernetes-style, in the group `thyroros.dev`, and are read
 strictly: an unknown field is an error, not ignored. Every file in `common/`,
-`controlplane/`, `worker/` and `nodes/<name>/` is a plain Talos 1.14 document, one
-concern per file, with no merge patches and no templating beyond a few variables.
+`controlplane/` and `worker/` is a plain Talos 1.14 document, one concern per file, with
+no templating beyond a few variables. Everything about one machine is in one place, its
+Machine: the Talos documents only it gets, such as static addresses or a disk of its own,
+are in `spec.patches`, written as Talos documents them.
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -208,6 +210,12 @@ spec:
   uuid: 03000200-0400-0500-0006-000700080009
   address: 192.0.2.11
   tokenSha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  patches:                 # applied after common/ and controlplane/
+    - apiVersion: v1alpha1
+      kind: LinkAliasConfig
+      name: lan
+      selector:
+        match: mac(link.permanent_addr) == "02:00:00:00:00:01"
 ```
 
 ### This repository
@@ -267,7 +275,7 @@ it in this order:
 ```mermaid
 flowchart LR
   bundle["secrets bundle"] --> v1["v1alpha1 document<br/>(talosctl gen config, in Go)"]
-  v1 --> common["common/"] --> host["HostnameConfig<br/>(the Machine's name)"] --> role["controlplane/<br/>or worker/"] --> node["nodes/(name)/"]
+  v1 --> common["common/"] --> host["HostnameConfig<br/>(the Machine's name)"] --> role["controlplane/<br/>or worker/"] --> node["the Machine's<br/>spec.patches"]
   node --> vars["fill in ${VARIABLES}<br/>from the Cluster"] --> validate["validate<br/>(strict, metal)"] --> cfg["machine config"]
 ```
 

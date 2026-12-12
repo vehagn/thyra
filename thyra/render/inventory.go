@@ -21,7 +21,8 @@ const (
 )
 
 // The files and folders of Thyra's own documents, in the folder Thyra follows. The Talos
-// documents are in common/, controlplane/, worker/ and nodes/<name>/.
+// documents are in common/, controlplane/ and worker/, and a machine's own in its Machine's
+// spec.patches.
 const (
 	ClusterFile    = "cluster.yaml"
 	MachinesFolder = "machines"
@@ -48,6 +49,8 @@ type Machine struct {
 	Serial      string
 	MAC         string
 	TokenSHA256 string
+	// Patches are the Talos documents only this machine gets, from spec.patches.
+	Patches []Document
 	// Address is where Thyra reaches the machine's Talos API once it is installed: an
 	// IP or a DNS name. Gates and syncs need it; enrolment does not.
 	Address string
@@ -96,9 +99,19 @@ func LoadInventory(dir string) (*Inventory, error) {
 		}
 
 		for _, m := range machines {
+			patches, err := m.Spec.PatchDocuments()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", f, m.Metadata.Name, err)
+			}
+
+			docs := make([]Document, len(patches))
+			for i, p := range patches {
+				docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", filepath.Join(MachinesFolder, filepath.Base(f)), m.Metadata.Name, i), Data: p}
+			}
+
 			inv.Machines = append(inv.Machines, Machine{
 				Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
-				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address,
+				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Patches: docs,
 			})
 		}
 	}
