@@ -77,12 +77,6 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 		return nil, err
 	}
 
-	// Before spec.patches, a machine's own documents were in nodes/<name>/.
-	if old, _ := filepath.Glob(filepath.Join(r.Dir, "nodes", m.Name, "*.yaml")); len(old) > 0 {
-		return nil, fmt.Errorf("%s: a machine's own Talos documents go in spec.patches of %s/%s.yaml now, not in nodes/%s/",
-			m.Name, MachinesFolder, m.Name, m.Name)
-	}
-
 	own, err := checkPatches(m.Patches)
 	if err != nil {
 		return nil, err

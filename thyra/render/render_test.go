@@ -93,18 +93,6 @@ func TestMachine(t *testing.T) {
 	}
 }
 
-// A machine's own documents moved from nodes/<name>/ to spec.patches: the old folder is
-// an error that says so, not silently ignored.
-func TestOldNodeFolder(t *testing.T) {
-	dir := t.TempDir()
-	write(t, dir, "nodes/node-1/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [time.example.com]\n")
-
-	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
-	if err == nil || !strings.Contains(err.Error(), "spec.patches") {
-		t.Fatalf("want an error naming spec.patches, got %v", err)
-	}
-}
-
 func TestMissingVariable(t *testing.T) {
 	dir := t.TempDir()
 	m := Machine{Name: "node-1", Role: RoleWorker, UUID: "u1",
