@@ -3,6 +3,7 @@ package rollout
 import (
 	"context"
 	stdx509 "crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -173,8 +174,18 @@ func (n *talosNode) BootID(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(id)), nil
 }
 
+// upgradeTimeout bounds the upgrade call, which answers only once the machine has pulled
+// and checked the installer.
+const upgradeTimeout = 15 * time.Minute
+
 func (n *talosNode) Upgrade(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
+	defer cancel()
+
 	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image))
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("the machine didn't pull and check %s within %s: can it reach that registry, with a login it accepts? (%w)", image, upgradeTimeout, err)
+	}
 
 	return err
 }

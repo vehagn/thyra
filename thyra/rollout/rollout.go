@@ -327,7 +327,7 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return fmt.Errorf("upgrade to %s: %w", image, err)
 	}
 
-	if err := r.waitForBoot(ctx, node, bootID, target); err != nil {
+	if err := r.waitForBoot(ctx, log, node, bootID, target); err != nil {
 		return err
 	}
 
@@ -375,9 +375,11 @@ func (r *Runner) rebootTimeout() time.Duration {
 }
 
 // waitForBoot waits until the machine answers with a new boot id, on target.
-func (r *Runner) waitForBoot(ctx context.Context, node Node, oldBootID, target string) error {
+func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, oldBootID, target string) error {
 	timeout := r.rebootTimeout()
-	deadline := time.Now().Add(timeout)
+	start := time.Now()
+	deadline := start.Add(timeout)
+	said := start
 
 	for {
 		select {
@@ -395,6 +397,20 @@ func (r *Runner) waitForBoot(ctx context.Context, node Node, oldBootID, target s
 
 			if err == nil {
 				return fmt.Errorf("rebooted on Talos %s, not %s: the upgrade didn't take (Talos rolls back a failed boot)", version, target)
+			}
+		}
+
+		// Say what it waits for now and then: an upgrade that pulls a large installer,
+		// or a machine that doesn't come back, is otherwise silent for half an hour.
+		if time.Since(said) >= 2*time.Minute {
+			said = time.Now()
+
+			switch {
+			case err != nil:
+				log.Info("waiting for the machine to come back", "after", time.Since(start).Round(time.Second), "err", err)
+			default:
+				log.Info("waiting for the machine to reboot: same boot as before the upgrade (still pulling the installer?)",
+					"after", time.Since(start).Round(time.Second))
 			}
 		}
 
