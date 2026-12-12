@@ -103,6 +103,26 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 	}
 }
 
+// secret reads one line without echo on a terminal, or from standard input otherwise.
+func (p *prompter) secret(question string) (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		line, err := p.in.ReadString('\n')
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+
+		return strings.TrimRight(line, "\r\n"), nil
+	}
+
+	fmt.Fprint(p.out, promptLine(question, ""))
+
+	data, err := term.ReadPassword(fd)
+	fmt.Fprintln(p.out)
+
+	return string(data), err
+}
+
 // password reads a password twice without echo on a terminal, or once, as a line, from
 // standard input otherwise.
 func (p *prompter) password(question string) (string, error) {

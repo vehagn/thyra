@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -259,7 +260,7 @@ func TestVaultExpires(t *testing.T) {
 	now := time.Now()
 	v.now = func() time.Time { return now }
 
-	v.lend(&secrets.Bundle{}, time.Hour)
+	v.lend(&secrets.Bundle{}, nil, time.Hour)
 
 	if _, _, _, ok := v.get(); !ok {
 		t.Fatal("not lent")
@@ -290,4 +291,36 @@ func bundleYAML(t *testing.T) []byte {
 	}
 
 	return data
+}
+
+// A lend carries registry logins after the bundle; anything else after it is refused.
+func TestParseLend(t *testing.T) {
+	auth := "apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: me\npassword: s3cret\n"
+
+	b, docs, err := parseLend(append(bundleYAML(t), []byte("\n---\n"+auth)...))
+	if err != nil || b == nil || len(docs) != 1 || !strings.Contains(string(docs[0].Data), "s3cret") {
+		t.Fatalf("bundle %v, docs %v, err %v", b != nil, docs, err)
+	}
+
+	if _, _, err := parseLend(append(bundleYAML(t), []byte("\n---\napiVersion: v1alpha1\nkind: SysctlConfig\nparams: {a: b}\n")...)); err == nil {
+		t.Error("a SysctlConfig was lent with the bundle")
+	}
+
+	dir := t.TempDir()
+	bundleFile, authFile := filepath.Join(dir, "bundle.yaml"), filepath.Join(dir, "auth.yaml")
+	os.WriteFile(bundleFile, bundleYAML(t), 0o600)
+	os.WriteFile(authFile, []byte(auth), 0o600)
+
+	body, err := lendBody(bundleFile, authFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, docs, err := parseLend(body); err != nil || len(docs) != 1 {
+		t.Fatalf("lendBody: docs %v, err %v", docs, err)
+	}
+
+	if body, err := lendBody(bundleFile, filepath.Join(dir, "none.yaml")); err != nil || len(body) == 0 {
+		t.Fatalf("a missing auth file should lend the bundle alone: %v", err)
+	}
 }

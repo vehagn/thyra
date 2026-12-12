@@ -84,6 +84,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
   admin-token            for Thyra's admin API
   ca/                    the private CA and Thyra's certificate (private-ca)
   secureboot/            Secure Boot signing keys: back them up
+  registry-auth.yaml     logins the machines pull images with (thyra talos registry-login)
   nodes/<name>.token     enrolment tokens; iso/ the boot media that carry them
   talosconfig, kubeconfig  your own access, minted for 12 hours
   state/                 Thyra's state and log when it runs here (no secrets)
@@ -433,6 +434,26 @@ than the machines do. A `host:port` registry is taken to speak plain HTTP, and t
 machines then need a `RegistryMirrorConfig` saying so
 ([docs/secure-boot.md](docs/secure-boot.md) has one).
 
+#### A private installer, or zot
+
+The installer's repository doesn't have to be public. `thyra talos registry-login <host>`
+(and `thyra init`, when it asks for the installer) keeps a read-only login for the
+machines in `.thyra/registry-auth.yaml`, as Talos `RegistryAuthConfig` documents. Like the
+secrets bundle, it never goes into git: Thyra adds it to every machine's config when it
+renders with the secrets, and `thyra unlock` lends it with the bundle. Talos uses it for
+every pull from that registry, the installer at install and at each upgrade included.
+For ghcr.io, that is your user name and a classic token with only `read:packages`.
+
+A [zot](https://zotregistry.dev) of your own works the same way: run it with an htpasswd
+login where the machines always reach it (a laptop is gone by the first upgrade), set
+`spec.talos.installer` to a repository in it, e.g. `zot.example.com:5000/talos/installer`,
+and `thyra talos registry-login zot.example.com:5000`. Give zot a certificate, so the
+login doesn't travel in the clear; one from a CA of your own needs a `TrustedRootsConfig`
+with that CA in `common/` (a CA certificate isn't secret). For zot to stand in for
+ghcr.io or the Image Factory as a cache, add a `RegistryMirrorConfig` for them in
+`common/` pointing at zot, and give zot its own read-only login for them in its sync
+settings: the machines then only need zot's.
+
 ## Following the repository
 
 Thyra fetches its branch every minute with [go-git](https://github.com/go-git/go-git), so
@@ -723,7 +744,8 @@ Nothing secret is committed: `.thyra/` holds the cluster's secrets bundle, Thyra
 token and password hash, the node tokens, the private CA and the Secure Boot keys, and
 git ignores it. Thyra only ever gets the sha256 of the admin token, the bcrypt hash of
 the password (`thyra password` sets it; without one the web login is off), and the sha256
-of each node token. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
+of each node token. Registry logins for the machines (`registry-auth.yaml`) are lent with
+the bundle and held in memory, like it. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
 be managed without the first, and machines trust the others.
 
 ### Handover into the cluster
@@ -809,7 +831,7 @@ failed logins lock an address out for 15 minutes. The CLI uses the admin token i
 
 ### Commands
 
-`thyra help` lists them all. In your cluster's repository none of them needs a flag for
+`thyra help` lists them all, and `thyra completion bash|zsh|fish` writes shell completions. In your cluster's repository none of them needs a flag for
 the repository, the secrets or Thyra's URL.
 
 | Command | What it does |
@@ -818,6 +840,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra serve` | the server: enrolment, web page, admin API, and following the repository |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
+| `thyra talos registry-login <host>` | keep a login the machines pull images with (a private installer, zot) |
 | `thyra render <name>… \| --all` | render and validate machine configs |
 | `thyra plan` | what the signed head would change |
 | `thyra status` | the rollout: state, machine, step and gates |

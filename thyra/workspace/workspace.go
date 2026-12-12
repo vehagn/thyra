@@ -45,6 +45,7 @@ const (
 	CADir           = "ca"
 	CloudflareToken = "cloudflare-token"
 	RepoToken       = "repo-token"
+	RegistryAuth    = "registry-auth.yaml"
 	SecureBootDir   = "secureboot"
 	NodesDir        = "nodes"
 	TalosConfig     = "talosconfig"

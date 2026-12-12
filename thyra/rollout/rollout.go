@@ -93,9 +93,10 @@ type Runner struct {
 // from (render.InstallerImage).
 func InstallerImage(vars map[string]string) string { return render.InstallerImage(vars) }
 
-// Render renders every listed machine with the cluster's real secrets.
-func Render(res *plan.Result, bundle *secrets.Bundle) (map[string][]byte, error) {
-	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars}
+// Render renders every listed machine with the cluster's real secrets: the bundle, and
+// the secret documents that come with it (registry logins).
+func Render(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document) (map[string][]byte, error) {
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars, SecretDocs: secretDocs}
 	out := map[string][]byte{}
 
 	for _, m := range res.Inventory.Machines {

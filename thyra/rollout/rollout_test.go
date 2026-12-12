@@ -248,7 +248,7 @@ func (f *fixture) sync(t *testing.T) (*state.Rollout, map[string][]byte, error) 
 	var configs map[string][]byte
 
 	if res.Inventory != nil {
-		if configs, err = Render(res, f.bundle); err != nil {
+		if configs, err = Render(res, f.bundle, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

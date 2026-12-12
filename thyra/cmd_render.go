@@ -25,6 +25,7 @@ func cmdRender(args []string) error {
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
 	check := fs.Bool("check", false, "render and validate only, write nothing")
 	all := fs.Bool("all", false, "every machine in machines/")
+	registryAuth := registryAuthFlag(fs)
 
 	targets, err := parseArgs(fs, args)
 	if err != nil {
@@ -68,6 +69,12 @@ func cmdRender(args []string) error {
 	}
 
 	r := &render.Renderer{Dir: *dir, TalosVersion: inv.Spec.Talos.Version, Vars: vars}
+
+	if !*throwaway {
+		if r.SecretDocs, err = render.ReadSecretDocuments(*registryAuth); err != nil {
+			return err
+		}
+	}
 
 	if r.Secrets, err = loadSecrets(*secretsFile, *throwaway, r.TalosVersion); err != nil {
 		return err

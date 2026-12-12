@@ -10,6 +10,7 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 )
 
@@ -21,6 +22,7 @@ func cmdSync(args []string) error {
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
+	registryAuth := registryAuthFlag(fs)
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -65,7 +67,12 @@ func cmdSync(args []string) error {
 	var configs map[string][]byte
 
 	if res.Inventory != nil {
-		if configs, err = rollout.Render(res, bundle); err != nil {
+		docs, err := render.ReadSecretDocuments(*registryAuth)
+		if err != nil {
+			return err
+		}
+
+		if configs, err = rollout.Render(res, bundle, docs); err != nil {
 			return err
 		}
 

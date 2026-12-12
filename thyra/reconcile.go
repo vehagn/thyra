@@ -357,12 +357,12 @@ func (w *watcher) show(res *plan.Result) bool {
 // something to do. It reports whether a sync got somewhere, so the plan is refreshed at
 // once.
 func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
-	bundle, until, lends, ok := w.vault.get()
+	bundle, docs, until, lends, ok := w.vault.getAll()
 	if !ok || res.Inventory == nil || res.Plan.Phase != state.PhaseWaitingForSync {
 		return false
 	}
 
-	configs, err := rollout.Render(res, bundle)
+	configs, err := rollout.Render(res, bundle, docs)
 	if err != nil {
 		w.log.Error("render with the lent bundle failed", "err", err)
 

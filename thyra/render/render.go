@@ -46,6 +46,9 @@ type Renderer struct {
 	TalosVersion string // e.g. v1.14.7; sets the config version contract
 	Secrets      *secrets.Bundle
 	Vars         map[string]string
+	// SecretDocs come with the secrets, from outside git (ParseSecretDocuments): every
+	// machine gets them, last.
+	SecretDocs []Document
 }
 
 // Document is one more config document, from a file or generated.
@@ -84,7 +87,7 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 
 	// The hostname is the Machine's name, so a node folder doesn't have to repeat it.
 	hostname := Document{Name: "hostname", Data: []byte("apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: " + m.Name + "\n")}
-	docs := slices.Concat(common, []Document{hostname}, role, own)
+	docs := slices.Concat(common, []Document{hostname}, role, own, r.SecretDocs)
 
 	machineType := machine.TypeWorker
 	if m.Role == RoleControlPlane {

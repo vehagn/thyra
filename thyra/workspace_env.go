@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +16,12 @@ import (
 // absolute path), else THYRA_PATH, else talos.
 func clusterDir() string {
 	return env("THYRA_DIR", env("THYRA_PATH", plan.DefaultPath))
+}
+
+// registryAuthFlag is --registry-auth: Talos registry logins that go with the secrets.
+func registryAuthFlag(fs *flag.FlagSet) *string {
+	return fs.String("registry-auth", env("THYRA_REGISTRY_AUTH", ""),
+		"Talos RegistryAuthConfig documents, kept with the secrets and never in git: every machine gets them (THYRA_REGISTRY_AUTH)")
 }
 
 // allowedSignersDefault is where the keys Thyra trusts live on this workstation: outside
@@ -79,18 +86,19 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 	}
 
 	e := map[string]string{
-		"THYRA_DIR":         w.ClusterDir(),
-		"THYRA_REPO":        repo,
-		"THYRA_BRANCH":      w.Branch(),
-		"THYRA_PATH":        w.Path(),
-		"THYRA_STATE_DIR":   w.File(workspace.StateDir),
-		"THYRA_DATA":        w.File(workspace.StateDir),
-		"THYRA_SECRETS":     existing(w.File(workspace.SecretsBundle)),
-		"THYRA_TALOSCONFIG": existing(w.File(workspace.TalosConfig)),
-		"THYRA_KUBECONFIG":  existing(w.File(workspace.KubeConfig)),
-		"THYRA_URL":         spec.Thyra.URL,
-		"THYRA_LISTEN":      spec.Thyra.Listen,
-		"ACME_EMAIL":        spec.Thyra.ACMEEmail,
+		"THYRA_DIR":           w.ClusterDir(),
+		"THYRA_REPO":          repo,
+		"THYRA_BRANCH":        w.Branch(),
+		"THYRA_PATH":          w.Path(),
+		"THYRA_STATE_DIR":     w.File(workspace.StateDir),
+		"THYRA_DATA":          w.File(workspace.StateDir),
+		"THYRA_SECRETS":       existing(w.File(workspace.SecretsBundle)),
+		"THYRA_REGISTRY_AUTH": existing(w.File(workspace.RegistryAuth)),
+		"THYRA_TALOSCONFIG":   existing(w.File(workspace.TalosConfig)),
+		"THYRA_KUBECONFIG":    existing(w.File(workspace.KubeConfig)),
+		"THYRA_URL":           spec.Thyra.URL,
+		"THYRA_LISTEN":        spec.Thyra.Listen,
+		"ACME_EMAIL":          spec.Thyra.ACMEEmail,
 	}
 
 	if u, err := url.Parse(spec.Thyra.URL); err == nil && u.Hostname() != "" {

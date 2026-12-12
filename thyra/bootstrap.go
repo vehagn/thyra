@@ -442,7 +442,22 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	}
 
 	if o.installer != "" {
-		checkInstallerRepo(o.installer)
+		host := registryHost(o.installer)
+
+		if p.interactive() && !hasRegistryLogin(w, host) {
+			private, err := p.yesNo("Is it private, so the machines need a login to pull it?", host == "ghcr.io")
+			if err != nil {
+				return err
+			}
+
+			if private {
+				if err := askRegistryLogin(p, w, host); err != nil {
+					return err
+				}
+			}
+		}
+
+		checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
 	}
 
 	if !o.set["flux-operator"] && w.Context.Spec.Repository.URL != "" {
@@ -457,7 +472,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 // checkInstallerRepo checks that the installer can be pushed, and reminds that machines
 // must be able to pull it.
-func checkInstallerRepo(repo string) {
+func checkInstallerRepo(repo string, login bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -472,9 +487,12 @@ func checkInstallerRepo(repo string) {
 		s.succeed("you can push to %s", repo)
 	}
 
-	if strings.HasPrefix(repo, "ghcr.io/") {
+	switch {
+	case login:
+		okf("the machines pull it with the login in .thyra/%s", workspace.RegistryAuth)
+	case strings.HasPrefix(repo, "ghcr.io/"):
 		warnf("a new ghcr.io package starts private: make it public in its package settings once")
-		warnf("thyra has pushed it, or give the machines credentials to pull it")
+		warnf("thyra has pushed it, or keep a login for the machines: thyra talos registry-login ghcr.io")
 	}
 }
 
@@ -1262,7 +1280,7 @@ func (b *bootstrapper) install(ctx context.Context) error {
 	section("Install")
 	hintf("Thyra hands out the configs while it holds the secrets")
 
-	data, err := os.ReadFile(b.w.File(workspace.SecretsBundle))
+	data, err := lendBody(b.w.File(workspace.SecretsBundle), b.w.File(workspace.RegistryAuth))
 	if err != nil {
 		return err
 	}

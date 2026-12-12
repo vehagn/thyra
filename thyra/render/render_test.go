@@ -229,3 +229,30 @@ func copyDir(t *testing.T, from, to string) {
 		write(t, to, e.Name(), string(data))
 	}
 }
+
+// Registry logins come with the secrets, from outside git, and every machine gets them.
+func TestSecretDocuments(t *testing.T) {
+	docs, err := ParseSecretDocuments("auth", []byte("apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: me\npassword: s3cret\n"))
+	if err != nil || len(docs) != 1 {
+		t.Fatalf("docs %v, err %v", docs, err)
+	}
+
+	if _, err := ParseSecretDocuments("auth", []byte("apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [x]\n")); err == nil {
+		t.Error("a TimeSyncConfig went with the secrets")
+	}
+
+	dir := t.TempDir()
+	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+
+	r := newRenderer(t, dir)
+	r.SecretDocs = docs
+
+	res, err := r.Machine(Cluster{Name: "test", Endpoint: "https://192.0.2.10:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(string(res.Config), "kind: RegistryAuthConfig") || !strings.Contains(string(res.Config), "s3cret") {
+		t.Error("the registry login is not in the config")
+	}
+}
