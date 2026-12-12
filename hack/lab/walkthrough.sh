@@ -197,10 +197,15 @@ for a in "${addrs[@]}"; do
 done
 
 # zot_holds <repository>: zot has cached it, so the machines pulled through zot.
-zot_holds() { (cd "$repo" && thyra zot status) | grep -q -- "$1"; }
+# (thyra writes its report to stderr; captured whole, so no pipe ends early.)
+zot_holds() {
+  local out
+  out=$(cd "$repo" && thyra zot status 2>&1)
+  [[ "$out" == *"$1"* ]]
+}
 if [ "$WALK_SECUREBOOT" = true ]; then
   step "Check: the machines pulled the installer through zot"
-  run zot status | sed 's/^/   | /'
+  run zot status 2>&1 | sed 's/^/   | /'
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
 fi
 
