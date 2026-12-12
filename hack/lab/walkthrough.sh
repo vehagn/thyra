@@ -22,8 +22,11 @@ source hack/lab/lib.sh
 WALK_NODES=${WALK_NODES:-3}
 WALK_SECUREBOOT=${WALK_SECUREBOOT:-true}
 WALK_UPGRADE=${WALK_UPGRADE:-true}
-WALK_NAME=${WALK_NAME:-thyra-walkthrough}
+WALK_NAME=${WALK_NAME:-walk}
 WALK_DIR="$PWD/build/walkthrough"
+# The VMs' state: a short path, because swtpm's control socket lives under it and a unix
+# socket path may be at most 107 characters.
+WALK_STATE=${WALK_STATE:-/tmp/thyra-walkthrough}
 repo="$WALK_DIR/repo"
 registry_port=5000
 # Thyra runs in a container, so it reaches the repository and the registry at the host's
@@ -57,10 +60,10 @@ if [ "${1:-}" = destroy ]; then
   for p in "$WALK_DIR"/*.pid; do
     [ ! -f "$p" ] || kill "$(cat "$p")" 2> /dev/null || true
   done
-  if [ -d "$WALK_DIR/state/$WALK_NAME" ]; then
-    lab_sudo talosctl cluster destroy --name "$WALK_NAME" --state "$WALK_DIR/state"
+  if [ -d "$WALK_STATE/$WALK_NAME" ]; then
+    lab_sudo talosctl cluster destroy --name "$WALK_NAME" --state "$WALK_STATE"
   fi
-  [ -d "$WALK_DIR" ] && lab_sudo rm -rf "$WALK_DIR"
+  lab_sudo rm -rf "$WALK_DIR" "$WALK_STATE"
   echo "The walkthrough is gone."
   exit
 fi
@@ -71,7 +74,9 @@ for t in talosctl just go crane yq jq git openssl zstd kubectl curl; do require_
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 require_container_cli
-[ ! -d "$WALK_DIR" ] || die "$WALK_DIR exists: 'just lab walkthrough destroy' first"
+if [ -d "$WALK_DIR" ] || [ -d "$WALK_STATE" ]; then
+  die "$WALK_DIR or $WALK_STATE exists: 'just lab walkthrough destroy' first"
+fi
 
 # Everything the recipes keep outside the repository goes under the walkthrough's folder,
 # so your own Thyra state and signers are left alone.
@@ -176,7 +181,7 @@ note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ]
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
 mkdir -p "$WALK_DIR/talosctl"
-(cd "$WALK_DIR/talosctl" && lab_sudo talosctl cluster create dev --name "$WALK_NAME" --state "$WALK_DIR/state" \
+(cd "$WALK_DIR/talosctl" && lab_sudo talosctl cluster create dev --name "$WALK_NAME" --state "$WALK_STATE" \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \

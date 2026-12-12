@@ -171,3 +171,30 @@ func TestSyncCommand(t *testing.T) {
 		t.Fatalf("state %+v %+v", st, st.Rollout)
 	}
 }
+
+// Thyra's image has no /tmp: temporary files then go under the state folder.
+func TestEnsureTemp(t *testing.T) {
+	stateDir := t.TempDir()
+
+	t.Setenv("TMPDIR", filepath.Join(stateDir, "missing"))
+
+	if err := ensureTemp(stateDir); err != nil {
+		t.Fatal(err)
+	}
+
+	dir, err := os.MkdirTemp("", "x-")
+	if err != nil {
+		t.Fatalf("no temporary folder after ensureTemp: %v", err)
+	}
+
+	if want := filepath.Join(stateDir, "tmp"); filepath.Dir(dir) != want {
+		t.Errorf("temporary files in %s, want %s", filepath.Dir(dir), want)
+	}
+
+	// With a usable folder it changes nothing.
+	t.Setenv("TMPDIR", stateDir)
+
+	if err := ensureTemp(stateDir); err != nil || os.TempDir() != stateDir {
+		t.Errorf("ensureTemp changed a usable TMPDIR: %s %v", os.TempDir(), err)
+	}
+}

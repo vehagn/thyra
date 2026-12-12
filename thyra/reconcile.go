@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -67,6 +68,10 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 		return nil, err
 	}
 
+	if err := ensureTemp(string(dir)); err != nil {
+		return nil, err
+	}
+
 	kube, dyn, err := o.kube()
 	if err != nil {
 		return nil, err
@@ -88,6 +93,31 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 			}
 		},
 	}, nil
+}
+
+// ensureTemp makes sure there is somewhere for temporary files. Thyra's image is built
+// from scratch and has no /tmp, and in a pod the root filesystem is read-only, so when
+// the usual folder can't be written, temporary files go under the state folder.
+func ensureTemp(stateDir string) error {
+	if probe, err := os.MkdirTemp("", "thyra-probe-"); err == nil {
+		return os.Remove(probe)
+	}
+
+	tmp := filepath.Join(stateDir, "tmp")
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		return fmt.Errorf("no folder for temporary files: %w", err)
+	}
+
+	// What a crash left behind. Another Thyra may share the folder, so only old entries.
+	if entries, err := os.ReadDir(tmp); err == nil {
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
+				_ = os.RemoveAll(filepath.Join(tmp, e.Name()))
+			}
+		}
+	}
+
+	return os.Setenv("TMPDIR", tmp)
 }
 
 // talos is a client for the control planes, or nil without a talosconfig. A failure
