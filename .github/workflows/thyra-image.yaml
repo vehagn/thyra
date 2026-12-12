@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ["thyra/v*"]
-    paths: ["thyra/**", "talos/**", ".github/workflows/thyra-image.yaml"]
+    paths: ["thyra/**", "talos/**", "charts/**", ".github/workflows/thyra-image.yaml"]
   pull_request:
-    paths: ["thyra/**", "talos/**", ".github/workflows/thyra-image.yaml"]
+    paths: ["thyra/**", "talos/**", "charts/**", ".github/workflows/thyra-image.yaml"]
 
 permissions:
   contents: read
@@ -35,10 +35,22 @@ jobs:
         run: |
           set -a; source talos/versions.env; set +a
           SCHEMATIC_ID=check go run -C thyra . render --talos ../talos --check --throwaway-secrets --all
+      # thyra/v0.1.0 is image v0.1.0 and chart 0.1.0; other runs build "dev".
       - name: Image tag
         id: tag
         run: |
-          if [ "$GITHUB_REF_TYPE" = tag ]; then echo "tag=${GITHUB_REF_NAME#thyra/}"; else echo "tag=dev"; fi >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then tag=${GITHUB_REF_NAME#thyra/}; else tag=dev; fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ "$tag" = dev ]; then echo "chart=0.0.0-dev"; else echo "chart=${tag#v}"; fi >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@v4
+      # The Helm chart, published next to the image as an OCI artifact:
+      # oci://ghcr.io/vehagn/thyra/charts/thyra
+      - name: Chart
+        run: |
+          helm lint charts/thyra
+          helm template thyra charts/thyra --namespace thyra > /dev/null
+          helm package charts/thyra --destination build/chart \
+            --version "${{ steps.tag.outputs.chart }}" --app-version "${{ steps.tag.outputs.tag }}"
       # The Containerfile cross-compiles in its build stage and has no RUN in the final
       # stage, so no emulation is needed for arm64.
       - name: Build
@@ -59,3 +71,10 @@ jobs:
           registry: ghcr.io/${{ github.repository }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push chart
+        if: github.ref_type == 'tag'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm push build/chart/thyra-${{ steps.tag.outputs.chart }}.tgz "oci://ghcr.io/${GITHUB_REPOSITORY}/charts"

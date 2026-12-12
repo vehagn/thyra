@@ -1,0 +1,7 @@
+Thyra follows {{ .Values.repo.url }} ({{ .Values.repo.branch }}) and serves https://{{ .Values.domain }}:{{ .Values.service.port }}.
+
+It needs the Secret "{{ .Values.existingSecret }}" in {{ .Release.Namespace }}: run `just thyra cluster-secret`.
+Then move the laptop's state over with `just thyra handover <address>:{{ .Values.service.port }}`,
+and point {{ .Values.domain }} at the Service's address:
+
+  kubectl -n {{ .Release.Namespace }} get service {{ .Release.Name }}

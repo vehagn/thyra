@@ -1,0 +1,11 @@
+apiVersion: v2
+name: thyra
+description: Thyra, the door for Talos machines and the reconciler that follows signed commits
+type: application
+home: https://github.com/vehagn/thyra
+sources:
+  - https://github.com/vehagn/thyra
+# CI sets both from the thyra/v* tag when it publishes the chart, so a chart always
+# matches the image of the same release: thyra/v0.1.0 is chart 0.1.0 and image v0.1.0.
+version: 0.0.0-dev
+appVersion: dev

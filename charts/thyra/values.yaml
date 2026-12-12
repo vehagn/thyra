@@ -1,0 +1,60 @@
+image:
+  repository: ghcr.io/vehagn/thyra/thyra
+  # Defaults to the chart's appVersion, the image of the same release.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+# Where nodes reach Thyra. With THYRA_TLS=acme it is also the name of the certificate.
+domain: thyra.example.com
+
+# The repository Thyra follows, and its branch.
+repo:
+  url: https://github.com/vehagn/thyra
+  branch: main
+
+# The Secret made outside git (`just thyra cluster-secret`): the admin token hash, the
+# web password hash, allowed_signers, and either the Cloudflare token and ACME email
+# (THYRA_TLS=acme) or tls.crt and tls.key from a private CA (THYRA_TLS=files).
+# allowed_signers must never come from the repository, or a commit could trust itself.
+existingSecret: thyra
+
+# More environment variables for Thyra, e.g. THYRA_MAX_TTL.
+extraEnv: []
+
+# The state folder (last applied commit, redacted renders, rollout progress, git cache)
+# and the ACME account and certificate. No secrets: losing it costs a re-read of the live
+# configs and a new certificate.
+persistence:
+  size: 1Gi
+  # Empty uses the cluster's default storage class.
+  storageClass: ""
+
+service:
+  type: LoadBalancer
+  port: 8443
+  # A fixed address for the DNS record, e.g. lbipam.cilium.io/ips: 10.0.50.20
+  annotations: {}
+  loadBalancerClass: ""
+
+rbac:
+  # Rules for condition gates in talos/rollout.yaml: one for every resource a gate reads.
+  # E.g. for a Rook Ceph health gate:
+  #   - apiGroups: [ceph.rook.io]
+  #     resources: [cephclusters]
+  #     verbs: [get]
+  gateRules: []
+  # The sync lease lives here, so the laptop's Thyra and the cluster's share it during
+  # the handover. Change it only together with every Thyra that syncs this cluster.
+  leaseNamespace: kube-system
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

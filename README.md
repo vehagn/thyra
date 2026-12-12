@@ -86,7 +86,7 @@ thyra/                Thyra (Go)
   rollout/            sync: dry-run, apply, drain, upgrade, bootstrap, sync lease
   state/              what Thyra remembers between runs
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
-deploy/thyra/         Thyra in the cluster, for Flux
+charts/thyra/         Thyra in the cluster: the Helm chart, published as OCI
 hack/lab/             the test lab: Talos VMs that boot like the H5s
 docs/sketches/        untested designs (the in-cluster boot medium writer)
 hack/flash.sh         writes and verifies a boot medium (`just node flash`)
@@ -113,7 +113,7 @@ flowchart TB
   end
   subgraph s2["2. Handover"]
     direction LR
-    b1["Flux deploys<br/>deploy/thyra/"] --> b2["thyra handover<br/>(state, no secrets)"] --> b3["DNS name moves<br/>to the cluster"]
+    b1["Flux installs<br/>the Thyra chart"] --> b2["thyra handover<br/>(state, no secrets)"] --> b3["DNS name moves<br/>to the cluster"]
   end
   subgraph s3["3. Day two, in the cluster"]
     direction LR
@@ -578,7 +578,7 @@ sequenceDiagram
   participant D as DNS
 
   Y->>C: just thyra cluster-secret<br/>(tokens, password hash, allowed_signers)
-  F->>C: deploy/thyra/: Deployment, PVC,<br/>LoadBalancer Service, RBAC
+  F->>C: Helm chart: Deployment, PVC,<br/>LoadBalancer Service, RBAC
   C->>C: own certificate for the same name (DNS-01)
   Y->>L: just thyra handover, to the LB address
   L->>C: PUT /v1/state (applied commit, redacted renders, no secrets)
@@ -589,6 +589,21 @@ sequenceDiagram
 ```
 
 *The handover. Nodes keep asking the same name, so nothing on them changes.*
+
+Thyra is installed with its Helm chart (`charts/thyra`). Each `thyra/v*` release publishes
+the chart next to the image, as `oci://ghcr.io/vehagn/thyra/charts/thyra` with the same
+version: tag `thyra/v0.1.0` is chart `0.1.0`, which runs image `v0.1.0`. With Flux that is an
+`OCIRepository` and a `HelmRelease`. By hand it is
+
+```
+helm install thyra oci://ghcr.io/vehagn/thyra/charts/thyra --version 0.1.0 \
+  --namespace thyra --set domain=thyra.stonegarden.dev
+```
+
+The values that matter are `domain`, `repo.url`, `persistence.storageClass`,
+`service.annotations` (a fixed address for the DNS record) and `rbac.gateRules` (what the
+condition gates in `talos/rollout.yaml` read, e.g. Rook's `cephclusters`). See
+`charts/thyra/values.yaml`. `just thyra chart` lints and renders it as CI does.
 
 The Secret is made outside git on purpose. A signer list that came from the repository
 would let a commit trust itself. For the same reason, Flux should verify commit

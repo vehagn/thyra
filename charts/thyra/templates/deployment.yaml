@@ -1,0 +1,96 @@
+# One Thyra. Recreate, never two at once: the sync lease guards the cluster, and the state
+# folder is a single-writer volume.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "thyra.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "thyra.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "thyra.selector" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: thyra
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [serve]
+          ports:
+            - name: https
+              containerPort: 8443
+          env:
+            - name: THYRA_DOMAIN
+              value: {{ required "domain is where nodes reach Thyra" .Values.domain | quote }}
+            - name: THYRA_DATA
+              value: /data/acme
+            - name: THYRA_STATE_DIR
+              value: /data/state
+            - name: THYRA_REPO
+              value: {{ required "repo.url is the repository Thyra follows" .Values.repo.url | quote }}
+            - name: THYRA_BRANCH
+              value: {{ .Values.repo.branch | quote }}
+            - name: THYRA_ALLOWED_SIGNERS
+              value: /etc/thyra/allowed_signers
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.existingSecret }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: secret
+              mountPath: /etc/thyra
+              readOnly: true
+          readinessProbe:
+            tcpSocket:
+              port: https
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}
+        # allowed_signers, and tls.crt and tls.key with a private CA (reloaded hourly, so
+        # renewing is re-running `just thyra cluster-secret`).
+        - name: secret
+          secret:
+            secretName: {{ .Values.existingSecret }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

@@ -142,7 +142,9 @@ cluster-secret:
     require_var THYRA_ADMIN_TOKEN "run 'just thyra init'"
     require_var THYRA_ADMIN_PASSWORD_HASH "run 'just thyra password'"
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
-    kubectl create namespace thyra --dry-run=client -o yaml | kubectl apply -f -
+    # The namespace the chart installs into, at the restricted Pod Security level.
+    kubectl create namespace thyra --dry-run=client -o yaml |
+      kubectl label --local -f - pod-security.kubernetes.io/enforce=restricted -o yaml | kubectl apply -f -
     # The Secret's keys are both env (THYRA_*) and files under /etc/thyra.
     if [ "$THYRA_TLS" = files ]; then
       require_file "$THYRA_TLS_CERT" "run 'just thyra ca'"
@@ -165,3 +167,8 @@ handover connect:
 ui:
     @{{lib}}; open "$THYRA_URL" 2>/dev/null || xdg-open "$THYRA_URL"
 
+
+# Lint and render the Helm chart (charts/thyra) as CI does before it publishes it
+chart:
+    helm lint charts/thyra
+    helm template thyra charts/thyra --namespace thyra > /dev/null
