@@ -75,6 +75,7 @@ type bootstrapOptions struct {
 	flux         bool
 	fluxPath     string
 	yes          bool
+	set          map[string]bool // the flags given
 
 	// bootstrap only
 	nodes         string
@@ -129,6 +130,9 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 	default:
 		return errors.New("name one folder")
 	}
+
+	o.set = map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 
 	if o.newBranch && o.branch == "" {
 		return errors.New("--new-branch needs --branch")
@@ -379,6 +383,10 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		}
 	}
 
+	if err := askImageOptions(p, w, o, name); err != nil {
+		return nil, err
+	}
+
 	if o.secureBoot && o.installer == "" {
 		return nil, errors.New("--secure-boot needs --installer: the repository your signed installer goes to, e.g. ghcr.io/<you>/talos-installer")
 	}
@@ -409,6 +417,65 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 	fileTree(written)
 
 	return written, nil
+}
+
+// askImageOptions asks, when no flag said, for Secure Boot, the installer's repository and
+// the Flux Operator, and checks that the installer can be pushed.
+func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, name string) error {
+	var err error
+
+	if !o.set["secure-boot"] {
+		if o.secureBoot, err = p.yesNo("Secure Boot, with signing keys of your own? Machines then boot only what you sign", false); err != nil {
+			return err
+		}
+	}
+
+	if o.secureBoot && o.installer == "" && p.interactive() {
+		hintf("the installer is the image machines install and upgrade Talos from; with Secure Boot")
+		hintf("thyra builds it signed with your keys and pushes it to a registry repository of yours")
+
+		for o.installer == "" {
+			if o.installer, err = p.ask("Registry repository for it, without a tag (e.g. ghcr.io/<you>/talos-installer)", ""); err != nil {
+				return err
+			}
+		}
+	}
+
+	if o.installer != "" {
+		checkInstallerRepo(o.installer)
+	}
+
+	if !o.set["flux-operator"] && w.Context.Spec.Repository.URL != "" {
+		path := orDefault(o.fluxPath, "clusters/"+name)
+		if o.flux, err = p.yesNo("Add the Flux Operator, with a FluxInstance that syncs "+path+"/?", false); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkInstallerRepo checks that the installer can be pushed, and reminds that machines
+// must be able to pull it.
+func checkInstallerRepo(repo string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	s := begin("checking that you can push to %s", repo)
+
+	if err := imager.CanPush(ctx, repo); err != nil {
+		host, _, _ := strings.Cut(repo, "/")
+		s.fail("can't push to %s yet", repo)
+		hintf("%s", truncate(err.Error(), 160))
+		warnf("log in before thyra bootstrap pushes the installer there: docker login %s (or podman login %s)", host, host)
+	} else {
+		s.succeed("you can push to %s", repo)
+	}
+
+	if strings.HasPrefix(repo, "ghcr.io/") {
+		warnf("a new ghcr.io package starts private: make it public in its package settings once")
+		warnf("thyra has pushed it, or give the machines credentials to pull it")
+	}
 }
 
 // ensureSecrets makes what is missing in .thyra: the bundle, the admin token, the

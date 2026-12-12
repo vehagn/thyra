@@ -74,6 +74,35 @@ func (p *prompter) confirm(question string) (bool, error) {
 	}
 }
 
+// yesNo asks a yes/no question with a default; without a terminal, or with --yes, it is
+// the default.
+func (p *prompter) yesNo(question string, def bool) (bool, error) {
+	if !p.interactive() {
+		return def, nil
+	}
+
+	hint := "y/N"
+	if def {
+		hint = "Y/n"
+	}
+
+	fmt.Fprint(p.out, promptLine(question, hint))
+
+	line, err := p.in.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "":
+		return def, nil
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // password reads a password twice without echo on a terminal, or once, as a line, from
 // standard input otherwise.
 func (p *prompter) password(question string) (string, error) {

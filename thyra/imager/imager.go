@@ -21,8 +21,10 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
 	"github.com/vehagn/thyra/thyra/internal/schematic"
@@ -310,6 +312,34 @@ func Exists(ctx context.Context, ref string) (bool, error) {
 	}
 
 	return false, err
+}
+
+// CanPush checks that this machine may push to repo, with the credentials docker login
+// or podman login keep. An error says why not.
+func CanPush(ctx context.Context, repo string) error {
+	var opts []name.Option
+	if Insecure(repo) {
+		opts = append(opts, name.Insecure)
+	}
+
+	ref, err := name.ParseReference(repo+":thyra-push-check", opts...)
+	if err != nil {
+		return err
+	}
+
+	t := remote.DefaultTransport
+	if tr, ok := t.(*http.Transport); ok {
+		t = tr.Clone()
+	}
+
+	err = remote.CheckPushPermission(ref, authn.DefaultKeychain, t)
+
+	var terr *transport.Error
+	if errors.As(err, &terr) && (terr.StatusCode == http.StatusUnauthorized || terr.StatusCode == http.StatusForbidden) {
+		return errors.New("not logged in there, or that login may not push to it")
+	}
+
+	return err
 }
 
 // FlashScript writes an image to a removable boot medium and reads it back, with checks
