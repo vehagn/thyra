@@ -71,7 +71,7 @@ func cmdRender(args []string) error {
 	r := &render.Renderer{Dir: *dir, TalosVersion: inv.Spec.Talos.Version, Vars: vars}
 
 	if !*throwaway {
-		if r.SecretDocs, err = render.ReadSecretDocuments(*registryAuth); err != nil {
+		if r.SecretDocs, err = readRegistryAuth(*registryAuth); err != nil {
 			return err
 		}
 	}

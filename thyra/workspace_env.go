@@ -27,27 +27,27 @@ func registryAuthFlag(fs *flag.FlagSet) *string {
 // allowedSignersDefault is where the keys Thyra trusts live on this workstation: outside
 // every repository, so a commit can never change them.
 func allowedSignersDefault() string {
-	dir := os.Getenv("XDG_CONFIG_HOME")
-	if dir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return ""
-		}
-
-		dir = filepath.Join(home, ".config")
+	if dir := userConfigDir(); dir != "" {
+		return filepath.Join(dir, "allowed_signers")
 	}
 
-	return filepath.Join(dir, "thyra", "allowed_signers")
+	return ""
 }
 
 // findWorkspace is the workspace the current folder is in: THYRA_WORKSPACE if set (off:
-// none), else .thyra in this folder or one above it.
+// none), else .thyra in this folder or one above it, else the current cluster in
+// ~/.config/thyra/config.yaml (thyra context).
 func findWorkspace() (*workspace.Workspace, error) {
 	switch root := os.Getenv("THYRA_WORKSPACE"); root {
 	case "off":
 		return nil, workspace.ErrNotFound
 	case "":
-		return workspace.Find(".")
+		w, err := workspace.Find(".")
+		if errors.Is(err, workspace.ErrNotFound) {
+			return currentClusterWorkspace()
+		}
+
+		return w, err
 	default:
 		return workspace.Open(root)
 	}

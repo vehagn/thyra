@@ -134,6 +134,10 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 	o.set = map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
 
+	if err := applyUserDefaults(o); err != nil {
+		return err
+	}
+
 	if o.newBranch && o.branch == "" {
 		return errors.New("--new-branch needs --branch")
 	}
@@ -236,6 +240,13 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	if err := ensureSecrets(p, w, &inv.Spec); err != nil {
 		return nil, nil, err
+	}
+
+	// Known on this workstation, so thyra works outside the checkout too.
+	if err := rememberCluster(inv.Cluster.Name, w.Root); err != nil {
+		warnf("could not add it to %s: %v", userConfigFile(), err)
+	} else {
+		okf("thyra knows %s now, and acts on it outside its repository too (thyra context)", ui.style(styleBold, inv.Cluster.Name))
 	}
 
 	return w, written, nil
@@ -451,7 +462,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 			}
 
 			if private {
-				if err := askRegistryLogin(p, w, host); err != nil {
+				if err := askRegistryLogin(p, w.File(workspace.RegistryAuth), host); err != nil {
 					return err
 				}
 			}

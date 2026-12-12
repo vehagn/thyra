@@ -122,6 +122,49 @@ spec:
 
 On your machine Thyra follows the checkout itself, so it needs no access to the remote.
 
+#### Your own settings, for every cluster
+
+`~/.config/thyra/` (or `$XDG_CONFIG_HOME/thyra`, on macOS too) holds what is yours rather
+than one cluster's:
+
+```
+~/.config/thyra/
+  allowed_signers        the SSH keys whose signed commits Thyra applies
+  config.yaml            UserConfig: the clusters thyra knows, the current one, your defaults
+  registry-auth.yaml     registry logins every cluster's machines get (registry-login --user)
+```
+
+`thyra init` remembers each cluster it makes. Outside a cluster repository, thyra acts on
+the current one, like a kube context; inside one, that repository wins.
+
+```sh
+thyra context                  # the clusters thyra knows, * marks the current one
+thyra context use home         # act on home from anywhere
+thyra context add ~/src/lab    # a checkout thyra didn't make, e.g. a fresh clone
+thyra context remove lab       # forget it; the folder stays as it is
+```
+
+The defaults are what `thyra init` asks with, so you don't repeat them for each cluster:
+
+```yaml
+apiVersion: thyroros.dev/v1alpha1
+kind: UserConfig
+metadata:
+  name: user
+spec:
+  defaults:
+    arch: arm64
+    tls: private-ca
+    secureBoot: true
+    installer: zot.example.com:5000/talos/installer
+    fluxOperator: true
+```
+
+A setting comes from the first of: a flag, a `THYRA_*` variable, the repository's `.thyra/`,
+`~/.config/thyra`, the built-in default. Per-cluster secrets never go in
+`~/.config/thyra`: they stay in the repository's `.thyra/`. Registry logins may be in
+both; the repository's wins for the same registry.
+
 ### Flux
 
 `--flux-operator` (with `thyra init`, or the first `thyra bootstrap`) adds two Talos
@@ -840,7 +883,8 @@ the repository, the secrets or Thyra's URL.
 | `thyra serve` | the server: enrolment, web page, admin API, and following the repository |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
-| `thyra talos registry-login <host>` | keep a login the machines pull images with (a private installer, zot) |
+| `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
+| `thyra context [list\|use\|add\|remove\|current]` | the clusters thyra knows, and which one it acts on outside a repository |
 | `thyra render <name>… \| --all` | render and validate machine configs |
 | `thyra plan` | what the signed head would change |
 | `thyra status` | the rollout: state, machine, step and gates |

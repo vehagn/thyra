@@ -10,7 +10,6 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 )
 
@@ -67,7 +66,7 @@ func cmdSync(args []string) error {
 	var configs map[string][]byte
 
 	if res.Inventory != nil {
-		docs, err := render.ReadSecretDocuments(*registryAuth)
+		docs, err := readRegistryAuth(*registryAuth)
 		if err != nil {
 			return err
 		}

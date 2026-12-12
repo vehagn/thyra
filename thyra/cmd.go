@@ -71,17 +71,18 @@ func in(id string, cmds ...*cobra.Command) []*cobra.Command {
 	return cmds
 }
 
-// noWorkspace are the commands that run outside a cluster repository with a broken .thyra.
+// noWorkspace are the commands that don't take their settings from a workspace: init and
+// bootstrap find their own, and the rest need none.
 var noWorkspace = map[string]bool{
 	"thyra": true, "help": true, "version": true, "hash-password": true, "completion": true, "man": true,
-	"__complete": true, "__completeNoDesc": true,
+	"__complete": true, "__completeNoDesc": true, "init": true, "bootstrap": true,
+	"list": true, "use": true, "add": true, "remove": true, "current": true, "context": true,
 }
 
-// newRoot is thyra's command tree. The workspace's settings (.thyra) are in the
-// environment first, so the flags' defaults show them.
+// newRoot is thyra's command tree. Before a command runs, the workspace's settings
+// (.thyra, or the current cluster's) go into the environment, so its flags default to them.
 func newRoot() *cobra.Command {
 	cobra.EnableCommandSorting = false
-	wsErr := applyWorkspace()
 
 	root := &cobra.Command{
 		Use:   "thyra",
@@ -108,11 +109,11 @@ thyra sync`,
 			return c.Help()
 		},
 		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
-			if wsErr != nil && !noWorkspace[c.Name()] {
-				return wsErr
+			if noWorkspace[c.Name()] {
+				return nil
 			}
 
-			return nil
+			return applyWorkspace()
 		},
 	}
 
@@ -192,6 +193,17 @@ thyra sync`,
 		leaf("talosconfig", "Your own access to the machines, for talosctl", cmdTalosConfig),
 		leaf("kubeconfig", "Your own access to Kubernetes, for kubectl", cmdKubeConfig),
 	)...)
+	contextCmd := group("context", "The clusters thyra knows, and which one it acts on outside their repositories",
+		leaf("list", "List them; * marks the current one", cmdContextList),
+		leaf("use <name>", "Act on this one outside every cluster repository", cmdContextUse),
+		leaf("add [folder]", "Add a cluster repository's checkout", cmdContextAdd),
+		leaf("remove <name>", "Forget one (its folder stays)", cmdContextRemove),
+		leaf("current", "The cluster thyra acts on here", cmdContextCurrent),
+	)
+	contextCmd.RunE = func(c *cobra.Command, _ []string) error { return cmdContextList(nil) }
+	contextCmd.Aliases = []string{"contexts"}
+
+	root.AddCommand(in("start", contextCmd)...)
 	root.AddCommand(leaf("version", "Thyra's version, and the Talos version it knows", cmdVersion), hash)
 
 	root.SilenceErrors, root.SilenceUsage = true, true

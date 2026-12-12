@@ -144,26 +144,22 @@ func lendBody(bundleFile, docsFile string) ([]byte, error) {
 		return nil, err
 	}
 
-	if docsFile == "" {
-		return data, nil
-	}
-
-	docs, err := os.ReadFile(docsFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return data, nil
-	}
-
+	docs, err := registryAuthDocs(docsFile)
 	if err != nil {
 		return nil, err
 	}
 
 	defer clear(docs)
 
-	if _, err := render.ParseSecretDocuments(docsFile, docs); err != nil {
+	if len(docs) == 0 {
+		return data, nil
+	}
+
+	if _, err := render.ParseSecretDocuments("registry logins", docs); err != nil {
 		return nil, err
 	}
 
-	return append(append(data, []byte("\n---\n")...), docs...), nil
+	return append(append(data, '\n'), docs...), nil
 }
 
 // handleUnlock lends the bundle: PUT /v1/unlock?ttl=2h with the bundle as the body.
