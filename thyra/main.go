@@ -100,6 +100,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		maxEntries = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
 		interval   = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to fetch the repository")
 		gitOpts    = addGitFlags(fs)
+		publish    = fs.String("publish", env("THYRA_PUBLISH", "auto"), "write the status mirror, the thyroros.dev Cluster, Machines and RolloutPolicy with their status, into the cluster: auto (when Thyra runs in it), true (also with --kubeconfig) or false")
 	)
 
 	if pos, err := parseArgs(fs, args); err != nil {
@@ -147,6 +148,10 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		srv.vault = newVault()
 		srv.watch = &watcher{planner: planner, interval: *interval, log: log,
 			opts: gitOpts, vault: srv.vault, store: srv.store}
+
+		if srv.watch.pub, err = gitOpts.publisher(*publish, log); err != nil {
+			return err
+		}
 		go srv.watch.run(ctx)
 	}
 

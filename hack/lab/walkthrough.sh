@@ -260,6 +260,49 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
 fi
 
+step "9. The status mirror: the commit and each machine as Kubernetes objects"
+note "what Thyra publishes once it runs in the cluster; the chart's CRDs and admission policy,"
+note "and thyra serve --publish true with the kubeconfig in .thyra, stand in for the chart here"
+kubectl apply --server-side -f charts/thyra/crds/ > /dev/null
+kubectl wait --for=condition=Established --timeout=60s \
+  crd/clusters.thyroros.dev crd/machines.thyroros.dev crd/rolloutpolicies.thyroros.dev > /dev/null
+me=$(kubectl auth whoami -o jsonpath='{.status.userInfo.username}')
+if command -v helm > /dev/null; then
+  # This walkthrough's thyra serve uses the admin kubeconfig, so the admin is the writer.
+  helm template thyra charts/thyra --namespace thyra --set domain=thyra.example.com \
+    --set repo.url=https://example.com/cluster --set "mirror.writers={$me}" \
+    --show-only templates/mirror.yaml | kubectl apply -f - > /dev/null
+else
+  note "no helm: the admission policy check is skipped"
+fi
+(cd "$repo" && exec "$WALK_DIR/bin/thyra" serve --publish true --listen 127.0.0.1:18443) \
+  > "$WALK_DIR/serve.log" 2>&1 &
+echo $! > "$WALK_DIR/serve.pid"
+start=$SECONDS
+until kubectl wait --for=condition=Ready tcluster/walkthrough --timeout=5s > /dev/null 2>&1; do
+  if [ $((SECONDS - start)) -ge 180 ]; then
+    sed 's/^/   | /' "$WALK_DIR/serve.log"
+    kubectl get tcluster -o yaml 2>&1 | sed 's/^/   | /'
+    die "the Cluster didn't become Ready"
+  fi
+  sleep 5
+done
+note "the Cluster is Ready (after $((SECONDS - start))s)"
+kubectl get tcluster,tmachine | sed 's/^/   | /'
+ready=$(kubectl get tmachine -o json | jq '[.items[] | select(any(.status.conditions[]?; .type == "Ready" and .status == "True"))] | length')
+[ "$ready" = "$WALK_NODES" ] || die "$ready of $WALK_NODES Machines are Ready"
+head=$(kubectl get tcluster walkthrough -o jsonpath='{.status.commit}')
+[ "$head" = "$(git -C "$repo" rev-parse HEAD)" ] || die "the Cluster shows $head, not the head commit"
+note "the Cluster shows the head commit, and every Machine is Ready"
+if command -v helm > /dev/null; then
+  if kubectl --as=intruder --as-group=system:masters label tmachine node-1 walkthrough=edited 2> "$WALK_DIR/refused.txt"; then
+    die "a cluster admin other than Thyra could edit the mirror"
+  fi
+  grep -q "only Thyra writes them" "$WALK_DIR/refused.txt" || { cat "$WALK_DIR/refused.txt"; die "refused, but not by the policy"; }
+  note "a cluster admin's edit is refused: $(head -c 160 "$WALK_DIR/refused.txt")"
+fi
+kill "$(cat "$WALK_DIR/serve.pid")" && rm "$WALK_DIR/serve.pid"
+
 step "Done"
 run plan
 note "The cluster is up. 'just lab walkthrough destroy' removes it."

@@ -32,6 +32,10 @@ test:
 image tag="dev":
     @source hack/lib.sh; require_container_cli; {{container_cli}} build -f thyra/Containerfile --build-arg VERSION={{tag}} -t {{thyra_image}}:{{tag}} thyra
 
+# Make the chart's CRDs (charts/thyra/crds) again from the status mirror's Go types (thyra/api/mirror)
+crds:
+    go -C thyra generate ./api/mirror
+
 # Lint and render the Helm chart (charts/thyra) as CI does before it publishes it
 chart:
     helm lint charts/thyra --set {{chart_check_values}}

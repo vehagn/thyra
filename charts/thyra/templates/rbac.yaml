@@ -26,6 +26,19 @@ rules:
   - apiGroups: [""]
     resources: [pods/eviction]
     verbs: [create]
+  {{- if .Values.mirror.enabled }}
+  # the status mirror: the commit's Cluster, Machines and RolloutPolicy, their status,
+  # and Events for each rollout step
+  - apiGroups: [thyroros.dev]
+    resources: [clusters, machines, rolloutpolicies]
+    verbs: [get, list, create, patch, update, delete]
+  - apiGroups: [thyroros.dev]
+    resources: [clusters/status, machines/status, rolloutpolicies/status]
+    verbs: [get, patch, update]
+  - apiGroups: [""]
+    resources: [events]
+    verbs: [create]
+  {{- end }}
   {{- with .Values.rbac.gateRules }}
   # condition gates
   {{- toYaml . | nindent 2 }}

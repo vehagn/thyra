@@ -257,6 +257,9 @@ type watcher struct {
 	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
 	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
 
+	// pub writes the status mirror into the cluster; nil without one.
+	pub *publisher
+
 	pokeCh  chan struct{}
 	syncing atomic.Bool
 	// held is the commit and lend whose rollout failed: it isn't retried until a new
@@ -274,6 +277,10 @@ type watcher struct {
 
 func (w *watcher) run(ctx context.Context) {
 	defer w.planner.Source.Close()
+
+	if w.pub != nil {
+		go w.publishLoop(ctx)
+	}
 
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
@@ -326,9 +333,60 @@ func (w *watcher) refresh(ctx context.Context) {
 		return
 	}
 
+	if w.pub != nil && res.Inventory != nil {
+		w.pub.specs(ctx, res.Dir, res.Plan.Hash)
+		w.publish(ctx)
+	}
+
 	if w.act(ctx, res) {
 		w.poke()
 	}
+
+	w.publish(ctx)
+}
+
+// publishLoop keeps the status mirror up to date during a sync, which refresh waits for.
+func (w *watcher) publishLoop(ctx context.Context) {
+	t := time.NewTicker(publishEvery)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if w.syncing.Load() {
+				w.publish(ctx)
+			}
+		}
+	}
+}
+
+// publish writes the status mirror from the latest plan, rollout, state, machine table
+// and lend.
+func (w *watcher) publish(ctx context.Context) {
+	if w.pub == nil {
+		return
+	}
+
+	v := view{enrolment: map[string]string{}}
+	v.plan, v.rollout, v.err = w.snapshot()
+
+	if st, err := w.planner.State.Load(); err == nil {
+		v.state = st
+	}
+
+	if w.store != nil {
+		for _, m := range w.store.List() {
+			v.enrolment[m.UUID] = string(m.State)
+		}
+	}
+
+	if _, _, until, _, ok := w.vault.getAll(); ok {
+		v.lentUntil = until
+	}
+
+	w.pub.status(ctx, v)
 }
 
 // show makes res the latest plan, and reports whether that worked.

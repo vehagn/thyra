@@ -280,6 +280,7 @@ spec:
 ```
 thyra/                Thyra (Go): the CLI and the server
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context, UserConfig
+  api/mirror/         the status mirror's types, which the chart's CRDs are generated from
   scaffold/           what thyra init writes into a cluster's repository
   workspace/          the .thyra folder
   keys/               secrets bundle, private CA, Secure Boot keys
@@ -292,7 +293,7 @@ thyra/                Thyra (Go): the CLI and the server
   rollout/            sync: dry-run, apply, drain, upgrade, bootstrap, sync lease
   state/              what Thyra remembers between runs
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
-charts/thyra/         Thyra in the cluster: the Helm chart, published as OCI
+charts/thyra/         Thyra in the cluster: the Helm chart, published as OCI, with the CRDs
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 Secure Boot; docs/sketches/ has untested designs
 .devcontainer/        development container with every tool the recipes need
@@ -778,6 +779,37 @@ During the move both Thyras can see the cluster. Every sync, from either one, ho
 the same time. Before the cluster has an API there is nothing to hold a lease in, and only
 the laptop exists.
 
+#### The status mirror: kubectl get tcluster,tmachine
+
+Once it runs in the cluster, Thyra publishes what it follows as `thyroros.dev` objects: the
+commit's Cluster, a Machine for each file in `machines/`, and the RolloutPolicy. Their
+spec is a copy of the signed commit; their status is Thyra's: the head and applied
+commits, the rollout and its step, the gates, how long the bundle is lent, and for each
+machine its planned action, enrolment, Talos version and installer. Each has the usual
+`Ready`, `Reconciling` and `Stalled` conditions, and each rollout step is an Event.
+
+```
+$ kubectl get tcluster,tmachine
+NAME                              TALOS     HEAD           PHASE   LENT UNTIL   READY   AGE
+cluster.thyroros.dev/home         v1.14.7   3f9c2a1b7d04   idle                 True    2d
+NAME                              ROLE           ADDRESS      TALOS     ACTION   READY   AGE
+machine.thyroros.dev/node-1       controlplane   192.0.2.11   v1.14.7   none     True    2d
+```
+
+So Flux or Argo CD can wait for the Cluster to be Ready before what depends on a Talos
+change (a `dependsOn` with a health check on `Cluster`), and `kubectl describe tmachine
+node-1` shows what happened to it.
+
+They are a mirror, never an input: Thyra never reads them back, so what it does still
+comes from signed commits alone. The chart's `ValidatingAdmissionPolicy` lets only Thyra's
+service account write them (cluster admins included: an edit would only make the mirror
+disagree with git); `mirror.writers` adds more. Whoever may view in a namespace may read
+them. The CRDs are in the chart's `crds/`, generated from `thyra/api/mirror` (`just thyra
+crds`); Helm installs them but never upgrades them, so with Flux set `install.crds` and
+`upgrade.crds` to `CreateReplace` in the HelmRelease. `mirror.enabled=false` turns it off,
+and without the CRDs Thyra just goes on without it. `thyra serve --publish true` writes it
+from a workstation too, with `.thyra/kubeconfig`.
+
 ## Web page and CLI
 
 Thyra serves a small page at its URL, e.g. `https://thyra.example.com:8443/`. It
@@ -800,7 +832,7 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra serve` | the server: enrolment, web page, admin API, and following the repository |
+| `thyra serve [--publish auto\|true\|false]` | the server: enrolment, web page, admin API, following the repository, and in the cluster the [status mirror](#the-status-mirror-kubectl-get-tclustertmachine) |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
 | `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
