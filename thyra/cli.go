@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -93,6 +94,19 @@ func dispatch(args []string) error {
 	}
 
 	cmd, rest := args[0], args[1:]
+
+	// A group of commands, bare or asking for help, and thyra help <command>.
+	switch {
+	case cmd == "help" && len(rest) > 0:
+		printCommandHelp(os.Stdout, strings.Join(rest, " "))
+
+		return nil
+	case slices.Contains([]string{"talos", "node", "etcd", "cluster"}, cmd) &&
+		(len(rest) == 0 || slices.Contains([]string{"help", "-h", "--help"}, rest[0])):
+		printCommandHelp(os.Stdout, cmd)
+
+		return nil
+	}
 
 	if cmd != "help" && cmd != "hash-password" && cmd != "version" {
 		if err := applyWorkspace(); err != nil {
@@ -245,6 +259,10 @@ func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
 // parseArgs lets flags come before or after the positional arguments.
 func parseArgs(fs *flag.FlagSet, args []string) ([]string, error) {
 	var pos []string
+
+	if !customUsage[fs] {
+		fs.Usage = flagHelp(fs, "")
+	}
 
 	for {
 		if err := fs.Parse(args); err != nil {

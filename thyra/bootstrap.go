@@ -86,10 +86,8 @@ type bootstrapOptions struct {
 
 func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	fs.Usage = func() {
-		fmt.Fprint(fs.Output(), usage+"\nFlags:\n")
-		fs.PrintDefaults()
-	}
+	fs.Usage = flagHelp(fs, usage)
+	customUsage[fs] = true
 
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra follows (default: the checked-out one, or main)")

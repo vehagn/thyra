@@ -38,7 +38,11 @@ import (
 
 func main() {
 	if err := dispatch(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "thyra:", err)
+		if errors.Is(err, flag.ErrHelp) {
+			return // --help: the flag set printed it
+		}
+
+		fmt.Fprintln(os.Stderr, ui.style(styleErr+styleBold, "thyra:"), err)
 		os.Exit(1)
 	}
 }
@@ -102,6 +106,8 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		interval   = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to fetch the repository")
 		gitOpts    = addGitFlags(fs)
 	)
+
+	fs.Usage = flagHelp(fs, "")
 
 	if err := fs.Parse(args); err != nil {
 		return err
