@@ -83,7 +83,7 @@ repository, so that no commit can change whom Thyra trusts.
 
 func dispatch(args []string) error {
 	if len(args) == 0 {
-		fmt.Print(usage)
+		printUsage(os.Stdout)
 
 		return nil
 	}
@@ -150,11 +150,11 @@ func dispatch(args []string) error {
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":
-		fmt.Print(usage)
+		printUsage(os.Stdout)
 
 		return nil
 	default:
-		fmt.Fprint(os.Stderr, usage)
+		printUsage(os.Stderr)
 
 		return fmt.Errorf("unknown command %q", cmd)
 	}
