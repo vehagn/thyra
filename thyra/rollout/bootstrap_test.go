@@ -73,3 +73,23 @@ func TestBootstrapElsewhere(t *testing.T) {
 		t.Fatalf("bootstrap next to a running etcd: %v %v", err, *events)
 	}
 }
+
+// A machine that reboots after its install answers a little later: Bootstrap waits for it.
+func TestBootstrapWaits(t *testing.T) {
+	f, inv, events := bootstrapFixture()
+	f.live["192.0.2.12"] = nil // node-1 doesn't answer yet
+
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		f.mu.Lock()
+		f.live["192.0.2.11"] = nil
+		f.mu.Unlock()
+	}()
+
+	b := &Bootstrapper{Machines: f, Interval: time.Millisecond, Wait: 5 * time.Second}
+
+	name, err := b.Bootstrap(context.Background(), inv)
+	if err != nil || name != "node-1" {
+		t.Fatalf("bootstrap: %q %v (%v)", name, err, *events)
+	}
+}

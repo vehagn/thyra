@@ -29,6 +29,9 @@ type Bootstrapper struct {
 	Log              *slog.Logger
 	// Interval and Timeout pace the wait for the first member. Default 5s and 10m.
 	Interval, Timeout time.Duration
+	// Wait is how long control planes that don't answer are asked again before
+	// Bootstrap gives up on them: a machine that was just installed is rebooting.
+	Wait time.Duration
 }
 
 // Bootstrap returns the machine it bootstrapped. Already bootstrapped is
@@ -37,32 +40,30 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	var (
 		first       *render.Machine
 		unreachable []string
+		patience    = time.Now().Add(b.Wait)
 	)
 
-	for _, m := range inv.Machines {
-		if m.Role != render.RoleControlPlane {
-			continue
+	// A machine that was just installed reboots, and is away for a minute or so:
+	// asking again beats telling the operator to pass --allow-unreachable.
+	for {
+		var (
+			retry bool
+			err   error
+		)
+
+		if first, unreachable, retry, err = b.survey(ctx, inv); err != nil {
+			return "", err
 		}
 
-		if m.Address == "" {
-			unreachable = append(unreachable, m.Name+" (no address)")
-
-			continue
+		if len(unreachable) == 0 || b.AllowUnreachable || !retry || !time.Now().Before(patience) {
+			break
 		}
 
-		members, err := b.members(ctx, m.Address)
+		b.log().Info("waiting for control planes to answer; if they are not installed yet, stop and bootstrap with --allow-unreachable",
+			"machines", strings.Join(unreachable, ", "), "until", patience.Format(time.TimeOnly))
 
-		switch {
-		case err == nil && len(members) > 0:
-			return "", fmt.Errorf("%w: %s has members %s", ErrAlreadyBootstrapped, m.Name, strings.Join(members, ", "))
-		case errors.Is(err, ErrNotReachable):
-			unreachable = append(unreachable, m.Name)
-
-			continue
-		}
-
-		if first == nil {
-			first = &m
+		if err := sleep(ctx, b.interval()); err != nil {
+			return "", err
 		}
 	}
 
@@ -70,8 +71,13 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	case first == nil:
 		return "", fmt.Errorf("no control plane answers (%s)", strings.Join(unreachable, ", "))
 	case len(unreachable) > 0 && !b.AllowUnreachable:
-		return "", fmt.Errorf("%s don't answer, so it can't be checked that none of them runs etcd already; "+
-			"if they are not installed yet, bootstrap with --allow-unreachable", strings.Join(unreachable, ", "))
+		verb := "don't"
+		if len(unreachable) == 1 {
+			verb = "doesn't"
+		}
+
+		return "", fmt.Errorf("%s %s answer, so it can't be checked that none of them runs etcd already; "+
+			"if they are not installed yet, bootstrap with --allow-unreachable", strings.Join(unreachable, ", "), verb)
 	}
 
 	node, err := b.Machines.Node(ctx, first.Address)
@@ -106,6 +112,41 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			return "", err
 		}
 	}
+}
+
+// survey asks every control plane for its etcd members. It returns the first one that
+// answers and has none, and the ones that don't answer; retry says whether asking again
+// could change that (a machine without an address stays unreachable).
+func (b *Bootstrapper) survey(ctx context.Context, inv *render.Inventory) (first *render.Machine, unreachable []string, retry bool, err error) {
+	for _, m := range inv.Machines {
+		if m.Role != render.RoleControlPlane {
+			continue
+		}
+
+		if m.Address == "" {
+			unreachable = append(unreachable, m.Name+" (no address)")
+
+			continue
+		}
+
+		members, err := b.members(ctx, m.Address)
+
+		switch {
+		case err == nil && len(members) > 0:
+			return nil, nil, false, fmt.Errorf("%w: %s has members %s", ErrAlreadyBootstrapped, m.Name, strings.Join(members, ", "))
+		case errors.Is(err, ErrNotReachable):
+			unreachable = append(unreachable, m.Name)
+			retry = true
+
+			continue
+		}
+
+		if first == nil {
+			first = &m
+		}
+	}
+
+	return first, unreachable, retry, nil
 }
 
 // wait waits for etcd to list a member.

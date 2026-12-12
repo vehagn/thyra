@@ -489,8 +489,9 @@ the previous boot entry, and the rollout stops there.
 
 `thyra bootstrap` starts etcd on the first control plane in `machines.yaml`. Bootstrapping
 twice starts a second etcd cluster, so it is careful about it. It asks every control plane
-for etcd members first and stops if any has some. It also stops if a control plane
-doesn't answer, since that one could be running etcd already, unless
+for etcd members first and stops if any has some. A control plane that doesn't answer
+could be running etcd already, so it keeps asking for `--wait` (5 minutes by default: a
+machine that was just installed is still rebooting) and then stops, unless
 `--allow-unreachable` says those aren't installed yet. Talos itself refuses as well, on a
 machine whose etcd data isn't empty.
 

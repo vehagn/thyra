@@ -69,6 +69,7 @@ func cmdBootstrap(args []string) error {
 	opts := addGitFlags(fs)
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	allowUnreachable := fs.Bool("allow-unreachable", false, "bootstrap although some control planes don't answer (they are not installed yet)")
+	wait := fs.Duration("wait", 5*time.Minute, "how long to keep asking control planes that don't answer (a machine that was just installed is rebooting)")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -91,6 +92,7 @@ func cmdBootstrap(args []string) error {
 	b := &rollout.Bootstrapper{
 		Machines:         &rollout.TalosMachines{Config: cfg},
 		AllowUnreachable: *allowUnreachable,
+		Wait:             *wait,
 		Log:              slog.New(slog.NewTextHandler(os.Stderr, nil)),
 	}
 

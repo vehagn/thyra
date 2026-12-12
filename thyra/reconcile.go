@@ -83,7 +83,7 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 			// From the environment only: a flag would show the token in the process list.
 			Token: os.Getenv("THYRA_REPO_TOKEN"), User: os.Getenv("THYRA_REPO_USER"),
 		},
-		State:  dir,
+		State: dir,
 		Checker: func(inv *render.Inventory) *gates.Checker {
 			return &gates.Checker{
 				Talos:         o.talos(ctx, inv.ControlPlaneAddresses()),
