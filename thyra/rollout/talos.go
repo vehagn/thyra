@@ -28,17 +28,28 @@ func AdminTalosConfig(bundle *secrets.Bundle, endpoints []string) (*clientconfig
 
 // TalosConfig mints a short-lived client certificate with roles from the bundle.
 func TalosConfig(bundle *secrets.Bundle, endpoints []string, roles ...role.Role) (*clientconfig.Config, error) {
-	crt, err := bundle.GenerateTalosAPIClientCertificateWithTTL(role.MakeSet(roles...), CredentialTTL)
+	return TalosConfigFor(bundle, "thyra", endpoints, CredentialTTL, roles...)
+}
+
+// TalosConfigFor mints a client certificate with roles that lasts ttl, as a talosconfig
+// with one context.
+func TalosConfigFor(bundle *secrets.Bundle, context string, endpoints []string, ttl time.Duration, roles ...role.Role) (*clientconfig.Config, error) {
+	crt, err := bundle.GenerateTalosAPIClientCertificateWithTTL(role.MakeSet(roles...), ttl)
 	if err != nil {
 		return nil, err
 	}
 
-	return clientconfig.NewConfig("thyra", endpoints, bundle.Certs.OS.Crt, crt), nil
+	return clientconfig.NewConfig(context, endpoints, bundle.Certs.OS.Crt, crt), nil
 }
 
 // AdminKubeConfig mints a short-lived cluster-admin client certificate from the bundle's
 // Kubernetes CA, for the API server at endpoint.
 func AdminKubeConfig(bundle *secrets.Bundle, endpoint string) (*rest.Config, error) {
+	return AdminKubeConfigFor(bundle, endpoint, CredentialTTL)
+}
+
+// AdminKubeConfigFor is AdminKubeConfig with a certificate that lasts ttl.
+func AdminKubeConfigFor(bundle *secrets.Bundle, endpoint string, ttl time.Duration) (*rest.Config, error) {
 	ca, err := x509.NewCertificateAuthorityFromCertificateAndKey(bundle.Certs.K8s)
 	if err != nil {
 		return nil, err
@@ -50,7 +61,7 @@ func AdminKubeConfig(bundle *secrets.Bundle, endpoint string) (*rest.Config, err
 		x509.CommonName("thyra"),
 		x509.Organization("system:masters"),
 		x509.NotBefore(now.Add(-time.Minute)),
-		x509.NotAfter(now.Add(CredentialTTL)),
+		x509.NotAfter(now.Add(ttl)),
 		x509.KeyUsage(stdx509.KeyUsageDigitalSignature),
 		x509.ExtKeyUsage([]stdx509.ExtKeyUsage{stdx509.ExtKeyUsageClientAuth}),
 	)

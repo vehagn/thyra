@@ -23,7 +23,9 @@ import (
 	git "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/config"
 	"github.com/go-git/go-git/v6/plumbing"
+	"github.com/go-git/go-git/v6/plumbing/client"
 	"github.com/go-git/go-git/v6/plumbing/object"
+	githttp "github.com/go-git/go-git/v6/plumbing/transport/http"
 	"github.com/hiddeco/sshsig"
 	"github.com/hiddeco/sshsig/allowedsigners"
 )
@@ -41,6 +43,10 @@ type Source struct {
 	Repo string
 	// Branch is followed; its head is the commit Thyra acts on.
 	Branch string
+	// Token reads a private repository over https: a read-only access token, sent as
+	// the password of HTTP basic authentication with User (default "git") as the name.
+	// It is never sent over anything but https.
+	Token, User string
 	// Signers is the parsed allowed_signers file.
 	Signers allowedsigners.List
 	// CacheDir holds a bare clone between fetches. Empty keeps it in a temporary folder
@@ -49,6 +55,8 @@ type Source struct {
 
 	repo    *git.Repository
 	tempDir string
+	// extraClient adds transport options in tests.
+	extraClient []client.Option
 }
 
 // Commit is a verified head commit.
@@ -219,7 +227,9 @@ func (s *Source) fetch(ctx context.Context) error {
 
 	spec := config.RefSpec(fmt.Sprintf("+refs/heads/%s:refs/remotes/origin/%s", s.Branch, s.Branch))
 
-	err := s.repo.FetchContext(ctx, &git.FetchOptions{RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Force: true})
+	err := s.repo.FetchContext(ctx, &git.FetchOptions{
+		RemoteName: "origin", RefSpecs: []config.RefSpec{spec}, Force: true, ClientOptions: s.clientOptions(),
+	})
 	if err != nil && !errors.Is(err, git.NoErrAlreadyUpToDate) {
 		return fmt.Errorf("fetch %s: %w", s.Repo, err)
 	}
@@ -260,6 +270,7 @@ func (s *Source) open(ctx context.Context) error {
 		SingleBranch:  true,
 		Bare:          true,
 		Tags:          plumbing.NoTags,
+		ClientOptions: s.clientOptions(),
 	})
 	if err != nil {
 		os.RemoveAll(dir)
@@ -270,6 +281,20 @@ func (s *Source) open(ctx context.Context) error {
 	s.repo = r
 
 	return nil
+}
+
+// clientOptions authenticates with Token, over https only.
+func (s *Source) clientOptions() []client.Option {
+	if s.Token == "" || !strings.HasPrefix(s.Repo, "https://") {
+		return s.extraClient
+	}
+
+	user := s.User
+	if user == "" {
+		user = "git"
+	}
+
+	return append([]client.Option{client.WithHTTPAuth(&githttp.BasicAuth{Username: user, Password: s.Token})}, s.extraClient...)
 }
 
 // url turns a local path into an absolute one, since go-git reads a relative path

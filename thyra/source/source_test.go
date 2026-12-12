@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/go-git/go-git/v6/plumbing/client"
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 
 	"github.com/vehagn/thyra/thyra/internal/gittest"
@@ -38,14 +41,14 @@ func TestHead(t *testing.T) {
 
 			r := gittest.New(t, format)
 			first := r.Commit("first", key, map[string]string{"talos/machines.yaml": "machines: []\n"})
-			s := newSource(t, r.Dir, `vegard@example.com namespaces="git" `+pub)
+			s := newSource(t, r.Dir, `dev@example.com namespaces="git" `+pub)
 
 			head, err := s.Head(ctx, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if head.Hash != first || head.Signer != "vegard@example.com" || head.Subject != "first" {
+			if head.Hash != first || head.Signer != "dev@example.com" || head.Subject != "first" {
 				t.Fatalf("head: %+v", head)
 			}
 
@@ -103,7 +106,7 @@ func TestNamespace(t *testing.T) {
 	r.Commit("first", key, nil)
 
 	// The key may sign files, not git commits.
-	s := newSource(t, r.Dir, `vegard@example.com namespaces="file" `+pub)
+	s := newSource(t, r.Dir, `dev@example.com namespaces="file" `+pub)
 	if _, err := s.Head(context.Background(), ""); !errors.Is(err, ErrRefused) {
 		t.Errorf("wrong namespace accepted: %v", err)
 	}
@@ -112,7 +115,7 @@ func TestNamespace(t *testing.T) {
 func TestLoadSignersRejectsBadLines(t *testing.T) {
 	_, pub := gittest.NewKey(t)
 
-	if _, err := LoadSigners(gittest.SignersFile(t, "vegard@example.com "+pub, "garbage")); err == nil {
+	if _, err := LoadSigners(gittest.SignersFile(t, "dev@example.com "+pub, "garbage")); err == nil {
 		t.Error("a bad line should be an error")
 	}
 
@@ -130,7 +133,7 @@ func TestConcurrentFetches(t *testing.T) {
 
 	sources := make([]*Source, 4)
 	for i := range sources {
-		sources[i] = newSource(t, r.Dir, `vegard@example.com namespaces="git" `+pub)
+		sources[i] = newSource(t, r.Dir, `dev@example.com namespaces="git" `+pub)
 		sources[i].CacheDir = cache
 	}
 
@@ -154,4 +157,65 @@ func TestConcurrentFetches(t *testing.T) {
 			t.Fatalf("round %d: %v", round, err)
 		}
 	}
+}
+
+// A private repository: the token goes out as HTTP basic authentication over https, and
+// never over plain http.
+func TestToken(t *testing.T) {
+	var (
+		mu   sync.Mutex
+		seen []string
+	)
+
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, pass, _ := r.BasicAuth()
+
+		mu.Lock()
+		seen = append(seen, user+":"+pass)
+		mu.Unlock()
+
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		http.Error(w, "no", http.StatusUnauthorized)
+	})
+
+	_, pub := gittest.NewKey(t)
+
+	for _, tc := range []struct {
+		name   string
+		server *httptest.Server
+		want   bool
+	}{
+		{"https", httptest.NewTLSServer(handler), true},
+		{"http", httptest.NewServer(handler), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer tc.server.Close()
+
+			seen = nil
+
+			s := newSource(t, tc.server.URL+"/cluster.git", `dev@example.com namespaces="git" `+pub)
+			s.Token, s.extraClient = "s3cret", []client.Option{client.WithInsecureSkipTLS()}
+
+			if _, err := s.Head(context.Background(), ""); err == nil {
+				t.Fatal("the fake server serves no repository")
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+
+			if got := slicesContains(seen, "git:s3cret"); got != tc.want {
+				t.Errorf("token sent: %v, want %v (%v)", got, tc.want, seen)
+			}
+		})
+	}
+}
+
+func slicesContains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+
+	return false
 }

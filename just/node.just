@@ -15,26 +15,17 @@ token name:
     [ -f "$t" ] || { openssl rand -hex 32 > "$t"; chmod 600 "$t"; }
     echo "tokenSha256 for {{name}}: $(sha256 "$(tr -d '\n' < "$t")")"
 
-# source=factory starts from the Image Factory installer for our schematic; source=local
-# starts from installer-base and adds the extensions here (needs crane and yq). Either way
-# the token is added on this machine and never sent anywhere.
+# The Talos imager builds it on this machine, so the token is never sent anywhere. The
+# extensions and extra kernel arguments in talos/schematic.yaml go in (extensions need
+# crane and yq, which `just in node iso <name>` has).
 #
 # Build a node's bootstrap ISO: our extensions plus a talos.config pointing at Thyra with its token
-iso name source=image_source: (token name)
+iso name: (token name)
     #!/usr/bin/env bash
     {{lib}}
     require_thyra_setup
     token=$(tr -d '\n' < "$SECRETS/nodes/{{name}}.token")
-    case "{{source}}" in
-      factory)
-        require_schematic
-        args=(--base-installer-image "{{factory}}/metal-installer/$SCHEMATIC_ID:$TALOS_VERSION")
-        # A self-hosted factory speaks plain HTTP.
-        [ "{{factory_is_public}}" = true ] || args+=(--insecure) ;;
-      local)
-        local_base_args ;;
-      *) die "source must be factory or local" ;;
-    esac
+    schematic_args
     echo "The ISO will fetch its config from $THYRA_URL (THYRA_DOMAIN in $SECRETS/thyra.env)."
     out=build/iso/{{name}}
     iso="build/iso/{{name}}-$TALOS_VERSION.iso"
@@ -46,19 +37,23 @@ iso name source=image_source: (token name)
     fi
     # Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
     # part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
-    kind=iso file=metal-amd64.iso
+    kind=iso file=metal-$TALOS_ARCH.iso
     if secureboot; then
       require_secureboot_installer
-      kind=secureboot-iso file=metal-amd64-secureboot.iso
+      kind=secureboot-iso file=metal-$TALOS_ARCH-secureboot.iso
       args+=(--secureboot-enroll-keys "${SECUREBOOT_ENROLL_KEYS:-force}")
       [ "${SECUREBOOT_MS_CERTS:-false}" != true ] || args+=(--secureboot-include-well-known-certs)
     fi
-    imager "$out" "$kind" --arch amd64 "${args[@]}" \
+    echo "Building the ISO with the Talos imager (it pulls the imager image the first time)..."
+    imager "$out" "$kind" --arch "$TALOS_ARCH" "${args[@]}" \
       --extra-kernel-arg "talos.config=$THYRA_URL/v1/config?uuid=\${uuid}&serial=\${serial}&mac=\${mac}&token=$token"
     mv "$out/$file" "$iso" && rm -rf "$out"
     echo "$iso (contains the node's token: don't share it)"
     echo "Nodes booting it fetch their config from $THYRA_URL ($THYRA_TLS certificate)."
-    ! secureboot || echo "Secure Boot: it enrols our keys if the firmware is in setup mode (see docs/secure-boot.md)."
+    if secureboot; then
+      echo "Secure Boot: it enrols our keys if the firmware is in setup mode (see docs/secure-boot.md)."
+      echo "Machines install $TALOS_INSTALLER:$TALOS_VERSION: push it with 'just talos installer' before they enrol."
+    fi
 
 # The medium is anything the node boots enrolment from: an eMMC module in a USB adapter, a
 # USB stick, an SD card. disk is the whole disk: disk4 on macOS (`diskutil list external`),

@@ -45,10 +45,12 @@ render *names:
 check:
     @{{lib}}; SCHEMATIC_ID=check thyra_cli render --check --throwaway-secrets --all
 
-# The repository is TALOS_REGISTRY, else TALOS_INSTALLER from versions.env: e.g. a
-# registry of your own (host:port/talos/talos-installer, plain HTTP) or ghcr.io/<you>/talos-installer
-# (crane auth login ghcr.io first). With SECUREBOOT=true it is signed with our keys, and
-# has to be rebuilt and pushed for every TALOS_VERSION before the upgrade.
+# The repository is TALOS_REGISTRY, else TALOS_INSTALLER from versions.env: e.g.
+# ghcr.io/<you>/talos-installer (crane auth login ghcr.io first) or a registry of your own.
+# A host:port registry is pushed to over plain HTTP, and machines then need a
+# RegistryMirrorConfig that says so (docs/secure-boot.md). With SECUREBOOT=true it is
+# signed with our keys, and has to be rebuilt and pushed for every TALOS_VERSION before
+# the upgrade.
 #
 # Build the installer image locally from installer-base and our extensions, and push it
 installer:
@@ -56,14 +58,20 @@ installer:
     {{lib}}
     registry=${TALOS_REGISTRY:-${TALOS_INSTALLER:-}}
     [ -n "$registry" ] || die "set TALOS_INSTALLER in talos/versions.env (or TALOS_REGISTRY): the repository to push to"
-    local_base_args
-    kind=installer file=installer-amd64.tar
-    ! secureboot || kind=secureboot-installer file=installer-amd64-secureboot.tar
-    imager build/installer "$kind" --arch amd64 "${args[@]}"
+    command -v crane > /dev/null || die "crane is missing: it pushes the image ('just in talos installer' has it)"
+    schematic_args
+    kind=installer file=installer-$TALOS_ARCH.tar
+    ! secureboot || kind=secureboot-installer file=installer-$TALOS_ARCH-secureboot.tar
+    echo "Building the $kind with the Talos imager..."
+    imager build/installer "$kind" --arch "$TALOS_ARCH" --base-installer-image "$INSTALLER_BASE" "${args[@]}"
     ref="$registry:$TALOS_VERSION"
     # A host:port registry is taken to speak plain HTTP.
     insecure=()
     [[ "${registry%%/*}" != *:* ]] || insecure=(--insecure)
     crane push "${insecure[@]}" "build/installer/$file" "$ref"
     echo "Pushed $ref@$(crane digest "${insecure[@]}" "$ref")"
-    echo "Set TALOS_INSTALLER=$TALOS_REGISTRY in talos/versions.env to upgrade from it."
+    if [ "${TALOS_INSTALLER:-}" = "$registry" ]; then
+      echo "Machines install and upgrade from it (TALOS_INSTALLER in talos/versions.env)."
+    else
+      echo "TALOS_INSTALLER in talos/versions.env is '${TALOS_INSTALLER:-}': machines pull from there, so it must name this same repository as they reach it."
+    fi

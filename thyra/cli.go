@@ -20,7 +20,7 @@ const usage = `thyra: hands Talos configs to approved machines, and the CLI to d
 
 Usage:
   thyra [serve] [flags]                 run the server (the default)
-  thyra machines [--json]               list machines the server has seen
+  thyra machines [--output json]        list machines the server has seen
   thyra approve <uuid> --config <file> --token-sha256 <hex> [--ttl 2h]
                                         hand a rendered config to one machine
   thyra revoke <uuid>                   drop a config that is still waiting
@@ -41,6 +41,11 @@ Usage:
   thyra handover --url <other Thyra> [--connect host:port]
                                         move this state folder to another Thyra (the one
                                         in the cluster); syncs from here stop
+  thyra talosconfig --secrets <bundle> [--ttl 12h] [--role os:admin] [--out file]
+  thyra kubeconfig --secrets <bundle> [--ttl 12h] [--out file]
+                                        mint your own access to the machines in talos/
+                                        (run in the repository): a certificate that lasts
+                                        ttl, for talosctl or kubectl
   thyra hash-password                   read a password on stdin, print its bcrypt hash
                                         for THYRA_ADMIN_PASSWORD_HASH (the web login)
 
@@ -92,6 +97,10 @@ func dispatch(args []string) error {
 		return cmdEtcdSnapshot(rest)
 	case "handover":
 		return cmdHandover(rest)
+	case "talosconfig":
+		return cmdTalosConfig(rest)
+	case "kubeconfig":
+		return cmdKubeConfig(rest)
 	case "hash-password":
 		return hashPassword(os.Stdin, os.Stdout)
 	case "help", "-h", "--help":
@@ -231,11 +240,20 @@ func machinePath(uuid, suffix string) string {
 
 func cmdMachines(args []string) error {
 	fs := flag.NewFlagSet("machines", flag.ExitOnError)
-	asJSON := fs.Bool("json", false, "print the raw JSON")
+	asJSON := fs.Bool("json", false, "print the raw JSON (the same as --output json)")
+	output := fs.String("output", "text", "text or json, as plan and status take it")
 
-	_, c, err := setup(fs, args, 0, "machines [--json]")
+	_, c, err := setup(fs, args, 0, "machines [--output json]")
 	if err != nil {
 		return err
+	}
+
+	switch *output {
+	case "json":
+		*asJSON = true
+	case "text":
+	default:
+		return fmt.Errorf("--output must be text or json, not %q", *output)
 	}
 
 	out, err := c.do(http.MethodGet, "/v1/machines", nil)

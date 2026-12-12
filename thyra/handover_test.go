@@ -20,7 +20,7 @@ func TestHandover(t *testing.T) {
 	repo.Commit("initial", key, map[string]string{"talos/cluster.yaml": "name: test\nendpoint: https://192.0.2.10:6443\n"})
 
 	// The cluster's Thyra, with an empty state folder.
-	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "vegard "+pub), stateDir: t.TempDir()}
+	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "dev "+pub), stateDir: t.TempDir()}
 
 	planner, err := opts.planner(context.Background())
 	if err != nil {

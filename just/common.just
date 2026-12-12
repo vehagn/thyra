@@ -9,8 +9,6 @@ thyra_image := "ghcr.io/vehagn/thyra/thyra"
 # Container engine: CONTAINER_CLI, else podman, else docker (hack/lib.sh picks the same way)
 container_cli := env("CONTAINER_CLI", `command -v podman >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1 && echo podman || echo docker`)
 
-# Where Talos images come from: "factory" (Image Factory) or "local" (built here with the imager)
-image_source := env("IMAGE_SOURCE", "factory")
 # Image Factory to use: the public one, or a self-hosted one (TALOS_FACTORY=host:port, plain HTTP)
 factory := env("TALOS_FACTORY", "factory.talos.dev")
 factory_is_public := if factory == "factory.talos.dev" { "true" } else { "false" }

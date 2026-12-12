@@ -232,6 +232,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 			UUID:         m.UUID,
 			TalosVersion: vars["TALOS_VERSION"],
 			SchematicID:  vars["SCHEMATIC_ID"],
+			Installer:    render.InstallerImage(vars),
 			ConfigSHA256: hash(out.Config),
 		},
 	}
@@ -243,10 +244,16 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		return pm, nil
 	}
 
-	if old.TalosVersion != pm.state.TalosVersion || old.SchematicID != pm.state.SchematicID {
+	// An upgrade is a new Talos version, a new schematic, or another installer image
+	// (TALOS_INSTALLER: an installer of your own, e.g. signed for Secure Boot).
+	switch {
+	case old.TalosVersion != pm.state.TalosVersion || old.SchematicID != pm.state.SchematicID:
 		pm.Action = ActionUpgrade
 		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Talos %s (%s) → %s (%s)",
 			old.TalosVersion, short(old.SchematicID), pm.state.TalosVersion, short(pm.state.SchematicID)))
+	case old.Installer != "" && old.Installer != pm.state.Installer:
+		pm.Action = ActionUpgrade
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s", old.Installer, pm.state.Installer))
 	}
 
 	if old.UUID != m.UUID {

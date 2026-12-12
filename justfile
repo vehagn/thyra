@@ -75,7 +75,7 @@ in +cmd:
     state=${XDG_STATE_HOME:-$HOME/.local/state}/thyra
     [ ! -d "$config" ] || args+=(-v "$config:/root/.config/thyra:ro")
     [ ! -d "$state" ] || args+=(-v "$state:/root/.local/state/thyra")
-    for v in THYRA_DOMAIN IMAGE_SOURCE TALOS_FACTORY TALOS_REGISTRY LAB_HOST; do
+    for v in THYRA_DOMAIN TALOS_ARCH TALOS_FACTORY TALOS_REGISTRY SECUREBOOT_ENROLL_KEYS SECUREBOOT_MS_CERTS LAB_HOST; do
       [ -z "${!v:-}" ] || args+=(-e "$v")
     done
     [ ! -t 0 ] || args+=(-it)

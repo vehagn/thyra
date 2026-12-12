@@ -27,6 +27,8 @@ if [ "$THYRA_TLS" = files ]; then
   THYRA_TLS_KEY=${THYRA_TLS_KEY:-.secrets/thyra-ca/server.key}
   THYRA_CA_CERT=${THYRA_CA_CERT:-.secrets/thyra-ca/ca.crt}
 fi
+# The machines' architecture, for boot ISOs and installer images: amd64 or arm64.
+TALOS_ARCH=${TALOS_ARCH:-amd64}
 # The container engine for the imager and Thyra's image: podman, else docker.
 if [ -z "${CONTAINER_CLI:-}" ]; then
   CONTAINER_CLI=podman
@@ -37,6 +39,7 @@ set +a
 # shellcheck disable=SC2034 # used by the recipes that source this file
 SECRETS=.secrets
 IMAGER="ghcr.io/siderolabs/imager:$TALOS_VERSION"
+# shellcheck disable=SC2034 # used by 'just talos installer'
 INSTALLER_BASE="ghcr.io/siderolabs/installer-base:$TALOS_VERSION"
 
 die() { echo "$*" >&2; exit 1; }
@@ -56,13 +59,20 @@ require_schematic() {
   [[ "$SCHEMATIC_ID" != *TODO* ]] || die "SCHEMATIC_ID in talos/versions.env is not set: run 'just talos schematic'"
 }
 
-# local_base_args: set the array args to the imager arguments that start from
-# installer-base and add our extensions here, instead of using Image Factory.
-local_base_args() {
-  local refs ref
+# schematic_args: set the array args to the imager arguments that stand for
+# talos/schematic.yaml: every official extension, pinned, and its extra kernel arguments.
+# The imager builds boot media from its own kernel and initramfs and takes nothing from an
+# installer image, so whatever the schematic adds has to be named here.
+schematic_args() {
+  local refs ref karg
+  args=()
   refs=$(hack/extension-images.sh "$TALOS_VERSION")
-  args=(--base-installer-image "$INSTALLER_BASE")
   for ref in $refs; do args+=(--system-extension-image "$ref"); done
+  grep -Eq '^[^#]*extraKernelArgs' talos/schematic.yaml || return 0
+  command -v yq > /dev/null || die "yq is missing: talos/schematic.yaml has extraKernelArgs ('just in <recipe>' has yq)"
+  while read -r karg; do
+    [ -z "$karg" ] || args+=(--extra-kernel-arg "$karg")
+  done < <(yq -r '.customization.extraKernelArgs // [] | .[]' talos/schematic.yaml)
 }
 
 # require_thyra_setup: stop unless .secrets/thyra.env holds what Thyra needs to serve, and

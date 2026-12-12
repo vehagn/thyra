@@ -1,0 +1,152 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/role"
+	"k8s.io/client-go/tools/clientcmd"
+	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
+
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
+)
+
+// maxAccessTTL bounds the certificates talosconfig and kubeconfig mint. Neither Talos nor
+// Kubernetes can revoke a client certificate, so a lost file is only safe once it expires.
+const maxAccessTTL = 7 * 24 * time.Hour
+
+// access is what talosconfig and kubeconfig share: the bundle, the inventory in talos/
+// and how long the certificate should last.
+type access struct {
+	bundle *secrets.Bundle
+	inv    *render.Inventory
+	ttl    time.Duration
+	out    string
+}
+
+func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access, error) {
+	fs := flag.NewFlagSet(name, flag.ExitOnError)
+	talosDir := fs.String("talos", "talos", "the talos/ folder")
+	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
+	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h: it can't be revoked)")
+	out := fs.String("out", "", "file to write, readable only by you (default: standard output)")
+
+	if extra != nil {
+		extra(fs)
+	}
+
+	if _, err := parseArgs(fs, args); err != nil {
+		return nil, err
+	}
+
+	switch {
+	case *secretsFile == "":
+		return nil, errors.New("set --secrets (THYRA_SECRETS)")
+	case *ttl <= 0 || *ttl > maxAccessTTL:
+		return nil, fmt.Errorf("--ttl must be between 1s and %s", maxAccessTTL)
+	}
+
+	bundle, err := secrets.LoadBundle(*secretsFile)
+	if err != nil {
+		return nil, err
+	}
+
+	inv, err := render.LoadInventory(*talosDir)
+	if err != nil {
+		return nil, err
+	}
+
+	return &access{bundle: bundle, inv: inv, ttl: *ttl, out: *out}, nil
+}
+
+func (a *access) write(data []byte) error {
+	if a.out == "" {
+		_, err := os.Stdout.Write(data)
+
+		return err
+	}
+
+	// Replace rather than rewrite, so the file is never readable by others, even if an
+	// older one was.
+	_ = os.Remove(a.out)
+
+	if err := os.WriteFile(a.out, data, 0o600); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "%s: valid until %s\n", a.out, time.Now().Add(a.ttl).Local().Format(time.DateTime))
+
+	return nil
+}
+
+// cmdTalosConfig mints a talosconfig for the operator from the secrets bundle: the
+// control planes in machines.yaml are its endpoints.
+func cmdTalosConfig(args []string) error {
+	var roleName *string
+
+	a, err := openAccess("talosconfig", args, func(fs *flag.FlagSet) {
+		roleName = fs.String("role", string(role.Admin), "Talos role: os:admin, os:operator, os:reader or os:etcd:backup")
+	})
+	if err != nil {
+		return err
+	}
+
+	if _, unknown := role.Parse([]string{*roleName}); len(unknown) > 0 {
+		return fmt.Errorf("unknown role %q", *roleName)
+	}
+
+	cps := a.inv.ControlPlaneAddresses()
+	if len(cps) == 0 {
+		return errors.New("no control plane in talos/machines.yaml has an address yet")
+	}
+
+	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(*roleName))
+	if err != nil {
+		return err
+	}
+
+	// Without nodes, talosctl asks for -n on every call: default to the first control plane.
+	cfg.Contexts[cfg.Context].Nodes = cps[:1]
+
+	data, err := cfg.Bytes()
+	if err != nil {
+		return err
+	}
+
+	return a.write(data)
+}
+
+// cmdKubeConfig mints a cluster-admin kubeconfig for the operator from the secrets bundle.
+func cmdKubeConfig(args []string) error {
+	a, err := openAccess("kubeconfig", args, nil)
+	if err != nil {
+		return err
+	}
+
+	rc, err := rollout.AdminKubeConfigFor(a.bundle, a.inv.Cluster.Endpoint, a.ttl)
+	if err != nil {
+		return err
+	}
+
+	name := a.inv.Cluster.Name
+	cfg := clientcmdapi.NewConfig()
+	cfg.Clusters[name] = &clientcmdapi.Cluster{Server: rc.Host, CertificateAuthorityData: rc.TLSClientConfig.CAData}
+	cfg.AuthInfos["admin@"+name] = &clientcmdapi.AuthInfo{
+		ClientCertificateData: rc.TLSClientConfig.CertData,
+		ClientKeyData:         rc.TLSClientConfig.KeyData,
+	}
+	cfg.Contexts["admin@"+name] = &clientcmdapi.Context{Cluster: name, AuthInfo: "admin@" + name}
+	cfg.CurrentContext = "admin@" + name
+
+	data, err := clientcmd.Write(*cfg)
+	if err != nil {
+		return err
+	}
+
+	return a.write(data)
+}

@@ -66,7 +66,7 @@ func newFixture(t *testing.T) *fixture {
 	repo := gittest.New(t, formatcfg.SHA256)
 	repo.Commit("initial", key, talosFiles(t))
 
-	signers, err := source.LoadSigners(gittest.SignersFile(t, "vegard "+pub))
+	signers, err := source.LoadSigners(gittest.SignersFile(t, "dev "+pub))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestPlan(t *testing.T) {
 		t.Fatalf("actions: %v", a)
 	}
 
-	if res.Plan.Commit.Signer != "vegard" {
+	if res.Plan.Commit.Signer != "dev" {
 		t.Errorf("signer %q", res.Plan.Commit.Signer)
 	}
 
@@ -161,6 +161,21 @@ func TestPlan(t *testing.T) {
 	res = f.plan(t)
 	if a := actions(res.Plan); a["node-1"] != ActionUpgrade || a["node-2"] != ActionRemove {
 		t.Fatalf("actions: %v", a)
+	}
+
+	// An installer of our own in place of the factory's is an upgrade too, although the
+	// Talos version and the schematic stay.
+	if err := f.planner.Record(res, Outcome{}); err != nil {
+		t.Fatal(err)
+	}
+
+	f.repo.Commit("our own installer", f.key, map[string]string{
+		"talos/versions.env": "TALOS_VERSION=v1.14.8\nSCHEMATIC_ID=" + schematic + "\nTALOS_INSTALLER=registry.example.com/talos/installer\n",
+	})
+
+	res = f.plan(t)
+	if a := actions(res.Plan); a["node-1"] != ActionUpgrade {
+		t.Fatalf("a new installer should plan an upgrade: %v %v", a, res.Plan.Machines)
 	}
 
 	// Paused: the plan stands, the phase says so.

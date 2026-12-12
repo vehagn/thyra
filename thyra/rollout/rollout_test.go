@@ -205,7 +205,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 	f.repo = gittest.New(t, formatcfg.SHA256)
 	f.repo.Commit("initial", f.key, f.files)
 
-	signers, err := source.LoadSigners(gittest.SignersFile(t, "vegard "+pub))
+	signers, err := source.LoadSigners(gittest.SignersFile(t, "dev "+pub))
 	if err != nil {
 		t.Fatal(err)
 	}

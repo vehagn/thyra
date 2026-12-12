@@ -74,6 +74,9 @@ type Machine struct {
 	UUID         string `json:"uuid"`
 	TalosVersion string `json:"talosVersion"`
 	SchematicID  string `json:"schematicId"`
+	// Installer is the installer image the machine was installed or last upgraded with.
+	// Empty in state written before Thyra recorded it.
+	Installer string `json:"installer,omitempty"`
 	// ConfigSHA256 is the hash of the plan-bundle render, kept in renders/<name>.yaml.
 	ConfigSHA256 string `json:"configSha256"`
 }

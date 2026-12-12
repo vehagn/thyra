@@ -109,7 +109,7 @@ func TestUnlock(t *testing.T) {
 
 	head := repo.Commit("initial", key, files)
 
-	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "vegard "+pub), stateDir: t.TempDir()}
+	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "dev "+pub), stateDir: t.TempDir()}
 
 	planner, err := opts.planner(context.Background())
 	if err != nil {

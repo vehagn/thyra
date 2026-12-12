@@ -22,6 +22,8 @@ init:
     # URL, since Thyra fetches it from a container), and its branch.
     THYRA_REPO=
     THYRA_BRANCH=main
+    # Only for a private repository: a read-only access token for it (sent over https only).
+    #THYRA_REPO_TOKEN=
     # acme: a Let's Encrypt certificate through Cloudflare DNS (set the two below).
     # files: a certificate from your own CA ('just thyra ca'), e.g. for an IP.
     THYRA_TLS=acme
@@ -58,6 +60,8 @@ local tag="dev":
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
     private_dir "$THYRA_STATE_DIR"
     require_container_cli
+    repo_token=()
+    [ -z "${THYRA_REPO_TOKEN:-}" ] || repo_token=(-e THYRA_REPO_TOKEN -e THYRA_REPO_USER="${THYRA_REPO_USER:-git}")
     # Rootless podman maps the container user to you, so it can write the state folder.
     user=(--user "$(id -u):$(id -g)")
     [ "{{container_cli}}" != podman ] || user+=(--userns keep-id)
@@ -66,7 +70,7 @@ local tag="dev":
       -e THYRA_DOMAIN="$THYRA_DOMAIN" -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
       -e THYRA_REPO="$THYRA_REPO" -e THYRA_BRANCH="${THYRA_BRANCH:-main}" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
       -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
-      "${tls[@]}" {{thyra_image}}:{{tag}}
+      "${repo_token[@]}" "${tls[@]}" {{thyra_image}}:{{tag}}
 
 # For THYRA_TLS=files (in .secrets/thyra.env): local serves this certificate, the CLI
 # trusts the CA, node iso adds the CA to the ISO's kernel arguments, and
@@ -154,6 +158,8 @@ cluster-secret:
     kubectl create namespace thyra --dry-run=client -o yaml |
       kubectl label --local -f - pod-security.kubernetes.io/enforce=restricted -o yaml | kubectl apply -f -
     # The Secret's keys are both env (THYRA_*) and files under /etc/thyra.
+    repo_token=()
+    [ -z "${THYRA_REPO_TOKEN:-}" ] || repo_token=(--from-literal=THYRA_REPO_TOKEN="$THYRA_REPO_TOKEN" --from-literal=THYRA_REPO_USER="${THYRA_REPO_USER:-git}")
     if [ "$THYRA_TLS" = files ]; then
       require_file "$THYRA_TLS_CERT" "run 'just thyra ca'"
       tls=(--from-literal=THYRA_TLS=files --from-literal=THYRA_TLS_CERT=/etc/thyra/tls.crt
@@ -165,7 +171,7 @@ cluster-secret:
     kubectl -n thyra create secret generic thyra --dry-run=client -o yaml \
       --from-literal=THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" \
       --from-literal=THYRA_ADMIN_PASSWORD_HASH="$THYRA_ADMIN_PASSWORD_HASH" \
-      "${tls[@]}" --from-file=allowed_signers="$THYRA_ALLOWED_SIGNERS" | kubectl apply -f -
+      "${repo_token[@]}" "${tls[@]}" --from-file=allowed_signers="$THYRA_ALLOWED_SIGNERS" | kubectl apply -f -
 
 # Move the laptop's Thyra state to the Thyra in the cluster; connect = its LB address:8443
 handover connect:

@@ -21,3 +21,22 @@ bootstrap *args:
 # Save an etcd snapshot (os:etcd:backup certificate only); --out <file> to choose where
 snapshot *args:
     @{{lib}}; thyra_repo_cli etcd-snapshot --secrets "$SECRETS/cluster-secrets.yaml" {{args}}
+
+# A certificate for talosctl, minted from the secrets bundle for the control planes in
+# talos/machines.yaml. It can't be revoked, so it expires: 12h by default, 168h at most.
+#
+# Write .secrets/talosconfig: your own Talos API access (os:admin) for ttl
+talosconfig ttl="12h":
+    #!/usr/bin/env bash
+    {{lib}}
+    require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster init'"
+    thyra_cli talosconfig --secrets "$SECRETS/cluster-secrets.yaml" --ttl {{ttl}} --out "$SECRETS/talosconfig"
+    echo "export TALOSCONFIG=$PWD/$SECRETS/talosconfig    # then e.g. talosctl get members"
+
+# Write .secrets/kubeconfig: your own cluster-admin access for ttl, minted the same way
+kubeconfig ttl="12h":
+    #!/usr/bin/env bash
+    {{lib}}
+    require_file "$SECRETS/cluster-secrets.yaml" "run 'just cluster init'"
+    thyra_cli kubeconfig --secrets "$SECRETS/cluster-secrets.yaml" --ttl {{ttl}} --out "$SECRETS/kubeconfig"
+    echo "export KUBECONFIG=$PWD/$SECRETS/kubeconfig    # then e.g. kubectl get nodes"
