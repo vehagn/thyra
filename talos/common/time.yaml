@@ -1,4 +1,4 @@
-# NTP for every machine. The UCG Fiber also serves NTP if you'd rather keep it local.
+# NTP for every machine. Use a local server instead if your network has one.
 apiVersion: v1alpha1
 kind: TimeSyncConfig
 ntp:

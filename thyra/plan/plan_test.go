@@ -20,8 +20,8 @@ import (
 const (
 	schematic = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	machines  = `machines:
-  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 10.0.10.11}
-  - {name: h5-02, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 10.0.10.12}
+  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}
+  - {name: node-2, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 192.0.2.12}
 `
 )
 
@@ -31,7 +31,7 @@ func talosFiles(t *testing.T) map[string]string {
 	t.Helper()
 
 	files := map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://10.0.10.10:6443\n",
+		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
 		"talos/machines.yaml": machines,
 		"talos/versions.env":  "# comment\nTALOS_VERSION=v1.14.7\nSCHEMATIC_ID=" + schematic + "\n",
 	}
@@ -113,7 +113,7 @@ func TestPlan(t *testing.T) {
 		t.Fatalf("phase %s: %s", res.Plan.Phase, res.Plan.Error)
 	}
 
-	if a := actions(res.Plan); a["h5-01"] != ActionInstall || a["h5-02"] != ActionInstall {
+	if a := actions(res.Plan); a["node-1"] != ActionInstall || a["node-2"] != ActionInstall {
 		t.Fatalf("actions: %v", a)
 	}
 
@@ -136,7 +136,7 @@ func TestPlan(t *testing.T) {
 	})
 
 	res = f.plan(t)
-	if a := actions(res.Plan); a["h5-01"] != ActionApply || a["h5-02"] != ActionApply {
+	if a := actions(res.Plan); a["node-1"] != ActionApply || a["node-2"] != ActionApply {
 		t.Fatalf("actions: %v", a)
 	}
 
@@ -153,13 +153,13 @@ func TestPlan(t *testing.T) {
 	}
 
 	// An upgrade, and a machine removed.
-	f.repo.Commit("upgrade, drop h5-02", f.key, map[string]string{
+	f.repo.Commit("upgrade, drop node-2", f.key, map[string]string{
 		"talos/versions.env":  "TALOS_VERSION=v1.14.8\nSCHEMATIC_ID=" + schematic + "\n",
-		"talos/machines.yaml": strings.SplitAfter(machines, "address: 10.0.10.11}\n")[0],
+		"talos/machines.yaml": strings.SplitAfter(machines, "address: 192.0.2.11}\n")[0],
 	})
 
 	res = f.plan(t)
-	if a := actions(res.Plan); a["h5-01"] != ActionUpgrade || a["h5-02"] != ActionRemove {
+	if a := actions(res.Plan); a["node-1"] != ActionUpgrade || a["node-2"] != ActionRemove {
 		t.Fatalf("actions: %v", a)
 	}
 
@@ -192,7 +192,7 @@ func TestPlanGates(t *testing.T) {
 
 	res := f.plan(t)
 
-	if len(cps) != 1 || cps[0] != "10.0.10.11" {
+	if len(cps) != 1 || cps[0] != "192.0.2.11" {
 		t.Errorf("control planes: %v", cps)
 	}
 

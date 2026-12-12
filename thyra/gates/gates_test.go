@@ -113,7 +113,7 @@ func TestCheck(t *testing.T) {
 		map[schema.GroupVersionResource]string{gvr: "CephClusterList"}, ceph)
 
 	c := &Checker{
-		Kube:    fake.NewSimpleClientset(node("h5-01", corev1.ConditionTrue), node("h5-02", corev1.ConditionFalse)),
+		Kube:    fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue), node("node-2", corev1.ConditionFalse)),
 		Dynamic: dyn,
 	}
 
@@ -133,7 +133,7 @@ func TestCheck(t *testing.T) {
 		detail string
 	}{
 		"etcd":  {false, "no Talos access"},
-		"nodes": {false, "not Ready: h5-02"},
+		"nodes": {false, "not Ready: node-2"},
 		"ceph":  {false, `"HEALTH_WARN", want "HEALTH_OK"`},
 		"up":    {true, "answered 200"},
 		"down":  {false, "answered 503"},

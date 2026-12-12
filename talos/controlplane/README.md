@@ -1,4 +1,4 @@
 # talos/controlplane
 
-Documents for control-plane nodes. Every node is a control plane, so `scheduling.yaml`
-lets ordinary pods run on them too.
+Documents for control-plane nodes. `scheduling.yaml` lets ordinary pods run on them too;
+delete it if you have dedicated workers.

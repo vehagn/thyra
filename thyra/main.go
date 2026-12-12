@@ -1,6 +1,6 @@
 // Command thyra hands Talos machine configs to approved machines.
 //
-// A machine boots Talos from its eMMC with
+// A machine boots Talos from its boot medium (a USB stick, an SD card, an eMMC) with
 //
 //	talos.config=https://<domain>:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
 //

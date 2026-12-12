@@ -198,7 +198,7 @@ func scenarioEnrol(t *testing.T, l *lab) {
 			return nil
 		})
 
-		t.Logf("Did %s install onto its OS disk, leaving the eMMC and Ceph disks alone?", n.name)
+		t.Logf("Did %s install onto its OS disk, leaving the boot medium and data disks alone?", n.name)
 		checkSystemDisk(t, l, n)
 	}
 }
@@ -218,7 +218,7 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 
 	var osDisk string
 
-	untouched := map[string]bool{} // the eMMC stand-in and the Ceph disk
+	untouched := map[string]bool{} // the boot medium stand-in and the data disk
 
 	for _, d := range disks {
 		switch spec(d, "transport") {

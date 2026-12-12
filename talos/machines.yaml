@@ -1,7 +1,8 @@
 # Machine inventory: one entry per approved machine. No secrets in here.
 #
 # A machine shows up as pending in Thyra (`just thyra machines`) when it boots
-# from its boot medium (eMMC, USB stick, SD card). Compare the serial with the label on the board and add it here. Its config
+# from its boot medium (a USB stick, an SD card, an eMMC). Compare the serial with the
+# label on the machine and add it here. Its config
 # is common/, then <role>/, then nodes/<name>/, with the hostname set to its name
 # (`just talos render <name>` to see it).
 #
@@ -14,6 +15,6 @@ machines: []
 #   role: controlplane
 #   uuid: 03000200-0400-0500-0006-000700080009
 #   serial: ""
-#   mac: "00:1e:06:00:00:00"
+#   mac: "02:00:00:00:00:01"
 #   tokenSha256: ""
-#   address: 10.0.10.11
+#   address: 192.0.2.11

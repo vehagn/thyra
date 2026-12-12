@@ -4,12 +4,14 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
-# Where nodes reach Thyra. With THYRA_TLS=acme it is also the name of the certificate.
-domain: thyra.example.com
+# Where nodes reach Thyra (required), e.g. thyra.example.com. With THYRA_TLS=acme it is
+# also the name of the certificate.
+domain: ""
 
-# The repository Thyra follows, and its branch.
+# The repository with your cluster's talos/ folder that Thyra follows (required), e.g.
+# https://github.com/example/cluster, and its branch.
 repo:
-  url: https://github.com/vehagn/thyra
+  url: ""
   branch: main
 
 # The Secret made outside git (`just thyra cluster-secret`): the admin token hash, the
@@ -32,7 +34,7 @@ persistence:
 service:
   type: LoadBalancer
   port: 8443
-  # A fixed address for the DNS record, e.g. lbipam.cilium.io/ips: 10.0.50.20
+  # A fixed address for the DNS record, e.g. lbipam.cilium.io/ips: 192.0.2.20
   annotations: {}
   loadBalancerClass: ""
 

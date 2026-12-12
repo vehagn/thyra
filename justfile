@@ -15,7 +15,7 @@ mod thyra "just/thyra.just"
 # Nodes: enrolment tokens, boot ISOs, flashing boot media (Talos or any other OS image)
 mod node "just/node.just"
 
-# Test lab: Talos VMs that boot like the H5s, and the end-to-end scenarios
+# Test lab: Talos VMs that boot like bare-metal nodes, and the end-to-end scenarios
 mod lab "just/lab.just"
 
 [private]
@@ -32,14 +32,14 @@ help:
        1. just talos schematic              register talos/schematic.yaml; writes SCHEMATIC_ID to talos/versions.env (commit it)
        2. just cluster init                 make the cluster's secrets bundle in .secrets/ (once)
        3. just thyra init                   make the admin token and .secrets/thyra.env (once)
-       4. edit .secrets/thyra.env           public cert: CF_DNS_API_TOKEN and ACME_EMAIL; private CA: THYRA_TLS=files
+       4. edit .secrets/thyra.env           THYRA_DOMAIN and THYRA_REPO; public cert: CF_DNS_API_TOKEN and ACME_EMAIL; private CA: THYRA_TLS=files
        5. just thyra ca <names or IPs>      private CA only: the CA and Thyra's certificate (THYRA_DOMAIN too if an IP)
        6. just thyra password               set the web login password
        7. ~/.config/thyra/allowed_signers   add your SSH signing key; Thyra applies only commits it signed
        8. just thyra image                  build Thyra's container image
        9. just thyra local                  run Thyra on this machine (keep it running, use another terminal)
       10. just node iso <name>              make the node's token and its boot ISO
-      11. just node flash <name> <disk>     write the ISO to a USB stick, SD card or eMMC
+      11. just node flash <name> <disk>     write the ISO to its boot medium (USB stick, SD card, eMMC)
       12. boot the node from it             NVMe before USB in the firmware; the blank drive falls through
       13. just thyra machines               the node shows as pending: note its uuid, serial and mac
       14. edit talos/machines.yaml          add the node (tokenSha256 from step 10, uuid, address)
@@ -70,7 +70,7 @@ in +cmd:
     # Privileged for the Talos imager (loop devices). The repo, .secrets/ included, is
     # mounted as it is, and so are Thyra's signers and state when they exist.
     args=(--rm --privileged -v "$PWD:/workspace" -w /workspace
-      -v homelab-mk3-gomod:/go/pkg/mod -v homelab-mk3-containers:/var/lib/containers)
+      -v thyra-gomod:/go/pkg/mod -v thyra-containers:/var/lib/containers)
     config=${XDG_CONFIG_HOME:-$HOME/.config}/thyra
     state=${XDG_STATE_HOME:-$HOME/.local/state}/thyra
     [ ! -d "$config" ] || args+=(-v "$config:/root/.config/thyra:ro")

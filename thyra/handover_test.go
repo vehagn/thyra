@@ -17,7 +17,7 @@ import (
 func TestHandover(t *testing.T) {
 	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
-	repo.Commit("initial", key, map[string]string{"talos/cluster.yaml": "name: test\nendpoint: https://10.0.10.10:6443\n"})
+	repo.Commit("initial", key, map[string]string{"talos/cluster.yaml": "name: test\nendpoint: https://192.0.2.10:6443\n"})
 
 	// The cluster's Thyra, with an empty state folder.
 	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "vegard "+pub), stateDir: t.TempDir()}
@@ -42,12 +42,12 @@ func TestHandover(t *testing.T) {
 	}
 
 	applied := &state.Applied{Commit: "abc", At: time.Now().UTC()}
-	if err := laptop.Save(&state.State{Applied: applied, Machines: map[string]state.Machine{"h5-01": {Role: "controlplane", ConfigSHA256: "x"}},
+	if err := laptop.Save(&state.State{Applied: applied, Machines: map[string]state.Machine{"node-1": {Role: "controlplane", ConfigSHA256: "x"}},
 		Rollout: &state.Rollout{Phase: state.PhaseDone}}); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := laptop.SaveRender("h5-01", []byte("rendered")); err != nil {
+	if err := laptop.SaveRender("node-1", []byte("rendered")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -62,11 +62,11 @@ func TestHandover(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got.Applied == nil || got.Applied.Commit != "abc" || got.Machines["h5-01"].ConfigSHA256 != "x" || got.Rollout != nil {
+	if got.Applied == nil || got.Applied.Commit != "abc" || got.Machines["node-1"].ConfigSHA256 != "x" || got.Rollout != nil {
 		t.Fatalf("taken over: %+v", got)
 	}
 
-	if r, _ := planner.State.Render("h5-01"); string(r) != "rendered" {
+	if r, _ := planner.State.Render("node-1"); string(r) != "rendered" {
 		t.Fatalf("render %q", r)
 	}
 

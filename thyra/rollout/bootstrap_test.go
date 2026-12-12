@@ -14,9 +14,9 @@ func bootstrapFixture() (*fakeMachines, *render.Inventory, *[]string) {
 	events := &[]string{}
 	f := &fakeMachines{live: map[string][]byte{}, version: map[string]string{}, boots: map[string]int{}, etcd: map[string]bool{}, events: events}
 	inv := &render.Inventory{Machines: []render.Machine{
-		{Name: "h5-01", Role: render.RoleControlPlane, Address: "10.0.10.11"},
-		{Name: "h5-02", Role: render.RoleControlPlane, Address: "10.0.10.12"},
-		{Name: "h5-03", Role: render.RoleWorker, Address: "10.0.10.13"},
+		{Name: "node-1", Role: render.RoleControlPlane, Address: "192.0.2.11"},
+		{Name: "node-2", Role: render.RoleControlPlane, Address: "192.0.2.12"},
+		{Name: "node-3", Role: render.RoleWorker, Address: "192.0.2.13"},
 	}}
 
 	return f, inv, events
@@ -24,17 +24,17 @@ func bootstrapFixture() (*fakeMachines, *render.Inventory, *[]string) {
 
 func TestBootstrap(t *testing.T) {
 	f, inv, events := bootstrapFixture()
-	f.live["10.0.10.11"] = nil
-	f.live["10.0.10.12"] = nil
+	f.live["192.0.2.11"] = nil
+	f.live["192.0.2.12"] = nil
 
 	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
 
 	name, err := b.Bootstrap(context.Background(), inv)
-	if err != nil || name != "h5-01" {
+	if err != nil || name != "node-1" {
 		t.Fatalf("bootstrap: %q %v", name, err)
 	}
 
-	if !slices.Equal(*events, []string{"bootstrap 10.0.10.11"}) {
+	if !slices.Equal(*events, []string{"bootstrap 192.0.2.11"}) {
 		t.Fatalf("events %v", *events)
 	}
 
@@ -46,7 +46,7 @@ func TestBootstrap(t *testing.T) {
 
 func TestBootstrapUnreachable(t *testing.T) {
 	f, inv, events := bootstrapFixture()
-	f.live["10.0.10.12"] = nil // h5-01 doesn't answer
+	f.live["192.0.2.12"] = nil // node-1 doesn't answer
 
 	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
 
@@ -56,16 +56,16 @@ func TestBootstrapUnreachable(t *testing.T) {
 
 	b.AllowUnreachable = true
 
-	if name, err := b.Bootstrap(context.Background(), inv); err != nil || name != "h5-02" {
+	if name, err := b.Bootstrap(context.Background(), inv); err != nil || name != "node-2" {
 		t.Fatalf("bootstrap: %q %v", name, err)
 	}
 }
 
 func TestBootstrapElsewhere(t *testing.T) {
 	f, inv, events := bootstrapFixture()
-	f.live["10.0.10.11"] = nil
-	f.live["10.0.10.12"] = nil
-	f.etcd["10.0.10.12"] = true
+	f.live["192.0.2.11"] = nil
+	f.live["192.0.2.12"] = nil
+	f.etcd["192.0.2.12"] = true
 
 	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
 

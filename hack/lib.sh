@@ -9,13 +9,14 @@ set -a
 source talos/versions.env
 # shellcheck source=/dev/null
 [ -f .secrets/thyra.env ] && source .secrets/thyra.env
-# Where Thyra follows the repo from, keeps its state, and finds the keys it trusts.
-THYRA_REPO=${THYRA_REPO:-https://github.com/vehagn/thyra}
+# Where Thyra follows the repo from (set THYRA_REPO in .secrets/thyra.env: the repository
+# with your cluster's talos/ folder), keeps its state, and finds the keys it trusts.
+THYRA_REPO=${THYRA_REPO:-}
 THYRA_STATE_DIR=${THYRA_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/thyra}
 THYRA_ALLOWED_SIGNERS=${THYRA_ALLOWED_SIGNERS:-${XDG_CONFIG_HOME:-$HOME/.config}/thyra/allowed_signers}
 # Where nodes and the CLI reach Thyra. Set THYRA_DOMAIN in .secrets/thyra.env: a name
 # your nodes resolve to Thyra (with acme), or the laptop's IP (with a private CA).
-THYRA_DOMAIN=${THYRA_DOMAIN:-thyra.stonegarden.dev}
+THYRA_DOMAIN=${THYRA_DOMAIN:-thyra.example.com}
 THYRA_URL=${THYRA_URL:-https://$THYRA_DOMAIN:8443}
 # THYRA_TLS: acme (the default, and preferred) gets a public certificate from Let's Encrypt.
 # files serves a certificate from your own CA (`just thyra ca`): the CLI trusts that CA,
@@ -69,6 +70,7 @@ local_base_args() {
 require_thyra_setup() {
   require_file "$SECRETS/thyra.env" "run 'just thyra init' first (step 3 in 'just help')"
   require_var THYRA_ADMIN_TOKEN "run 'just thyra init' (step 3 in 'just help')"
+  [[ "$THYRA_DOMAIN" != *example.com ]] || die "THYRA_DOMAIN is still $THYRA_DOMAIN: set it in $SECRETS/thyra.env (step 4 in 'just help')"
   if [ "$THYRA_TLS" = files ]; then
     require_file "$THYRA_TLS_CERT" "run 'just thyra ca $THYRA_DOMAIN' (step 5 in 'just help')"
     local check=(-checkhost "$THYRA_DOMAIN")
@@ -185,6 +187,7 @@ talos_trust_early() {
 # thyra_repo_cli <command> <args...>: thyra_cli with the repo, state and trusted signers
 # that the plan, sync, bootstrap and etcd-snapshot commands follow.
 thyra_repo_cli() {
+  require_var THYRA_REPO "set it in $SECRETS/thyra.env: the repository with your cluster's talos/ folder"
   thyra_cli "$1" --repo "$THYRA_REPO" --state-dir "$THYRA_STATE_DIR" \
     --allowed-signers "$THYRA_ALLOWED_SIGNERS" "${@:2}"
 }

@@ -47,8 +47,10 @@ jobs:
       # oci://ghcr.io/vehagn/thyra/charts/thyra
       - name: Chart
         run: |
-          helm lint charts/thyra
-          helm template thyra charts/thyra --namespace thyra > /dev/null
+          # domain and repo.url are required: lint and render with example values.
+          check=domain=thyra.example.com,repo.url=https://github.com/example/cluster
+          helm lint charts/thyra --set "$check"
+          helm template thyra charts/thyra --namespace thyra --set "$check" > /dev/null
           helm package charts/thyra --destination build/chart \
             --version "${{ steps.tag.outputs.chart }}" --app-version "${{ steps.tag.outputs.tag }}"
       # The Containerfile cross-compiles in its build stage and has no RUN in the final

@@ -88,7 +88,7 @@ func TestPrintMachines(t *testing.T) {
 
 	var buf bytes.Buffer
 	printMachines(&buf, []Machine{
-		{UUID: testUUID, State: StatePending, Serial: "SN1", MAC: "00:1e:06:aa:bb:cc", FirstSeen: now.Add(-5 * time.Minute), LastSeen: now.Add(-10 * time.Second), Requests: 3, TokenMismatches: 2, Reenrol: true},
+		{UUID: testUUID, State: StatePending, Serial: "SN1", MAC: "02:00:00:aa:bb:cc", FirstSeen: now.Add(-5 * time.Minute), LastSeen: now.Add(-10 * time.Second), Requests: 3, TokenMismatches: 2, Reenrol: true},
 		{UUID: "00000000-0000-0000-0000-000000000000", State: StateApproved, ApprovedUntil: now.Add(90 * time.Minute)},
 	}, now)
 

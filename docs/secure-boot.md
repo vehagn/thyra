@@ -40,7 +40,7 @@ upgrades, so installs and upgrades always match.
    to the TPM only opens with them.
 2. In `talos/versions.env`, set `SECUREBOOT=true` and set `TALOS_INSTALLER` to a repository
    the machines can pull from without credentials. This is e.g.
-   `ghcr.io/<you>/talos-installer` (public), or later the cluster's zot. The installer
+   `ghcr.io/<you>/talos-installer` (public), or a registry of your own. The installer
    holds no secrets: only the public certificate.
 3. Run `just talos installer`. It builds the signed installer from installer-base and
    the extensions in `talos/schematic.yaml`, and pushes it as

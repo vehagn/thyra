@@ -32,8 +32,8 @@ import (
 )
 
 const machinesYAML = `machines:
-  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 10.0.10.11}
-  - {name: h5-02, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 10.0.10.12}
+  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}
+  - {name: node-2, role: worker, uuid: 03000200-0400-0500-0006-000700080002, address: 192.0.2.12}
 `
 
 // fakeMachines is a cluster in memory: each address has a live config, or doesn't answer.
@@ -176,7 +176,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 	t.Helper()
 
 	f := &fixture{files: map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://10.0.10.10:6443\n",
+		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
 		"talos/machines.yaml": machinesYAML,
 		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=" + strings.Repeat("a", 64) + "\n",
 	}}
@@ -291,24 +291,24 @@ func actions(p *plan.Plan) map[string]string {
 	return out
 }
 
-// The first sync adopts h5-01, which answers with an old config, and skips h5-02, which
+// The first sync adopts node-1, which answers with an old config, and skips node-2, which
 // hasn't enrolled. Gates are checked before and after the apply.
 func TestFirstSyncAdopts(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = []byte("old config")
-	f.machines.version["10.0.10.11"] = "v1.14.6"
+	f.machines.live["192.0.2.11"] = []byte("old config")
+	f.machines.version["192.0.2.11"] = "v1.14.6"
 
 	ro, configs, err := f.sync(t)
 	if err != nil {
 		t.Fatalf("sync: %v (%+v)", err, ro)
 	}
 
-	if ro.Phase != state.PhaseDone || !slices.Equal(ro.Done, []string{"h5-01"}) {
+	if ro.Phase != state.PhaseDone || !slices.Equal(ro.Done, []string{"node-1"}) {
 		t.Fatalf("rollout %+v", ro)
 	}
 
 	// On another Talos version than versions.env: upgraded first, then given its config.
-	if want := []string{"gates", "upgrade 10.0.10.11", "apply 10.0.10.11", "gates"}; !slices.Equal(f.events, want) {
+	if want := []string{"gates", "upgrade 192.0.2.11", "apply 192.0.2.11", "gates"}; !slices.Equal(f.events, want) {
 		t.Fatalf("events %v, want %v", f.events, want)
 	}
 
@@ -316,8 +316,8 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatalf("installer %s, want %s", f.machines.images[0], want)
 	}
 
-	if string(f.machines.live["10.0.10.11"]) != string(configs["h5-01"]) {
-		t.Fatal("h5-01 didn't get its config")
+	if string(f.machines.live["192.0.2.11"]) != string(configs["node-1"]) {
+		t.Fatal("node-1 didn't get its config")
 	}
 
 	st := f.stored(t)
@@ -325,11 +325,11 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatalf("state %+v", st)
 	}
 
-	if _, ok := st.Machines["h5-02"]; ok {
-		t.Fatal("h5-02 was recorded although it never answered")
+	if _, ok := st.Machines["node-2"]; ok {
+		t.Fatal("node-2 was recorded although it never answered")
 	}
 
-	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionNone || a["h5-02"] != plan.ActionInstall {
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionNone || a["node-2"] != plan.ActionInstall {
 		t.Fatalf("after sync: %v", a)
 	}
 }
@@ -338,19 +338,19 @@ func TestFirstSyncAdopts(t *testing.T) {
 // for the new boot, and uncordons it. The config is the same, so nothing is applied.
 func TestUpgrade(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = nil
-	f.machines.live["10.0.10.12"] = nil
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
 
 	if _, _, err := f.sync(t); err != nil {
 		t.Fatal(err)
 	}
 
 	kube := fake.NewClientset(
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "h5-01"}},
-		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "h5-02"}},
-		pod("app", "h5-01", "ReplicaSet"),
-		pod("cilium", "h5-01", "DaemonSet"),
-		pod("other", "h5-02", "ReplicaSet"),
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}},
+		pod("app", "node-1", "ReplicaSet"),
+		pod("cilium", "node-1", "DaemonSet"),
+		pod("other", "node-2", "ReplicaSet"),
 	)
 	kube.PrependReactor("create", "pods/eviction", func(a k8stesting.Action) (bool, runtime.Object, error) {
 		ev := a.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction)
@@ -366,7 +366,7 @@ func TestUpgrade(t *testing.T) {
 		if strings.Contains(patch, "false") && refused < 2 {
 			refused++
 
-			return true, nil, errors.New("dial tcp 10.0.10.10:6443: connect: connection refused")
+			return true, nil, errors.New("dial tcp 192.0.2.10:6443: connect: connection refused")
 		}
 
 		f.events = append(f.events, "patch "+a.(k8stesting.PatchAction).GetName()+" "+patch)
@@ -378,7 +378,7 @@ func TestUpgrade(t *testing.T) {
 	f.files["talos/versions.env"] = strings.Replace(f.files["talos/versions.env"], "v1.14.7", "v1.14.8", 1)
 	f.repo.Commit("talos 1.14.8", f.key, f.files)
 
-	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionUpgrade {
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade {
 		t.Fatalf("plan: %v", a)
 	}
 
@@ -392,10 +392,10 @@ func TestUpgrade(t *testing.T) {
 	// The config names the installer with its version (common/install.yaml), so each
 	// upgrade is followed by an apply.
 	want := []string{
-		"gates", `patch h5-01 {"spec":{"unschedulable":true}}`, "evict app", "upgrade 10.0.10.11",
-		`patch h5-01 {"spec":{"unschedulable":false}}`, "apply 10.0.10.11", "gates",
-		"gates", `patch h5-02 {"spec":{"unschedulable":true}}`, "evict other", "upgrade 10.0.10.12",
-		`patch h5-02 {"spec":{"unschedulable":false}}`, "apply 10.0.10.12", "gates",
+		"gates", `patch node-1 {"spec":{"unschedulable":true}}`, "evict app", "upgrade 192.0.2.11",
+		`patch node-1 {"spec":{"unschedulable":false}}`, "apply 192.0.2.11", "gates",
+		"gates", `patch node-2 {"spec":{"unschedulable":true}}`, "evict other", "upgrade 192.0.2.12",
+		`patch node-2 {"spec":{"unschedulable":false}}`, "apply 192.0.2.12", "gates",
 	}
 	if !slices.Equal(f.events, want) {
 		t.Fatalf("events\n%s\nwant\n%s", strings.Join(f.events, "\n"), strings.Join(want, "\n"))
@@ -405,11 +405,11 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal("the DaemonSet pod was evicted")
 	}
 
-	if f.machines.version["10.0.10.11"] != "v1.14.8" {
+	if f.machines.version["192.0.2.11"] != "v1.14.8" {
 		t.Fatal("not upgraded")
 	}
 
-	if a := actions(f.plan(t)); a["h5-01"] != plan.ActionNone || a["h5-02"] != plan.ActionNone {
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionNone || a["node-2"] != plan.ActionNone {
 		t.Fatalf("after upgrade: %v", a)
 	}
 }
@@ -426,8 +426,8 @@ func pod(name, node, owner string) *corev1.Pod {
 // A machine whose live config already matches is recorded without an apply or a gate.
 func TestAdoptUnchanged(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = nil
-	f.machines.live["10.0.10.12"] = nil
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
 
 	// The first sync brings both machines to their configs.
 	if _, _, err := f.sync(t); err != nil {
@@ -462,11 +462,11 @@ func TestAdoptUnchanged(t *testing.T) {
 // before anything is applied. Nothing is recorded.
 func TestGateTimeout(t *testing.T) {
 	f := newFixture(t, map[string]string{"talos/rollout.yaml": "gateTimeout: 5ms\n"})
-	f.machines.live["10.0.10.11"] = []byte("old")
+	f.machines.live["192.0.2.11"] = []byte("old")
 	f.gates.ok = func() bool { return false }
 
 	ro, _, err := f.sync(t)
-	if err == nil || ro.Phase != state.PhaseFailed || ro.Step != state.StepGateBefore || ro.Node != "h5-01" {
+	if err == nil || ro.Phase != state.PhaseFailed || ro.Step != state.StepGateBefore || ro.Node != "node-1" {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
@@ -482,7 +482,7 @@ func TestGateTimeout(t *testing.T) {
 // A gate that fails for a while blocks, then the rollout carries on.
 func TestGateBlocksThenPasses(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = []byte("old")
+	f.machines.live["192.0.2.11"] = []byte("old")
 
 	n := 0
 	f.gates.ok = func() bool { n++; return n > 2 }
@@ -497,8 +497,8 @@ func TestGateBlocksThenPasses(t *testing.T) {
 // it was.
 func TestApplyFails(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = nil
-	f.machines.live["10.0.10.12"] = nil
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
 
 	if _, _, err := f.sync(t); err != nil {
 		t.Fatal(err)
@@ -508,10 +508,10 @@ func TestApplyFails(t *testing.T) {
 
 	files := map[string]string{"talos/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"}
 	f.repo.Commit("sysctl", f.key, files)
-	f.machines.failOn = "10.0.10.12"
+	f.machines.failOn = "192.0.2.12"
 
 	ro, _, err := f.sync(t)
-	if err == nil || ro.Phase != state.PhaseFailed || !slices.Equal(ro.Done, []string{"h5-01"}) {
+	if err == nil || ro.Phase != state.PhaseFailed || !slices.Equal(ro.Done, []string{"node-1"}) {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
@@ -519,7 +519,7 @@ func TestApplyFails(t *testing.T) {
 		t.Fatal("a failed rollout moved the applied commit")
 	}
 
-	// Fixed: the next sync finds h5-01 already done, and finishes h5-02.
+	// Fixed: the next sync finds node-1 already done, and finishes node-2.
 	f.machines.failOn = ""
 	f.machines.applies = nil
 
@@ -527,7 +527,7 @@ func TestApplyFails(t *testing.T) {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
-	if !slices.Equal(f.machines.applies, []string{"10.0.10.12"}) {
+	if !slices.Equal(f.machines.applies, []string{"192.0.2.12"}) {
 		t.Fatalf("applies %v", f.machines.applies)
 	}
 }
@@ -541,7 +541,7 @@ func TestRefusedAndPaused(t *testing.T) {
 	}
 
 	f.repo.Commit("paused", f.key, map[string]string{"talos/rollout.yaml": "paused: true\n"})
-	f.machines.live["10.0.10.11"] = []byte("old")
+	f.machines.live["192.0.2.11"] = []byte("old")
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhasePaused || len(f.events) != 0 {
 		t.Fatalf("paused: %+v %v %v", ro, err, f.events)
@@ -552,7 +552,7 @@ func TestRefusedAndPaused(t *testing.T) {
 // lease is taken over, and released at the end.
 func TestLease(t *testing.T) {
 	f := newFixture(t, nil)
-	f.machines.live["10.0.10.11"] = []byte("old")
+	f.machines.live["192.0.2.11"] = []byte("old")
 
 	other, secs := "thyra@cluster", int32(120)
 	fresh := metav1.NewMicroTime(time.Now())

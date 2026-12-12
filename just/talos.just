@@ -45,8 +45,8 @@ render *names:
 check:
     @{{lib}}; SCHEMATIC_ID=check thyra_cli render --check --throwaway-secrets --all
 
-# The repository is TALOS_REGISTRY, else TALOS_INSTALLER from versions.env: e.g. the
-# cluster's zot (host:port/homelab/talos-installer, plain HTTP) or ghcr.io/<you>/talos-installer
+# The repository is TALOS_REGISTRY, else TALOS_INSTALLER from versions.env: e.g. a
+# registry of your own (host:port/talos/talos-installer, plain HTTP) or ghcr.io/<you>/talos-installer
 # (crane auth login ghcr.io first). With SECUREBOOT=true it is signed with our keys, and
 # has to be rebuilt and pushed for every TALOS_VERSION before the upgrade.
 #
@@ -61,7 +61,7 @@ installer:
     ! secureboot || kind=secureboot-installer file=installer-amd64-secureboot.tar
     imager build/installer "$kind" --arch amd64 "${args[@]}"
     ref="$registry:$TALOS_VERSION"
-    # A host:port registry such as zot speaks plain HTTP.
+    # A host:port registry is taken to speak plain HTTP.
     insecure=()
     [[ "${registry%%/*}" != *:* ]] || insecure=(--insecure)
     crane push "${insecure[@]}" "build/installer/$file" "$ref"

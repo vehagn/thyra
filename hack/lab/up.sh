@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# just lab up: Thyra on this machine and LAB_NODES Talos VMs that boot like the H5s do.
+# just lab up: Thyra on this machine and LAB_NODES Talos VMs that boot like bare-metal nodes do.
 #
 # The VMs boot an ISO whose kernel arguments point talos.config at Thyra, as the eMMC ISO
 # does, and wait as pending machines. Nothing is enrolled yet: `just lab e2e` does that, the
@@ -39,9 +39,9 @@ esac
 
 echo "2. Schematics and the boot ISO ($LAB_ARCH, $LAB_SCHEMATIC extensions)"
 case "$LAB_SCHEMATIC" in
-  h5) install_schematic=$(cat talos/schematic.yaml) ;;
+  repo) install_schematic=$(cat talos/schematic.yaml) ;;
   plain) install_schematic='customization: {}' ;;
-  *) die "LAB_SCHEMATIC must be h5 or plain" ;;
+  *) die "LAB_SCHEMATIC must be repo or plain" ;;
 esac
 schematic_id() { curl -fsS -X POST --data-binary @- "$LAB_FACTORY/schematics" | jq -r .id; }
 install_id=$(printf '%s\n' "$install_schematic" | schematic_id)
@@ -72,8 +72,8 @@ echo "3. The lab's talos/ folder: the repo's common/, the lab's cluster and inst
 rm -rf "$LAB_DIR/talos"
 mkdir -p "$LAB_DIR/talos/nodes" "$LAB_DIR/talos/worker"
 cp -R talos/common "$LAB_DIR/talos/common"
-# The H5s install onto their small NVMe drive; the lab installs onto its virtio disk
-# (hack/lab/talos/controlplane/install.yaml), and its NVMe disk stands in for Ceph.
+# The repo's install disk selector is for real hardware; the lab installs onto its virtio
+# disk (hack/lab/talos/controlplane/install.yaml), and its NVMe disk stands in for a data disk.
 rm -f "$LAB_DIR/talos/common/install.yaml"
 cp -R hack/lab/talos/. "$LAB_DIR/talos/"
 echo "machines: []" > "$LAB_DIR/talos/machines.yaml"
@@ -117,7 +117,7 @@ if ! curl -fs ${ca_cert:+--cacert "$ca_cert"} "$scheme://127.0.0.1:$LAB_THYRA_PO
   die "Thyra did not start: see $LAB_DIR/thyra.log"
 fi
 
-echo "5. $LAB_NODES VMs: an OS disk, an mmc disk standing in for the eMMC, an NVMe disk for Ceph"
+echo "5. $LAB_NODES VMs: an OS disk, an mmc disk standing in for the boot medium, an NVMe data disk"
 # The OS disk is the first disk, because talosctl stops attaching the ISO once the first disk
 # has partitions: that is how a VM boots from disk after its install. An mmc disk must be a
 # power of two in size. talosctl allocates the disk files in full, so they add up: about

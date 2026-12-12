@@ -26,8 +26,8 @@ func TestRolloutEndpoint(t *testing.T) {
 	repo := gittest.New(t, formatcfg.SHA256)
 
 	files := map[string]string{
-		"talos/cluster.yaml":  "name: test\nendpoint: https://10.0.10.10:6443\n",
-		"talos/machines.yaml": "machines:\n  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 10.0.10.11}\n",
+		"talos/cluster.yaml":  "name: test\nendpoint: https://192.0.2.10:6443\n",
+		"talos/machines.yaml": "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 192.0.2.11}\n",
 		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
 		"talos/rollout.yaml":  "gates: [{kind: nodes}]\n",
 	}
@@ -123,7 +123,7 @@ func TestSyncCommand(t *testing.T) {
 
 	files := map[string]string{
 		"talos/cluster.yaml":  "name: test\nendpoint: https://127.0.0.1:6443\n",
-		"talos/machines.yaml": "machines:\n  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 127.0.0.1}\n",
+		"talos/machines.yaml": "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080001, address: 127.0.0.1}\n",
 		"talos/versions.env":  "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
 	}
 

@@ -30,7 +30,7 @@ const (
 	uuid2 = "03000200-0400-0500-0006-000700080002"
 )
 
-// fakeCluster: h5-01 is installed with an old config; h5-02 doesn't answer.
+// fakeCluster: node-1 is installed with an old config; node-2 doesn't answer.
 type fakeCluster struct{ live map[string][]byte }
 
 func (f *fakeCluster) Node(_ context.Context, addr string) (rollout.Node, error) {
@@ -81,19 +81,19 @@ func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 	return out
 }
 
-// TestUnlock lends the bundle to a running Thyra: h5-01, installed, is adopted and synced;
-// h5-02, listed with a token hash, gets its config approved from git and can fetch it
+// TestUnlock lends the bundle to a running Thyra: node-1, installed, is adopted and synced;
+// node-2, listed with a token hash, gets its config approved from git and can fetch it
 // once. Locking takes back what wasn't fetched.
 func TestUnlock(t *testing.T) {
 	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
 
-	token := "h5-02-token"
+	token := "node-2-token"
 	files := map[string]string{
-		"talos/cluster.yaml": "name: test\nendpoint: https://10.0.10.10:6443\n",
+		"talos/cluster.yaml": "name: test\nendpoint: https://192.0.2.10:6443\n",
 		"talos/machines.yaml": "machines:\n" +
-			"  - {name: h5-01, role: controlplane, uuid: " + uuid1 + ", address: 10.0.10.11}\n" +
-			"  - {name: h5-02, role: worker, uuid: " + uuid2 + ", address: 10.0.10.12, tokenSha256: " + HashToken(token) + "}\n",
+			"  - {name: node-1, role: controlplane, uuid: " + uuid1 + ", address: 192.0.2.11}\n" +
+			"  - {name: node-2, role: worker, uuid: " + uuid2 + ", address: 192.0.2.12, tokenSha256: " + HashToken(token) + "}\n",
 		"talos/versions.env": "TALOS_VERSION=v1.14.7\nSCHEMATIC_ID=abc\n",
 	}
 
@@ -117,7 +117,7 @@ func TestUnlock(t *testing.T) {
 	}
 	t.Cleanup(func() { planner.Source.Close() })
 
-	cluster := &fakeCluster{live: map[string][]byte{"10.0.10.11": []byte("old")}}
+	cluster := &fakeCluster{live: map[string][]byte{"192.0.2.11": []byte("old")}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := NewStore(16)
 	v := newVault()
@@ -161,7 +161,7 @@ func TestUnlock(t *testing.T) {
 	// Locked: a plan, nothing else.
 	w.refresh(context.Background())
 
-	if _, ok := store.Get(uuid2); ok || len(cluster.live) != 1 || string(cluster.live["10.0.10.11"]) != "old" {
+	if _, ok := store.Get(uuid2); ok || len(cluster.live) != 1 || string(cluster.live["192.0.2.11"]) != "old" {
 		t.Fatal("acted while locked")
 	}
 
@@ -185,10 +185,10 @@ func TestUnlock(t *testing.T) {
 
 	w.refresh(context.Background())
 
-	// h5-01 is adopted and gets its config; h5-02 doesn't answer, so it is approved for
+	// node-1 is adopted and gets its config; node-2 doesn't answer, so it is approved for
 	// enrolment instead.
-	if string(cluster.live["10.0.10.11"]) == "old" {
-		t.Fatal("h5-01 not synced")
+	if string(cluster.live["192.0.2.11"]) == "old" {
+		t.Fatal("node-1 not synced")
 	}
 
 	st, err := planner.State.Load()
@@ -201,7 +201,7 @@ func TestUnlock(t *testing.T) {
 	}
 
 	if m, ok := store.Get(uuid2); !ok || m.State != StateApproved {
-		t.Fatalf("h5-02 not approved from git: %+v", m)
+		t.Fatalf("node-2 not approved from git: %+v", m)
 	}
 
 	if code := fetch(uuid2, "wrong"); code != http.StatusServiceUnavailable {

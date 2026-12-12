@@ -2,6 +2,9 @@ import "common.just"
 
 set working-directory := ".."
 
+# Example values for the chart's required settings, to lint and render it as CI does.
+chart_check_values := "domain=thyra.example.com,repo.url=https://github.com/example/cluster"
+
 [private]
 default:
     @just --list thyra --unsorted
@@ -14,7 +17,11 @@ init:
     [ -f "$SECRETS/thyra.env" ] || cat > "$SECRETS/thyra.env" <<ENV
     # Where nodes and the CLI reach Thyra: a name your network resolves to it, or its IP.
     # Boot ISOs carry it, so settle it before 'just node iso'.
-    THYRA_DOMAIN=thyra.stonegarden.dev
+    THYRA_DOMAIN=thyra.example.com
+    # The git repository with your cluster's talos/ folder, which Thyra follows (an https
+    # URL, since Thyra fetches it from a container), and its branch.
+    THYRA_REPO=
+    THYRA_BRANCH=main
     # acme: a Let's Encrypt certificate through Cloudflare DNS (set the two below).
     # files: a certificate from your own CA ('just thyra ca'), e.g. for an IP.
     THYRA_TLS=acme
@@ -26,7 +33,7 @@ init:
     ACME_EMAIL=
     ENV
     chmod 600 "$SECRETS/thyra.env"
-    echo "Now set THYRA_DOMAIN, and CF_DNS_API_TOKEN and ACME_EMAIL (or THYRA_TLS=files) in"
+    echo "Now set THYRA_DOMAIN, THYRA_REPO, and CF_DNS_API_TOKEN and ACME_EMAIL (or THYRA_TLS=files) in"
     echo "$SECRETS/thyra.env, run 'just thyra password',"
     echo "and put your SSH signing key in $THYRA_ALLOWED_SIGNERS (see README: Following the repository)."
 
@@ -47,6 +54,7 @@ local tag="dev":
       tls=(-e CF_DNS_API_TOKEN -e ACME_EMAIL)
     fi
     require_var THYRA_ADMIN_PASSWORD_HASH "set a password for the web login with 'just thyra password'"
+    require_var THYRA_REPO "set it in $SECRETS/thyra.env: the repository with your cluster's talos/ folder"
     require_file "$THYRA_ALLOWED_SIGNERS" "list the SSH keys whose signed commits Thyra trusts"
     private_dir "$THYRA_STATE_DIR"
     require_container_cli
@@ -56,7 +64,7 @@ local tag="dev":
     exec {{container_cli}} run --rm --name thyra -p 8443:8443 "${user[@]}" \
       -v "$THYRA_STATE_DIR:/state" -v "$THYRA_ALLOWED_SIGNERS:/etc/thyra/allowed_signers:ro" \
       -e THYRA_DOMAIN="$THYRA_DOMAIN" -e THYRA_DATA=/state/acme -e THYRA_STATE_DIR=/state \
-      -e THYRA_REPO="$THYRA_REPO" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
+      -e THYRA_REPO="$THYRA_REPO" -e THYRA_BRANCH="${THYRA_BRANCH:-main}" -e THYRA_ALLOWED_SIGNERS=/etc/thyra/allowed_signers \
       -e THYRA_ADMIN_TOKEN_SHA256="$(sha256 "$THYRA_ADMIN_TOKEN")" -e THYRA_ADMIN_PASSWORD_HASH \
       "${tls[@]}" {{thyra_image}}:{{tag}}
 
@@ -170,5 +178,5 @@ ui:
 
 # Lint and render the Helm chart (charts/thyra) as CI does before it publishes it
 chart:
-    helm lint charts/thyra
-    helm template thyra charts/thyra --namespace thyra > /dev/null
+    helm lint charts/thyra --set {{chart_check_values}}
+    helm template thyra charts/thyra --namespace thyra --set {{chart_check_values}} > /dev/null

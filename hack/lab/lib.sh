@@ -41,10 +41,10 @@ host_arch() {
 }
 LAB_ARCH=${LAB_ARCH:-$(host_arch)}
 
-# Which extensions the lab installs. h5 is talos/schematic.yaml, the H5s' own (x86 only:
-# microcode and Intel GPU). plain has none, for arm64 or a quick run.
+# Which extensions the lab installs. repo is talos/schematic.yaml, the cluster's own (which
+# may hold x86-only extensions such as microcode). plain has none, for arm64 or a quick run.
 if [ "$LAB_ARCH" = amd64 ]; then
-  LAB_SCHEMATIC=${LAB_SCHEMATIC:-h5}
+  LAB_SCHEMATIC=${LAB_SCHEMATIC:-repo}
 else
   LAB_SCHEMATIC=${LAB_SCHEMATIC:-plain}
 fi

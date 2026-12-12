@@ -1,5 +1,5 @@
-# Install onto the lab's OS disk, the only virtio disk. The eMMC stand-in (mmc) and the
-# Ceph disk (NVMe) must stay untouched.
+# Install onto the lab's OS disk, the only virtio disk. The boot medium stand-in (mmc)
+# and the data disk (NVMe) must stay untouched.
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:

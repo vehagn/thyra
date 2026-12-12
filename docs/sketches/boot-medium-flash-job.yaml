@@ -27,7 +27,7 @@
 #   talosctl -n <node> get disks                     # size and transport, to set the bounds
 #
 # Open questions to settle in the lab:
-#   - Does the imager's `iso` output need privileged? (It does under podman on the Mac.)
+#   - Does the imager's `iso` output need privileged? (It does under podman on macOS.)
 #   - Is /dev/disk/by-id populated on Talos 1.14 (udevd) for mmc and usb, and what do the
 #     names look like on your hardware?
 #   - Does anything in Talos (block discovery) hold the medium open while we write?
@@ -68,7 +68,7 @@ spec:
             - iso
             - --arch=amd64
             - --base-installer-image=factory.talos.dev/metal-installer/SCHEMATIC_ID:v1.14.7
-            - --extra-kernel-arg=talos.config=https://thyra.stonegarden.dev:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=$(TOKEN)
+            - --extra-kernel-arg=talos.config=https://thyra.example.com:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=$(TOKEN)
           volumeMounts:
             - {name: out, mountPath: /out}
       containers:

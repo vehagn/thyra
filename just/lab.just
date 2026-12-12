@@ -1,4 +1,4 @@
-# Test lab (hack/lab/, see README.md): Talos VMs that boot like the H5s, with Thyra on this
+# Test lab (hack/lab/, see README.md): Talos VMs that boot like bare-metal nodes, with Thyra on this
 # machine. arm64 VMs on an Apple silicon Mac, amd64 on x86 Linux with KVM; no nesting.
 # Set LAB_HOST=<ssh host> to run the lab recipes on a Linux machine from here instead.
 

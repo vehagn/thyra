@@ -1,5 +1,5 @@
 {
-  "name": "homelab-mk3",
+  "name": "thyra",
   "build": {
     // The spec calls this key "dockerfile"; it takes any Containerfile.
     "dockerfile": "Containerfile",
@@ -9,8 +9,8 @@
   "runArgs": ["--privileged"],
   "mounts": [
     // Keep Go modules and podman's images between rebuilds.
-    "source=homelab-mk3-gomod,target=/go/pkg/mod,type=volume",
-    "source=homelab-mk3-containers,target=/var/lib/containers,type=volume"
+    "source=thyra-gomod,target=/go/pkg/mod,type=volume",
+    "source=thyra-containers,target=/var/lib/containers,type=volume"
   ],
   "remoteUser": "root",
   "postCreateCommand": "go -C thyra mod download",

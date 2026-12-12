@@ -50,7 +50,7 @@ func newTestEnv(t *testing.T) *testEnv {
 func (e *testEnv) fetch(uuid, token string) (int, string) {
 	e.t.Helper()
 
-	resp, err := http.Get(e.srv.URL + "/v1/config?uuid=" + uuid + "&serial=SN123&mac=00:1e:06:aa:bb:cc&token=" + token)
+	resp, err := http.Get(e.srv.URL + "/v1/config?uuid=" + uuid + "&serial=SN123&mac=02:00:00:aa:bb:cc&token=" + token)
 	if err != nil {
 		e.t.Fatal(err)
 	}

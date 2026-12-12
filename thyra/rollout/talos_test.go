@@ -48,7 +48,7 @@ func TestAdminCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := AdminTalosConfig(bundle, []string{"10.0.10.11"})
+	cfg, err := AdminTalosConfig(bundle, []string{"192.0.2.11"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestAdminCredentials(t *testing.T) {
 		t.Errorf("talos roles %v", talos.Subject.Organization)
 	}
 
-	kube, err := AdminKubeConfig(bundle, "https://10.0.10.10:6443")
+	kube, err := AdminKubeConfig(bundle, "https://192.0.2.10:6443")
 	if err != nil {
 		t.Fatal(err)
 	}

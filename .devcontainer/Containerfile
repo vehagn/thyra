@@ -1,7 +1,7 @@
 # Development container for this repo: everything the justfile needs, pinned.
 # Used by .devcontainer/devcontainer.json; also works on its own:
-#   podman build -t homelab-dev -f .devcontainer/Containerfile .devcontainer
-#   podman run --rm -it --privileged -v "$PWD:/work" -w /work homelab-dev
+#   podman build -t thyra-dev -f .devcontainer/Containerfile .devcontainer
+#   podman run --rm -it --privileged -v "$PWD:/work" -w /work thyra-dev
 FROM docker.io/library/golang:1.26-trixie@sha256:9d04cecbc3a5e9781700b86e19d52cb120f13a4bd201f5efb35de29e4c25ba1d
 
 ARG TARGETARCH

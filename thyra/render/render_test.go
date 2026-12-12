@@ -55,16 +55,16 @@ func load(t *testing.T, data []byte) config.Provider {
 func TestMachine(t *testing.T) {
 	dir := t.TempDir()
 	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
-	write(t, dir, "cluster.yaml", "name: test\nendpoint: https://10.0.10.10:6443\n")
-	write(t, dir, "machines.yaml", "machines:\n  - {name: h5-01, role: controlplane, uuid: 03000200-0400-0500-0006-000700080009}\n")
-	write(t, dir, "nodes/h5-01/install.yaml", "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\nprovisioning:\n  diskSelector:\n    match: disk.model.contains(\"DC2000B\")\n")
+	write(t, dir, "cluster.yaml", "name: test\nendpoint: https://192.0.2.10:6443\n")
+	write(t, dir, "machines.yaml", "machines:\n  - {name: node-1, role: controlplane, uuid: 03000200-0400-0500-0006-000700080009}\n")
+	write(t, dir, "nodes/node-1/install.yaml", "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\ninstaller:\n  image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\nprovisioning:\n  diskSelector:\n    match: disk.model.contains(\"DC2000B\")\n")
 
 	inv, err := LoadInventory(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	m, _ := inv.Machine("h5-01")
+	m, _ := inv.Machine("node-1")
 
 	res, err := newRenderer(t, dir).Machine(inv.Cluster, m)
 	if err != nil {
@@ -77,7 +77,7 @@ func TestMachine(t *testing.T) {
 		t.Errorf("cluster name: %q", name)
 	}
 
-	if cfg.NetworkHostnameConfig() == nil || cfg.NetworkHostnameConfig().Hostname() != "h5-01" {
+	if cfg.NetworkHostnameConfig() == nil || cfg.NetworkHostnameConfig().Hostname() != "node-1" {
 		t.Error("hostname should be the machine's name")
 	}
 
@@ -88,9 +88,9 @@ func TestMachine(t *testing.T) {
 
 func TestMissingVariable(t *testing.T) {
 	dir := t.TempDir()
-	write(t, dir, "nodes/h5-01/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [${NOT_SET}]\n")
+	write(t, dir, "nodes/node-1/x.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [${NOT_SET}]\n")
 
-	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "h5-01", Role: RoleWorker, UUID: "u1"})
+	_, err := newRenderer(t, dir).Machine(Cluster{Name: "test", Endpoint: "https://x:6443"}, Machine{Name: "node-1", Role: RoleWorker, UUID: "u1"})
 	if err == nil || !strings.Contains(err.Error(), "NOT_SET") {
 		t.Fatalf("want an error naming NOT_SET, got %v", err)
 	}
@@ -102,7 +102,7 @@ func TestInventoryRejects(t *testing.T) {
 		"duplicate name": "  - {name: a, role: worker, uuid: u1}\n  - {name: a, role: worker, uuid: u2}\n",
 		"duplicate uuid": "  - {name: a, role: worker, uuid: u1}\n  - {name: b, role: worker, uuid: u1}\n",
 		"no uuid":        "  - {name: a, role: worker}\n",
-		"bad name":       "  - {name: H5_01, role: worker, uuid: u1}\n",
+		"bad name":       "  - {name: Node_01, role: worker, uuid: u1}\n",
 		"bad address":    "  - {name: a, role: worker, uuid: u1, address: 'not an address'}\n",
 	} {
 		t.Run(name, func(t *testing.T) {

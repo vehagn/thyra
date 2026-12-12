@@ -1,13 +1,16 @@
-# Image Factory schematic for every Odroid H5.
-# The ID it maps to goes in versions.env (`just talos schematic` prints it).
+# Image Factory schematic for every machine: the system extensions they need.
+# The ID it maps to goes in versions.env (`just talos schematic` prints and writes it).
+# Empty here, which is vanilla Talos. Add what your hardware needs, for example
+#
+#   customization:
+#     systemExtensions:
+#       officialExtensions:
+#         - siderolabs/intel-ucode       # or siderolabs/amd-ucode
+#         - siderolabs/realtek-firmware  # NICs whose driver needs a firmware blob
+#
+# then run `just talos schematic` again. Check `talosctl get links` on the first boot:
+# the boot ISO needs the NIC's driver to reach Thyra at all.
 #
 # The per-node enrolment kernel argument (talos.config=...&token=...) is NOT here:
 # tokens are secret, so the boot ISOs are built locally with the imager instead.
-customization:
-  systemExtensions:
-    officialExtensions:
-      - siderolabs/intel-ucode
-      - siderolabs/i915
-      # RTL8127 10 GbE: check `talosctl get links` shows it on first boot; drop this if the
-      # in-kernel driver needs no firmware blob.
-      - siderolabs/realtek-firmware
+customization: {}
