@@ -36,7 +36,10 @@ thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kub
 ```
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
-installer (in the cache, by default), Flux. Your answers can be defaults in `~/.config/thyra/config.yaml`:
+installer (in the cache, by default), Flux, and a password for the web page (empty turns
+the web login off; the CLI works with the admin token either way). An answer it can't use
+is asked again, and a second `thyra init` keeps what the first made and asks only for
+what is missing. Your answers can be defaults in `~/.config/thyra/config.yaml`:
 [Your own settings](#your-own-settings-for-every-cluster).
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`

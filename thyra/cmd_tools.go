@@ -563,7 +563,7 @@ func cmdPassword(args []string) error {
 		return err
 	}
 
-	pw, err := newPrompter(false).password("New password for Thyra's web login, user admin (12 to 72 characters)")
+	pw, err := newPrompter(false).password("New password for Thyra's web login, user admin (12 to 72 characters)", checkPassword)
 	if err != nil {
 		return err
 	}

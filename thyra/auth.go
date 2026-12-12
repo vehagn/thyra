@@ -282,13 +282,23 @@ func hashPassword(stdin io.Reader, stdout io.Writer) error {
 }
 
 // bcryptHash is the bcrypt hash of a web login password, which must be 12 to 72 bytes.
-func bcryptHash(pw string) (string, error) {
+// checkPassword says what is wrong with a web password: 12 to 72 bytes, as bcrypt uses
+// no more.
+func checkPassword(pw string) error {
 	if len(pw) < 12 {
-		return "", errString("use a password of at least 12 characters")
+		return errString("use a password of at least 12 characters")
 	}
 
 	if len(pw) > 72 {
-		return "", errString("bcrypt uses at most 72 bytes of a password")
+		return errString("bcrypt uses at most 72 bytes of a password: use a shorter one")
+	}
+
+	return nil
+}
+
+func bcryptHash(pw string) (string, error) {
+	if err := checkPassword(pw); err != nil {
+		return "", err
 	}
 
 	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)

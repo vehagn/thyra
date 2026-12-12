@@ -32,3 +32,39 @@ func TestZotAddress(t *testing.T) {
 		t.Error("another registry keeps docker's logins")
 	}
 }
+
+func TestWizardChecks(t *testing.T) {
+	for _, c := range []struct {
+		check func(string) error
+		in    string
+		ok    bool
+	}{
+		{checkThyraURL, "https://192.0.2.2:8443", true},
+		{checkThyraURL, "192.0.2.2:8443", false},
+		{checkThyraURL, "http://thyra.example.com", false},
+		{checkClusterName, "home", true},
+		{checkClusterName, "Home Lab", false},
+		{checkZotAddress, "here", true},
+		{checkZotAddress, "nas.example.com:5000", true},
+		{checkZotAddress, "nas.example.com:port", false},
+		{checkRepository, "ghcr.io/you/talos-installer", true},
+		{checkRepository, "192.0.2.2:5000/talos/installer", true},
+		{checkRepository, "ghcr.io/you/talos-installer:v1.14.7", false},
+		{checkRepository, "https://ghcr.io/you/talos-installer", false},
+		{checkRepository, "Talos Installer", false},
+		{checkPassword, "short", false},
+		{checkPassword, "long enough password", true},
+	} {
+		if err := c.check(c.in); (err == nil) != c.ok {
+			t.Errorf("%q: %v", c.in, err)
+		}
+	}
+
+	if _, err := parseNodes("3"); err != nil {
+		t.Error(err)
+	}
+
+	if _, err := parseNodes("a,a"); err == nil {
+		t.Error("a name twice")
+	}
+}

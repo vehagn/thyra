@@ -144,11 +144,19 @@ func SplitAddress(address string) (host, port string, err error) {
 
 	host, port, err = net.SplitHostPort(address)
 	if err != nil {
-		if strings.Contains(err.Error(), "missing port") {
-			return strings.Trim(address, "[]"), DefaultPort, nil
+		if !strings.Contains(err.Error(), "missing port") {
+			return "", "", fmt.Errorf("zot's address %q: %w", address, err)
 		}
 
-		return "", "", fmt.Errorf("zot's address %q: %w", address, err)
+		host, port = strings.Trim(address, "[]"), DefaultPort
+	}
+
+	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
+		return "", "", fmt.Errorf("zot's address %q: the port is a number, 1 to 65535", address)
+	}
+
+	if host == "" || strings.ContainsAny(host, "/ ") {
+		return "", "", fmt.Errorf("zot's address %q: want host or host:port", address)
 	}
 
 	return host, port, nil

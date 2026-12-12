@@ -327,15 +327,16 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 	thyraURL := o.thyraURL
 	if thyraURL == "" {
 		var err error
-		if thyraURL, err = p.ask("Where machines reach Thyra (this machine, as they see it)", "https://"+localAddress()+":8443"); err != nil {
+		if thyraURL, err = p.askValid("Where machines reach Thyra (this machine, as they see it)", "https://"+localAddress()+":8443", checkThyraURL); err != nil {
 			return nil, false, err
 		}
 	}
 
-	u, err := url.Parse(thyraURL)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return nil, false, fmt.Errorf("--thyra-url %q: want https://<address or name>:<port>", thyraURL)
+	if err := checkThyraURL(thyraURL); err != nil {
+		return nil, false, fmt.Errorf("--thyra-url: %w", err)
 	}
+
+	u, _ := url.Parse(thyraURL)
 
 	if u.Port() == "" {
 		u.Host = net.JoinHostPort(u.Hostname(), "8443")
@@ -392,8 +393,24 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		}
 
 		var err error
-		if name, err = p.ask("The cluster's name", def); err != nil {
+		if name, err = p.askValid("The cluster's name", def, checkClusterName); err != nil {
 			return nil, err
+		}
+	}
+
+	if err := checkClusterName(name); err != nil {
+		return nil, fmt.Errorf("--name: %w", err)
+	}
+
+	if o.installer != "" {
+		if err := checkRepository(o.installer); err != nil {
+			return nil, fmt.Errorf("--installer: %w", err)
+		}
+	}
+
+	if o.zot != "" {
+		if err := checkZotAddress(o.zot); err != nil {
+			return nil, fmt.Errorf("--zot: %w", err)
 		}
 	}
 
@@ -479,7 +496,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 			hintf("here: this machine runs it with podman or docker; for a NAS or another host,")
 			hintf("give its address, and %s writes a folder that runs it there", code("thyra zot bundle"))
 
-			if o.zot, err = p.ask("Where the machines reach it, host[:port], or here", "here"); err != nil {
+			if o.zot, err = p.askValid("Where the machines reach it, host[:port], or here", "here", checkZotAddress); err != nil {
 				return err
 			}
 		}
@@ -498,7 +515,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 
 		for o.installer == "" {
-			if o.installer, err = p.ask("Registry repository for it, without a tag", def); err != nil {
+			if o.installer, err = p.askValid("Registry repository for it, without a tag", def, checkRepository); err != nil {
 				return err
 			}
 		}
@@ -652,7 +669,18 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 	}
 
 	if !w.Has(workspace.PasswordHash) && p.interactive() {
-		pw, err := p.password("A password for Thyra's web login, user admin (12 to 72 characters; empty: no web login)")
+		hintf("the web page shows the plan, the rollout and the machines, after a login as admin;")
+		hintf("leave it empty to turn the web login off (never a login without a password):")
+		hintf("the CLI keeps working with the admin token, and %s sets one later", code("thyra password"))
+
+		pw, err := p.password("A password for Thyra's web login (12 to 72 characters, or empty for none)",
+			func(pw string) error {
+				if pw == "" {
+					return nil
+				}
+
+				return checkPassword(pw)
+			})
 		if err != nil {
 			return err
 		}
@@ -669,7 +697,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 			item(workspace.PasswordHash, "the web login's password, as a bcrypt hash")
 		} else {
-			infof("no web login: thyra password sets one later")
+			infof("web login off: the page says so and shows nothing else; thyra password turns it on")
 		}
 	}
 
@@ -991,14 +1019,23 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 	spec := b.o.nodes
 	if spec == "" {
 		var err error
-		if spec, err = b.p.ask("How many machines, or their names (comma-separated)", "1"); err != nil {
+		if spec, err = b.p.askValid("How many machines, or their names (comma-separated)", "1", func(s string) error {
+			_, err := parseNodes(s)
+
+			return err
+		}); err != nil {
 			return nil, err
 		}
 	}
 
+	return parseNodes(spec)
+}
+
+// parseNodes reads --nodes: a count, or names.
+func parseNodes(spec string) ([]string, error) {
 	if n, err := strconv.Atoi(spec); err == nil {
 		if n < 1 || n > 64 {
-			return nil, fmt.Errorf("--nodes %d: 1 to 64", n)
+			return nil, fmt.Errorf("%d machines: 1 to 64, please", n)
 		}
 
 		names := make([]string, n)
@@ -1014,7 +1051,7 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 	for n := range strings.SplitSeq(spec, ",") {
 		n = strings.TrimSpace(n)
 		if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`).MatchString(n) || slices.Contains(names, n) {
-			return nil, fmt.Errorf("--nodes: %q is not a name, or is there twice", n)
+			return nil, fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
 		}
 
 		names = append(names, n)
