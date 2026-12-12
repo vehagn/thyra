@@ -1,5 +1,5 @@
 // Package v1alpha1 is Thyra's configuration: Kubernetes-style documents in the group
-// thyroros.dev (θυρωρός, the doorkeeper).
+// thyroros.dev (θυρωρός, doorkeeper).
 //
 // Three kinds live in the cluster's git repository, in the folder Thyra follows:
 //

@@ -13,7 +13,7 @@ a running cluster. Thyra knows nothing about your hardware, and its health check
 pluggable, so it should fit any Talos cluster.
 
 The name is the Greek θύρα, "door", and also the name of a tenth-century Danish queen.
-Its own documents are in the API group `thyroros.dev`, from θυρωρός, the doorkeeper.
+Its own documents are in the API group `thyroros.dev`, from θυρωρός, doorkeeper.
 
 If you're not one for details, [Getting started](#getting-started) is all you need to
 run, and the [Overview](#overview) has the whole picture in one diagram.
