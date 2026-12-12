@@ -169,12 +169,15 @@ func cmdInit(args []string) error {
 		return err
 	}
 
-	step("Next")
 	if len(written) > 0 {
-		say("Edit %s for your hardware: the schematic (extensions your NICs and CPU need) in cluster.yaml,", w.Path())
-		say("and the install disk in common/install.yaml. Then: thyra bootstrap")
+		box("Next",
+			"1. Edit "+w.Path()+"/ for your hardware:",
+			"   · the schematic in cluster.yaml: extensions your NICs and CPU need",
+			"   · the install disk in common/install.yaml",
+			"2. Run `thyra bootstrap`: it commits, builds boot media and enrols",
+		)
 	} else {
-		say("thyra bootstrap")
+		box("Next", "Run `thyra bootstrap`")
 	}
 
 	return nil
@@ -190,7 +193,11 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	g := gitRepo{dir: root}
 
-	step("Repository: %s", root)
+	if ui.styled {
+		ui.print(strings.TrimSuffix(banner(true), "\n"))
+	}
+
+	section("Repository %s", root)
 
 	if err := ensureCheckout(g, o); err != nil {
 		return nil, nil, err
@@ -202,13 +209,13 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	}
 
 	if !created {
-		say("   .thyra/context.yaml is there: its settings stand (edit it to change them)")
+		infof(".thyra/context.yaml is there: its settings stand (edit it to change them)")
 	}
 
 	// The scaffold: the cluster's folder, and Flux's.
 	inv, err := render.LoadInventory(w.ClusterDir())
 	if err == nil {
-		say("   %s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
+		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 	}
 
 	var written []string
@@ -247,14 +254,14 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 		}
 
 		if o.clone != "" {
-			say("   git clone %s", o.clone)
+			okf("git clone %s", o.clone)
 
 			if err := (gitRepo{dir: filepath.Dir(g.dir)}).interactive("clone", "-q", o.clone, g.dir); err != nil {
 				return err
 			}
 		} else {
 			branch := orDefault(o.branch, workspace.DefaultBranch)
-			say("   git init (branch %s)", branch)
+			okf("git init (branch %s)", branch)
 
 			if _, err := g.run("init", "-q", "-b", branch); err != nil {
 				return err
@@ -273,13 +280,13 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 	switch {
 	case o.branch == "" || o.branch == g.branch():
 	case o.newBranch && !g.branchExists(o.branch):
-		say("   git switch -c %s", o.branch)
+		okf("git switch -c %s", o.branch)
 
 		if _, err := g.run("switch", "-q", "-c", o.branch); err != nil {
 			return err
 		}
 	case g.branchExists(o.branch):
-		say("   git switch %s", o.branch)
+		okf("git switch %s", o.branch)
 
 		if _, err := g.run("switch", "-q", o.branch); err != nil {
 			return err
@@ -350,10 +357,11 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 		return nil, false, err
 	}
 
-	say("   .thyra/ made (git ignores it): Thyra follows %s of this checkout, folder %s", w.Branch(), w.Path())
+	item(".thyra/", "made, and git ignores it")
+	infof("Thyra follows branch %s of this checkout, folder %s", ui.style(styleBold, w.Branch()), ui.style(styleBold, w.Path()+"/"))
 
 	if repoURL == "" {
-		say("   No remote yet: add one (git remote add origin <url>) before Thyra moves into the cluster.")
+		warnf("no remote yet: add one (git remote add origin <url>) before Thyra moves into the cluster")
 	}
 
 	return w, true, nil
@@ -402,7 +410,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		return written, err
 	}
 
-	say("   wrote %s", strings.Join(written, ", "))
+	fileTree(written)
 
 	return written, nil
 }
@@ -410,7 +418,8 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 // ensureSecrets makes what is missing in .thyra: the bundle, the admin token, the
 // private CA's certificate, the Secure Boot keys, the repository token.
 func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec) error {
-	step("Secrets in .thyra/ (back them up; git never sees them)")
+	section("Secrets in .thyra/")
+	hintf("back them up; git never sees them")
 
 	if !w.Has(workspace.SecretsBundle) {
 		data, err := keys.ClusterBundle(spec.Talos.Version)
@@ -422,13 +431,13 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			return err
 		}
 
-		say("   cluster-secrets.yaml: the cluster's Talos secrets bundle")
+		item("cluster-secrets.yaml", "the cluster's Talos secrets bundle")
 	}
 
 	if _, created, err := w.EnsureToken(workspace.AdminToken); err != nil {
 		return err
 	} else if created {
-		say("   admin-token: for Thyra's admin API")
+		item("admin-token", "for Thyra's admin API")
 	}
 
 	// From the environment once, then kept: a token in a flag would show in the process list.
@@ -438,7 +447,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 				return err
 			}
 
-			say("   %s: from %s", file, envVar)
+			item(file, "from "+envVar)
 		}
 	}
 
@@ -454,12 +463,12 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 				return err
 			}
 
-			say("   ca/: a private CA, and Thyra's certificate for %s (boot media trust the CA)", host)
+			item("ca/", "a private CA, and Thyra's certificate for "+host+" (boot media trust the CA)")
 		}
 	}
 
 	if thyra.TLS == v1alpha1.TLSACME && !w.Has(workspace.CloudflareToken) {
-		say("   For a Let's Encrypt certificate, put a Cloudflare API token (Zone:DNS:Edit) in %s", w.File(workspace.CloudflareToken))
+		warnf("for a Let's Encrypt certificate, put a Cloudflare API token (Zone:DNS:Edit) in %s", w.File(workspace.CloudflareToken))
 	}
 
 	if spec.Talos.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
@@ -467,7 +476,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			return err
 		}
 
-		say("   secureboot/: Secure Boot signing keys (machines that enrol them boot nothing else)")
+		item("secureboot/", "Secure Boot signing keys (machines that enrol them boot nothing else)")
 	}
 
 	if !w.Has(workspace.PasswordHash) && p.interactive() {
@@ -485,6 +494,10 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			if err := workspace.WritePrivate(w.File(workspace.PasswordHash), []byte(h+"\n")); err != nil {
 				return err
 			}
+
+			item(workspace.PasswordHash, "the web login's password, as a bcrypt hash")
+		} else {
+			infof("no web login: thyra password sets one later")
 		}
 	}
 
@@ -507,12 +520,15 @@ func cmdBootstrap(args []string) error {
 	}
 
 	if len(written) > 0 && p.interactive() {
-		say("\nThe scaffold is in %s. Now is the time to edit it for your hardware: the schematic in", w.Path())
-		say("cluster.yaml (extensions your NICs and CPU need) and the install disk in common/install.yaml.")
+		box("Before the bootstrap",
+			"Now is the time to edit "+w.Path()+"/ for your hardware:",
+			"· the schematic in cluster.yaml: extensions your NICs and CPU need",
+			"· the install disk in common/install.yaml",
+		)
 
 		if ok, err := p.confirm("Go on with the bootstrap?"); err != nil || !ok {
 			if err == nil {
-				say("Run thyra bootstrap again when you are ready.")
+				say("\nRun %s again when you are ready.", code("thyra bootstrap"))
 			}
 
 			return err
@@ -575,7 +591,7 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
-	step("Thyra")
+	section("Thyra")
 
 	stopServer, err := b.startThyra(ctx)
 	if err != nil {
@@ -613,7 +629,8 @@ func (b *bootstrapper) reload() error {
 
 // signing makes sure git signs commits with an SSH key, and that Thyra trusts it.
 func (b *bootstrapper) signing() error {
-	step("Signing: Thyra acts only on commits signed by a key in your allowed_signers")
+	section("Signing")
+	hintf("Thyra acts only on commits signed by a key in your allowed_signers")
 
 	key, err := b.g.signingKey()
 	if err != nil {
@@ -630,7 +647,7 @@ func (b *bootstrapper) signing() error {
 	if signers, err := source.LoadSigners(file); err == nil {
 		for _, s := range signers {
 			if s.Key != nil && bytes.Equal(s.Key.Marshal(), pub.Marshal()) {
-				say("   %s trusts your signing key", file)
+				okf("%s trusts your signing key", file)
 				os.Setenv("THYRA_ALLOWED_SIGNERS", file)
 
 				return nil
@@ -664,7 +681,7 @@ func (b *bootstrapper) signing() error {
 	}
 
 	os.Setenv("THYRA_ALLOWED_SIGNERS", file)
-	say("   added to %s: Thyra trusts commits signed with it", file)
+	okf("added to %s: Thyra trusts commits signed with it", file)
 
 	return nil
 }
@@ -693,7 +710,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 	}
 
 	if committed {
-		say("   signed commit: %s", message)
+		okf("signed commit: %s", ui.style(styleBold, message))
 	}
 
 	if b.o.noPush || b.g.remoteURL() == "" {
@@ -704,7 +721,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 		return nil
 	}
 
-	say("   git push origin %s", b.w.Branch())
+	infof("git push origin %s", b.w.Branch())
 
 	return b.g.interactive("push", "-q", "-u", "origin", b.w.Branch())
 }
@@ -720,19 +737,20 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 			return nil
 		}
 
-		step("Image Factory: registering the schematic, so it serves the installer")
+		section("Image Factory")
+		hintf("registering the schematic, so it serves the installer")
 
 		id, err := registerSchematic(ctx, env("TALOS_FACTORY_URL", defaultFactory), spec)
 		if err != nil {
-			say("   could not register it (%v): run thyra talos schematic --register before machines install", err)
+			warnf("could not register it (%v): run thyra talos schematic --register before machines install", err)
 		} else {
-			say("   schematic %s", id)
+			okf("schematic %s", id)
 		}
 
 		return nil
 	}
 
-	step("Installer: %s:%s", spec.Talos.Installer, spec.Talos.Version)
+	section("Installer %s:%s", spec.Talos.Installer, spec.Talos.Version)
 
 	ref := spec.Talos.Installer + ":" + spec.Talos.Version
 
@@ -743,9 +761,9 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 
 	switch {
 	case err != nil:
-		say("   could not ask the registry (%v): push it with thyra talos installer before machines install", err)
+		warnf("could not ask the registry (%v): push it with thyra talos installer before machines install", err)
 	case ok:
-		say("   the registry has it")
+		okf("the registry has it")
 	default:
 		if _, err := buildInstaller(ctx, b.w, spec, ""); err != nil {
 			return err
@@ -812,7 +830,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		return isos, nil
 	}
 
-	step("Boot media")
+	section("Boot media")
 
 	if b.o.sharedISO {
 		missing = []string{sharedToken}
@@ -823,7 +841,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		isos[n] = path
 
 		if _, err := os.Stat(path); err == nil {
-			say("   %s is there (delete it to build it again)", path)
+			okf("%s is there %s", path, ui.style(styleDim, "(delete it to build it again)"))
 
 			continue
 		}
@@ -842,7 +860,7 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 	b.client = b.localClient()
 
 	if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
-		say("   Thyra answers at %s already: using it", b.client.base)
+		okf("Thyra answers at %s already: using it", b.client.base)
 
 		return func() {}, nil
 	}
@@ -893,7 +911,8 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 		}
 	}
 
-	say("   Thyra runs here until the bootstrap ends, at %s (log: %s)", b.w.Context.Spec.Thyra.URL, logFile)
+	okf("Thyra runs here until the bootstrap ends, at %s", ui.style(styleBold, b.w.Context.Spec.Thyra.URL))
+	hintf("its log: %s", logFile)
 
 	return stop, nil
 }
@@ -945,12 +964,12 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	}
 
 	if len(missing) == 0 {
-		say("   every machine is in %s/machines already", b.w.Path())
+		okf("every machine is in %s/machines already", b.w.Path())
 
 		return nil
 	}
 
-	step("Boot %d machine(s) from the boot media", len(missing))
+	section("Boot %d machine(s) from the boot media", len(missing))
 
 	paths := make([]string, 0, len(isos))
 	for _, p := range isos {
@@ -959,14 +978,16 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 	slices.Sort(paths)
 
+	steps := []string{"In another terminal, write each to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
 	for _, p := range paths {
-		say("   %s", p)
+		steps = append(steps, "  `thyra node flash "+strings.TrimSuffix(filepath.Base(p), "-"+b.inv.Spec.Talos.Version+".iso")+" <disk>`")
 	}
 
-	say("Write each to its boot medium (a USB stick, an SD card, an eMMC in an adapter), in another")
-	say("terminal: thyra node flash <name> <disk>. Then boot the machine from it, with the empty install")
-	say("disk before it in the boot order.")
-	say("Waiting for %s (up to %s)...", strings.Join(missing, ", "), b.o.timeout)
+	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order.")
+	box("Your turn", steps...)
+
+	waiting := begin("waiting for %s to ask for a config %s", strings.Join(missing, ", "), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
+	defer waiting.end()
 
 	hashes := map[string]string{} // token hash → machine name
 	if !b.o.sharedISO {
@@ -1018,11 +1039,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 			case hashes[m.TokenSHA256] != "":
 				if n := hashes[m.TokenSHA256]; found[n].UUID == "" {
 					found[n] = m
-					say("   %s: uuid %s, seen from %s", n, m.UUID, m.RemoteAddr)
+					okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), m.UUID, m.RemoteAddr)
 				}
 			case !seen[m.UUID]:
 				seen[m.UUID] = true
-				say("   %s (seen from %s) has a token this bootstrap did not make: left alone", m.UUID, m.RemoteAddr)
+				warnf("%s (seen from %s) has a token this bootstrap did not make: left alone", m.UUID, m.RemoteAddr)
 			}
 		}
 
@@ -1031,13 +1052,17 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 			for i, n := range missing {
 				found[n] = sharedSeen[i]
-				say("   %s: uuid %s, seen from %s", n, sharedSeen[i].UUID, sharedSeen[i].RemoteAddr)
+				okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), sharedSeen[i].UUID, sharedSeen[i].RemoteAddr)
 			}
 		}
 
 		if len(found) == len(missing) {
+			waiting.succeed("all %d machine(s) asked", len(missing))
+
 			break
 		}
+
+		waiting.update("waiting for the machines to ask for a config: %d of %d %s", len(found), len(missing), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
 
 		if time.Now().After(deadline) {
 			return fmt.Errorf("gave up after %s: %d of %d machines showed up (thyra bootstrap again goes on waiting)", b.o.timeout, len(found), len(missing))
@@ -1089,7 +1114,7 @@ func sortByAddress(ms []Machine) {
 // addMachines writes a Machine for each, sets the endpoint to the first control plane's
 // address if there is none, and commits.
 func (b *bootstrapper) addMachines(names []string, found map[string]Machine) error {
-	step("Machines in %s/machines", b.w.Path())
+	section("Machines in %s/machines", b.w.Path())
 
 	controlPlanes := b.o.controlPlanes
 	if controlPlanes == 0 {
@@ -1132,7 +1157,7 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 			return err
 		}
 
-		say("   %s: %s at %s", filepath.Join(render.MachinesFolder, n+".yaml"), role, m.RemoteAddr)
+		item(filepath.Join(render.MachinesFolder, n+".yaml"), fmt.Sprintf("%s at %s", role, m.RemoteAddr))
 	}
 
 	if b.inv.Cluster.Endpoint == "" && firstCP != "" {
@@ -1140,7 +1165,7 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 			return err
 		}
 
-		say("   cluster.yaml: endpoint https://%s (the first control plane; put a VIP here later)", net.JoinHostPort(firstCP, "6443"))
+		item("cluster.yaml", fmt.Sprintf("endpoint https://%s (the first control plane; put a VIP here later)", net.JoinHostPort(firstCP, "6443")))
 	}
 
 	if err := b.commitAndPush("thyra bootstrap: enrol " + strings.Join(names, ", ")); err != nil {
@@ -1171,7 +1196,8 @@ func setEndpoint(file, endpoint string) error {
 // install lends Thyra the secrets and waits until every machine answers on the Talos API
 // as a member of the cluster.
 func (b *bootstrapper) install(ctx context.Context) error {
-	step("Install: Thyra hands out the configs while it holds the secrets")
+	section("Install")
+	hintf("Thyra hands out the configs while it holds the secrets")
 
 	data, err := os.ReadFile(b.w.File(workspace.SecretsBundle))
 	if err != nil {
@@ -1184,7 +1210,7 @@ func (b *bootstrapper) install(ctx context.Context) error {
 
 	clear(data)
 
-	say("   unlocked for %s: the machines fetch their configs, install and reboot", b.o.timeout)
+	okf("unlocked for %s: the machines fetch their configs, install and reboot", b.o.timeout)
 
 	bundle, err := loadBundle(b.w.File(workspace.SecretsBundle))
 	if err != nil {
@@ -1196,7 +1222,7 @@ func (b *bootstrapper) install(ctx context.Context) error {
 
 // etcd starts etcd, waits for Kubernetes, and writes your own access.
 func (b *bootstrapper) etcd(ctx context.Context) error {
-	step("etcd and Kubernetes")
+	section("etcd and Kubernetes")
 
 	if err := cmdEtcdBootstrap([]string{"--wait", "10m"}); err != nil {
 		return err
@@ -1225,17 +1251,21 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 	}
 
 	if _, err := b.client.do(http.MethodDelete, "/v1/unlock", nil); err != nil {
-		say("   could not take the secrets back: %v", err)
+		warnf("could not take the secrets back: %v", err)
 	}
 
 	return nil
 }
 
 func (b *bootstrapper) done() {
-	step("Done: cluster %s is up", b.inv.Cluster.Name)
-	say("   export TALOSCONFIG=%s KUBECONFIG=%s   (12 hours; thyra talosconfig|kubeconfig --out mints more)",
-		b.w.File(workspace.TalosConfig), b.w.File(workspace.KubeConfig))
-	say("   Later changes: commit signed, push, thyra plan, then thyra sync.")
-	say("   More machines: thyra serve, thyra node iso <name>, and a Machine in %s/machines.", b.w.Path())
-	say("   Thyra into the cluster: helm install it (charts/thyra), then thyra handover.")
+	section("Done")
+	okf("cluster %s is up", ui.style(styleBold, b.inv.Cluster.Name))
+
+	box("Next",
+		"Your access, for 12 hours (thyra talosconfig|kubeconfig mints more):",
+		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
+		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
+		"More machines: `thyra serve`, `thyra node iso <name>`, and a Machine in "+b.w.Path()+"/machines",
+		"Thyra into the cluster: helm install charts/thyra, then `thyra handover`",
+	)
 }

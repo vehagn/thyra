@@ -34,11 +34,7 @@ func (p *prompter) ask(question, def string) (string, error) {
 		return def, nil
 	}
 
-	if def != "" {
-		fmt.Fprintf(p.out, "%s [%s]: ", question, def)
-	} else {
-		fmt.Fprintf(p.out, "%s: ", question)
-	}
+	fmt.Fprint(p.out, promptLine(question, def))
 
 	line, err := p.in.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -63,7 +59,7 @@ func (p *prompter) confirm(question string) (bool, error) {
 		return false, fmt.Errorf("%s: run it on a terminal, or pass --yes", question)
 	}
 
-	fmt.Fprintf(p.out, "%s [Y/n]: ", question)
+	fmt.Fprint(p.out, promptLine(question, "Y/n"))
 
 	line, err := p.in.ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -91,7 +87,7 @@ func (p *prompter) password(question string) (string, error) {
 		return strings.TrimRight(line, "\r\n"), nil
 	}
 
-	fmt.Fprintf(p.out, "%s: ", question)
+	fmt.Fprint(p.out, promptLine(question, ""))
 
 	first, err := term.ReadPassword(fd)
 	fmt.Fprintln(p.out)
@@ -100,7 +96,7 @@ func (p *prompter) password(question string) (string, error) {
 		return "", err
 	}
 
-	fmt.Fprint(p.out, "Again: ")
+	fmt.Fprint(p.out, promptLine("Again", ""))
 
 	again, err := term.ReadPassword(fd)
 	fmt.Fprintln(p.out)
@@ -116,16 +112,21 @@ func (p *prompter) password(question string) (string, error) {
 	return string(first), nil
 }
 
-// say prints a line of progress for a person to follow, on standard error.
-func say(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, format+"\n", a...)
-}
+// promptLine is a question, with its default dimmed: "? The cluster's name [homelab] › "
+// on a terminal, "The cluster's name [homelab]: " otherwise.
+func promptLine(question, def string) string {
+	if !ui.styled {
+		if def != "" {
+			return fmt.Sprintf("%s [%s]: ", question, def)
+		}
 
-// step prints a heading for a stage of a longer command.
-func step(format string, a ...any) {
-	if term.IsTerminal(int(os.Stderr.Fd())) {
-		format = "\033[1m" + format + "\033[0m"
+		return question + ": "
 	}
 
-	fmt.Fprintf(os.Stderr, "\n== "+format+"\n", a...)
+	line := "   " + ui.style(styleHeading, "?") + " " + ui.style(styleBold, question)
+	if def != "" {
+		line += " " + ui.style(styleDim, "["+def+"]")
+	}
+
+	return line + ui.style(styleDim, " › ")
 }

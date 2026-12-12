@@ -25,9 +25,9 @@ func loadBundle(file string) (*secrets.Bundle, error) {
 // poll calls check every interval until it reports done, the timeout passes or ctx ends.
 // what names the wait in messages; check's error is shown when it changes.
 func poll(ctx context.Context, what string, timeout, interval time.Duration, check func(context.Context) (bool, error)) error {
-	start := time.Now()
-	deadline := start.Add(timeout)
+	deadline := time.Now().Add(timeout)
 	last := ""
+	s := begin("%s %s", ui.style(styleDim, "waiting:"), what)
 
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -35,21 +35,26 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 		cancel()
 
 		if done {
-			say("   %s (after %s)", what, time.Since(start).Round(time.Second))
+			s.succeed("%s", what)
 
 			return nil
 		}
 
 		if err != nil && err.Error() != last {
 			last = err.Error()
+			s.update("%s %s %s", ui.style(styleDim, "waiting:"), what, ui.style(styleDim, "("+truncate(last, 60)+")"))
 		}
 
 		if time.Now().After(deadline) {
+			s.fail("%s", what)
+
 			return fmt.Errorf("gave up waiting for %s after %s: %s", what, timeout, orDefault(last, "not yet"))
 		}
 
 		select {
 		case <-ctx.Done():
+			s.end()
+
 			return ctx.Err()
 		case <-time.After(interval):
 		}
@@ -177,7 +182,7 @@ func (b *bootstrapper) fluxSecret(ctx context.Context, bundle *secrets.Bundle) e
 	}
 
 	if err == nil {
-		say("   flux-system/flux-system: Flux's read access to the repository (from .thyra/repo-token)")
+		item("flux-system/flux-system", "Flux's read access to the repository (from .thyra/repo-token)")
 	}
 
 	return err

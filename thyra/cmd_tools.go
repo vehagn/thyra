@@ -88,8 +88,8 @@ func cmdTalosKeys(args []string) error {
 		return err
 	}
 
-	say("%s: uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem.", *out)
-	say("Back them up with the secrets bundle: machines that enrol them boot nothing else, and a TPM-sealed disk opens only with them.")
+	item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
+	warnf("back them up with the secrets bundle: machines that enrol them boot nothing else, and a TPM-sealed disk opens only with them")
 
 	return nil
 }
@@ -130,7 +130,7 @@ func cmdSchematic(args []string) error {
 			return fmt.Errorf("the Image Factory says the schematic is %s, Thyra worked out %s", got, sid)
 		}
 
-		say("Registered schematic %s: machines install and upgrade from %s", sid,
+		okf("registered schematic %s: machines install and upgrade from %s", sid,
 			render.InstallerImage(map[string]string{"SCHEMATIC_ID": sid, "TALOS_VERSION": inv.Spec.Talos.Version}))
 
 		return nil
@@ -235,33 +235,34 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	b := &imager.Build{
 		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
 		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
-		Args:   append([]string{"--base-installer-image", "ghcr.io/siderolabs/installer-base:" + spec.Talos.Version}, args...),
-		Output: os.Stderr,
+		Args: append([]string{"--base-installer-image", "ghcr.io/siderolabs/installer-base:" + spec.Talos.Version}, args...),
 	}
 
 	if spec.Talos.SecureBoot {
 		b.Kind = imager.SecureBootInstaller
 	}
 
-	say("Building the %s for Talos %s with the imager (%s; it is pulled the first time)...", b.Kind, spec.Talos.Version, b.Image())
-
-	file, err := b.Run(ctx)
+	file, err := runImager(ctx, b, fmt.Sprintf("building the %s for Talos %s", b.Kind, spec.Talos.Version))
 	if err != nil {
 		return "", err
 	}
 
 	ref := repo + ":" + spec.Talos.Version
 
+	s := begin("pushing %s", ref)
+
 	digest, err := imager.Push(ctx, file, ref)
 	if err != nil {
+		s.fail("pushing %s", ref)
+
 		return "", fmt.Errorf("push %s: %w", ref, err)
 	}
 
 	os.RemoveAll(b.Out)
-	say("Pushed %s@%s", ref, digest)
+	s.succeed("pushed %s", ui.style(styleBold, ref+"@"+digest))
 
 	if spec.Talos.Installer != repo {
-		say("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it.", spec.Talos.Installer)
+		warnf("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it", spec.Talos.Installer)
 	}
 
 	return ref + "@" + digest, nil
@@ -372,7 +373,6 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	b := &imager.Build{
 		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.ISO,
 		Out: w.File(workspace.BuildDir, "iso-"+name), SecureBootDir: w.File(workspace.SecureBootDir),
-		Output: os.Stderr,
 	}
 
 	// Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
@@ -405,9 +405,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		out = isoPath(w, name, spec.Talos.Version)
 	}
 
-	say("Building %s's ISO with the Talos imager (%s; it is pulled the first time)...", name, b.Image())
-
-	file, err := b.Run(ctx)
+	file, err := runImager(ctx, b, fmt.Sprintf("building %s's boot ISO", name))
 	if err != nil {
 		return "", err
 	}
@@ -421,10 +419,11 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	os.RemoveAll(b.Out)
-	say("%s: it holds %s's token, so keep it to yourself. It fetches its config from %s.", out, name, enrolURL)
+	item(out, "fetches its config from "+enrolURL)
+	hintf("it holds %s's token: keep it to yourself", name)
 
 	if spec.Talos.SecureBoot {
-		say("Secure Boot: it enrols our keys while the firmware is in setup mode. Machines install %s.",
+		hintf("Secure Boot: it enrols our keys while the firmware is in setup mode. Machines install %s",
 			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "TALOS_VERSION": spec.Talos.Version}))
 	}
 
@@ -521,11 +520,11 @@ func cmdCA(args []string) error {
 		}
 	}
 
-	say("%s: ca.crt, and server.crt for %s (397 days; run thyra ca again to renew).", w.File(workspace.CADir), strings.Join(names, ", "))
-	say("Back up ca.key with the secrets bundle: boot media trust what it signs.")
+	item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (397 days; thyra ca again renews it)")
+	warnf("back up ca.key with the secrets bundle: boot media trust what it signs")
 
 	if w.Context.Spec.Thyra.TLS != v1alpha1.TLSPrivateCA {
-		say("Thyra here uses %s certificates: set spec.thyra.tls: private-ca in %s to use this one.",
+		infof("Thyra here uses %s certificates: set spec.thyra.tls: private-ca in %s to use this one",
 			w.Context.Spec.Thyra.TLS, w.File(workspace.ContextFile))
 	}
 
@@ -578,7 +577,7 @@ func cmdPassword(args []string) error {
 		return err
 	}
 
-	say("Saved its hash in %s. A running Thyra uses it once restarted.", w.File(workspace.PasswordHash))
+	item(w.File(workspace.PasswordHash), "its bcrypt hash; a running Thyra uses it once restarted")
 
 	return nil
 }
@@ -624,4 +623,55 @@ func cmdFlash(args []string) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 
 	return cmd.Run()
+}
+
+// runImager runs the Talos imager under a spinner. On a terminal its output goes to a
+// log in .thyra/build, shown in part if it fails; elsewhere to standard error.
+func runImager(ctx context.Context, b *imager.Build, what string) (string, error) {
+	var logFile string
+
+	if ui.live {
+		logFile = b.Out + ".log"
+		if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
+			return "", err
+		}
+
+		f, err := os.Create(logFile)
+		if err != nil {
+			return "", err
+		}
+		defer f.Close()
+
+		b.Output = f
+	} else {
+		b.Output = os.Stderr
+	}
+
+	s := begin("%s %s", what, ui.style(styleDim, "(the imager, "+b.Image()+", is pulled the first time)"))
+
+	file, err := b.Run(ctx)
+	if err != nil {
+		s.fail("%s", what)
+
+		if logFile != "" {
+			if data, rerr := os.ReadFile(logFile); rerr == nil {
+				lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+				for _, l := range lines[max(0, len(lines)-15):] {
+					hintf("%s", l)
+				}
+			}
+
+			return "", fmt.Errorf("%w (the imager's log: %s)", err, logFile)
+		}
+
+		return "", err
+	}
+
+	s.succeed("%s", what)
+
+	if logFile != "" {
+		os.Remove(logFile)
+	}
+
+	return file, nil
 }

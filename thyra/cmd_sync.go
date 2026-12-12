@@ -77,7 +77,7 @@ func cmdSync(args []string) error {
 		defer cleanup()
 	}
 
-	runner.Planner, runner.Log = planner, slog.New(slog.NewTextHandler(os.Stderr, nil))
+	runner.Planner, runner.Log = planner, slog.New(logHandler())
 
 	ro, runErr := runner.Run(ctx, res, configs)
 

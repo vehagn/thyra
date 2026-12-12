@@ -10,7 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"text/tabwriter"
+	"unicode/utf8"
 
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/state"
@@ -177,29 +177,29 @@ func writeJSONTo(w io.Writer, v any) error {
 }
 
 func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
+	t := stdoutStyle(w)
+
 	if p.Commit != nil {
-		fmt.Fprintf(w, "commit   %s  %s\n", shortHash(p.Commit.Hash), p.Commit.Subject)
-		fmt.Fprintf(w, "signer   %s\n", dash(p.Commit.Signer))
+		fmt.Fprintf(w, "%s   %s  %s\n", t.style(styleDim, "commit"), t.style(styleWarn, shortHash(p.Commit.Hash)), t.style(styleBold, p.Commit.Subject))
+		fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "signer"), dash(p.Commit.Signer))
 	}
 
-	fmt.Fprintf(w, "applied  %s\n", dash(shortHash(p.Applied)))
-	fmt.Fprintf(w, "state    %s\n", p.Phase)
+	fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "applied"), dash(shortHash(p.Applied)))
+	fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "state"), t.style(phaseStyle(p.Phase), p.Phase))
 
 	if p.Error != "" {
-		fmt.Fprintf(w, "error    %s\n", p.Error)
+		fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "error"), t.style(styleErr, p.Error))
 	}
 
 	if len(p.Machines) > 0 {
 		fmt.Fprintln(w)
 
-		tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(tw, "MACHINE\tROLE\tACTION\tWHY")
-
+		rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"ACTION", styleDim}, {"WHY", styleDim}}}
 		for _, m := range p.Machines {
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", m.Name, m.Role, m.Action, strings.Join(m.Reasons, "; "))
+			rows = append(rows, []cell{{m.Name, styleBold}, {m.Role, ""}, {m.Action, actionStyle(m.Action)}, {strings.Join(m.Reasons, "; "), ""}})
 		}
 
-		tw.Flush()
+		writeTable(w, t, rows)
 	}
 
 	printGates(w, p.Gates)
@@ -207,26 +207,28 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	if showDiff {
 		for _, m := range p.Machines {
 			if m.Diff != "" {
-				fmt.Fprintf(w, "\n%s", m.Diff)
+				fmt.Fprintf(w, "\n%s", styleDiff(t, m.Diff))
 			}
 		}
 	}
 }
 
 func printRollout(w io.Writer, r *state.Rollout) {
-	fmt.Fprintf(w, "commit  %s\n", dash(shortHash(r.Commit)))
-	fmt.Fprintf(w, "state   %s\n", r.Phase)
+	t := stdoutStyle(w)
+
+	fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "commit"), t.style(styleWarn, dash(shortHash(r.Commit))))
+	fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "state"), t.style(phaseStyle(r.Phase), r.Phase))
 
 	if r.Node != "" {
-		fmt.Fprintf(w, "node    %s (%s)\n", r.Node, r.Step)
+		fmt.Fprintf(w, "%s    %s %s\n", t.style(styleDim, "node"), t.style(styleBold, r.Node), t.style(styleDim, "("+r.Step+")"))
 	}
 
 	if len(r.Done) > 0 {
-		fmt.Fprintf(w, "done    %s\n", strings.Join(r.Done, ", "))
+		fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "done"), t.style(styleOK, strings.Join(r.Done, ", ")))
 	}
 
 	if r.Error != "" {
-		fmt.Fprintf(w, "error   %s\n", r.Error)
+		fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "error"), t.style(styleErr, r.Error))
 	}
 
 	printGates(w, r.Gates)
@@ -237,21 +239,129 @@ func printGates(w io.Writer, gates []state.GateResult) {
 		return
 	}
 
+	t := stdoutStyle(w)
+
 	fmt.Fprintln(w)
 
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "GATE\tKIND\tOK\tDETAIL")
+	rows := [][]cell{{{"GATE", styleDim}, {"KIND", styleDim}, {"OK", styleDim}, {"DETAIL", styleDim}}}
 
 	for _, g := range gates {
-		ok := "no"
+		ok := cell{"✗ no", styleErr}
 		if g.OK {
-			ok = "yes"
+			ok = cell{"✓ yes", styleOK}
 		}
 
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", g.Name, g.Kind, ok, g.Detail)
+		if !t.styled {
+			ok.text = strings.TrimPrefix(strings.TrimPrefix(ok.text, "✓ "), "✗ ")
+		}
+
+		rows = append(rows, []cell{{g.Name, styleBold}, {g.Kind, ""}, ok, {g.Detail, ""}})
 	}
 
-	tw.Flush()
+	writeTable(w, t, rows)
+}
+
+// stdoutStyle styles output to w when w is standard output on a terminal.
+func stdoutStyle(w io.Writer) *terminal {
+	if f, ok := w.(*os.File); ok {
+		return newTerminal(f)
+	}
+
+	return &terminal{out: w}
+}
+
+type cell struct {
+	text, style string
+}
+
+// writeTable writes rows in columns two spaces apart, styling each cell after padding,
+// so that colour does not upset the alignment.
+func writeTable(w io.Writer, t *terminal, rows [][]cell) {
+	widths := map[int]int{}
+
+	for _, r := range rows {
+		for i, c := range r {
+			widths[i] = max(widths[i], utf8.RuneCountInString(c.text))
+		}
+	}
+
+	for _, r := range rows {
+		var b strings.Builder
+
+		for i, c := range r {
+			if i == len(r)-1 {
+				b.WriteString(t.style(c.style, c.text))
+
+				break
+			}
+
+			b.WriteString(t.style(c.style, c.text) + strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text)+2))
+		}
+
+		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
+	}
+}
+
+func phaseStyle(phase string) string {
+	switch phase {
+	case state.PhaseIdle, state.PhaseDone:
+		return styleOK
+	case state.PhaseFailed, state.PhaseRefused:
+		return styleErr
+	case state.PhaseWaitingForSync, state.PhasePaused, state.PhaseBlocked:
+		return styleWarn
+	case state.PhaseRunning:
+		return styleInfo
+	default:
+		return ""
+	}
+}
+
+func actionStyle(action string) string {
+	switch action {
+	case "install":
+		return styleInfo
+	case "apply":
+		return styleWarn
+	case "upgrade":
+		return styleMore
+	case "remove":
+		return styleErr
+	default:
+		return styleDim
+	}
+}
+
+// styleDiff colours a unified diff: additions green, removals red, hunks cyan.
+func styleDiff(t *terminal, diff string) string {
+	if !t.styled {
+		return diff
+	}
+
+	var b strings.Builder
+
+	for line := range strings.Lines(diff) {
+		body, nl := strings.CutSuffix(line, "\n")
+
+		switch {
+		case strings.HasPrefix(body, "+++"), strings.HasPrefix(body, "---"):
+			body = t.style(styleBold, body)
+		case strings.HasPrefix(body, "+"):
+			body = t.style(styleOK, body)
+		case strings.HasPrefix(body, "-"):
+			body = t.style(styleErr, body)
+		case strings.HasPrefix(body, "@@"):
+			body = t.style(styleInfo, body)
+		}
+
+		b.WriteString(body)
+
+		if nl {
+			b.WriteString("\n")
+		}
+	}
+
+	return b.String()
 }
 
 func shortHash(h string) string {
