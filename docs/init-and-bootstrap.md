@@ -116,7 +116,9 @@ flowchart TD
   own -- yes --> there{Does its registry have<br/>this Talos version?}
   there -- yes --> isos
   there -- no --> build[build it, signed with Secure Boot,<br/>and push it] --> isos
-  there -- "can't reach the registry" --> errinst[[error: the machines install from it]]
+  there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
+  unr -- no --> errinst[[error: the machines install from it]]
+  unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> isos
   isos{Machines not in machines/ yet?}
   isos -- none --> thyra
   isos -- some --> iso[boot ISO per machine, or one with --shared-iso;<br/>an ISO that is there is kept] --> thyra

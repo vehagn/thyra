@@ -144,8 +144,14 @@ fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
 note "(in the background here, so that this script can power the VMs on when the ISO is ready)"
-(cd "$repo" && nohup thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 40m \
-  > "$WALK_DIR/bootstrap.log" 2>&1; echo $? > "$WALK_DIR/bootstrap.exit") &
+# The installer went to 127.0.0.1 above; the machines' address for it, on the VMs' bridge,
+# exists only once step 6 makes the VMs.
+# set -e would end this subshell on a failed bootstrap before it writes the exit code.
+(cd "$repo" || exit
+ rc=0
+ nohup thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 40m --allow-unreachable-installer \
+   > "$WALK_DIR/bootstrap.log" 2>&1 || rc=$?
+ echo "$rc" > "$WALK_DIR/bootstrap.exit") &
 echo $! > "$WALK_DIR/bootstrap.pid"
 iso="$repo/.thyra/iso/shared-$TALOS_VERSION.iso"
 ca="$repo/.thyra/ca/ca.crt"

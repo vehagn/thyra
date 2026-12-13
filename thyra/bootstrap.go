@@ -85,7 +85,9 @@ type bootstrapOptions struct {
 	controlPlanes int
 	sharedISO     bool
 	noPush        bool
-	timeout       time.Duration
+	// unreachableInstaller goes on when this machine can't reach the installer's registry.
+	unreachableInstaller bool
+	timeout              time.Duration
 }
 
 func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.FlagSet {
@@ -114,6 +116,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes there should be (default: 3 once there are three machines, else 1, never 2; the rest are workers)")
 		fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 		fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
+		fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")
 		fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long to wait for machines and the cluster")
 	}
 
@@ -1054,6 +1057,8 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 	ok, err := imager.Exists(askCtx, ref, registryOptions(b.w, spec.Talos.Installer)...)
 
 	switch {
+	case err != nil && b.o.unreachableInstaller:
+		warnf("can't reach %s from here (%v): the machines must find %s there", registryHost(spec.Talos.Installer), err, ref)
 	case err != nil:
 		// The machines install from it: without it, every install would fail later, at
 		// the machines, where it is harder to see why.
@@ -1062,7 +1067,8 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 			hint = "start zot there first (thyra zot bundle <folder> writes what runs it), then run thyra bootstrap again"
 		}
 
-		return fmt.Errorf("can't reach %s to put the installer there, and the machines install from it: %s (%w)",
+		return fmt.Errorf("can't reach %s to put the installer there, and the machines install from it: %s; "+
+			"--allow-unreachable-installer goes on if only the machines reach it and the installer is there already (%w)",
 			registryHost(spec.Talos.Installer), hint, err)
 	case ok:
 		okf("the registry has it")

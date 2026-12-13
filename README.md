@@ -84,6 +84,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
 | `--yes`, `--no-push`, `--timeout 1h` | ask nothing; commit but don't push; how long to wait for machines |
+| `--allow-unreachable-installer` | go on when this machine can't reach the installer's registry but the machines can; the installer must be there already |
 
 ### Your cluster's repository
 
