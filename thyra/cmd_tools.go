@@ -494,6 +494,7 @@ func checkServerCert(certFile, rawURL string) error {
 // cmdCA makes this workspace's private CA (once) and a new server certificate for Thyra.
 func cmdCA(args []string) error {
 	fs := flag.NewFlagSet("ca", flag.ContinueOnError)
+	keyType := fs.String("key-type", "", "key of a new CA: ecdsa-p384 (default) or ecdsa-p256; a CA that is there keeps its own")
 
 	names, err := parseArgs(fs, args)
 	if err != nil {
@@ -509,7 +510,16 @@ func cmdCA(args []string) error {
 		names = defaultCertNames(w.Context.Spec.Thyra.URL)
 	}
 
-	if err := keys.PrivateCA(w.File(workspace.CADir), names...); err != nil {
+	kt, err := keys.ParseKeyType(*keyType)
+	if err != nil {
+		return fmt.Errorf("--key-type: %w", err)
+	}
+
+	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && *keyType != "" && have != kt {
+		warnf("--key-type changed nothing: the CA in .thyra/ca has an %s key, and boot media trust it", have)
+	}
+
+	if err := keys.PrivateCA(w.File(workspace.CADir), kt, names...); err != nil {
 		return err
 	}
 

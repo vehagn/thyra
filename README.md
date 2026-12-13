@@ -78,6 +78,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--tls private-ca` or `acme` | Thyra's certificate: a CA of your own (the default for an IP; boot media trust it), or Let's Encrypt through Cloudflare DNS (`CF_DNS_API_TOKEN`, `--acme-email`) |
+| `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
@@ -699,6 +700,13 @@ certificate. There are two ways (`--tls`, kept as `spec.thyra.tls` in the Contex
     a `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the
     machine trusts Thyra from its first boot. The CA certificate is public, so this is
     safe. `thyra node iso` refuses when the certificate doesn't name Thyra's address.
+
+  The CA has an ECDSA P-384 key (`--key-type ecdsa-p256` for P-256), and the
+  certificates it signs use the same curve. Its key type is set when it is made, since
+  boot media carry it. ECDSA only: an RSA or ML-DSA CA certificate doesn't fit in a
+  kernel argument (an ML-DSA-65 one is about 5.5 KB; the x86 command line holds 2 KB).
+  Connections already use hybrid post-quantum key exchange (X25519MLKEM768), Go's
+  default since 1.24.
 
   `thyra ca [names...]` makes a new server certificate, e.g.
   `thyra ca thyra.example.com 192.0.2.5 192.0.2.20` for the name, your machine's IP and

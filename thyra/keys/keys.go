@@ -59,18 +59,71 @@ const (
 	ServerValidity = 397 * 24 * time.Hour
 )
 
-// PrivateCA makes Thyra's certificate from a CA of your own, in dir: the CA once (kept
-// while dir/ca.crt exists), and a fresh server certificate for names (DNS names or IP
-// addresses) every time. ECDSA P-256 keeps the CA small enough to carry in a kernel
-// argument (TrustEarly).
-func PrivateCA(dir string, names ...string) error {
-	return IssueCert(dir, dir, names...)
+// KeyType is the key a new private CA gets; the certificates it signs get the same
+// curve. ECDSA only: it keeps the CA small enough to carry in a kernel argument
+// (TrustEarly), which an RSA or ML-DSA CA is not.
+type KeyType string
+
+const (
+	ECDSAP256 KeyType = "ecdsa-p256"
+	ECDSAP384 KeyType = "ecdsa-p384"
+
+	// DefaultKeyType is what Talos 1.15 makes its own CAs with.
+	DefaultKeyType = ECDSAP384
+)
+
+// KeyTypes are the key types a private CA can have.
+var KeyTypes = []KeyType{ECDSAP256, ECDSAP384}
+
+// ParseKeyType reads a key type; empty is the default.
+func ParseKeyType(s string) (KeyType, error) {
+	if s == "" {
+		return DefaultKeyType, nil
+	}
+
+	for _, k := range KeyTypes {
+		if string(k) == s {
+			return k, nil
+		}
+	}
+
+	return "", fmt.Errorf("key type %q: ecdsa-p256 or ecdsa-p384", s)
 }
 
-// IssueCert makes the CA in caDir once (kept while caDir/ca.crt exists) and a fresh
-// server certificate for names in outDir, as server.crt and server.key: Thyra's own in
-// the CA's folder, others (a registry cache) in theirs.
-func IssueCert(caDir, outDir string, names ...string) error {
+func (k KeyType) curve() elliptic.Curve {
+	if k == ECDSAP256 {
+		return elliptic.P256()
+	}
+
+	return elliptic.P384()
+}
+
+// CAKeyType is the key type of the CA in dir, or "" when there is none.
+func CAKeyType(dir string) KeyType {
+	_, key, err := loadCA(dir)
+	if err != nil {
+		return ""
+	}
+
+	if key.Curve == elliptic.P256() {
+		return ECDSAP256
+	}
+
+	return ECDSAP384
+}
+
+// PrivateCA makes Thyra's certificate from a CA of your own, in dir: the CA once, with a
+// key of type kt (kept while dir/ca.crt exists), and a fresh server certificate for
+// names (DNS names or IP addresses) every time.
+func PrivateCA(dir string, kt KeyType, names ...string) error {
+	return IssueCert(dir, dir, kt, names...)
+}
+
+// IssueCert makes the CA in caDir once (kept while caDir/ca.crt exists, with a key of
+// type kt) and a fresh server certificate for names in outDir, as server.crt and
+// server.key, on the CA's curve: Thyra's own in the CA's folder, others (a registry
+// cache) in theirs.
+func IssueCert(caDir, outDir string, kt KeyType, names ...string) error {
 	if len(names) == 0 {
 		return errors.New("name the server: a DNS name or an IP address")
 	}
@@ -83,14 +136,14 @@ func IssueCert(caDir, outDir string, names ...string) error {
 
 	caCert, caKey, err := loadCA(caDir)
 	if errors.Is(err, os.ErrNotExist) {
-		caCert, caKey, err = newCA(caDir)
+		caCert, caKey, err = newCA(caDir, kt)
 	}
 
 	if err != nil {
 		return err
 	}
 
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	key, err := ecdsa.GenerateKey(caKey.Curve, rand.Reader)
 	if err != nil {
 		return err
 	}
@@ -125,8 +178,12 @@ func IssueCert(caDir, outDir string, names ...string) error {
 	return writeFile(filepath.Join(outDir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-func newCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+func newCA(dir string, kt KeyType) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	if kt == "" {
+		kt = DefaultKeyType
+	}
+
+	key, err := ecdsa.GenerateKey(kt.curve(), rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}

@@ -2,6 +2,7 @@ package keys
 
 import (
 	"bytes"
+	"crypto/ecdsa"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
@@ -18,7 +19,7 @@ import (
 func TestPrivateCA(t *testing.T) {
 	dir := t.TempDir()
 
-	if err := PrivateCA(dir, "thyra.lan", "192.0.2.5"); err != nil {
+	if err := PrivateCA(dir, "", "thyra.lan", "192.0.2.5"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,7 +35,7 @@ func TestPrivateCA(t *testing.T) {
 	ca1, _ := os.ReadFile(filepath.Join(dir, CACert))
 
 	// A second run keeps the CA and makes a new server certificate that it verifies.
-	if err := PrivateCA(dir, "other.lan"); err != nil {
+	if err := PrivateCA(dir, "", "other.lan"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -67,7 +68,7 @@ func TestPrivateCA(t *testing.T) {
 
 func TestTrustEarly(t *testing.T) {
 	dir := t.TempDir()
-	if err := PrivateCA(dir, "thyra.lan"); err != nil {
+	if err := PrivateCA(dir, "", "thyra.lan"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -127,5 +128,64 @@ func TestClusterBundle(t *testing.T) {
 	data, err := ClusterBundle("v1.14.7")
 	if err != nil || !bytes.Contains(data, []byte("cluster:")) {
 		t.Fatalf("%v\n%s", err, data)
+	}
+}
+
+func TestKeyTypes(t *testing.T) {
+	for _, kt := range KeyTypes {
+		t.Run(string(kt), func(t *testing.T) {
+			dir := t.TempDir()
+			if err := PrivateCA(dir, kt, "thyra.lan"); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := CAKeyType(dir); got != kt {
+				t.Fatalf("CA key type %q, want %q", got, kt)
+			}
+
+			// A later certificate keeps the CA's curve, whatever is asked for.
+			other := ECDSAP256
+			if kt == ECDSAP256 {
+				other = ECDSAP384
+			}
+
+			if err := PrivateCA(dir, other, "thyra.lan"); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := CAKeyType(dir); got != kt {
+				t.Fatalf("CA key type changed to %q", got)
+			}
+
+			b, _ := os.ReadFile(filepath.Join(dir, ServerCert))
+			blk, _ := pem.Decode(b)
+
+			cert, err := x509.ParseCertificate(blk.Bytes)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if pub, ok := cert.PublicKey.(*ecdsa.PublicKey); !ok || pub.Curve != kt.curve() {
+				t.Fatalf("server key is not on the CA's curve")
+			}
+
+			// It goes in a kernel argument, next to the token and Thyra's URL.
+			ca, _ := os.ReadFile(filepath.Join(dir, CACert))
+
+			v, err := TrustEarly(ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if len(v) > 1024 {
+				t.Fatalf("talos.config.early is %d bytes", len(v))
+			}
+
+			t.Logf("talos.config.early: %d bytes", len(v))
+		})
+	}
+
+	if _, err := ParseKeyType("rsa-4096"); err == nil {
+		t.Fatal("rsa-4096 accepted")
 	}
 }

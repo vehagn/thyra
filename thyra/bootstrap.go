@@ -85,6 +85,7 @@ type bootstrapOptions struct {
 	controlPlanes int
 	sharedISO     bool
 	noPush        bool
+	keyType       string
 	// unreachableInstaller goes on when this machine can't reach the installer's registry.
 	unreachableInstaller bool
 	timeout              time.Duration
@@ -109,6 +110,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
 	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
+	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
 
 	if full {
@@ -147,6 +149,12 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 
 	if o.newBranch && o.branch == "" {
 		return errors.New("--new-branch needs --branch")
+	}
+
+	if o.keyType != "" {
+		if _, err := keys.ParseKeyType(o.keyType); err != nil {
+			return fmt.Errorf("--key-type: %w", err)
+		}
 	}
 
 	return nil
@@ -249,7 +257,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		}
 	}
 
-	if err := ensureSecrets(p, w, &inv.Spec); err != nil {
+	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType)); err != nil {
 		return nil, nil, err
 	}
 
@@ -660,7 +668,8 @@ func checkInstallerRepo(repo string, login bool) {
 
 // ensureSecrets makes what is missing in .thyra: the bundle, the admin token, the
 // private CA's certificate, the Secure Boot keys, the repository token.
-func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec) error {
+// kt is the key type a new private CA gets; empty is the default.
+func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType) error {
 	section("Secrets in .thyra/")
 	hintf("back them up; git never sees them")
 
@@ -696,13 +705,17 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 	thyra := w.Context.Spec.Thyra
 	if thyra.TLS == v1alpha1.TLSPrivateCA {
+		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
+			warnf("--key-type changed nothing: the CA in .thyra/ca has an %s key, and boot media trust it", have)
+		}
+
 		host := ""
 		if u, err := url.Parse(thyra.URL); err == nil {
 			host = u.Hostname()
 		}
 
 		if err := checkServerCert(w.File(workspace.CADir, keys.ServerCert), thyra.URL); err != nil || !w.Has(workspace.CADir, keys.ServerCert) {
-			if err := keys.PrivateCA(w.File(workspace.CADir), defaultCertNames(thyra.URL)...); err != nil {
+			if err := keys.PrivateCA(w.File(workspace.CADir), kt, defaultCertNames(thyra.URL)...); err != nil {
 				return err
 			}
 
