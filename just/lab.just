@@ -27,7 +27,7 @@ destroy:
     hack/lab/destroy.sh
 
 # Needs Linux with KVM, swtpm, crane, ssh-keygen, kubectl and a container engine (hack/lab/walkthrough.sh
-# lists it all). WALK_SECUREBOOT=false leaves Secure Boot out; `destroy` removes it again.
+# lists it all). WALK_SECUREBOOT=false leaves Secure Boot out, WALK_PQC=false the post-quantum Talos API; `destroy` removes it again.
 #
 # Set up a whole cluster as a new user does (thyra init, thyra bootstrap), Secure Boot on, against VMs
 walkthrough *args:

@@ -79,6 +79,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--tls private-ca` or `acme` | Thyra's certificate: a CA of your own (the default for an IP; boot media trust it), or Let's Encrypt through Cloudflare DNS (`CF_DNS_API_TOKEN`, `--acme-email`) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
+| `--pqc` | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
@@ -261,7 +262,7 @@ Three ideas shape the rest of this document.
 
 Thyra's own documents are Kubernetes-style, in the group `thyroros.dev`, and are read
 strictly: an unknown field is an error, not ignored. Every file in `common/`,
-`controlplane/` and `worker/` is a plain Talos 1.14 document, one concern per file, with
+`controlplane/` and `worker/` is a plain Talos 1.15 document, one concern per file, with
 no templating beyond a few variables. Everything about one machine is in one place, its
 Machine: the Talos documents only it gets, such as static addresses or a disk of its own,
 are in `spec.patches`, written as Talos documents them.
@@ -808,9 +809,9 @@ machine its planned action, enrolment, Talos version and installer. Each has the
 ```
 $ kubectl get tcluster,tmachine
 NAME                              TALOS     HEAD           PHASE   LENT UNTIL   READY   AGE
-cluster.thyroros.dev/home         v1.14.7   3f9c2a1b7d04   idle                 True    2d
+cluster.thyroros.dev/home         v1.15.0   3f9c2a1b7d04   idle                 True    2d
 NAME                              ROLE           ADDRESS      TALOS     ACTION   READY   AGE
-machine.thyroros.dev/node-1       controlplane   192.0.2.11   v1.14.7   none     True    2d
+machine.thyroros.dev/node-1       controlplane   192.0.2.11   v1.15.0   none     True    2d
 ```
 
 So Flux or Argo CD can wait for the Cluster to be Ready before what depends on a Talos

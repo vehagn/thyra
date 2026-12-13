@@ -43,7 +43,7 @@ var varPattern = regexp.MustCompile(`\$\{([A-Z][A-Z0-9_]*)\}`)
 // Renderer renders configs from one folder with one secrets bundle.
 type Renderer struct {
 	Dir          string
-	TalosVersion string // e.g. v1.14.7; sets the config version contract
+	TalosVersion string // e.g. v1.15.0; sets the config version contract
 	Secrets      *secrets.Bundle
 	Vars         map[string]string
 	// SecretDocs come with the secrets, from outside git (ParseSecretDocuments): every
@@ -97,7 +97,7 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 	return r.render(cluster.Name, cluster.Endpoint, cluster.KubernetesVersion, machineType, contract, docs)
 }
 
-// ParseContract is the config version contract for a Talos version such as v1.14.7.
+// ParseContract is the config version contract for a Talos version such as v1.15.0.
 func ParseContract(talosVersion string) (*config.VersionContract, error) {
 	contract, err := config.ParseContractFromVersion(talosVersion)
 	if err != nil {

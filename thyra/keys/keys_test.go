@@ -125,9 +125,31 @@ func TestSecureBootKeys(t *testing.T) {
 }
 
 func TestClusterBundle(t *testing.T) {
-	data, err := ClusterBundle("v1.14.7")
+	data, err := ClusterBundle("v1.15.0", false)
 	if err != nil || !bytes.Contains(data, []byte("cluster:")) {
 		t.Fatalf("%v\n%s", err, data)
+	}
+
+	file := filepath.Join(t.TempDir(), "bundle.yaml")
+	_ = os.WriteFile(file, data, 0o600)
+
+	if BundleIsPQC(file) {
+		t.Fatal("a classic bundle is post-quantum")
+	}
+
+	if _, err := ClusterBundle("v1.14.7", true); err == nil {
+		t.Fatal("a post-quantum bundle for Talos 1.14")
+	}
+
+	data, err = ClusterBundle("v1.15.0-rc.0", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = os.WriteFile(file, data, 0o600)
+
+	if !BundleIsPQC(file) {
+		t.Fatal("--pqc made a classic Talos API CA")
 	}
 }
 

@@ -29,14 +29,25 @@ import (
 )
 
 // ClusterBundle is a new Talos secrets bundle for a Talos version, as YAML, the way
-// `talosctl gen secrets` writes it.
-func ClusterBundle(talosVersion string) ([]byte, error) {
+// `talosctl gen secrets` writes it. With pqc the Talos API's CA is post-quantum (ML-DSA),
+// as `talosctl gen secrets --with-pqc` makes it: Talos 1.15 and later, and only the Talos
+// API, since etcd and Kubernetes can't use ML-DSA yet.
+func ClusterBundle(talosVersion string, pqc bool) ([]byte, error) {
 	contract, err := config.ParseContractFromVersion(talosVersion)
 	if err != nil {
 		return nil, fmt.Errorf("talos version %q: %w", talosVersion, err)
 	}
 
-	bundle, err := secrets.NewBundle(secrets.NewClock(), contract)
+	var opts []secrets.Option
+	if pqc {
+		if !contract.PQCSupported() {
+			return nil, fmt.Errorf("a post-quantum Talos API needs Talos v1.15 or later, not %s", talosVersion)
+		}
+
+		opts = append(opts, secrets.WithPQC(secrets.PQCSupportedPKIs()...))
+	}
+
+	bundle, err := secrets.NewBundle(secrets.NewClock(), contract, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -96,6 +107,18 @@ func (k KeyType) curve() elliptic.Curve {
 	}
 
 	return elliptic.P384()
+}
+
+// BundleIsPQC reports whether the secrets bundle in file has a post-quantum Talos API CA.
+func BundleIsPQC(file string) bool {
+	bundle, err := secrets.LoadBundle(file)
+	if err != nil {
+		return false
+	}
+
+	crt, err := bundle.Certs.OS.GetCert()
+
+	return err == nil && secrets.IsPQC(crt)
 }
 
 // CAKeyType is the key type of the CA in dir, or "" when there is none.

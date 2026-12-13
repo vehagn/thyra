@@ -1,5 +1,5 @@
 # Build: podman build -f Containerfile .  (or any OCI builder)
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
 ARG TARGETOS TARGETARCH
 ARG VERSION=dev
 RUN apk add --no-cache ca-certificates

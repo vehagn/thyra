@@ -29,8 +29,8 @@ concurrency:
 
 env:
   # Pinned like the devcontainer. Update them together.
-  TALOS_VERSION: v1.14.7
-  TALOSCTL_SHA256: 823deb86e20d79f08d000b266e63e4bffc772ee80364ce405bad5659bcacfb18
+  TALOS_VERSION: v1.15.0-rc.0
+  TALOSCTL_SHA256: efa65cd6be20d8ad0a406285d07163cb182ecf0af333c91e1740cc1dd555d736
   JUST_VERSION: 1.59.0
   JUST_SHA256: 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
   YQ_VERSION: v4.54.3

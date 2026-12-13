@@ -95,7 +95,7 @@ type ClusterSpec struct {
 
 // TalosSpec is the Talos every machine runs.
 type TalosSpec struct {
-	// Version, e.g. v1.14.7. Changing it upgrades the machines, one at a time.
+	// Version, e.g. v1.15.0. Changing it upgrades the machines, one at a time.
 	Version string `yaml:"version" json:"version"`
 	// Arch of the machines: amd64 (the default) or arm64.
 	Arch string `yaml:"arch,omitempty" json:"arch,omitempty"`

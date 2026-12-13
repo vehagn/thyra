@@ -199,7 +199,7 @@ func (inv *Inventory) validate() error {
 	case !namePattern.MatchString(inv.Cluster.Name):
 		return fmt.Errorf("%s: %q is not a valid cluster name", ClusterFile, inv.Cluster.Name)
 	case !versionPattern.MatchString(inv.Spec.Talos.Version):
-		return fmt.Errorf("%s: spec.talos.version %q: want e.g. v1.14.7", ClusterFile, inv.Spec.Talos.Version)
+		return fmt.Errorf("%s: spec.talos.version %q: want e.g. v1.15.0", ClusterFile, inv.Spec.Talos.Version)
 	}
 
 	switch inv.Spec.Talos.ArchOrDefault() {

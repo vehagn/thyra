@@ -86,6 +86,7 @@ type bootstrapOptions struct {
 	sharedISO     bool
 	noPush        bool
 	keyType       string
+	pqc           bool
 	// unreachableInstaller goes on when this machine can't reach the installer's registry.
 	unreachableInstaller bool
 	timeout              time.Duration
@@ -111,6 +112,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
 	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
 	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
+	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA)")
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
 
 	if full {
@@ -170,7 +172,7 @@ func defaultTalosVersion() string {
 		}
 	}
 
-	return "v1.14.7"
+	return "v1.15.0-rc.0"
 }
 
 func cmdInit(args []string) error {
@@ -257,7 +259,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		}
 	}
 
-	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType)); err != nil {
+	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType), o.pqc); err != nil {
 		return nil, nil, err
 	}
 
@@ -669,12 +671,13 @@ func checkInstallerRepo(repo string, login bool) {
 // ensureSecrets makes what is missing in .thyra: the bundle, the admin token, the
 // private CA's certificate, the Secure Boot keys, the repository token.
 // kt is the key type a new private CA gets; empty is the default.
-func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType) error {
+// pqc makes a new bundle's Talos API CA post-quantum.
+func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType, pqc bool) error {
 	section("Secrets in .thyra/")
 	hintf("back them up; git never sees them")
 
 	if !w.Has(workspace.SecretsBundle) {
-		data, err := keys.ClusterBundle(spec.Talos.Version)
+		data, err := keys.ClusterBundle(spec.Talos.Version, pqc)
 		if err != nil {
 			return err
 		}
@@ -683,7 +686,14 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			return err
 		}
 
-		item("cluster-secrets.yaml", "the cluster's Talos secrets bundle")
+		what := "the cluster's Talos secrets bundle"
+		if pqc {
+			what += ", with a post-quantum (ML-DSA-65) Talos API CA"
+		}
+
+		item("cluster-secrets.yaml", what)
+	} else if pqc && !keys.BundleIsPQC(w.File(workspace.SecretsBundle)) {
+		warnf("--pqc changed nothing: .thyra/cluster-secrets.yaml is there, and the machines trust its CA")
 	}
 
 	if _, created, err := w.EnsureToken(workspace.AdminToken); err != nil {

@@ -22,6 +22,7 @@ unset THYRA_WORKSPACE
 
 WALK_NODES=${WALK_NODES:-3}
 WALK_SECUREBOOT=${WALK_SECUREBOOT:-true}
+WALK_PQC=${WALK_PQC:-true}
 WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
 WALK_DIR="$PWD/build/walkthrough"
@@ -109,8 +110,19 @@ step "3. thyra init: Thyra at the lab bridge's address, with a private CA"
 sbflags=()
 installer="$LAB_GATEWAY:$registry_port/talos/installer"
 [ "$WALK_SECUREBOOT" != true ] || sbflags=(--secure-boot --installer "$installer")
+# A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
+# then shake hands with ML-DSA certificates.
+pqcflags=()
+[ "$WALK_PQC" != true ] || pqcflags=(--pqc)
 run init --yes --name walkthrough --talos-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
-  --thyra-url "https://$LAB_GATEWAY:8443" "${sbflags[@]}"
+  --thyra-url "https://$LAB_GATEWAY:8443" "${sbflags[@]}" "${pqcflags[@]}"
+if [ "$WALK_PQC" = true ]; then
+  # ML-DSA-65's OID, for an openssl that doesn't know the name yet.
+  yq '.certs.os.crt' "$repo/.thyra/cluster-secrets.yaml" | base64 -d \
+    | openssl x509 -noout -text | grep -qE 'ML-DSA-65|2\.16\.840\.1\.101\.3\.4\.3\.18' \
+    || die "--pqc: the Talos API CA is not ML-DSA-65"
+  note "the Talos API CA is ML-DSA-65"
+fi
 
 step "4. Edit talos/ for the hardware: schematic, serial numbers, install disk"
 # One extension and one kernel argument, so the walkthrough sees that boot media and the
