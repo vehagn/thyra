@@ -210,10 +210,16 @@ func scenarioEnrol(t *testing.T, l *lab) {
 func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 	t.Helper()
 
-	out, err := l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "disks", "-o", "json")
-	if err != nil {
-		t.Fatal(err)
-	}
+	// A machine can still reboot right after the install shows (seen in CI: answered, then
+	// refused): ask again for a while before calling it a failure.
+	var out []byte
+
+	eventually(t, n.name+" to answer from its installed disk", 5*time.Minute, 10*time.Second, func() error {
+		var err error
+		out, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "disks", "-o", "json")
+
+		return err
+	})
 
 	disks, err := resources(out)
 	if err != nil {
