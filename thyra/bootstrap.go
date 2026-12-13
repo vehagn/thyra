@@ -77,7 +77,8 @@ type bootstrapOptions struct {
 	fluxPath     string
 	zot          string
 	yes          bool
-	set          map[string]bool // the flags given
+	set          map[string]bool // the flags given, or set by ~/.config/thyra
+	explicit     map[string]bool // the flags given on the command line
 
 	// bootstrap only
 	nodes         string
@@ -110,7 +111,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	if full {
 		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); default 1")
-		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many of them are control planes (default: up to 3; the rest are workers)")
+		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes there should be (default: 3 once there are three machines, else 1, never 2; the rest are workers)")
 		fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 		fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
 		fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long to wait for machines and the cluster")
@@ -134,8 +135,8 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 		return errors.New("name one folder")
 	}
 
-	o.set = map[string]bool{}
-	fs.Visit(func(f *flag.Flag) { o.set[f.Name] = true })
+	o.set, o.explicit = map[string]bool{}, map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { o.set[f.Name], o.explicit[f.Name] = true, true })
 
 	if err := applyUserDefaults(o); err != nil {
 		return err
@@ -217,12 +218,16 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	if !created {
 		infof(".thyra/context.yaml is there: its settings stand (edit it to change them)")
+		ignoredFlags(o, ".thyra/context.yaml is there, so edit it instead", "thyra-url", "tls", "acme-email", "repo-url")
 	}
 
 	// The scaffold: the cluster's folder, and Flux's.
 	inv, err := render.LoadInventory(w.ClusterDir())
 	if err == nil {
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
+		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
+			"name", "talos-version", "arch", "secure-boot", "installer", "flux-operator", "flux-path")
+		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
 
 	var written []string
@@ -253,6 +258,21 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	}
 
 	return w, written, nil
+}
+
+// ignoredFlags warns about flags given for what exists already, and so changes nothing.
+func ignoredFlags(o *bootstrapOptions, how string, flags ...string) {
+	var given []string
+
+	for _, f := range flags {
+		if o.explicit[f] {
+			given = append(given, "--"+f)
+		}
+	}
+
+	if len(given) > 0 {
+		warnf("%s changed nothing: %s", strings.Join(given, ", "), how)
+	}
 }
 
 // ensureCheckout clones or inits the folder when it is no checkout, and switches to the
@@ -347,6 +367,30 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 		tlsMode = v1alpha1.TLSACME
 		if net.ParseIP(u.Hostname()) != nil {
 			tlsMode = v1alpha1.TLSPrivateCA
+		}
+	}
+
+	// A name means Let's Encrypt by default, which needs an account email; asked, with a
+	// private CA as the way out.
+	if tlsMode == v1alpha1.TLSACME && o.acmeEmail == "" && p.interactive() {
+		hintf("for %s Thyra can get a Let's Encrypt certificate, through Cloudflare DNS (CF_DNS_API_TOKEN);", u.Hostname())
+		hintf("or a CA of your own makes it, and the boot media trust that CA")
+
+		acme := true
+		if !o.set["tls"] {
+			var err error
+			if acme, err = p.yesNo("Let's Encrypt, through Cloudflare DNS?", true); err != nil {
+				return nil, false, err
+			}
+		}
+
+		if !acme {
+			tlsMode = v1alpha1.TLSPrivateCA
+		} else {
+			var err error
+			if o.acmeEmail, err = p.askValid("Email for the Let's Encrypt account", "", checkEmail); err != nil {
+				return nil, false, err
+			}
 		}
 	}
 
@@ -449,10 +493,14 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		return written, err
 	}
 
-	if o.zot != "" && w.Context.Spec.Zot == nil {
-		address := o.zot
+	// zot: a new one, or the one .thyra has already, whose mirrors the new scaffold needs.
+	if address := o.zot; address != "" || w.Context.Spec.Zot != nil {
 		if address == "here" {
 			address = localAddress()
+		}
+
+		if w.Context.Spec.Zot != nil {
+			address = ""
 		}
 
 		if _, err := configureZotQuietly(w, address); err != nil {
@@ -769,6 +817,13 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	// Every question before the slow steps, so nobody waits for an installer build to be
+	// asked how many machines there are.
+	names, err := b.nodeNames()
+	if err != nil {
+		return err
+	}
+
 	if err := b.signing(); err != nil {
 		return err
 	}
@@ -783,11 +838,6 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	if err := b.installer(ctx); err != nil {
-		return err
-	}
-
-	names, err := b.nodeNames()
-	if err != nil {
 		return err
 	}
 
@@ -1002,7 +1052,15 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 
 	switch {
 	case err != nil:
-		warnf("could not ask the registry (%v): push it with thyra talos installer before machines install", err)
+		// The machines install from it: without it, every install would fail later, at
+		// the machines, where it is harder to see why.
+		hint := "check the address and your login, then run thyra bootstrap again"
+		if inZot(b.w, spec.Talos.Installer) {
+			hint = "start zot there first (thyra zot bundle <folder> writes what runs it), then run thyra bootstrap again"
+		}
+
+		return fmt.Errorf("can't reach %s to put the installer there, and the machines install from it: %s (%w)",
+			registryHost(spec.Talos.Installer), hint, err)
 	case ok:
 		okf("the registry has it")
 	default:
@@ -1366,11 +1424,6 @@ func sortByAddress(ms []Machine) {
 func (b *bootstrapper) addMachines(names []string, found map[string]Machine) error {
 	section("Machines in %s/machines", b.w.Path())
 
-	controlPlanes := b.o.controlPlanes
-	if controlPlanes == 0 {
-		controlPlanes = 3
-	}
-
 	cps := 0
 	for _, m := range b.inv.Machines {
 		if m.Role == render.RoleControlPlane {
@@ -1378,15 +1431,17 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 		}
 	}
 
+	add := newControlPlanes(cps, len(b.inv.Machines), len(names), b.o.controlPlanes)
+
 	var firstCP string
 
 	for _, n := range names {
 		m := found[n]
 		role := v1alpha1.RoleWorker
 
-		if cps < controlPlanes {
+		if add > 0 {
 			role = v1alpha1.RoleControlPlane
-			cps++
+			add--
 
 			if firstCP == "" {
 				firstCP = m.RemoteAddr
@@ -1423,6 +1478,28 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 	}
 
 	return b.reload()
+}
+
+// newControlPlanes is how many of the new machines become control planes. --controlplanes
+// says how many there should be in all; by default three once there are three machines,
+// else one, and never an even number: etcd with two members stops when either does,
+// which is worse than one.
+func newControlPlanes(have, machines, adding, want int) int {
+	if want > 0 {
+		return max(0, min(want-have, adding))
+	}
+
+	want = 1
+	if machines+adding >= 3 {
+		want = 3
+	}
+
+	add := max(0, min(want-have, adding))
+	if (have+add)%2 == 0 && add > 0 {
+		add--
+	}
+
+	return add
 }
 
 var endpointLine = regexp.MustCompile(`(?m)^(\s*endpoint:)\s*.*$`)
@@ -1515,7 +1592,8 @@ func (b *bootstrapper) done() {
 		"Your access, for 12 hours (thyra talosconfig|kubeconfig mints more):",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
-		"More machines: `thyra serve`, `thyra node iso <name>`, and a Machine in "+b.w.Path()+"/machines",
-		"Thyra into the cluster: helm install charts/thyra, then `thyra handover`",
+		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
+		"Thyra into the cluster: its Helm chart (oci://ghcr.io/vehagn/thyra/charts/thyra),",
+		"  then `thyra handover` (README: In the cluster)",
 	)
 }

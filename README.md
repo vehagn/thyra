@@ -39,7 +39,8 @@ Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry ca
 installer (in the cache, by default), Flux, and a password for the web page (empty turns
 the web login off; the CLI works with the admin token either way). An answer it can't use
 is asked again, and a second `thyra init` keeps what the first made and asks only for
-what is missing. Your answers can be defaults in `~/.config/thyra/config.yaml`:
+what is missing. [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as
+decision trees. Your answers can be defaults in `~/.config/thyra/config.yaml`:
 [Your own settings](#your-own-settings-for-every-cluster).
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
@@ -80,7 +81,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or with `--zot` by default to `<zot>/talos/installer` |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
-| `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; up to three are control planes, the rest workers |
+| `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
 | `--yes`, `--no-push`, `--timeout 1h` | ask nothing; commit but don't push; how long to wait for machines |
 
@@ -298,7 +299,7 @@ thyra/                Thyra (Go): the CLI and the server
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
 charts/thyra/         Thyra in the cluster: the Helm chart, published as OCI, with the CRDs
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
-docs/                 Secure Boot; docs/sketches/ has untested designs
+docs/                 Secure Boot; init and bootstrap as decision trees; docs/sketches/ has untested designs
 .devcontainer/        development container with every tool the recipes need
 justfile              working on Thyra: `just thyra install|test|image|chart|check`, `just lab ...`
 ```
