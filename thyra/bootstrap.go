@@ -102,7 +102,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
 	fs.StringVar(&o.tlsMode, "tls", "", "Thyra's certificate: private-ca (a CA of your own) or acme (Let's Encrypt through Cloudflare DNS; set CF_DNS_API_TOKEN). Default: private-ca for an IP, acme for a name")
 	fs.StringVar(&o.acmeEmail, "acme-email", os.Getenv("ACME_EMAIL"), "Let's Encrypt account email (acme)")
-	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (needs --installer or --zot)")
+	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (the installer goes to --installer, else to zot here)")
 	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, in any OCI registry, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). With --secure-boot the installer is signed with your keys and needs a repository: with --zot it defaults to <zot>/talos/installer. Without it, machines use the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
@@ -462,12 +462,15 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		return nil, err
 	}
 
+	// Secure Boot needs an installer of our own. Without a repository for it, zot here
+	// keeps it, as the wizard offers by default.
 	if o.secureBoot && o.installer == "" {
-		if cache := zotAddress(w, o); cache != "" {
-			o.installer = cache + "/talos/installer"
-		} else {
-			return nil, errors.New("Secure Boot (--secure-boot) needs --installer, the repository your signed installer goes to (e.g. ghcr.io/<you>/talos-installer), or --zot, which keeps it in the registry cache")
+		if zotAddress(w, o) == "" {
+			o.zot = "here"
+			infof("Secure Boot without --installer: a registry cache (zot) here keeps the signed installer (--installer names another registry)")
 		}
+
+		o.installer = zotAddress(w, o) + "/talos/installer"
 	}
 
 	v := scaffold.Values{

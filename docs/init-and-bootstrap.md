@@ -7,7 +7,8 @@ with double edges stop the run with an error.
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
 `~/.config/thyra/config.yaml` can hold defaults for some of them. With `--yes`, or without
 a terminal, nothing is asked: each question takes its default, and a flag value that
-doesn't pass its check is an error. On a terminal, an answer that doesn't pass is asked
+doesn't pass its check is an error. (Secure Boot without `--installer` then keeps the
+signed installer in zot here, as the wizard's default does.) On a terminal, an answer that doesn't pass is asked
 again.
 
 ## thyra init

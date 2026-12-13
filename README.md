@@ -78,7 +78,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--tls private-ca` or `acme` | Thyra's certificate: a CA of your own (the default for an IP; boot media trust it), or Let's Encrypt through Cloudflare DNS (`CF_DNS_API_TOKEN`, `--acme-email`) |
-| `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or with `--zot` by default to `<zot>/talos/installer` |
+| `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
 | `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
