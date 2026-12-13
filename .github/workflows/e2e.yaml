@@ -149,14 +149,14 @@ jobs:
         if: always()
         run: just lab status || true
       - name: Collect logs
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p logs
           cp build/lab/thyra.log logs/ 2>/dev/null || true
           sudo find build/lab/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
           sudo chown -R "$USER" logs
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: lab-logs
           path: logs/
@@ -208,7 +208,7 @@ jobs:
           WALK_NODES: ${{ inputs.nodes || '3' }}
         run: just lab walkthrough
       - name: Collect logs
-        if: failure()
+        if: failure() || cancelled()
         run: |
           mkdir -p logs
           cp build/walkthrough/*.log logs/ 2>/dev/null || true
@@ -216,7 +216,7 @@ jobs:
           sudo chown -R "$USER" logs
           for f in logs/*.log; do echo "::group::$f"; tail -n 150 "$f"; echo "::endgroup::"; done
       - uses: actions/upload-artifact@v7
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: walkthrough-logs
           path: logs/

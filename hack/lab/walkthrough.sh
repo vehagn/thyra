@@ -150,7 +150,14 @@ echo $! > "$WALK_DIR/bootstrap.pid"
 iso="$repo/.thyra/iso/shared-$TALOS_VERSION.iso"
 ca="$repo/.thyra/ca/ca.crt"
 bootstrap_failed() { [ -f "$WALK_DIR/bootstrap.exit" ]; }
-until { [ -f "$iso" ] && curl -fs --cacert "$ca" https://127.0.0.1:8443/healthz > /dev/null; } || bootstrap_failed; do sleep 5; done
+start=$SECONDS
+until { [ -f "$iso" ] && curl -fs --cacert "$ca" https://127.0.0.1:8443/healthz > /dev/null; } || bootstrap_failed; do
+  if [ $((SECONDS - start)) -ge 1800 ]; then
+    sed 's/^/   | /' "$WALK_DIR/bootstrap.log"
+    die "no ISO and no Thyra after 30 minutes: thyra bootstrap is stuck (its output is above)"
+  fi
+  sleep 5
+done
 if bootstrap_failed; then cat "$WALK_DIR/bootstrap.log"; die "thyra bootstrap stopped early"; fi
 sed 's/^/   | /' "$WALK_DIR/bootstrap.log"
 
