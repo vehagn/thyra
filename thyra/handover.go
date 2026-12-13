@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // handleState takes a state folder from another Thyra: PUT /v1/state with a
@@ -106,6 +108,12 @@ func cmdHandover(args []string) error {
 		return errors.New("nothing applied yet, so nothing to hand over (--force to send it anyway)")
 	}
 
+	if e.State.Applied != nil && !*force {
+		if err := appliedIsPushed(string(dir), e.State.Applied.Commit); err != nil {
+			return err
+		}
+	}
+
 	c, err := newClient()
 	if err != nil {
 		return err
@@ -144,6 +152,41 @@ func cmdHandover(args []string) error {
 
 	fmt.Printf("Handed over to %s: it owns the cluster now. Syncs from this state folder are refused.\n", c.base)
 	fmt.Println("Next: point the Thyra DNS name at it, lend it the bundle (thyra unlock), and stop the local Thyra.")
+
+	return nil
+}
+
+// appliedIsPushed checks, in a cluster repository, that the remote Thyra in the cluster
+// follows has the commit applied from here. The laptop's Thyra follows the checkout, so a
+// commit that was synced but never pushed would leave the cluster's Thyra behind the
+// machines, and it refuses to go back.
+func appliedIsPushed(stateDir, commit string) error {
+	w, err := findWorkspace()
+	if err != nil {
+		return nil // not in a cluster repository: nothing to compare with
+	}
+
+	if abs, err := filepath.Abs(stateDir); err != nil || abs != w.File(workspace.StateDir) {
+		return nil // another state folder than the workspace's
+	}
+
+	spec := w.Context.Spec.Repository
+	if spec.URL == "" {
+		return errors.New("the repository has no remote URL (spec.repository.url in .thyra/context.yaml): " +
+			"Thyra in the cluster needs one to follow")
+	}
+
+	g := gitRepo{dir: w.Root}
+
+	if _, err := g.run("fetch", "-q", spec.URL, w.Branch()); err != nil {
+		return fmt.Errorf("could not fetch %s from %s to check that it has %s (--force hands over anyway): %w",
+			w.Branch(), spec.URL, short(commit), err)
+	}
+
+	if _, err := g.run("merge-base", "--is-ancestor", commit, "FETCH_HEAD"); err != nil {
+		return fmt.Errorf("%s (applied from here) is not on %s of %s: git push first, so Thyra in the cluster "+
+			"starts where this one stopped (--force hands over anyway)", short(commit), w.Branch(), spec.URL)
+	}
 
 	return nil
 }

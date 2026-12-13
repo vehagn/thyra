@@ -79,11 +79,12 @@ func applyWorkspace() error {
 // workspaceEnv is the settings a workspace stands for, as THYRA_* variables.
 func workspaceEnv(w *workspace.Workspace) map[string]string {
 	spec := w.Context.Spec
-	repo := spec.Repository.URL
 
-	if repo == "" {
-		repo = w.Root
-	}
+	// On this workstation Thyra follows the checkout itself: no token or network for the
+	// repository, and a commit counts once it is committed, pushed or not. Thyra in the
+	// cluster follows spec.repository.url, and thyra handover checks that the remote has
+	// what was applied from here.
+	repo := w.Root
 
 	e := map[string]string{
 		"THYRA_DIR":           w.ClusterDir(),

@@ -5,14 +5,18 @@ import (
 	"io"
 	"log/slog"
 	"net/http/httptest"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 func TestHandover(t *testing.T) {
@@ -89,5 +93,48 @@ func TestHandover(t *testing.T) {
 
 	if err := cmdHandover(args); err == nil {
 		t.Fatal("the cluster's Thyra took a second state without --force")
+	}
+}
+
+func TestAppliedIsPushed(t *testing.T) {
+	root, remote := t.TempDir(), t.TempDir()
+
+	for _, c := range [][]string{
+		{"-C", remote, "init", "-q", "--bare", "-b", "main"},
+		{"-C", root, "init", "-q", "-b", "main"},
+		{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "one"},
+		{"-C", root, "push", "-q", remote, "main"},
+		{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "two"},
+	} {
+		if out, err := exec.Command("git", c...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v %s", c, err, out)
+		}
+	}
+
+	w, err := workspace.Create(root, v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+		Repository: v1alpha1.RepositorySpec{URL: remote, Branch: "main", Path: "talos"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("THYRA_WORKSPACE", w.Root)
+
+	head := func(rev string) string {
+		out, _ := exec.Command("git", "-C", root, "rev-parse", rev).Output()
+
+		return strings.TrimSpace(string(out))
+	}
+
+	if err := appliedIsPushed(w.File(workspace.StateDir), head("HEAD~1")); err != nil {
+		t.Errorf("pushed: %v", err)
+	}
+
+	if err := appliedIsPushed(w.File(workspace.StateDir), head("HEAD")); err == nil {
+		t.Error("not pushed: want an error")
+	}
+
+	if err := appliedIsPushed(t.TempDir(), head("HEAD")); err != nil {
+		t.Errorf("another state folder: %v", err)
 	}
 }

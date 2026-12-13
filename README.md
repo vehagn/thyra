@@ -131,7 +131,10 @@ spec:
     tls: private-ca
 ```
 
-On your machine Thyra follows the checkout itself, so it needs no access to the remote.
+On your machine Thyra follows the checkout itself, so it needs no access to the remote:
+a signed commit counts once it is committed, pushed or not (`thyra bootstrap --no-push`
+works). Thyra in the cluster follows `repository.url`, so `thyra handover` first checks
+that the remote has the commit applied from here.
 
 #### Your own settings, for every cluster
 
@@ -772,7 +775,8 @@ kubectl -n thyra create secret generic thyra \
 
 (With Let's Encrypt, `CF_DNS_API_TOKEN` and `ACME_EMAIL` instead of the four TLS
 entries; for a private repository, `THYRA_REPO_TOKEN`.) Then `thyra handover --connect
-<LB address>:8443` moves the state.
+<LB address>:8443` moves the state, once it has checked that the remote has the commit
+applied from the laptop (push first, or `--force`).
 
 The Secret is made outside git on purpose. A signer list that came from the repository
 would let a commit trust itself. For the same reason, Flux should verify commit
