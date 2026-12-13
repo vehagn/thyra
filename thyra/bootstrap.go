@@ -112,7 +112,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
 	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
 	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
-	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA)")
+	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA). The default from Talos 1.15 on; --pqc=false for the classic P-384 CA")
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
 
 	if full {
@@ -539,6 +539,15 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 	if !o.set["secure-boot"] {
 		if o.secureBoot, err = p.yesNo("Secure Boot, with signing keys of your own? Machines then boot only what you sign", false); err != nil {
+			return err
+		}
+	}
+
+	if !o.set["pqc"] && !w.Has(workspace.SecretsBundle) && keys.PQCSupported(o.talosVersion) {
+		hintf("post-quantum: the Talos API's CA, and every certificate it signs, use ML-DSA-65;")
+		hintf("talosctl must be 1.15 or later to reach the machines (etcd and Kubernetes stay ECDSA)")
+
+		if o.pqc, err = p.yesNo("A post-quantum Talos API?", true); err != nil {
 			return err
 		}
 	}

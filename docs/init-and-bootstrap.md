@@ -8,7 +8,8 @@ Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), a
 `~/.config/thyra/config.yaml` can hold defaults for some of them. With `--yes`, or without
 a terminal, nothing is asked: each question takes its default, and a flag value that
 doesn't pass its check is an error. (Secure Boot without `--installer` then keeps the
-signed installer in zot here, as the wizard's default does.) On a terminal, an answer that doesn't pass is asked
+signed installer in zot here, as the wizard's default does, and Talos 1.15 or later gets a
+post-quantum Talos API unless `--pqc=false`.) On a terminal, an answer that doesn't pass is asked
 again.
 
 ## thyra init
@@ -49,7 +50,10 @@ flowchart TD
   scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
   name -- "not a-z, 0-9, -" --> name
   name --> sb[/Secure Boot with your own keys? y/N/]
-  sb --> hasz{zot in .thyra,<br/>or --zot?}
+  sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
+  pqcv -- no --> hasz
+  pqcv -- yes --> pqq[/A post-quantum Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
+  pqq --> hasz{zot in .thyra,<br/>or --zot?}
   hasz -- yes --> inst
   hasz -- no --> zq[/Run a registry cache, zot?<br/>default: yes with Secure Boot/]
   zq -- no --> inst
@@ -77,7 +81,7 @@ flowchart TD
   fq --> write[write talos/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>Flux files; zot's config and<br/>common/registry-cache.yaml]
   write --> sec
 
-  sec[secrets in .thyra, each only if missing:<br/>Talos bundle, admin token, private CA and<br/>Thyra's certificate, Secure Boot keys]
+  sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
   sec --> pw{Web password set?}
   pw -- yes --> rem
   pw -- no --> pwq[/Web password, twice<br/>empty: web login off/]

@@ -113,7 +113,7 @@ installer="$LAB_GATEWAY:$registry_port/talos/installer"
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
 pqcflags=()
-[ "$WALK_PQC" != true ] || pqcflags=(--pqc)
+[ "$WALK_PQC" = true ] && pqcflags=(--pqc) || pqcflags=(--pqc=false)
 run init --yes --name walkthrough --talos-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
   --thyra-url "https://$LAB_GATEWAY:8443" "${sbflags[@]}" "${pqcflags[@]}"
 if [ "$WALK_PQC" = true ]; then

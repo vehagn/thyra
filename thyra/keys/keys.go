@@ -109,6 +109,13 @@ func (k KeyType) curve() elliptic.Curve {
 	return elliptic.P384()
 }
 
+// PQCSupported reports whether Talos at version can have a post-quantum Talos API.
+func PQCSupported(talosVersion string) bool {
+	contract, err := config.ParseContractFromVersion(talosVersion)
+
+	return err == nil && contract.PQCSupported()
+}
+
 // BundleIsPQC reports whether the secrets bundle in file has a post-quantum Talos API CA.
 func BundleIsPQC(file string) bool {
 	bundle, err := secrets.LoadBundle(file)
