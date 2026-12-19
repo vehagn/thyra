@@ -38,6 +38,10 @@ import (
 
 func main() {
 	if err := execute(context.Background()); err != nil {
+		if errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled) {
+			os.Exit(130) // as a shell reports a Ctrl-C
+		}
+
 		os.Exit(1)
 	}
 }

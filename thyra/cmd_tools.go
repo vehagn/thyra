@@ -30,8 +30,17 @@ import (
 // The Image Factory, for thyra talos schematic --register.
 const defaultFactory = "https://factory.talos.dev"
 
+// signalContext ends on the first Ctrl-C (or SIGTERM), so a command can stop what it is
+// doing and clean up; a second one ends the process at once, as if nothing caught it.
 func signalContext() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+
+	return ctx, stop
 }
 
 // needWorkspace is the workspace the current folder is in, or an error that says how to

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"image/color"
+	"io"
 	"os"
 	"strings"
 
@@ -147,7 +149,10 @@ thyra sync`,
 		RunE: func(c *cobra.Command, _ []string) error { return hashPassword(os.Stdin, os.Stdout) },
 	}
 
-	root.AddCommand(in("start", initCmd, bootstrap)...)
+	reset := leaf("reset", "Start this repository over: .thyra/ aside, the cluster forgotten", cmdReset)
+	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
+
+	root.AddCommand(in("start", initCmd, bootstrap, reset)...)
 	root.AddCommand(in("talos",
 		group("talos", "The Cluster's Talos images",
 			leaf("schematic", "The Cluster's Image Factory schematic, its ID, or register it", cmdSchematic),
@@ -232,7 +237,19 @@ func execute(ctx context.Context) error {
 	return fang.Execute(ctx, newRoot(),
 		fang.WithVersion(version+" (Talos "+defaultTalosVersion()+")"),
 		fang.WithColorSchemeFunc(colourScheme),
+		fang.WithErrorHandler(errorHandler),
 	)
+}
+
+// errorHandler is fang's, quiet about a Ctrl-C: the person knows they pressed it.
+func errorHandler(w io.Writer, styles fang.Styles, err error) {
+	if errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled) {
+		fmt.Fprintln(w, "interrupted")
+
+		return
+	}
+
+	fang.DefaultErrorHandler(w, styles, err)
 }
 
 // colourScheme is fang's, with the colours of the rest of thyra's output: the door's

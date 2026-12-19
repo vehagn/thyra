@@ -850,6 +850,7 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
+| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), this machine forgets the cluster, zot stops; `--scaffold` removes `talos/` too. Machines are not touched, and it refuses while `talos/machines/` names any, unless `--force` |
 | `thyra serve [--publish auto\|true\|false]` | the server: enrolment, web page, admin API, following the repository, and in the cluster the [status mirror](#the-status-mirror-kubectl-get-tclustertmachine) |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |

@@ -10,7 +10,9 @@ a terminal, nothing is asked: each question takes its default, and a flag value 
 doesn't pass its check is an error. (Secure Boot without `--installer` then keeps the
 signed installer in zot here, as the wizard's default does, and Talos 1.15 or later gets a
 post-quantum Talos API unless `--pqc=false`.) On a terminal, an answer that doesn't pass is asked
-again.
+again. Ctrl-C at any question ends the run (exit 130), and changes nothing the question
+was about; a second Ctrl-C during a slow step ends it at once. `thyra reset` starts the
+repository over.
 
 ## thyra init
 

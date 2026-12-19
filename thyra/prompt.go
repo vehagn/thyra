@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 )
@@ -24,6 +26,74 @@ func newPrompter(yes bool) *prompter {
 	return &prompter{yes: yes, in: bufio.NewReader(os.Stdin), out: os.Stderr}
 }
 
+// errInterrupted ends a run whose question was answered with Ctrl-C.
+var errInterrupted = errors.New("interrupted")
+
+// readLine reads an answer, or ends with errInterrupted on Ctrl-C. A command's own signal
+// context catches SIGINT too, so without this the read would wait for Enter.
+func (p *prompter) readLine() (string, error) {
+	type answer struct {
+		line string
+		err  error
+	}
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+
+	defer signal.Stop(sig)
+
+	got := make(chan answer, 1)
+
+	go func() {
+		line, err := p.in.ReadString('\n')
+		got <- answer{line, err}
+	}()
+
+	select {
+	case a := <-got:
+		return a.line, a.err
+	case <-sig:
+		fmt.Fprintln(p.out)
+
+		return "", errInterrupted
+	}
+}
+
+// readSecret reads a line without echo, or ends with errInterrupted on Ctrl-C; either
+// way the terminal gets its echo back.
+func (p *prompter) readSecret(fd int) ([]byte, error) {
+	type answer struct {
+		data []byte
+		err  error
+	}
+
+	state, err := term.GetState(fd)
+	if err != nil {
+		return nil, err
+	}
+
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+
+	defer signal.Stop(sig)
+
+	got := make(chan answer, 1)
+
+	go func() {
+		data, err := term.ReadPassword(fd)
+		got <- answer{data, err}
+	}()
+
+	select {
+	case a := <-got:
+		return a.data, a.err
+	case <-sig:
+		_ = term.Restore(fd, state)
+
+		return nil, errInterrupted
+	}
+}
+
 func (p *prompter) interactive() bool {
 	return !p.yes && term.IsTerminal(int(os.Stdin.Fd()))
 }
@@ -36,7 +106,7 @@ func (p *prompter) ask(question, def string) (string, error) {
 
 	fmt.Fprint(p.out, promptLine(question, def))
 
-	line, err := p.in.ReadString('\n')
+	line, err := p.readLine()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return "", err
 	}
@@ -83,7 +153,7 @@ func (p *prompter) confirm(question string) (bool, error) {
 
 	fmt.Fprint(p.out, promptLine(question, "Y/n"))
 
-	line, err := p.in.ReadString('\n')
+	line, err := p.readLine()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return false, err
 	}
@@ -111,7 +181,7 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 	for {
 		fmt.Fprint(p.out, promptLine(question, hint))
 
-		line, err := p.in.ReadString('\n')
+		line, err := p.readLine()
 		if err != nil && !errors.Is(err, io.EOF) {
 			return false, err
 		}
@@ -137,7 +207,7 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 func (p *prompter) secret(question string) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		line, err := p.in.ReadString('\n')
+		line, err := p.readLine()
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", err
 		}
@@ -147,7 +217,7 @@ func (p *prompter) secret(question string) (string, error) {
 
 	fmt.Fprint(p.out, promptLine(question, ""))
 
-	data, err := term.ReadPassword(fd)
+	data, err := p.readSecret(fd)
 	fmt.Fprintln(p.out)
 
 	return string(data), err
@@ -158,7 +228,7 @@ func (p *prompter) secret(question string) (string, error) {
 func (p *prompter) password(question string, check func(string) error) (string, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
-		line, err := p.in.ReadString('\n')
+		line, err := p.readLine()
 		if err != nil && !errors.Is(err, io.EOF) {
 			return "", err
 		}
@@ -176,7 +246,7 @@ func (p *prompter) password(question string, check func(string) error) (string, 
 	for {
 		fmt.Fprint(p.out, promptLine(question, ""))
 
-		first, err := term.ReadPassword(fd)
+		first, err := p.readSecret(fd)
 		fmt.Fprintln(p.out)
 
 		if err != nil {
@@ -193,7 +263,7 @@ func (p *prompter) password(question string, check func(string) error) (string, 
 
 		fmt.Fprint(p.out, promptLine("Again", ""))
 
-		again, err := term.ReadPassword(fd)
+		again, err := p.readSecret(fd)
 		fmt.Fprintln(p.out)
 
 		if err != nil {
