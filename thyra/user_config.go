@@ -10,8 +10,8 @@ import (
 )
 
 // userConfigDir is thyra's folder for a person's own settings: $XDG_CONFIG_HOME/thyra,
-// else ~/.config/thyra, on macOS too. It holds allowed_signers and registry-auth.yaml
-// (logins shared by every cluster).
+// else ~/.config/thyra, on macOS too. It holds allowed_signers, allowed_pgp_keys.asc and
+// registry-auth.yaml (logins shared by every cluster).
 func userConfigDir() string {
 	dir := os.Getenv("XDG_CONFIG_HOME")
 	if dir == "" {

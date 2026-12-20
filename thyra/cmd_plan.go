@@ -143,7 +143,7 @@ func cmdStatus(args []string) error {
 
 		r = stored(st)
 	default:
-		return errors.New("give --repo (with --allowed-signers and --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
+		return errors.New("give --repo (with --allowed-signers or --allowed-pgp-keys, and --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
 	}
 
 	if *output == "json" {

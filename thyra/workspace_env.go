@@ -34,6 +34,15 @@ func allowedSignersDefault() string {
 	return ""
 }
 
+// allowedPGPKeysDefault is allowedSignersDefault for OpenPGP (GnuPG) keys.
+func allowedPGPKeysDefault() string {
+	if dir := userConfigDir(); dir != "" {
+		return filepath.Join(dir, "allowed_pgp_keys.asc")
+	}
+
+	return ""
+}
+
 // findWorkspace is the workspace the current folder is in: THYRA_WORKSPACE if set (off:
 // none), else .thyra in this folder or one above it.
 func findWorkspace() (*workspace.Workspace, error) {
@@ -53,6 +62,7 @@ func findWorkspace() (*workspace.Workspace, error) {
 // Outside a workspace (Thyra in its container, say) nothing changes.
 func applyWorkspace() error {
 	setDefault("THYRA_ALLOWED_SIGNERS", existing(allowedSignersDefault()))
+	setDefault("THYRA_ALLOWED_PGP_KEYS", existing(allowedPGPKeysDefault()))
 
 	w, err := findWorkspace()
 	if errors.Is(err, workspace.ErrNotFound) {

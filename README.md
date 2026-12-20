@@ -25,8 +25,9 @@ Install the CLI: download `thyra-<os>-<arch>` from a
 [`thyra/v*` release](https://github.com/vehagn/thyra/releases) (Linux and macOS, amd64
 and arm64; `SHA256SUMS` beside it), make it executable and put it on your `PATH`. From a
 checkout of this repository, `just thyra install` builds and installs it instead.
-`thyra bootstrap` also needs `git`, set up to sign commits with an SSH key, and podman or
-Docker for the Talos imager, which builds the boot media on your machine.
+`thyra bootstrap` also needs `git`, set up to sign commits with an SSH key or a GnuPG key
+([Signing commits](#signing-commits)), and podman or Docker for the Talos imager, which
+builds the boot media on your machine.
 
 ```
 mkdir home-cluster && cd home-cluster
@@ -51,7 +52,8 @@ edit the documents for your hardware.
 
 1. It commits `talos/` with a signed commit (your git signs it, the way you sign
    everything else) and pushes it. Thyra only ever acts on commits signed by a key in
-   `~/.config/thyra/allowed_signers`, and bootstrap offers to add your signing key there.
+   `~/.config/thyra/allowed_signers` (SSH) or `allowed_pgp_keys.asc` (GnuPG), and
+   bootstrap offers to add your signing key there.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that
    machine knows. `thyra node flash <name> <disk>` writes one to a USB stick, an SD card or
    an eMMC in an adapter, and reads it back.
@@ -148,6 +150,7 @@ than one cluster's:
 ```
 ~/.config/thyra/
   allowed_signers        the SSH keys whose signed commits Thyra applies
+  allowed_pgp_keys.asc   the GnuPG (OpenPGP) public keys whose signed commits Thyra applies
   registry-auth.yaml     registry logins every cluster's machines get (registry-login --user)
 ```
 
@@ -155,6 +158,37 @@ A setting comes from the first of: a flag, a `THYRA_*` variable, the repository'
 the built-in default. Per-cluster secrets never go in `~/.config/thyra`: they stay in the
 repository's `.thyra/`. Registry logins may be in both; the repository's wins for the
 same registry.
+
+#### Signing commits
+
+Thyra takes the two kinds of signature git makes: SSH (`gpg.format ssh`) and OpenPGP
+(GnuPG, git's default). It doesn't take X.509 (`gpg.format x509`). Sign the way you
+already do:
+
+```
+# SSH
+git config --global gpg.format ssh
+git config --global user.signingkey ~/.ssh/id_ed25519.pub
+# or GnuPG: your key's id (gpg --list-secret-keys --keyid-format long)
+git config --global user.signingkey 0123456789ABCDEF
+git config --global commit.gpgsign true
+```
+
+`thyra bootstrap` reads which key git signs with and offers to trust it: an SSH key goes
+into `allowed_signers` as a line, a GnuPG key into `allowed_pgp_keys.asc` as the public
+key `gpg --armor --export` gives (for `user.signingkey`, else for `user.email`, as git
+picks it). By hand, or for another person's key:
+
+```
+echo "you@example.com namespaces=\"git\" $(cat ~/.ssh/id_ed25519.pub)" >> ~/.config/thyra/allowed_signers
+gpg --armor --export 0123456789ABCDEF >> ~/.config/thyra/allowed_pgp_keys.asc
+```
+
+`--allowed-signers` and `--allowed-pgp-keys` (`THYRA_ALLOWED_SIGNERS`,
+`THYRA_ALLOWED_PGP_KEYS`) point elsewhere. Either is enough, and with both, either kind of
+signature counts. A GnuPG key counts by being in the file: GnuPG's own trust levels play
+no part, and a signing subkey counts for its primary key. A file that doesn't parse, or
+holds a private key, is an error rather than a key quietly left out.
 
 ### Flux
 
@@ -194,7 +228,7 @@ flowchart LR
 
   subgraph ws["Your machine"]
     secrets[".thyra/<br/>Talos secrets bundle, admin token,<br/>node tokens, registry logins"]
-    user["~/.config/thyra/<br/>allowed_signers (your SSH keys),<br/>shared logins"]
+    user["~/.config/thyra/<br/>allowed_signers (SSH),<br/>allowed_pgp_keys.asc (GnuPG),<br/>shared logins"]
     cli["thyra CLI"]
   end
 
@@ -205,8 +239,8 @@ flowchart LR
   k8s["Kubernetes API"]
   fluxc["Flux"]
 
-  talos -- "read the checkout,<br/>verify SSH signature" --> thyra
-  user -. "allowed_signers: given to Thyra,<br/>never read from git" .-> thyra
+  talos -- "read the checkout,<br/>verify SSH or GnuPG signature" --> thyra
+  user -. "trusted keys: given to Thyra,<br/>never read from git" .-> thyra
   cli -- "the bundle and logins,<br/>in memory while it runs" --> thyra
   secrets --- cli
   user --- cli
@@ -226,7 +260,7 @@ Three ideas shape the rest of this document.
 
 - **Git is the record.** A machine joins the cluster by having a `Machine` in
   `talos/machines/`. A setting changes by being committed. There is no Approve button.
-- **Only signed commits count.** Thyra checks every commit's SSH signature itself,
+- **Only signed commits count.** Thyra checks every commit's SSH or GnuPG signature itself,
   against keys you give it. A commit can't add its own key, since that list never comes
   from the repository.
 - **Nothing runs unattended.** Rendering a config and applying it both need the
@@ -843,7 +877,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra cluster env`, `thyra version` | for scripts |
 
 Outside a cluster repository, the commands that follow the repository take `--repo`,
-`--branch`, `--path`, `--allowed-signers`, `--state-dir` and `--secrets`, or
+`--branch`, `--path`, `--allowed-signers` or `--allowed-pgp-keys`, `--state-dir` and `--secrets`, or
 `THYRA_REPO`, `THYRA_BRANCH` and so on, and the client commands take `--url` and
 `--token`, or `THYRA_URL` and `THYRA_ADMIN_TOKEN`.
 
@@ -959,9 +993,10 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
   anyone who can push to the repository can move the branch to *any* commit a trusted key
   ever signed on top of the applied one, such as an unmerged feature branch. Sign only
   what you would deploy.
-- **Removing a key from `allowed_signers` is how you revoke it.** The `valid-before`
-  option is checked against the commit's own date, as git does, and whoever holds the key
-  chooses that date.
+- **Removing a key from `allowed_signers` or `allowed_pgp_keys.asc` is how you revoke
+  it.** The `valid-before` option, and a GnuPG key's expiry and revocation, are checked
+  against the commit's own date, as git does for SSH, and whoever holds the key chooses
+  that date.
 - **The admin token** can approve any config for a machine that is waiting to enrol, and
   revoke or forget one, while `thyra serve` runs. It can't read the secrets bundle or
   reach an installed machine.

@@ -1,7 +1,9 @@
-// Package gittest makes throwaway git repositories with SSH-signed commits, for tests.
+// Package gittest makes throwaway git repositories with SSH- or OpenPGP-signed commits,
+// for tests.
 package gittest
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -12,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ProtonMail/go-crypto/openpgp"
+	"github.com/ProtonMail/go-crypto/openpgp/armor"
+	"github.com/ProtonMail/go-crypto/openpgp/packet"
 	git "github.com/go-git/go-git/v6"
 	"github.com/go-git/go-git/v6/plumbing"
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
@@ -31,6 +36,46 @@ func (s Signer) Sign(_ context.Context, m io.Reader) ([]byte, error) {
 	}
 
 	return sshsig.Armor(sig), nil
+}
+
+// PGPSigner signs commits the way git does with gpg.format=openpgp (the default).
+type PGPSigner struct{ Entity *openpgp.Entity }
+
+// Sign returns an armored detached OpenPGP signature.
+func (s PGPSigner) Sign(_ context.Context, m io.Reader) ([]byte, error) {
+	var buf bytes.Buffer
+	if err := openpgp.ArmoredDetachSign(&buf, s.Entity, m, nil); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// NewPGPKey makes an OpenPGP key for email and returns it with its armored public key.
+func NewPGPKey(t testing.TB, email string) (*openpgp.Entity, string) {
+	t.Helper()
+
+	e, err := openpgp.NewEntity("Test", "", email, &packet.Config{Algorithm: packet.PubKeyAlgoEdDSA})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+
+	w, err := armor.Encode(&buf, openpgp.PublicKeyType, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := e.Serialize(w); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return e, buf.String() + "\n"
 }
 
 // NewKey makes an ed25519 key and returns it with its authorized_keys line.
@@ -88,6 +133,17 @@ func New(t testing.TB, format formatcfg.ObjectFormat) *Repo {
 func (r *Repo) Commit(msg string, key ssh.Signer, files map[string]string) string {
 	r.t.Helper()
 
+	if key == nil {
+		return r.CommitSigned(msg, nil, files)
+	}
+
+	return r.CommitSigned(msg, Signer{key}, files)
+}
+
+// CommitSigned is Commit with any signer (nil: unsigned).
+func (r *Repo) CommitSigned(msg string, signer git.Signer, files map[string]string) string {
+	r.t.Helper()
+
 	wt, err := r.repo.Worktree()
 	if err != nil {
 		r.t.Fatal(err)
@@ -120,9 +176,7 @@ func (r *Repo) Commit(msg string, key ssh.Signer, files map[string]string) strin
 		Author:            &object.Signature{Name: "Test", Email: "test@example.com", When: time.Now()},
 		AllowEmptyCommits: true,
 	}
-	if key != nil {
-		opts.Signer = Signer{key}
-	}
+	opts.Signer = signer
 
 	h, err := wt.Commit(msg, opts)
 	if err != nil {
@@ -140,6 +194,18 @@ func (r *Repo) Reset(hash string) {
 	if err := r.repo.Storer.SetReference(ref); err != nil {
 		r.t.Fatal(err)
 	}
+}
+
+// PGPKeysFile writes armored public keys to a file and returns its path.
+func PGPKeysFile(t testing.TB, keys ...string) string {
+	t.Helper()
+
+	p := filepath.Join(t.TempDir(), "allowed_pgp_keys.asc")
+	if err := os.WriteFile(p, []byte(strings.Join(keys, "")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	return p
 }
 
 // SignersFile writes an allowed_signers file and returns its path.

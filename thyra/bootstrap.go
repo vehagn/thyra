@@ -953,16 +953,25 @@ func (b *bootstrapper) reload() error {
 	return nil
 }
 
-// signing makes sure git signs commits with an SSH key, and that Thyra trusts it.
+// signing makes sure git signs commits with an SSH or OpenPGP key, and that Thyra
+// trusts it.
 func (b *bootstrapper) signing() error {
 	section("Signing")
-	hintf("Thyra acts only on commits signed by a key in your allowed_signers")
+	hintf("Thyra acts only on commits signed by a key in your allowed_signers or allowed_pgp_keys.asc")
 
 	key, err := b.g.signingKey()
 	if err != nil {
 		return err
 	}
 
+	if key.format == "openpgp" {
+		return b.trustPGP(key)
+	}
+
+	return b.trustSSH(key.ssh)
+}
+
+func (b *bootstrapper) trustSSH(key string) error {
 	file := env("THYRA_ALLOWED_SIGNERS", allowedSignersDefault())
 
 	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key))
@@ -992,6 +1001,73 @@ func (b *bootstrapper) signing() error {
 		return fmt.Errorf("add your SSH signing key to %s first: %s", file, strings.TrimSpace(line))
 	}
 
+	if err := appendPrivate(file, []byte(line)); err != nil {
+		return err
+	}
+
+	os.Setenv("THYRA_ALLOWED_SIGNERS", file)
+	okf("added to %s: Thyra trusts commits signed with it", file)
+
+	return nil
+}
+
+// trustPGP is trustSSH for a GnuPG key: the file holds armored public keys, and the key
+// counts as there when every key gpg exported for it is, by fingerprint.
+func (b *bootstrapper) trustPGP(key signingKey) error {
+	file := env("THYRA_ALLOWED_PGP_KEYS", allowedPGPKeysDefault())
+
+	mine, err := source.ParsePGPKeys(key.pgp)
+	if err != nil {
+		return fmt.Errorf("your OpenPGP key %s: %w", key.id, err)
+	}
+
+	fingerprints := make([]string, len(mine))
+	for i, e := range mine {
+		fingerprints[i] = fmt.Sprintf("%X", e.PrimaryKey.Fingerprint)
+	}
+
+	if trusted, err := source.LoadPGPKeys(file); err == nil {
+		have := map[string]bool{}
+		for _, e := range trusted {
+			have[fmt.Sprintf("%X", e.PrimaryKey.Fingerprint)] = true
+		}
+
+		all := true
+		for _, f := range fingerprints {
+			all = all && have[f]
+		}
+
+		if all {
+			okf("%s trusts your OpenPGP key", file)
+			os.Setenv("THYRA_ALLOWED_PGP_KEYS", file)
+
+			return nil
+		}
+	}
+
+	what := "key " + strings.Join(fingerprints, ", ")
+	if len(fingerprints) > 1 {
+		what = fmt.Sprintf("%d keys gpg has for %s (%s)", len(fingerprints), key.id, strings.Join(fingerprints, ", "))
+	}
+
+	if ok, err := b.p.confirm(fmt.Sprintf("Add your OpenPGP %s to %s?", what, file)); err != nil {
+		return err
+	} else if !ok {
+		return fmt.Errorf("add your OpenPGP key to %s first: gpg --armor --export %s >> %s", file, key.id, file)
+	}
+
+	if err := appendPrivate(file, key.pgp); err != nil {
+		return err
+	}
+
+	os.Setenv("THYRA_ALLOWED_PGP_KEYS", file)
+	okf("added to %s: Thyra trusts commits signed with it", file)
+
+	return nil
+}
+
+// appendPrivate appends data to a file only you can read, making it and its folder.
+func appendPrivate(file string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
 		return err
 	}
@@ -1000,16 +1076,14 @@ func (b *bootstrapper) signing() error {
 	if err != nil {
 		return err
 	}
-	defer f.Close()
 
-	if _, err := f.WriteString(line); err != nil {
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+
 		return err
 	}
 
-	os.Setenv("THYRA_ALLOWED_SIGNERS", file)
-	okf("added to %s: Thyra trusts commits signed with it", file)
-
-	return nil
+	return f.Close()
 }
 
 func truncate(s string, n int) string {

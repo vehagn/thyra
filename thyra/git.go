@@ -89,13 +89,66 @@ func (g gitRepo) remoteURL() string {
 	return u
 }
 
-// signingKey is the SSH public key git signs commits with, and why there is none.
-func (g gitRepo) signingKey() (string, error) {
-	if f := g.config("gpg.format"); f != "ssh" {
-		return "", fmt.Errorf("git signs commits with %q, and Thyra checks SSH signatures only: "+
-			"git config gpg.format ssh && git config user.signingkey ~/.ssh/id_ed25519.pub (README: Signing commits)", orDefault(f, "openpgp"))
+// signingKey is the public half of the key git signs commits with here.
+type signingKey struct {
+	// format is git's gpg.format: ssh or openpgp.
+	format string
+	// ssh is the authorized_keys line of an SSH key.
+	ssh string
+	// pgp is the armored public key gpg exports for an OpenPGP key, and id what it was
+	// exported by (user.signingkey, else user.email).
+	pgp []byte
+	id  string
+}
+
+// signingKey is the key git signs commits with, and why there is none.
+func (g gitRepo) signingKey() (signingKey, error) {
+	switch f := orDefault(g.config("gpg.format"), "openpgp"); f {
+	case "ssh":
+		key, err := g.sshSigningKey()
+
+		return signingKey{format: f, ssh: key}, err
+	case "openpgp":
+		return g.pgpSigningKey()
+	default:
+		return signingKey{}, fmt.Errorf("git signs commits with %q, and Thyra checks SSH and OpenPGP signatures only: "+
+			"git config gpg.format ssh && git config user.signingkey ~/.ssh/id_ed25519.pub, or gpg.format openpgp with a GnuPG key (README: Signing commits)", f)
+	}
+}
+
+// pgpSigningKey exports the public key git signs with, from the gpg git runs: the key
+// named by user.signingkey, else the one gpg finds for user.email, as git does.
+func (g gitRepo) pgpSigningKey() (signingKey, error) {
+	id := strings.TrimSuffix(g.config("user.signingkey"), "!")
+	if id == "" {
+		id = g.config("user.email")
 	}
 
+	if id == "" {
+		return signingKey{}, errors.New("git has neither user.signingkey nor user.email: git config user.signingkey <your GnuPG key id>")
+	}
+
+	program := orDefault(g.config("gpg.openpgp.program"), orDefault(g.config("gpg.program"), "gpg"))
+
+	var stderr bytes.Buffer
+
+	cmd := exec.Command(program, "--batch", "--armor", "--export", id)
+	cmd.Stderr = &stderr
+
+	out, err := cmd.Output()
+	if err != nil {
+		return signingKey{}, fmt.Errorf("%s --export %s: %w: %s", program, id, err, strings.TrimSpace(stderr.String()))
+	}
+
+	if len(bytes.TrimSpace(out)) == 0 {
+		return signingKey{}, fmt.Errorf("%s has no public key for %q: set git config user.signingkey to your key's id (gpg --list-secret-keys --keyid-format long)", program, id)
+	}
+
+	return signingKey{format: "openpgp", pgp: out, id: id}, nil
+}
+
+// sshSigningKey is the SSH public key git signs commits with.
+func (g gitRepo) sshSigningKey() (string, error) {
 	key := g.config("user.signingkey")
 
 	switch {
