@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -115,4 +116,21 @@ func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 	return &workspace.Workspace{Root: root, Context: &v1alpha1.Context{
 		Spec: v1alpha1.ContextSpec{Repository: v1alpha1.RepositorySpec{Branch: branch, Path: "talos"}},
 	}}
+}
+
+// A bootstrap that asked nothing shows the settings it goes by; with --yes it goes on.
+func TestReviewSettings(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "talos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, testdocs.ClusterPath), []byte(testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7")), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	ok, err := reviewSettings(&prompter{yes: true}, newTestWorkspace(t, dir, "main"))
+	if err != nil || !ok {
+		t.Fatalf("reviewSettings: %v, %v", ok, err)
+	}
 }

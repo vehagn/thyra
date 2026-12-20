@@ -61,6 +61,79 @@ be run again after an interruption:
 Then Thyra stops; thyra serve runs it again (more machines), thyra sync applies changes.
 `
 
+// reviewSettings shows what a bootstrap goes by when .thyra/context.yaml and cluster.yaml
+// were there already, so it asked nothing, and asks whether to go on.
+func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
+	inv, err := render.LoadInventory(w.ClusterDir())
+	if err != nil {
+		return false, err
+	}
+
+	spec, t := inv.Spec, inv.Spec.Talos
+
+	runs := t.Version
+	if d, err := distro.Get(t.Distribution); err == nil {
+		runs = d.Title + " " + t.Version
+	}
+
+	if t.ExtensionsVersion != "" {
+		runs += ", extensions " + t.ExtensionsVersion
+	}
+
+	installer := t.Installer
+	if installer == "" {
+		installer = "the Image Factory"
+	}
+
+	secureBoot := "no"
+	if t.SecureBoot {
+		secureBoot = "yes"
+	}
+
+	zot := "none"
+	if z := w.Context.Spec.Zot; z != nil {
+		zot = z.Address
+	}
+
+	machines := "none yet"
+	if n := len(inv.Machines); n > 0 {
+		names := make([]string, n)
+		for i, m := range inv.Machines {
+			names[i] = m.Name
+		}
+
+		machines = strings.Join(names, ", ")
+	}
+
+	section("Settings")
+	hintf("from %s/cluster.yaml and .thyra/context.yaml, which were there; edit them to change these", w.Path())
+
+	for _, row := range [][2]string{
+		{"cluster", inv.Cluster.Name},
+		{"endpoint", spec.Endpoint},
+		{"runs", runs},
+		{"installer", installer},
+		{"Secure Boot", secureBoot},
+		{"machines", machines},
+		{"enrolment", orDefault(spec.Enrolment.URL, orDefault(w.Context.Spec.Thyra.URL, "not set"))},
+		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
+		{"zot", zot},
+	} {
+		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-12s", row[0])), row[1])
+	}
+
+	if !p.interactive() {
+		return true, nil
+	}
+
+	ok, err := p.yesNo("Go on with these?", true)
+	if err == nil && !ok {
+		say("\nEdit %s/cluster.yaml (and .thyra/context.yaml), then run %s again.", w.Path(), code("thyra bootstrap"))
+	}
+
+	return ok, err
+}
+
 // bootstrapOptions are the flags of thyra init and thyra bootstrap.
 type bootstrapOptions struct {
 	folder       string
@@ -815,6 +888,12 @@ func cmdBootstrap(args []string) error {
 				say("\nRun %s again when you are ready.", code("thyra bootstrap"))
 			}
 
+			return err
+		}
+	} else if len(written) == 0 {
+		// Nothing asked: the settings come from files there already. Show them, and on a
+		// terminal ask, so a stale cluster.yaml is caught before it is committed.
+		if ok, err := reviewSettings(p, w); err != nil || !ok {
 			return err
 		}
 	}

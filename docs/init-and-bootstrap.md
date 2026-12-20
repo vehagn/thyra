@@ -91,7 +91,9 @@ flowchart TD
   fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit talos/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])
   goon -- yes --> nodes
-  fresh -- no --> nodes
+  fresh -- "no: it was all there" --> review[/show the settings found;<br/>go on with these? on a terminal/]
+  review -- no --> edit([stop: edit cluster.yaml or context.yaml])
+  review -- yes --> nodes
   nodes[/How many machines, or their names<br/>--nodes; default 1/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
   nodes --> signk{Does allowed_signers (SSH) or<br/>allowed_pgp_keys.asc (GnuPG)<br/>trust your git signing key?}

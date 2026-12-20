@@ -40,6 +40,10 @@ thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kub
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
 installer (in the cache, by default) and Flux. An answer it can't use is asked again,
 and a second `thyra init` keeps what the first made and asks only for what is missing.
+When `talos/cluster.yaml` and `.thyra/context.yaml` are there already, `thyra bootstrap`
+asks none of that: it shows the settings it found (cluster, endpoint, Talos and version,
+installer, Secure Boot, machines, enrolment, branch, zot) and asks whether to go on.
+Edit the files to change them.
 [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as decision trees.
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
