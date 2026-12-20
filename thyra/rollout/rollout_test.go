@@ -16,6 +16,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"golang.org/x/crypto/ssh"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
@@ -49,6 +51,9 @@ type fakeMachines struct {
 	etcd    map[string]bool // address → runs etcd
 	images  []string
 	events  *[]string
+	// refuse is how many more Bootstrap calls are refused as by a machine that is
+	// rebooting.
+	refuse int
 }
 
 func (f *fakeMachines) Node(_ context.Context, addr string) (Node, error) {
@@ -153,6 +158,12 @@ func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) {
 func (n *fakeNode) Bootstrap(context.Context) error {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
+
+	if n.f.refuse > 0 {
+		n.f.refuse--
+
+		return status.Error(codes.Unavailable, "dial tcp "+n.addr+":50000: connect: connection refused")
+	}
 
 	*n.f.events = append(*n.f.events, "bootstrap "+n.addr)
 	n.f.etcd[n.addr] = true

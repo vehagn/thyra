@@ -101,8 +101,9 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 		}
 
 		// "bootstrap is not available yet", "time is not in sync yet": the machine is
-		// still starting.
-		if status.Code(err) != codes.FailedPrecondition || time.Now().After(deadline) {
+		// still starting. Unavailable: it answered once its install showed, and then
+		// rebooted (seen in CI).
+		if code := status.Code(err); code != codes.FailedPrecondition && code != codes.Unavailable || time.Now().After(deadline) {
 			return "", fmt.Errorf("bootstrap %s: %w", first.Name, err)
 		}
 

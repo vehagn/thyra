@@ -93,3 +93,19 @@ func TestBootstrapWaits(t *testing.T) {
 		t.Fatalf("bootstrap: %q %v (%v)", name, err, *events)
 	}
 }
+
+// A machine that answered once its install showed can still reboot before the bootstrap
+// (seen in CI): connection refused is asked again, as "not ready yet" is.
+func TestBootstrapRebooting(t *testing.T) {
+	f, inv, events := bootstrapFixture()
+	f.live["192.0.2.11"] = nil
+	f.live["192.0.2.12"] = nil
+	f.refuse = 3
+
+	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
+
+	name, err := b.Bootstrap(context.Background(), inv)
+	if err != nil || name != "node-1" || !slices.Equal(*events, []string{"bootstrap 192.0.2.11"}) {
+		t.Fatalf("bootstrap: %q %v (%v)", name, err, *events)
+	}
+}
