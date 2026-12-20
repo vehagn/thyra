@@ -32,6 +32,8 @@ func Cluster(endpoint, version string, talos ...string) string {
 // M is one machine.
 type M struct {
 	Name, Role, UUID, Address, TokenSHA256 string
+	// Classes are its spec.classes.
+	Classes []string
 	// Patches is YAML for spec.patches: a list of Talos documents.
 	Patches string
 }
@@ -48,6 +50,10 @@ func Machines(ms ...M) string {
 
 		if m.TokenSHA256 != "" {
 			doc += "  tokenSha256: " + m.TokenSHA256 + "\n"
+		}
+
+		if len(m.Classes) > 0 {
+			doc += "  classes: [" + strings.Join(m.Classes, ", ") + "]\n"
 		}
 
 		if m.Patches != "" {

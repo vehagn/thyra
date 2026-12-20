@@ -269,7 +269,9 @@ strictly: an unknown field is an error, not ignored. Every file in `common/`,
 `controlplane/` and `worker/` is a plain Talos 1.15 document, one concern per file, with
 no templating beyond a few variables. Everything about one machine is in one place, its
 Machine: the Talos documents only it gets, such as static addresses or a disk of its own,
-are in `spec.patches`, written as Talos documents them.
+are in `spec.patches`, written as Talos documents them. What a group of machines shares
+beyond their role, such as their hardware or a GPU, goes in a folder under `classes/`,
+and each Machine lists its classes in `spec.classes`.
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -281,7 +283,8 @@ spec:
   uuid: 03000200-0400-0500-0006-000700080009
   address: 192.0.2.11
   tokenSha256: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
-  patches:                 # applied after common/ and controlplane/
+  classes: [mini-pc]       # classes/mini-pc/, after controlplane/
+  patches:                 # applied after common/, controlplane/ and the classes
     - apiVersion: v1alpha1
       kind: LinkAliasConfig
       name: lan
@@ -351,9 +354,14 @@ it in this order:
 ```mermaid
 flowchart LR
   bundle["secrets bundle"] --> v1["v1alpha1 document<br/>(talosctl gen config, in Go)"]
-  v1 --> common["common/"] --> host["HostnameConfig<br/>(the Machine's name)"] --> role["controlplane/<br/>or worker/"] --> node["the Machine's<br/>spec.patches"]
+  v1 --> common["common/"] --> host["HostnameConfig<br/>(the Machine's name)"] --> role["controlplane/<br/>or worker/"] --> classes["classes/&lt;class&gt;/<br/>(spec.classes, in order)"] --> node["the Machine's<br/>spec.patches"]
   node --> vars["fill in ${VARIABLES}<br/>from the Cluster"] --> validate["validate<br/>(strict, metal)"] --> cfg["machine config"]
 ```
+
+A class is a folder under `classes/` that a Machine names in `spec.classes`; a class
+without a folder is an error, so a typo can't leave a machine without its documents.
+`thyra render --check` before any machine is listed renders a sample of each role with
+every class.
 
 `${UPPER_CASE}` names come from the Cluster: `TALOS_VERSION`, `SCHEMATIC_ID`,
 `TALOS_INSTALLER_IMAGE`, `CLUSTER_NAME`, `TALOS_ARCH`, and your own in
@@ -592,6 +600,8 @@ spec:
   drain: true          # cordon and evict before a reinstall
   drainTimeout: 15m
   gateTimeout: 30m
+  readyFor: 30s        # a changed machine stays ready this long before the next; 0s doesn't wait
+  rebootMode: default  # or powercycle: reinstalls reboot through the firmware, not kexec
   gates:
     - type: etcd
     - type: nodes
@@ -604,6 +614,18 @@ spec:
       jsonPath: '{.status.ceph.health}'
       equals: HEALTH_OK
 ```
+
+After Thyra changes a machine (an apply, or a reinstall), the machine must stay ready for
+`readyFor` in a row before the rollout goes on: Talos's own machine status (its services,
+static pods and Kubernetes node) ready, and every static pod running its new manifest,
+since kubelet restarts a changed one tens of seconds later while the machine still says it
+is ready. A change that breaks a machine a little later, such as an API server that
+restarts into a crash loop, stops the rollout there. A machine that wasn't ready before
+the change isn't waited for, and the gates still are. The idea and the static pod check
+come from [topf](https://github.com/postfinance/topf)'s stabilisation.
+
+`rebootMode: powercycle` makes a reinstall reboot through the firmware instead of Talos's
+default (a kexec where it can), for hardware that misbehaves after a kexec.
 
 ### Upgrades
 
@@ -672,6 +694,9 @@ sequenceDiagram
   loop until a new boot_id on the same version, or 30 min
     T->>N: boot_id, version?
   end
+  loop until ready for readyFor in a row
+    T->>N: machine status, static pods?
+  end
   loop until the API answers
     T->>K: uncordon
   end
@@ -705,6 +730,28 @@ Snapshots contain Kubernetes Secrets, and where they should go is still open.
 thyra etcd bootstrap                # once; thyra bootstrap runs it for you
 thyra etcd snapshot --out etcd.snapshot
 ```
+
+### Resetting a machine
+
+`thyra node reset <name>` wipes a machine with Talos's reset, as `talosctl reset` and
+topf's `reset` do. By default it drains the node, leaves etcd (a control plane), wipes the
+whole system disk, Talos included, and shuts the machine down. It finds the machine at
+the signed head, reaches it with a certificate minted from the bundle, asks before it
+starts (`--yes` doesn't), and forgets the machine in the state folder, so the next plan
+installs it again when it enrols.
+
+```
+thyra node reset node-3 --reboot              # reinstall: it boots its boot medium and enrols again
+thyra node reset node-3                       # before it goes: wiped and off
+thyra node reset node-3 --system-labels-to-wipe STATE,EPHEMERAL --wait
+                                              # Talos stays installed, boots into maintenance mode
+thyra node reset node-3 --wipe-mode user-disks --user-disks-to-wipe /dev/nvme1n1
+```
+
+`--graceful=false` skips the drain and leaving etcd, for a broken cluster or the last
+control plane. A machine in maintenance mode gets a config only through enrolment: Thyra
+never sends one over the unauthenticated maintenance API, so to install it again, boot it
+from its boot medium.
 
 ## Running Thyra
 
@@ -901,12 +948,13 @@ the repository, the secrets or Thyra's URL.
 | `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), this machine forgets the cluster, zot stops; `--scaffold` removes `talos/` too. Machines are not touched, and it refuses while `talos/machines/` names any, unless `--force` |
 | `thyra serve [--publish auto\|true\|false]` | the server: enrolment, web page, admin API, following the repository, and in the cluster the [status mirror](#the-status-mirror-kubectl-get-tclustertmachine) |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
+| `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
 | `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
 | `thyra context [list\|use\|add\|remove\|current]` | the clusters thyra knows, and which one it acts on outside a repository |
 | `thyra render <name>… \| --all` | render and validate machine configs |
-| `thyra plan` | what the signed head would change |
+| `thyra plan [--detailed-exitcode]` | what the signed head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled drift check |
 | `thyra status` | the rollout: state, machine, step and gates |
 | `thyra sync` | apply the signed head from here, in the foreground |
 | `thyra unlock [--ttl 2h]` / `thyra lock` | lend the bundle to a running Thyra, or take it back |
@@ -997,6 +1045,7 @@ The scenarios run in order, each building on the one before:
 | `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
 | `upgrade` | a second schematic at the same Talos version plans an upgrade (a reinstall) everywhere. `thyra sync` drains, reinstalls and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
 | `handover` | `thyra handover` moves the lab's state to a second `thyra serve`. Syncs from the old state are refused, and the new Thyra, unlocked, rolls out the next commit by itself |
+| `reset` | `thyra node reset` wipes the last machine's STATE and EPHEMERAL partitions after it left etcd; it comes back in maintenance mode, and the next plan installs it again. Every plan in the lab also checks `--detailed-exitcode` |
 
 All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs last and
 leaves the lab's own state untouched, so every scenario can run again on the same lab.
@@ -1070,3 +1119,6 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 ## Licence
 
 Copyright 2026 Vegard Hagen. Licensed under the [Apache License, Version 2.0](LICENSE).
+The static pod check in `thyra/rollout/staticpods.go` is adapted from
+[topf](https://github.com/postfinance/topf), MIT, Copyright 2025 PostFinance AG: see
+[NOTICE](NOTICE).

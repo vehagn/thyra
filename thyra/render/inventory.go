@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"maps"
 	"net"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -21,11 +22,12 @@ const (
 )
 
 // The files and folders of Thyra's own documents, in the folder Thyra follows. The Talos
-// documents are in common/, controlplane/ and worker/, and a machine's own in its Machine's
-// spec.patches.
+// documents are in common/, controlplane/ and worker/, classes/<class>/ for the machines
+// that list that class, and a machine's own in its Machine's spec.patches.
 const (
 	ClusterFile    = "cluster.yaml"
 	MachinesFolder = "machines"
+	ClassesFolder  = "classes"
 )
 
 var (
@@ -49,6 +51,8 @@ type Machine struct {
 	Serial      string
 	MAC         string
 	TokenSHA256 string
+	// Classes are the folders under classes/ this machine also gets, in this order.
+	Classes []string
 	// Patches are the Talos documents only this machine gets, from spec.patches.
 	Patches []Document
 	// Address is where Thyra reaches the machine's Talos API once it is installed: an
@@ -111,12 +115,55 @@ func LoadInventory(dir string) (*Inventory, error) {
 
 			inv.Machines = append(inv.Machines, Machine{
 				Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
-				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Patches: docs,
+				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
 			})
 		}
 	}
 
-	return inv, inv.validate()
+	if err := inv.validate(); err != nil {
+		return nil, err
+	}
+
+	return inv, inv.checkClasses(dir)
+}
+
+// checkClasses refuses a class with no folder under classes/: a typo would otherwise
+// leave a machine without its documents, silently.
+func (inv *Inventory) checkClasses(dir string) error {
+	for _, m := range inv.Machines {
+		for _, c := range m.Classes {
+			fi, err := os.Stat(filepath.Join(dir, ClassesFolder, c))
+			if err == nil && fi.IsDir() {
+				continue
+			}
+
+			return fmt.Errorf("machines: %s has class %q, and there is no folder %s/%s/", m.Name, c, ClassesFolder, c)
+		}
+	}
+
+	return nil
+}
+
+// Classes are the folders under classes/ in dir, sorted.
+func Classes(dir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(dir, ClassesFolder))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+
+	for _, e := range entries {
+		if e.IsDir() {
+			out = append(out, e.Name())
+		}
+	}
+
+	return out, nil
 }
 
 // ControlPlaneAddresses are the addresses of the control-plane machines that have one.
@@ -224,6 +271,19 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %s has the uuid of another machine", m.Name)
 		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
 			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
+		}
+
+		seen := map[string]bool{}
+
+		for _, c := range m.Classes {
+			switch {
+			case !namePattern.MatchString(c):
+				return fmt.Errorf("machines: %s has class %q, want a name like gpu or odroid-h5 (lower case, digits and dashes)", m.Name, c)
+			case seen[c]:
+				return fmt.Errorf("machines: %s lists class %s twice", m.Name, c)
+			}
+
+			seen[c] = true
 		}
 
 		names[m.Name], uuids[m.UUID] = true, true

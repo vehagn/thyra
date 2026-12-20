@@ -47,6 +47,10 @@ func TestLoadDefaults(t *testing.T) {
 	if r.Gates[0].Name != "etcd" || r.Gates[1].Name != "nodes" || r.Gates[2].Name != "tuppr" {
 		t.Errorf("default gates: %+v", r.Gates)
 	}
+
+	if time.Duration(*r.ReadyFor) != 30*time.Second || r.RebootMode != RebootDefault {
+		t.Errorf("readyFor %s, rebootMode %q", time.Duration(*r.ReadyFor), r.RebootMode)
+	}
 }
 
 func TestLoad(t *testing.T) {
@@ -54,6 +58,8 @@ func TestLoad(t *testing.T) {
 paused: true
 drain: false
 drainTimeout: 5m
+readyFor: 0s
+rebootMode: powercycle
 gates:
   - type: etcd
   - name: ceph
@@ -69,7 +75,8 @@ gates:
 		t.Fatal(err)
 	}
 
-	if !r.Paused || *r.Drain || time.Duration(r.DrainTimeout) != 5*time.Minute || r.Gates[1].Name != "ceph" {
+	if !r.Paused || *r.Drain || time.Duration(r.DrainTimeout) != 5*time.Minute || r.Gates[1].Name != "ceph" ||
+		*r.ReadyFor != 0 || r.RebootMode != RebootPowercycle {
 		t.Errorf("loaded: %+v", r)
 	}
 
@@ -140,6 +147,8 @@ func TestLoadRejects(t *testing.T) {
 		"bad jsonpath":     "gates: [{type: condition, apiVersion: v1, resource: nodes, object: a, jsonPath: '{.a['}]",
 		"http url":         "gates: [{type: http, url: ftp://x}]",
 		"bad duration":     "drainTimeout: soon",
+		"negative ready":   "readyFor: -1s",
+		"reboot mode":      "rebootMode: kexec",
 	} {
 		if _, err := Load(writeRollout(t, doc)); err == nil {
 			t.Errorf("%s: no error", name)

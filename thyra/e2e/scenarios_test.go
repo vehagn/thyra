@@ -31,6 +31,7 @@ func TestLab(t *testing.T) {
 		{"gates", scenarioGates},
 		{"upgrade", scenarioUpgrade},
 		{"handover", scenarioHandover},
+		{"reset", scenarioReset},
 	} {
 		if !t.Run(s.name, func(t *testing.T) { s.fn(t, l) }) {
 			t.Fatalf("scenario %s failed; the ones after it need it", s.name)

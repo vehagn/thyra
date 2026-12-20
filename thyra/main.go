@@ -42,6 +42,10 @@ func main() {
 			os.Exit(130) // as a shell reports a Ctrl-C
 		}
 
+		if code, ok := errors.AsType[exitCode](err); ok {
+			os.Exit(int(code))
+		}
+
 		os.Exit(1)
 	}
 }

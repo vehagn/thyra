@@ -145,8 +145,12 @@ type MachineSpec struct {
 	// Address is where Thyra reaches the installed machine's Talos API: an IP or a DNS
 	// name. Gates and syncs need it; enrolment does not.
 	Address string `yaml:"address,omitempty" json:"address,omitempty"`
+	// Classes name folders under classes/ whose documents this machine also gets, after
+	// its role's folder and in the order listed: what a group of machines shares beyond
+	// their role, such as their hardware (classes/odroid-h5/) or a GPU.
+	Classes []string `yaml:"classes,omitempty" json:"classes,omitempty"`
 	// Patches are Talos documents only this machine gets, such as its static addresses
-	// or a disk of its own, applied after common/ and its role's folder. Each is a plain
+	// or a disk of its own, applied after common/, its role's folder and its classes. Each is a plain
 	// Talos document (apiVersion v1alpha1 and a kind, or a v1alpha1 patch), written as
 	// Talos documents them. They are kept as written: order, comments and all.
 	Patches []yaml.Node `yaml:"patches,omitempty" json:"-"`
@@ -189,6 +193,15 @@ type RolloutPolicySpec struct {
 	DrainTimeout Duration `yaml:"drainTimeout,omitempty" json:"drainTimeout,omitempty"`
 	// GateTimeout is how long a rollout waits for the gates before it stops. Default 30m.
 	GateTimeout Duration `yaml:"gateTimeout,omitempty" json:"gateTimeout,omitempty"`
+	// ReadyFor is how long a machine must stay ready after Thyra changed it before the
+	// rollout moves on: Talos's own machine status (its services, static pods and
+	// Kubernetes node), and every static pod running its new manifest. Default 30s; 0s
+	// doesn't wait. A machine that wasn't ready before the change isn't waited for.
+	ReadyFor *Duration `yaml:"readyFor,omitempty" json:"readyFor,omitempty"`
+	// RebootMode is how a reinstall reboots: default (Talos's own choice, a kexec where
+	// it can) or powercycle, a full reboot through the firmware, for hardware that
+	// misbehaves after a kexec.
+	RebootMode string `yaml:"rebootMode,omitempty" json:"rebootMode,omitempty"`
 	// Gates are checked before and after each machine. Default: etcd and nodes.
 	Gates []Gate `yaml:"gates,omitempty" json:"gates,omitempty"`
 }

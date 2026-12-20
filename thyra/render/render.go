@@ -5,7 +5,8 @@
 //
 // A machine's config is the v1alpha1 document generated from the cluster's secrets bundle,
 // with the documents of its folders merged on top in order: common/, a HostnameConfig
-// with its name, <role>/, then the Machine's own spec.patches.
+// with its name, <role>/, classes/<class>/ for each class the Machine lists (in its
+// order), then the Machine's own spec.patches.
 //
 // Every file there is a plain Talos document; one of Thyra's own (thyroros.dev) is an
 // error. ${UPPER_CASE} names in them are filled in from Vars (Inventory.Vars), and a name
@@ -80,6 +81,17 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 		return nil, err
 	}
 
+	var classes []Document
+
+	for _, c := range m.Classes {
+		docs, err := r.folderDocs(filepath.Join(ClassesFolder, c))
+		if err != nil {
+			return nil, err
+		}
+
+		classes = append(classes, docs...)
+	}
+
 	own, err := checkPatches(m.Patches)
 	if err != nil {
 		return nil, err
@@ -87,7 +99,7 @@ func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
 
 	// The hostname is the Machine's name, so a node folder doesn't have to repeat it.
 	hostname := Document{Name: "hostname", Data: []byte("apiVersion: v1alpha1\nkind: HostnameConfig\nhostname: " + m.Name + "\n")}
-	docs := slices.Concat(common, []Document{hostname}, role, own, r.SecretDocs)
+	docs := slices.Concat(common, []Document{hostname}, role, classes, own, r.SecretDocs)
 
 	machineType := machine.TypeWorker
 	if m.Role == RoleControlPlane {

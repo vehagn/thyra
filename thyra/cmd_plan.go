@@ -36,6 +36,7 @@ func cmdPlan(args []string) error {
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
 	showDiff := fs.Bool("diff", false, "show each machine's config diff (text output; json always has it)")
+	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when the head would change a machine, 0 when it changes nothing, 1 on errors (as tofu plan does)")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -73,8 +74,21 @@ func cmdPlan(args []string) error {
 		return errors.New(res.Plan.Error)
 	}
 
+	if *detailed && res.Plan.Changes() {
+		return errChanges
+	}
+
 	return nil
 }
+
+// exitCode ends a command with a code other than 1, and nothing printed.
+type exitCode int
+
+func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
+
+// errChanges is thyra plan --detailed-exitcode's answer for a plan with changes, so a
+// scheduled job can tell drift from an error.
+const errChanges = exitCode(2)
 
 // cmdStatus shows the rollout: from a running Thyra with --url, worked out here from the
 // repository and the state folder with --repo, or from the state folder alone.

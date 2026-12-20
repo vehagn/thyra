@@ -54,6 +54,13 @@ type fakeMachines struct {
 	// refuse is how many more Bootstrap calls are refused as by a machine that is
 	// rebooting.
 	refuse int
+	// notReady is, per address, what the next calls to Ready answer, one each; ready
+	// once they are used up.
+	notReady map[string][]string
+	// readyCalls counts calls to Ready per address.
+	readyCalls map[string]int
+	// powercycles records each upgrade's reboot mode.
+	powercycles []bool
 }
 
 func (f *fakeMachines) Node(_ context.Context, addr string) (Node, error) {
@@ -132,9 +139,26 @@ func (n *fakeNode) BootID(context.Context) (string, error) {
 	return fmt.Sprintf("boot-%d", n.f.boots[n.addr]), nil
 }
 
-func (n *fakeNode) Upgrade(_ context.Context, image string) error {
+func (n *fakeNode) Ready(context.Context) (string, error) {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
+
+	n.f.readyCalls[n.addr]++
+
+	if q := n.f.notReady[n.addr]; len(q) > 0 {
+		n.f.notReady[n.addr] = q[1:]
+
+		return q[0], nil
+	}
+
+	return "", nil
+}
+
+func (n *fakeNode) Upgrade(_ context.Context, image string, powercycle bool) error {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	n.f.powercycles = append(n.f.powercycles, powercycle)
 
 	*n.f.events = append(*n.f.events, "upgrade "+n.addr)
 	n.f.images = append(n.f.images, image)
@@ -209,6 +233,8 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 	f := &fixture{files: map[string]string{
 		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
 		testdocs.MachinesPath: machinesYAML,
+		// Machines stay ready for a moment here, not the default 30s.
+		testdocs.RolloutPath: testdocs.Rollout("readyFor: 20ms"),
 	}}
 
 	common, err := filepath.Glob("../scaffold/files/talos/common/*.yaml")
@@ -252,7 +278,8 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		t.Fatal(err)
 	}
 
-	f.machines = &fakeMachines{live: map[string][]byte{}, version: map[string]string{}, boots: map[string]int{}, etcd: map[string]bool{}, events: &f.events}
+	f.machines = &fakeMachines{live: map[string][]byte{}, version: map[string]string{}, boots: map[string]int{}, etcd: map[string]bool{}, events: &f.events,
+		notReady: map[string][]string{}, readyCalls: map[string]int{}}
 	f.gates = &fakeGates{events: &f.events}
 	f.runner = &Runner{
 		Planner:  &plan.Planner{Source: src, State: dir},
@@ -569,7 +596,7 @@ func TestAdoptUnchanged(t *testing.T) {
 // A gate that never passes blocks the rollout, then fails it after the gate timeout,
 // before anything is applied. Nothing is recorded.
 func TestGateTimeout(t *testing.T) {
-	f := newFixture(t, map[string]string{testdocs.RolloutPath: testdocs.Rollout("gateTimeout: 5ms")})
+	f := newFixture(t, map[string]string{testdocs.RolloutPath: testdocs.Rollout("gateTimeout: 5ms\nreadyFor: 20ms")})
 	f.machines.live["192.0.2.11"] = []byte("old")
 	f.gates.ok = func() bool { return false }
 
@@ -648,7 +675,7 @@ func TestRefusedAndPaused(t *testing.T) {
 		t.Fatalf("unsigned: %+v %v", ro, err)
 	}
 
-	f.repo.Commit("paused", f.key, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true")})
+	f.repo.Commit("paused", f.key, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true\nreadyFor: 20ms")})
 	f.machines.live["192.0.2.11"] = []byte("old")
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhasePaused || len(f.events) != 0 {
@@ -705,5 +732,89 @@ func TestHandedOver(t *testing.T) {
 
 	if ro, _, err := f.sync(t); err == nil || !strings.Contains(ro.Error, "handed over") {
 		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+}
+
+// After an apply, a machine that was ready must stay ready for readyFor in a row before the
+// rollout moves on; a static pod still on its old manifest isn't ready.
+func TestSettle(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = []byte("old config")
+	f.machines.notReady["192.0.2.11"] = []string{"", "static pods rolling out (kube-apiserver: waiting for kubelet)", "not ready (nodeReady: kubelet restarting)"}
+
+	ro, _, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	// Once before, twice not ready, then ready for 20ms at 1ms intervals.
+	if n := f.machines.readyCalls["192.0.2.11"]; n < 5 {
+		t.Fatalf("Ready asked %d times: it didn't wait", n)
+	}
+}
+
+// A machine that doesn't stay ready stops the rollout before the next machine.
+func TestSettleTimesOut(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = []byte("old config")
+	f.machines.live["192.0.2.12"] = []byte("old config")
+	f.runner.RebootTimeout = 30 * time.Millisecond
+
+	flapping := []string{""}
+	for range 10000 {
+		flapping = append(flapping, "not ready (staticPods: kube-apiserver crash loop)")
+	}
+
+	f.machines.notReady["192.0.2.11"] = flapping
+
+	ro, _, err := f.sync(t)
+	if err == nil || ro.Phase != state.PhaseFailed || !strings.Contains(err.Error(), "crash loop") || ro.Step != state.StepSettle {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if slices.Contains(f.machines.applies, "192.0.2.12") {
+		t.Fatal("node-2 changed after node-1 didn't settle")
+	}
+}
+
+// A machine that wasn't ready before the change isn't waited for after it.
+func TestNotReadyBefore(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = []byte("old config")
+	f.machines.notReady["192.0.2.11"] = []string{"not ready (nodeReady: no CNI yet)", "not ready (nodeReady: no CNI yet)"}
+
+	ro, _, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if n := f.machines.readyCalls["192.0.2.11"]; n != 1 {
+		t.Fatalf("Ready asked %d times, want once (before the change)", n)
+	}
+}
+
+// readyFor: 0s doesn't ask at all, and rebootMode: powercycle reinstalls with a full reboot.
+func TestPowercycleNoWait(t *testing.T) {
+	f := newFixture(t, map[string]string{testdocs.RolloutPath: testdocs.Rollout("readyFor: 0s\nrebootMode: powercycle\ndrain: false")})
+	f.machines.live["192.0.2.11"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer")
+	f.repo.Commit("our own installer", f.key, f.files)
+
+	ro, _, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if !slices.Equal(f.machines.powercycles, []bool{true}) {
+		t.Fatalf("reboot modes %v, want one powercycle", f.machines.powercycles)
+	}
+
+	if n := f.machines.readyCalls["192.0.2.11"]; n != 0 {
+		t.Fatalf("Ready asked %d times with readyFor: 0s", n)
 	}
 }

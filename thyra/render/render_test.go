@@ -93,6 +93,60 @@ func TestMachine(t *testing.T) {
 	}
 }
 
+// TestClasses: a class's documents go after the role's and before the Machine's own, in
+// the order the Machine lists its classes.
+func TestClasses(t *testing.T) {
+	dir := t.TempDir()
+	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
+	write(t, dir, "worker/time.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [role.example.com]\n")
+	write(t, dir, "classes/gpu/time.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [gpu.example.com]\n")
+	write(t, dir, "classes/rack-2/time.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [rack.example.com]\n")
+	write(t, dir, "classes/rack-2/sysctl.yaml", "machine:\n  sysctls:\n    vm.nr_hugepages: \"64\"\n")
+	write(t, dir, "machines/m.yaml", testdocs.Machines(
+		testdocs.M{Name: "plain", Role: "worker", UUID: "u1"},
+		testdocs.M{Name: "both", Role: "worker", UUID: "u2", Classes: []string{"rack-2", "gpu"}},
+		testdocs.M{Name: "own", Role: "worker", UUID: "u3", Classes: []string{"gpu"},
+			Patches: "- apiVersion: v1alpha1\n  kind: TimeSyncConfig\n  ntp:\n    servers: [own.example.com]\n"},
+	))
+
+	inv, err := LoadInventory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Talos merges lists by appending, so the servers show the order of the documents.
+	for name, want := range map[string]string{
+		"plain": "role",
+		"both":  "role rack gpu",
+		"own":   "role gpu own",
+	} {
+		m, _ := inv.Machine(name)
+
+		res, err := newRenderer(t, dir).Machine(inv.Cluster, m)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+
+		cfg := load(t, res.Config)
+		var got []string
+
+		for _, s := range cfg.NetworkTimeSyncConfig().Servers() {
+			if before, ok := strings.CutSuffix(s, ".example.com"); ok {
+				got = append(got, before)
+			}
+		}
+
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: time servers in the order %v, want %s", name, got, want)
+		}
+
+		if hugepages := cfg.Machine().Sysctls()["vm.nr_hugepages"]; (name == "both") != (hugepages == "64") {
+			t.Errorf("%s: vm.nr_hugepages %q", name, hugepages)
+		}
+	}
+}
+
 func TestMissingVariable(t *testing.T) {
 	dir := t.TempDir()
 	m := Machine{Name: "node-1", Role: RoleWorker, UUID: "u1",
@@ -123,6 +177,9 @@ func TestInventoryRejects(t *testing.T) {
 		"bad version":    {"cluster.yaml": testdocs.Cluster("https://x:6443", "1.14")},
 		"bad arch":       {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "arch: riscv64")},
 		"bad schematic":  {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "schematic:\n  customisation: {}")},
+		"no such class":  {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu"}})},
+		"bad class":      {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"GPU"}}), "classes/GPU/x.yaml": "machine: {}\n"},
+		"class twice":    {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu", "gpu"}}), "classes/gpu/x.yaml": "machine: {}\n"},
 		"patch a string": {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Patches: "- not a document"})},
 	} {
 		t.Run(name, func(t *testing.T) {

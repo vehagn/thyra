@@ -47,9 +47,14 @@ func cmdRender(args []string) error {
 		}
 
 		// Before any machine is listed, a check still renders one of each role, so the
-		// documents in common/ and the role folders are validated from day one.
+		// documents in common/, the role folders and classes/ are validated from day one.
 		if *check && len(inv.Machines) == 0 {
-			inv.Machines = sampleMachines()
+			classes, err := render.Classes(*dir)
+			if err != nil {
+				return err
+			}
+
+			inv.Machines = sampleMachines(classes)
 			if inv.Cluster.Endpoint == "" {
 				inv.Cluster.Endpoint = "https://192.0.2.10:6443"
 			}
@@ -109,10 +114,11 @@ func renderTarget(r *render.Renderer, inv *render.Inventory, target string) (*re
 	return r.Machine(inv.Cluster, m)
 }
 
-func sampleMachines() []render.Machine {
+// sampleMachines are one machine of each role, in every class at once.
+func sampleMachines(classes []string) []render.Machine {
 	return []render.Machine{
-		{Name: "sample-controlplane", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001"},
-		{Name: "sample-worker", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002"},
+		{Name: "sample-controlplane", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001", Classes: classes},
+		{Name: "sample-worker", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002", Classes: classes},
 	}
 }
 

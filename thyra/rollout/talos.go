@@ -16,6 +16,7 @@ import (
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	configres "github.com/siderolabs/talos/pkg/machinery/resources/config"
+	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/role"
 	"k8s.io/client-go/rest"
 
@@ -196,16 +197,59 @@ func (n *talosNode) BootID(ctx context.Context) (string, error) {
 // and checked the installer.
 const upgradeTimeout = 15 * time.Minute
 
-func (n *talosNode) Upgrade(ctx context.Context, image string) error {
+func (n *talosNode) Upgrade(ctx context.Context, image string, powercycle bool) error {
 	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
 	defer cancel()
 
-	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image))
+	mode := machineapi.UpgradeRequest_DEFAULT
+	if powercycle {
+		mode = machineapi.UpgradeRequest_POWERCYCLE
+	}
+
+	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image), talosclient.WithUpgradeRebootMode(mode))
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("the machine didn't pull and check %s within %s: can it reach that registry, with a login it accepts? (%w)", image, upgradeTimeout, err)
 	}
 
 	return err
+}
+
+// Ready reads Talos's machine status (its services, static pods and Kubernetes node) and
+// whether every static pod runs its current manifest. The machine status alone stays
+// ready while kubelet hasn't yet restarted a static pod whose manifest changed.
+func (n *talosNode) Ready(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	ms, err := safe.StateGetByID[*runtimeres.MachineStatus](ctx, n.c.COSI, runtimeres.MachineStatusID)
+	if err != nil {
+		return "", fmt.Errorf("reading the machine status: %w", err)
+	}
+
+	spec := ms.TypedSpec()
+	if spec.Stage != runtimeres.MachineStageRunning {
+		return "stage " + spec.Stage.String(), nil
+	}
+
+	if !spec.Status.Ready {
+		var unmet []string
+		for _, c := range spec.Status.UnmetConditions {
+			unmet = append(unmet, c.Name+": "+c.Reason)
+		}
+
+		return "not ready (" + strings.Join(unmet, "; ") + ")", nil
+	}
+
+	pending, err := staticPodsPending(ctx, n.c.COSI)
+	if err != nil {
+		return "", err
+	}
+
+	if pending != "" {
+		return "static pods rolling out (" + pending + ")", nil
+	}
+
+	return "", nil
 }
 
 func (n *talosNode) EtcdMembers(ctx context.Context) ([]string, error) {

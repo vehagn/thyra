@@ -4,10 +4,12 @@ package e2e
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -16,21 +18,23 @@ import (
 // state.Rollout). Kept apart from Thyra's types on purpose: this is the CLI as a user
 // sees it, and a change to it should break this test.
 type plan struct {
-	Commit   string `json:"commit"`
-	Signer   string `json:"signer"`
-	State    string `json:"state"` // idle, waiting_for_sync, refused, paused
-	Error    string `json:"error"`
-	Machines []struct {
-		Name   string `json:"name"`
-		Action string `json:"action"` // none, install, apply, upgrade, remove
-	} `json:"machines"`
+	Commit   string        `json:"commit"`
+	Signer   string        `json:"signer"`
+	State    string        `json:"state"` // idle, waiting_for_sync, refused, paused
+	Error    string        `json:"error"`
+	Machines []planMachine `json:"machines"`
+}
+
+type planMachine struct {
+	Name   string `json:"name"`
+	Action string `json:"action"` // none, install, apply, upgrade, remove
 }
 
 type rolloutStatus struct {
 	Commit string   `json:"commit"`
 	State  string   `json:"state"` // idle, waiting_for_sync, refused, paused, running, blocked, done, failed
 	Node   string   `json:"node"`
-	Step   string   `json:"step"` // gate_before, drain, apply, reboot, gate_after
+	Step   string   `json:"step"` // gate_before, drain, apply, reboot, settle, gate_after
 	Done   []string `json:"done"`
 	Gates  []struct {
 		Name   string `json:"name"`
@@ -140,16 +144,31 @@ func (l *lab) reconcileArgsIn(r *gitRepo, stateDir string) []string {
 func (l *lab) plan(t *testing.T, r *gitRepo) (*plan, error) {
 	t.Helper()
 
-	// A refused head still prints its plan, and exits 1.
-	out, runErr := tryRun(t, l.thyraBin, append([]string{"plan"}, l.reconcileArgs(r)...)...)
+	// A refused head still prints its plan, and exits 1. With --detailed-exitcode a plan
+	// that changes a machine exits 2, and one that changes nothing 0.
+	out, runErr := tryRun(t, l.thyraBin, append([]string{"plan", "--detailed-exitcode"}, l.reconcileArgs(r)...)...)
 
 	var p plan
 	if err := json.Unmarshal(out, &p); err != nil {
 		return nil, fmt.Errorf("plan output: %w (%v)", err, runErr)
 	}
 
-	if runErr != nil && p.State != "refused" {
+	code := 0
+	if exit, ok := errors.AsType[*exec.ExitError](runErr); ok {
+		code = exit.ExitCode()
+	} else if runErr != nil {
 		return nil, runErr
+	}
+
+	changes := slices.ContainsFunc(p.Machines, func(m planMachine) bool { return m.Action != "none" })
+
+	switch {
+	case p.State == "refused" && code == 1:
+	case p.State == "refused":
+		return nil, fmt.Errorf("a refused plan exited %d, want 1 (%v)", code, runErr)
+	case changes && code == 2, !changes && code == 0:
+	default:
+		return nil, fmt.Errorf("plan --detailed-exitcode exited %d with changes=%v (%v)", code, changes, runErr)
 	}
 
 	return &p, nil

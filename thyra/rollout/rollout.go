@@ -60,9 +60,13 @@ type Node interface {
 	Apply(ctx context.Context, config []byte) error
 	// BootID changes with every boot.
 	BootID(ctx context.Context) (string, error)
-	// Upgrade installs image and reboots into it. It returns once Talos has taken the
-	// request.
-	Upgrade(ctx context.Context, image string) error
+	// Upgrade installs image and reboots into it, through the firmware if powercycle. It
+	// returns once Talos has taken the request.
+	Upgrade(ctx context.Context, image string, powercycle bool) error
+	// Ready says why the machine isn't ready, or "" if it is: Talos's machine status (its
+	// services, static pods and Kubernetes node), and its static pods on their current
+	// manifests.
+	Ready(ctx context.Context) (string, error)
 	// EtcdMembers lists etcd's members by hostname; it fails before etcd runs.
 	EtcdMembers(ctx context.Context) ([]string, error)
 	// Bootstrap starts a new etcd cluster on this machine.
@@ -263,12 +267,17 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	ro.Node = m.Name
 
+	// Whether it was ready before Thyra changes it: only then is it waited for after.
+	var readyBefore bool
+
 	if upgrade {
 		if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
 			return err
 		}
 
-		if err := r.upgrade(ctx, res, ro, m, node, target); err != nil {
+		readyBefore = r.wasReady(ctx, log, res, node)
+
+		if err := r.upgrade(ctx, res, ro, m, node, target, readyBefore); err != nil {
 			return err
 		}
 	}
@@ -289,6 +298,8 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 			if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
 				return err
 			}
+
+			readyBefore = r.wasReady(ctx, log, res, node)
 		}
 
 		ro.Step = state.StepApply
@@ -301,6 +312,12 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		}
 
 		log.Info("applied")
+
+		if readyBefore {
+			if err := r.settle(ctx, log, res, ro, node); err != nil {
+				return err
+			}
+		}
 	} else {
 		log.Info("live config already matches")
 	}
@@ -340,9 +357,9 @@ func (r *Runner) keepKubernetes(ctx context.Context, log *slog.Logger, res *plan
 	return r.Rerender(m.Name, live)
 }
 
-// upgrade drains the node, upgrades it, waits for it to come back on target and
-// uncordons it.
-func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string) error {
+// upgrade drains the node, upgrades it, waits for it to come back on target (and to stay
+// ready, if it was before) and uncordons it.
+func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string, readyBefore bool) error {
 	log := r.log().With("machine", m.Name)
 	drainOn := res.Rollout.Drain == nil || *res.Rollout.Drain
 	drained := false
@@ -385,9 +402,11 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return err
 	}
 
-	log.Info("upgrading", "image", image)
+	powercycle := res.Rollout.RebootMode == gates.RebootPowercycle
 
-	if err := node.Upgrade(ctx, image); err != nil {
+	log.Info("upgrading", "image", image, "powercycle", powercycle)
+
+	if err := node.Upgrade(ctx, image, powercycle); err != nil {
 		return fmt.Errorf("upgrade to %s: %w", image, err)
 	}
 
@@ -397,6 +416,12 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	log.Info("upgraded", "talos", target)
 
+	if readyBefore {
+		if err := r.settle(ctx, log, res, ro, node); err != nil {
+			return err
+		}
+	}
+
 	if drained {
 		if err := r.uncordon(ctx, m.Name); err != nil {
 			return err
@@ -404,6 +429,96 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 	}
 
 	return nil
+}
+
+// readyFor is how long a changed machine must stay ready; 0 doesn't wait.
+func readyFor(res *plan.Result) time.Duration {
+	if res.Rollout.ReadyFor == nil {
+		return gates.DefaultReadyFor
+	}
+
+	return time.Duration(*res.Rollout.ReadyFor)
+}
+
+// wasReady says whether the machine is ready before Thyra changes it. A machine that
+// isn't (a Kubernetes node still joining, say) isn't waited for after the change, which
+// wouldn't make it ready either; the gates still are.
+func (r *Runner) wasReady(ctx context.Context, log *slog.Logger, res *plan.Result, node Node) bool {
+	if readyFor(res) == 0 {
+		return false
+	}
+
+	why, err := node.Ready(ctx)
+	if err != nil {
+		why = err.Error()
+	}
+
+	if why != "" {
+		log.Info("not ready before the change: it won't be waited for after it", "why", why)
+
+		return false
+	}
+
+	return true
+}
+
+// settle waits until the machine has stayed ready for readyFor in a row, as topf's
+// stabilisation does: a change that breaks a machine a little later (a static pod that
+// restarts into a crash loop, a service that fails after the reboot) stops the rollout
+// here, before the next machine changes. It gives up after the reboot timeout.
+func (r *Runner) settle(ctx context.Context, log *slog.Logger, res *plan.Result, ro *state.Rollout, node Node) error {
+	want := readyFor(res)
+
+	ro.Step = state.StepSettle
+	if err := r.save(ro); err != nil {
+		return err
+	}
+
+	start := time.Now()
+	deadline := start.Add(r.rebootTimeout())
+	every := min(r.interval(), 2*time.Second)
+	said := start
+
+	var since time.Time
+
+	for {
+		why, err := node.Ready(ctx)
+		if err != nil {
+			why = err.Error()
+		}
+
+		now := time.Now()
+
+		switch {
+		case why != "":
+			since = time.Time{}
+		case since.IsZero():
+			since = now
+		case now.Sub(since) >= want:
+			log.Info("ready", "for", want, "after", now.Sub(start).Round(time.Second))
+
+			return nil
+		}
+
+		if why != "" && now.Sub(said) >= 30*time.Second {
+			said = now
+			log.Info("waiting for the machine to be ready", "after", now.Sub(start).Round(time.Second), "why", why)
+		}
+
+		if now.After(deadline) {
+			if why == "" {
+				why = "ready, but not for " + want.String() + " in a row"
+			}
+
+			return fmt.Errorf("not ready for %s in a row within %s: %s", want, r.rebootTimeout(), why)
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(every):
+		}
+	}
 }
 
 // uncordon makes the node schedulable again. Right after a reboot the API server may not

@@ -40,6 +40,7 @@ const (
 	StepDrain      = "drain"
 	StepApply      = "apply"
 	StepReboot     = "reboot"
+	StepSettle     = "settle"
 	StepGateAfter  = "gate_after"
 )
 

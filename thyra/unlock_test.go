@@ -74,7 +74,11 @@ func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
 
 func (n *fakeNode) BootID(context.Context) (string, error) { return "boot", nil }
 
-func (n *fakeNode) Upgrade(context.Context, string) error { return errors.New("no upgrades here") }
+func (n *fakeNode) Upgrade(context.Context, string, bool) error {
+	return errors.New("no upgrades here")
+}
+
+func (n *fakeNode) Ready(context.Context) (string, error) { return "", nil }
 
 func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) { return nil, errors.New("no etcd") }
 

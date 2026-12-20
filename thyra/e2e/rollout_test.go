@@ -517,3 +517,62 @@ func scenarioHandover(t *testing.T, l *lab) {
 	l.waitSysctl(t, nodes, "604")
 	run(t, l.thyraBin, "lock", "--url", url, "--token", adminToken)
 }
+
+// scenarioReset: thyra node reset wipes the last machine's STATE and EPHEMERAL partitions
+// after it drained and left etcd. Talos stays installed, so it reboots from its disk into
+// maintenance mode; the state folder forgets it, and the next plan installs it again.
+// It runs last: the lab has one control plane fewer afterwards.
+func scenarioReset(t *testing.T, l *lab) {
+	requireCommand(t, l, "node")
+
+	nodes := l.enrolled(t)
+	r := l.repo(t)
+	last, first := nodes[len(nodes)-1], nodes[0]
+
+	t.Logf("Reset %s: STATE and EPHEMERAL, graceful, reboot into maintenance mode", last.name)
+
+	out, err := tryRun(t, l.thyraBin, "node", "reset", last.name, "--system-labels-to-wipe", "STATE,EPHEMERAL", "--wait", "--yes",
+		"--secrets", l.secrets, "--repo", r.dir, "--branch", "main", "--allowed-signers", r.allowed,
+		"--state-dir", filepath.Join(l.dir, "thyra-state"))
+	if err != nil {
+		t.Fatalf("node reset: %v\n%s", err, out)
+	}
+
+	t.Logf("  %s", strings.ReplaceAll(strings.TrimSpace(string(out)), "\n", "\n  "))
+
+	// Only a machine without a config answers without a client certificate, as the Talos
+	// docs show for maintenance mode.
+	t.Logf("%s answers in maintenance mode, without a client certificate", last.name)
+
+	if out, err := tryRun(t, "talosctl", "-n", last.addr, "-e", last.addr, "--insecure", "get", "disks"); err != nil {
+		t.Fatalf("talosctl --insecure get disks: %v\n%s", err, out)
+	}
+
+	t.Logf("It left etcd: %s lists the others only", first.name)
+
+	eventually(t, last.name+" gone from etcd", 2*time.Minute, 5*time.Second, func() error {
+		out, err := l.talosctl(t, "-n", first.addr, "-e", first.addr, "etcd", "members")
+		if err != nil {
+			return err
+		}
+
+		if strings.Contains(string(out), last.name) {
+			return fmt.Errorf("still a member:\n%s", out)
+		}
+
+		return nil
+	})
+
+	t.Log("The state folder forgot it: the next plan installs it")
+
+	p, err := l.plan(t, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, m := range p.Machines {
+		if m.Name == last.name && m.Action != "install" {
+			t.Fatalf("%s plans %s after its reset, want install", m.Name, m.Action)
+		}
+	}
+}

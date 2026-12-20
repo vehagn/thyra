@@ -277,7 +277,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	return ref + "@" + digest, nil
 }
 
-const nodeUsage = "node token <name> | iso <name> [--out <file>] | flash <name or image file> <disk>"
+const nodeUsage = "node token <name> | iso <name> [--out <file>] | flash <name or image file> <disk> | reset <name>"
 
 // cmdNode runs thyra node token | iso | flash.
 func cmdNode(args []string) error {
@@ -285,8 +285,11 @@ func cmdNode(args []string) error {
 		return errors.New("usage: thyra " + nodeUsage)
 	}
 
-	if args[0] == "flash" {
+	switch args[0] {
+	case "flash":
 		return cmdFlash(args[1:])
+	case "reset":
+		return cmdNodeReset(args[1:])
 	}
 
 	fs := flag.NewFlagSet("node "+args[0], flag.ContinueOnError)

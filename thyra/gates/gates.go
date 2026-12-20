@@ -52,6 +52,16 @@ const (
 	TypeTuppr     = "tuppr"
 )
 
+// DefaultReadyFor is how long a changed machine must stay ready, unless the
+// RolloutPolicy says otherwise.
+const DefaultReadyFor = 30 * time.Second
+
+// Reboot modes of a reinstall.
+const (
+	RebootDefault    = "default"
+	RebootPowercycle = "powercycle"
+)
+
 // Rollout is a RolloutPolicy's spec, with the defaults filled in by Load.
 type Rollout = v1alpha1.RolloutPolicySpec
 
@@ -65,7 +75,7 @@ type Duration = v1alpha1.Duration
 const File = "rollout.yaml"
 
 // Load reads the RolloutPolicy in rollout.yaml from the folder Thyra follows. A missing
-// file means the defaults: not paused, drain, etcd and nodes gates.
+// file means the defaults: not paused, drain, 30s ready, etcd and nodes gates.
 func Load(dir string) (*Rollout, error) {
 	r := &Rollout{}
 
@@ -94,6 +104,22 @@ func Load(dir string) (*Rollout, error) {
 
 	if r.GateTimeout == 0 {
 		r.GateTimeout = Duration(30 * time.Minute)
+	}
+
+	if r.ReadyFor == nil {
+		r.ReadyFor = new(Duration(DefaultReadyFor))
+	}
+
+	if *r.ReadyFor < 0 {
+		return nil, fmt.Errorf("%s: readyFor %s: want 0s or more", File, time.Duration(*r.ReadyFor))
+	}
+
+	switch r.RebootMode {
+	case "":
+		r.RebootMode = RebootDefault
+	case RebootDefault, RebootPowercycle:
+	default:
+		return nil, fmt.Errorf("%s: rebootMode %q: want %s or %s", File, r.RebootMode, RebootDefault, RebootPowercycle)
 	}
 
 	if len(r.Gates) == 0 {
