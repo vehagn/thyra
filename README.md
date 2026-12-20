@@ -1066,3 +1066,7 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 - Where etcd snapshots go, and how often, is open.
 - Thyra's own CRDs (a read-only status of the cluster's machines, kept up to date by the
   Thyra in the cluster) are planned; desired state stays in signed git.
+
+## Licence
+
+Copyright 2026 Vegard Hagen. Licensed under the [Apache License, Version 2.0](LICENSE).
