@@ -544,8 +544,8 @@ func scenarioReset(t *testing.T, l *lab) {
 	// docs show for maintenance mode.
 	t.Logf("%s answers in maintenance mode, without a client certificate", last.name)
 
-	if out, err := tryRun(t, "talosctl", "-n", last.addr, "-e", last.addr, "--insecure", "get", "disks"); err != nil {
-		t.Fatalf("talosctl --insecure get disks: %v\n%s", err, out)
+	if out, err := tryRun(t, "talosctl", "-n", last.addr, "-e", last.addr, "get", "disks", "--insecure"); err != nil {
+		t.Fatalf("talosctl get disks --insecure: %v\n%s", err, out)
 	}
 
 	t.Logf("It left etcd: %s lists the others only", first.name)
