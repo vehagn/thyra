@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -43,7 +42,7 @@ func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	fs.StringVar(&o.signers, "allowed-signers", env("THYRA_ALLOWED_SIGNERS", ""), "allowed_signers file: the SSH keys whose signed commits are trusted (THYRA_ALLOWED_SIGNERS)")
 	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "folder for Thyra's state (THYRA_STATE_DIR)")
 	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig with read access (os:reader), for the gates (THYRA_TALOSCONFIG)")
-	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", os.Getenv("KUBECONFIG")), "kubeconfig with read access, for the gates; in a pod the service account is used (THYRA_KUBECONFIG)")
+	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", os.Getenv("KUBECONFIG")), "kubeconfig with read access, for the gates (THYRA_KUBECONFIG)")
 
 	return o
 }
@@ -66,10 +65,6 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 
 	dir, err := state.Open(o.stateDir)
 	if err != nil {
-		return nil, err
-	}
-
-	if err := ensureTemp(string(dir)); err != nil {
 		return nil, err
 	}
 
@@ -97,31 +92,6 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	}, nil
 }
 
-// ensureTemp makes sure there is somewhere for temporary files. Thyra's image is built
-// from scratch and has no /tmp, and in a pod the root filesystem is read-only, so when
-// the usual folder can't be written, temporary files go under the state folder.
-func ensureTemp(stateDir string) error {
-	if probe, err := os.MkdirTemp("", "thyra-probe-"); err == nil {
-		return os.Remove(probe)
-	}
-
-	tmp := filepath.Join(stateDir, "tmp")
-	if err := os.MkdirAll(tmp, 0o700); err != nil {
-		return fmt.Errorf("no folder for temporary files: %w", err)
-	}
-
-	// What a crash left behind. Another Thyra may share the folder, so only old entries.
-	if entries, err := os.ReadDir(tmp); err == nil {
-		for _, e := range entries {
-			if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour {
-				_ = os.RemoveAll(filepath.Join(tmp, e.Name()))
-			}
-		}
-	}
-
-	return os.Setenv("TMPDIR", tmp)
-}
-
 // talos is a client for the control planes, or nil without a talosconfig. A failure
 // here shows up as a failing etcd gate, not as an error: the cluster may not exist yet.
 func (o *gitOptions) talos(ctx context.Context, endpoints []string) *talosclient.Client {
@@ -146,8 +116,6 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 	switch {
 	case o.kubeconfig != "":
 		cfg, err = clientcmd.BuildConfigFromFlags("", o.kubeconfig)
-	case os.Getenv("KUBERNETES_SERVICE_HOST") != "":
-		cfg, err = rest.InClusterConfig()
 	default:
 		return nil, nil, nil
 	}
@@ -172,8 +140,7 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 }
 
 // syncTargets is a runner with admin access minted from the bundle: Talos for every
-// machine, and Kubernetes for the gates and drains unless a kubeconfig or the pod's
-// service account is there. The caller sets Planner and Log, and calls cleanup when
+// machine, and Kubernetes for the gates and drains unless a kubeconfig is there. The caller sets Planner and Log, and calls cleanup when
 // the sync is over.
 func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
 	cps := inv.ControlPlaneAddresses()
@@ -242,9 +209,10 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 	return r
 }
 
-// watcher keeps the latest plan for the server, refreshing it on an interval. While the
-// secrets bundle is lent (vault), it also acts on the plan: it approves machines listed
-// in git that are waiting to enrol, and syncs.
+// watcher keeps the latest plan for thyra serve, refreshing it on an interval. While serve
+// holds the secrets bundle (vault), it also acts on the plan: it approves machines listed
+// in git that are waiting to enrol, and syncs, which adopts them once they have
+// installed. It runs only as long as thyra serve or thyra bootstrap does, on this machine.
 type watcher struct {
 	planner  *plan.Planner
 	interval time.Duration
@@ -257,30 +225,22 @@ type watcher struct {
 	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
 	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
 
-	// pub writes the status mirror into the cluster; nil without one.
-	pub *publisher
-
 	pokeCh  chan struct{}
 	syncing atomic.Bool
 	// held is the commit and lend whose rollout failed: it isn't retried until a new
-	// commit or a new unlock.
+	// commit, or thyra serve starts again.
 	held string
 	// tried is the commit and lend last synced.
 	tried string
 
-	mu       sync.RWMutex
-	plan     *plan.Plan
-	rollout  *state.Rollout
-	err      string
-	approved map[string]bool // uuids approved from git during this lend
+	mu      sync.RWMutex
+	plan    *plan.Plan
+	rollout *state.Rollout
+	err     string
 }
 
 func (w *watcher) run(ctx context.Context) {
 	defer w.planner.Source.Close()
-
-	if w.pub != nil {
-		go w.publishLoop(ctx)
-	}
 
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
@@ -333,60 +293,9 @@ func (w *watcher) refresh(ctx context.Context) {
 		return
 	}
 
-	if w.pub != nil && res.Inventory != nil {
-		w.pub.specs(ctx, res.Dir, res.Plan.Hash)
-		w.publish(ctx)
-	}
-
 	if w.act(ctx, res) {
 		w.poke()
 	}
-
-	w.publish(ctx)
-}
-
-// publishLoop keeps the status mirror up to date during a sync, which refresh waits for.
-func (w *watcher) publishLoop(ctx context.Context) {
-	t := time.NewTicker(publishEvery)
-	defer t.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-t.C:
-			if w.syncing.Load() {
-				w.publish(ctx)
-			}
-		}
-	}
-}
-
-// publish writes the status mirror from the latest plan, rollout, state, machine table
-// and lend.
-func (w *watcher) publish(ctx context.Context) {
-	if w.pub == nil {
-		return
-	}
-
-	v := view{enrolment: map[string]string{}}
-	v.plan, v.rollout, v.err = w.snapshot()
-
-	if st, err := w.planner.State.Load(); err == nil {
-		v.state = st
-	}
-
-	if w.store != nil {
-		for _, m := range w.store.List() {
-			v.enrolment[m.UUID] = string(m.State)
-		}
-	}
-
-	if _, _, until, _, ok := w.vault.getAll(); ok {
-		v.lentUntil = until
-	}
-
-	w.pub.status(ctx, v)
 }
 
 // show makes res the latest plan, and reports whether that worked.
@@ -429,9 +338,9 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 	w.enrol(res, configs, until)
 
-	// Each commit is synced once per lend, which adopts machines that are installed
-	// already; after that only when there is something to apply, or a machine has
-	// fetched its config. A failed rollout waits for a new commit or a new unlock.
+	// Each commit is synced once per run of serve, which adopts machines that are
+	// installed already; after that only when there is something to apply, or a machine
+	// has fetched its config. A failed rollout waits for a new commit.
 	key := fmt.Sprintf("%s@%d", res.Plan.Hash, lends)
 	if w.held == key || (w.tried == key && !w.wantSync(res)) {
 		return false
@@ -533,28 +442,7 @@ func (w *watcher) enrol(res *plan.Result, configs map[string][]byte, until time.
 			continue
 		}
 
-		w.mu.Lock()
-		if w.approved == nil {
-			w.approved = map[string]bool{}
-		}
-		w.approved[im.UUID] = true
-		w.mu.Unlock()
-
 		w.log.Info("approved from git", "machine", m.Name, "uuid", im.UUID, "until", until)
-	}
-}
-
-// revokeApprovals drops the configs approved from git that no machine has fetched.
-func (w *watcher) revokeApprovals() {
-	w.mu.Lock()
-	uuids := w.approved
-	w.approved = nil
-	w.mu.Unlock()
-
-	for uuid := range uuids {
-		if cur, ok := w.storeGet(uuid); ok && cur.State == StateApproved {
-			_, _ = w.store.Revoke(uuid)
-		}
 	}
 }
 

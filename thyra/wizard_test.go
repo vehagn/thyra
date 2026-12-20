@@ -52,8 +52,6 @@ func TestWizardChecks(t *testing.T) {
 		{checkRepository, "ghcr.io/you/talos-installer:v1.14.7", false},
 		{checkRepository, "https://ghcr.io/you/talos-installer", false},
 		{checkRepository, "Talos Installer", false},
-		{checkPassword, "short", false},
-		{checkPassword, "long enough password", true},
 	} {
 		if err := c.check(c.in); (err == nil) != c.ok {
 			t.Errorf("%q: %v", c.in, err)

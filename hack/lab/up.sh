@@ -106,7 +106,7 @@ echo "4. Thyra on $scheme://$LAB_GATEWAY:$LAB_THYRA_PORT"
 go build -C thyra -o "$LAB_DIR/thyra" .
 tls=(--tls off)
 [ -z "$ca_cert" ] || tls=(--tls files --cert "$LAB_DIR/tls/server.crt" --key "$LAB_DIR/tls/server.key")
-nohup "$LAB_DIR/thyra" serve --listen ":$LAB_THYRA_PORT" --data "$LAB_DIR/thyra-data" "${tls[@]}" \
+nohup "$LAB_DIR/thyra" serve --listen ":$LAB_THYRA_PORT" "${tls[@]}" \
   --admin-token-sha256 "$(sha256 "$admin_token")" > "$LAB_DIR/thyra.log" 2>&1 &
 echo $! > "$LAB_DIR/thyra.pid"
 for _ in $(seq 50); do

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"image/color"
 	"io"
-	"os"
 	"strings"
 
 	"charm.land/fang/v2"
@@ -76,9 +75,8 @@ func in(id string, cmds ...*cobra.Command) []*cobra.Command {
 // noWorkspace are the commands that don't take their settings from a workspace: init and
 // bootstrap find their own, and the rest need none.
 var noWorkspace = map[string]bool{
-	"thyra": true, "help": true, "version": true, "hash-password": true, "completion": true, "man": true,
+	"thyra": true, "help": true, "version": true, "completion": true, "man": true,
 	"__complete": true, "__completeNoDesc": true, "init": true, "bootstrap": true,
-	"list": true, "use": true, "add": true, "remove": true, "current": true, "context": true,
 }
 
 // newRoot is thyra's command tree. Before a command runs, the workspace's settings
@@ -143,12 +141,6 @@ thyra sync`,
 	machines := leaf("machines", "List the machines the server has seen", cmdMachines)
 	machines.Aliases = []string{"ls"}
 
-	hash := &cobra.Command{
-		Use: "hash-password", Short: "Read a password on standard input, print its bcrypt hash",
-		Hidden: true, Args: cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error { return hashPassword(os.Stdin, os.Stdout) },
-	}
-
 	reset := leaf("reset", "Start this repository over: .thyra/ aside, the cluster forgotten", cmdReset)
 	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
 
@@ -167,7 +159,6 @@ thyra sync`,
 			leaf("status", "Whether it runs and answers, and what it holds", cmdZotStatus),
 			leaf("config", "Write its settings and the machines' mirrors, without running it", cmdZotConfig),
 			leaf("bundle <folder>", "A folder that runs it on another host (a NAS) with compose", cmdZotBundle),
-			leaf("cluster", "Move it into the cluster: its chart for Flux or helm, its Secret, the mirrors", cmdZotCluster),
 		),
 		leaf("render <machine>...", "Render and validate machine configs", cmdRender),
 		group("cluster", "The Cluster, for scripts",
@@ -176,13 +167,9 @@ thyra sync`,
 		),
 	)...)
 	root.AddCommand(in("thyra",
-		leaf("serve", "Run the server", serve),
+		leaf("serve", "Run Thyra here, holding the secrets: machines listed in git get their configs", serve),
 		leaf("ca [name or IP...]", "A private CA (once) and Thyra's certificate", cmdCA),
-		leaf("password", "Set the web login's password (user admin)", cmdPassword),
 		machines,
-		leaf("unlock", "Lend the secrets bundle to a running Thyra: it syncs and enrols by itself", cmdUnlock),
-		leaf("lock", "Take the bundle back before the ttl", cmdLock),
-		leaf("handover", "Move this state folder to another Thyra (the one in the cluster)", cmdHandover),
 		leaf("approve <uuid>", "By hand: hand out one config", cmdApprove),
 		leaf("revoke <uuid>", "By hand: drop a config handed out", func(args []string) error {
 			return cmdUUID("revoke", "DELETE", "/config", args)
@@ -202,18 +189,7 @@ thyra sync`,
 		leaf("talosconfig", "Your own access to the machines, for talosctl", cmdTalosConfig),
 		leaf("kubeconfig", "Your own access to Kubernetes, for kubectl", cmdKubeConfig),
 	)...)
-	contextCmd := group("context", "The clusters thyra knows, and which one it acts on outside their repositories",
-		leaf("list", "List them; * marks the current one", cmdContextList),
-		leaf("use <name>", "Act on this one outside every cluster repository", cmdContextUse),
-		leaf("add [folder]", "Add a cluster repository's checkout", cmdContextAdd),
-		leaf("remove <name>", "Forget one (its folder stays)", cmdContextRemove),
-		leaf("current", "The cluster thyra acts on here", cmdContextCurrent),
-	)
-	contextCmd.RunE = func(c *cobra.Command, _ []string) error { return cmdContextList(nil) }
-	contextCmd.Aliases = []string{"contexts"}
-
-	root.AddCommand(in("start", contextCmd)...)
-	root.AddCommand(leaf("version", "Thyra's version, and the Talos version it knows", cmdVersion), hash)
+	root.AddCommand(leaf("version", "Thyra's version, and the Talos version it knows", cmdVersion))
 
 	root.SilenceErrors, root.SilenceUsage = true, true
 

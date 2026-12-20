@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -97,10 +96,10 @@ func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 	return out
 }
 
-// TestUnlock lends the bundle to a running Thyra: node-1, installed, is adopted and synced;
-// node-2, listed with a token hash, gets its config approved from git and can fetch it
-// once. Locking takes back what wasn't fetched.
-func TestUnlock(t *testing.T) {
+// TestServeWithSecrets: thyra serve holding the bundle adopts and syncs node-1, which is
+// installed; node-2, listed with a token hash, gets its config approved from git and can
+// fetch it once.
+func TestServeWithSecrets(t *testing.T) {
 	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
 
@@ -142,26 +141,11 @@ func TestUnlock(t *testing.T) {
 			return &rollout.Runner{Machines: cluster, Gates: passGates{}}, func() {}, nil
 		}}
 
-	s := &Server{store: store, auth: NewAuth("admin", "", time.Hour), adminTokenSHA256: HashToken(testAdminToken),
+	s := &Server{store: store, adminTokenSHA256: HashToken(testAdminToken),
 		defaultTTL: 2 * time.Hour, maxTTL: 6 * time.Hour, log: log, watch: w, vault: v}
 
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-
-	call := func(method, path string, body []byte) (int, []byte) {
-		req, _ := http.NewRequest(method, srv.URL+path, bytes.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+testAdminToken)
-
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-
-		out, _ := io.ReadAll(resp.Body)
-
-		return resp.StatusCode, out
-	}
 
 	fetch := func(uuid, token string) int {
 		resp, err := http.Get(srv.URL + "/v1/config?uuid=" + uuid + "&token=" + token)
@@ -173,29 +157,20 @@ func TestUnlock(t *testing.T) {
 		return resp.StatusCode
 	}
 
-	// Locked: a plan, nothing else.
+	// Without the secrets: a plan, nothing else.
 	w.refresh(context.Background())
 
 	if _, ok := store.Get(uuid2); ok || len(cluster.live) != 1 || string(cluster.live["192.0.2.11"]) != "old" {
-		t.Fatal("acted while locked")
+		t.Fatal("acted without the secrets")
 	}
 
-	if code, body := call(http.MethodPut, "/v1/unlock", []byte("not: a bundle")); code != http.StatusBadRequest {
-		t.Fatalf("bad bundle: %d %s", code, body)
+	bundle, docs, err := parseLend(bundleYAML(t))
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	if code, _ := call(http.MethodPut, "/v1/unlock?ttl=7h", bundleYAML(t)); code != http.StatusBadRequest {
-		t.Fatalf("ttl over the maximum: %d", code)
-	}
-
-	code, body := call(http.MethodPut, "/v1/unlock?ttl=1h", bundleYAML(t))
-	if code != http.StatusOK {
-		t.Fatalf("unlock: %d %s", code, body)
-	}
-
-	var u Unlock
-	if err := json.Unmarshal(body, &u); err != nil || !u.Unlocked {
-		t.Fatalf("unlock: %s %v", body, err)
+	if u := v.lend(bundle, docs, time.Hour); !u.Unlocked {
+		t.Fatalf("lend: %+v", u)
 	}
 
 	w.refresh(context.Background())
@@ -248,24 +223,12 @@ func TestUnlock(t *testing.T) {
 		t.Fatalf("re-enrol was approved: %+v", m)
 	}
 
-	// A new lend approves nothing that asked twice, and locking revokes waiting configs.
+	// Forgotten, it is approved again.
 	store.Forget(uuid2)
 	w.refresh(context.Background())
 
 	if m, _ := store.Get(uuid2); m.State != StateApproved {
 		t.Fatalf("not approved after forget: %+v", m)
-	}
-
-	if code, _ := call(http.MethodDelete, "/v1/unlock", nil); code != http.StatusOK {
-		t.Fatal("lock failed")
-	}
-
-	if m, _ := store.Get(uuid2); m.State != StatePending {
-		t.Fatalf("lock left an approval: %+v", m)
-	}
-
-	if _, _, _, ok := v.get(); ok {
-		t.Fatal("still unlocked")
 	}
 }
 
@@ -314,6 +277,10 @@ func TestParseLend(t *testing.T) {
 	b, docs, err := parseLend(append(bundleYAML(t), []byte("\n---\n"+auth)...))
 	if err != nil || b == nil || len(docs) != 1 || !strings.Contains(string(docs[0].Data), "s3cret") {
 		t.Fatalf("bundle %v, docs %v, err %v", b != nil, docs, err)
+	}
+
+	if _, _, err := parseLend([]byte("not: a bundle")); err == nil {
+		t.Error("took something that isn't a bundle")
 	}
 
 	if _, _, err := parseLend(append(bundleYAML(t), []byte("\n---\napiVersion: v1alpha1\nkind: SysctlConfig\nparams: {a: b}\n")...)); err == nil {

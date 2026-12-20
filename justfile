@@ -4,7 +4,7 @@
 
 import "just/common.just"
 
-# Thyra: install the CLI, test, container image, Helm chart
+# Thyra: install the CLI, test, check what thyra init writes
 mod thyra "just/thyra.just"
 
 # Test lab: Talos VMs that boot like bare-metal nodes, the end-to-end scenarios, the walkthrough

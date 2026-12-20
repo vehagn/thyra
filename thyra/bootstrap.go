@@ -41,8 +41,8 @@ Makes, in the folder's git checkout (git init or --clone first, when there is no
   <flux path>/          with --flux-operator: the folder Flux syncs
   infrastructure/tuppr/ with --tuppr and --flux-operator: tuppr, which upgrades Talos and
                         Kubernetes, and its TalosUpgrade and KubernetesUpgrade
-and the secrets: the Talos bundle, Thyra's admin token, a private CA (--tls private-ca)
-and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed: edit
+and the secrets: the Talos bundle, Thyra's admin token, a private CA for Thyra's
+certificate, and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed: edit
 cluster.yaml for your hardware, then run thyra bootstrap.
 `
 
@@ -52,9 +52,9 @@ Runs thyra init when needed, then, each step skipped when it is done already, so
 be run again after an interruption:
   1. commits the folder with a signed commit, and pushes it (git, signed as you sign)
   2. builds the boot ISOs (the Talos imager, in podman or docker) into .thyra/iso/
-  3. runs Thyra here, and waits for the machines you boot from the ISOs
+  3. runs Thyra here, holding the secrets, and waits for the machines you boot
   4. adds a Machine for each to <path>/machines/, commits and pushes
-  5. lends Thyra the secrets: it hands out configs, the machines install
+  5. Thyra hands each its config, and the machines install
   6. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
 Then Thyra stops; thyra serve runs it again (more machines), thyra sync applies changes.
 `
@@ -71,8 +71,6 @@ type bootstrapOptions struct {
 	talosVersion string
 	arch         string
 	thyraURL     string
-	tlsMode      string
-	acmeEmail    string
 	secureBoot   bool
 	installer    string
 	flux         bool
@@ -108,8 +106,6 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.talosVersion, "talos-version", defaultTalosVersion(), "Talos version")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
-	fs.StringVar(&o.tlsMode, "tls", "", "Thyra's certificate: private-ca (a CA of your own) or acme (Let's Encrypt through Cloudflare DNS; set CF_DNS_API_TOKEN). Default: private-ca for an IP, acme for a name")
-	fs.StringVar(&o.acmeEmail, "acme-email", os.Getenv("ACME_EMAIL"), "Let's Encrypt account email (acme)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (the installer goes to --installer, else to zot here)")
 	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, in any OCI registry, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). With --secure-boot the installer is signed with your keys and needs a repository: with --zot it defaults to <zot>/talos/installer. Without it, machines use the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
@@ -150,10 +146,6 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 
 	o.set, o.explicit = map[string]bool{}, map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { o.set[f.Name], o.explicit[f.Name] = true, true })
-
-	if err := applyUserDefaults(o); err != nil {
-		return err
-	}
 
 	if o.newBranch && o.branch == "" {
 		return errors.New("--new-branch needs --branch")
@@ -237,7 +229,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	if !created {
 		infof(".thyra/context.yaml is there: its settings stand (edit it to change them)")
-		ignoredFlags(o, ".thyra/context.yaml is there, so edit it instead", "thyra-url", "tls", "acme-email", "repo-url")
+		ignoredFlags(o, ".thyra/context.yaml is there, so edit it instead", "thyra-url", "repo-url")
 	}
 
 	// The scaffold: the cluster's folder, and Flux's.
@@ -267,13 +259,6 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType), o.pqc); err != nil {
 		return nil, nil, err
-	}
-
-	// Known on this workstation, so thyra works outside the checkout too.
-	if err := rememberCluster(inv.Cluster.Name, w.Root); err != nil {
-		warnf("could not add it to %s: %v", userConfigFile(), err)
-	} else {
-		okf("thyra knows %s now, and acts on it outside its repository too (thyra context)", ui.style(styleBold, inv.Cluster.Name))
 	}
 
 	return w, written, nil
@@ -381,53 +366,11 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 		u.Host = net.JoinHostPort(u.Hostname(), "8443")
 	}
 
-	tlsMode := o.tlsMode
-	if tlsMode == "" {
-		tlsMode = v1alpha1.TLSACME
-		if net.ParseIP(u.Hostname()) != nil {
-			tlsMode = v1alpha1.TLSPrivateCA
-		}
-	}
-
-	// A name means Let's Encrypt by default, which needs an account email; asked, with a
-	// private CA as the way out.
-	if tlsMode == v1alpha1.TLSACME && o.acmeEmail == "" && p.interactive() {
-		hintf("for %s Thyra can get a Let's Encrypt certificate, through Cloudflare DNS (CF_DNS_API_TOKEN);", u.Hostname())
-		hintf("or a CA of your own makes it, and the boot media trust that CA")
-
-		acme := true
-		if !o.set["tls"] {
-			var err error
-			if acme, err = p.yesNo("Let's Encrypt, through Cloudflare DNS?", true); err != nil {
-				return nil, false, err
-			}
-		}
-
-		if !acme {
-			tlsMode = v1alpha1.TLSPrivateCA
-		} else {
-			var err error
-			if o.acmeEmail, err = p.askValid("Email for the Let's Encrypt account", "", checkEmail); err != nil {
-				return nil, false, err
-			}
-		}
-	}
-
-	switch tlsMode {
-	case v1alpha1.TLSPrivateCA:
-	case v1alpha1.TLSACME:
-		if o.acmeEmail == "" {
-			return nil, false, errors.New("--tls acme needs --acme-email (or ACME_EMAIL), and CF_DNS_API_TOKEN for Cloudflare DNS")
-		}
-	default:
-		return nil, false, fmt.Errorf("--tls %q: private-ca or acme", tlsMode)
-	}
-
 	repoURL := orDefault(o.repoURL, g.remoteURL())
 
 	ctx := v1alpha1.NewContext("local", v1alpha1.ContextSpec{
 		Repository: v1alpha1.RepositorySpec{URL: repoURL, Branch: orDefault(g.branch(), workspace.DefaultBranch), Path: o.path},
-		Thyra:      v1alpha1.ThyraSpec{URL: u.String(), TLS: tlsMode, ACMEEmail: o.acmeEmail},
+		Thyra:      v1alpha1.ThyraSpec{URL: u.String(), TLS: v1alpha1.TLSPrivateCA},
 	})
 
 	w, err := workspace.Create(g.dir, ctx)
@@ -738,7 +681,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 	}
 
 	// From the environment once, then kept: a token in a flag would show in the process list.
-	for file, envVar := range map[string]string{workspace.RepoToken: "THYRA_REPO_TOKEN", workspace.CloudflareToken: "CF_DNS_API_TOKEN"} {
+	for file, envVar := range map[string]string{workspace.RepoToken: "THYRA_REPO_TOKEN"} {
 		if v := os.Getenv(envVar); v != "" && !w.Has(file) {
 			if err := workspace.WritePrivate(w.File(file), []byte(v+"\n")); err != nil {
 				return err
@@ -749,7 +692,12 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 	}
 
 	thyra := w.Context.Spec.Thyra
-	if thyra.TLS == v1alpha1.TLSPrivateCA {
+	if thyra.TLS != "" && thyra.TLS != v1alpha1.TLSPrivateCA {
+		return fmt.Errorf("spec.thyra.tls %q in %s: Thyra's certificate comes from a private CA only now; set it to %s",
+			thyra.TLS, w.File(workspace.ContextFile), v1alpha1.TLSPrivateCA)
+	}
+
+	{
 		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
 			warnf("--key-type changed nothing: the CA in .thyra/ca has an %s key, and boot media trust it", have)
 		}
@@ -768,49 +716,12 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 		}
 	}
 
-	if thyra.TLS == v1alpha1.TLSACME && !w.Has(workspace.CloudflareToken) {
-		warnf("for a Let's Encrypt certificate, put a Cloudflare API token (Zone:DNS:Edit) in %s", w.File(workspace.CloudflareToken))
-	}
-
 	if spec.Talos.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
 		if err := keys.SecureBootKeys(w.File(workspace.SecureBootDir), "Talos Secure Boot"); err != nil {
 			return err
 		}
 
 		item("secureboot/", "Secure Boot signing keys (machines that enrol them boot nothing else)")
-	}
-
-	if !w.Has(workspace.PasswordHash) && p.interactive() {
-		hintf("the web page shows the plan, the rollout and the machines, after a login as admin;")
-		hintf("leave it empty to turn the web login off (never a login without a password):")
-		hintf("the CLI keeps working with the admin token, and %s sets one later", code("thyra password"))
-
-		pw, err := p.password("A password for Thyra's web login (12 to 72 characters, or empty for none)",
-			func(pw string) error {
-				if pw == "" {
-					return nil
-				}
-
-				return checkPassword(pw)
-			})
-		if err != nil {
-			return err
-		}
-
-		if pw != "" {
-			h, err := bcryptHash(pw)
-			if err != nil {
-				return err
-			}
-
-			if err := workspace.WritePrivate(w.File(workspace.PasswordHash), []byte(h+"\n")); err != nil {
-				return err
-			}
-
-			item(workspace.PasswordHash, "the web login's password, as a bcrypt hash")
-		} else {
-			infof("web login off: the page says so and shows nothing else; thyra password turns it on")
-		}
 	}
 
 	return nil
@@ -1251,6 +1162,7 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 	}
 
 	setDefault("THYRA_INTERVAL", "10s")
+	setDefault("THYRA_HOLD", (b.o.timeout + 30*time.Minute).String())
 
 	srvCtx, cancel := context.WithCancel(ctx)
 	errc := make(chan error, 1)
@@ -1294,7 +1206,7 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 
 // localClient talks to Thyra on this machine: at 127.0.0.1 and the URL's port, checking
 // the certificate against the URL's host, so it works before the network machines reach
-// it at exists (a lab bridge) and with a Let's Encrypt certificate.
+// it at exists (a lab bridge).
 func (b *bootstrapper) localClient() *client {
 	u, _ := url.Parse(b.w.Context.Spec.Thyra.URL)
 	port := orDefault(u.Port(), "8443")
@@ -1587,24 +1499,11 @@ func setEndpoint(file, endpoint string) error {
 	return os.WriteFile(file, data, 0o644)
 }
 
-// install lends Thyra the secrets and waits until every machine answers on the Talos API
-// as a member of the cluster.
+// install waits until every machine answers on the Talos API as a member of the cluster:
+// Thyra, holding the secrets, hands each machine in git its config.
 func (b *bootstrapper) install(ctx context.Context) error {
 	section("Install")
-	hintf("Thyra hands out the configs while it holds the secrets")
-
-	data, err := lendBody(b.w.File(workspace.SecretsBundle), b.w.File(workspace.RegistryAuth))
-	if err != nil {
-		return err
-	}
-
-	if _, err := b.client.do(http.MethodPut, "/v1/unlock?ttl="+url.QueryEscape(b.o.timeout.String()), strings.NewReader(string(data))); err != nil {
-		return err
-	}
-
-	clear(data)
-
-	okf("unlocked for %s: the machines fetch their configs, install and reboot", b.o.timeout)
+	hintf("Thyra hands out the configs while it holds the secrets: the machines fetch them, install and reboot")
 
 	bundle, err := loadBundle(b.w.File(workspace.SecretsBundle))
 	if err != nil {
@@ -1640,15 +1539,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		}
 	}
 
-	if err := b.fluxSecret(ctx, bundle); err != nil {
-		return err
-	}
-
-	if _, err := b.client.do(http.MethodDelete, "/v1/unlock", nil); err != nil {
-		warnf("could not take the secrets back: %v", err)
-	}
-
-	return nil
+	return b.fluxSecret(ctx, bundle)
 }
 
 func (b *bootstrapper) done() {
@@ -1660,7 +1551,5 @@ func (b *bootstrapper) done() {
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
 		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
-		"Thyra into the cluster: its Helm chart (oci://ghcr.io/vehagn/thyra/charts/thyra),",
-		"  then `thyra handover` (README: In the cluster)",
 	)
 }

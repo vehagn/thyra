@@ -380,22 +380,12 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 	l.wantIdle(t, r)
 }
 
-// scenarioHandover: the laptop's Thyra hands its state to another Thyra (in the real
-// world the one in the cluster; here a second `thyra serve` following the same repo).
-// The laptop's syncs are refused from then on. Lent the bundle, the new Thyra syncs the
-// next commit by itself.
-func scenarioHandover(t *testing.T, l *lab) {
-	requireCommand(t, l, "handover")
-
+// scenarioServe: thyra serve, holding the secrets bundle and following the checkout, syncs
+// a new signed commit by itself while it runs, as it does during thyra bootstrap. Stopped,
+// it leaves the state folder to thyra plan and thyra sync, which see nothing to do.
+func scenarioServe(t *testing.T, l *lab) {
 	nodes := l.enrolled(t)
 	r := l.repo(t)
-
-	// The laptop is a copy of the lab's state folder, so the scenarios before this one
-	// can run again on the same lab afterwards.
-	laptop := filepath.Join(t.TempDir(), "laptop-state")
-	run(t, "cp", "-R", filepath.Join(l.dir, "thyra-state"), laptop)
-
-	cluster := filepath.Join(t.TempDir(), "cluster-state")
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -408,98 +398,59 @@ func scenarioHandover(t *testing.T, l *lab) {
 	token := make([]byte, 16)
 	_, _ = rand.Read(token)
 	adminToken := hex.EncodeToString(token)
-	url := "http://" + addr
 
-	logFile, err := os.Create(filepath.Join(l.dir, "thyra-cluster.log"))
+	logFile, err := os.Create(filepath.Join(l.dir, "thyra-serve.log"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer logFile.Close()
 
-	t.Logf("The cluster's Thyra: %s, following the same repo, state in its own folder", url)
+	t.Log("A new signed commit: " + sysctlParam + " 604")
+	r.setSysctl(t, "604")
+	r.commit(t, r.trusted, "lab: "+sysctlParam+" 604, synced by thyra serve")
+	head := r.head(t)
 
-	srv := exec.Command(l.thyraBin, "serve", "--listen", addr, "--data", t.TempDir(),
-		"--admin-token-sha256", hash(adminToken), "--interval", "5s",
-		"--repo", r.dir, "--branch", "main", "--allowed-signers", r.allowed, "--state-dir", cluster)
-	srv.Env = append(os.Environ(), "THYRA_TLS=off")
+	t.Logf("thyra serve at %s, holding the secrets, following the repo", addr)
+
+	args := append([]string{"serve", "--listen", addr, "--tls", "off",
+		"--admin-token-sha256", hash(adminToken), "--interval", "5s", "--secrets", l.secrets, "--hold", "30m"},
+		l.reconcileArgs(r)...)
+	args = slices.DeleteFunc(args, func(a string) bool { return a == "--output" || a == "json" })
+
+	srv := exec.Command(l.thyraBin, args...)
 	srv.Stdout, srv.Stderr = logFile, logFile
 
 	if err := srv.Start(); err != nil {
 		t.Fatal(err)
 	}
 
+	stopped := false
+	stop := func() {
+		if !stopped {
+			stopped = true
+			_ = srv.Process.Signal(os.Interrupt)
+			_ = srv.Wait()
+		}
+	}
+
 	t.Cleanup(func() {
-		_ = srv.Process.Kill()
-		_ = srv.Wait()
+		stop()
 
 		if t.Failed() {
 			if log, err := os.ReadFile(logFile.Name()); err == nil {
-				t.Logf("cluster Thyra log:\n%s", log)
+				t.Logf("thyra serve log:\n%s", log)
 			}
 		}
 	})
 
-	get := func(path string, v any) error {
-		req, _ := http.NewRequest(http.MethodGet, url+path, nil)
-		req.Header.Set("Authorization", "Bearer "+adminToken)
-
-		resp, err := http.DefaultClient.Do(req)
+	eventually(t, "thyra serve to roll out "+head[:12], 10*time.Minute, 5*time.Second, func() error {
+		out, err := tryRun(t, l.thyraBin, append([]string{"status"}, l.reconcileArgs(r)...)...)
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
 
-		body, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode != http.StatusOK {
-			return fmt.Errorf("%s: %d %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
-		}
-
-		return json.Unmarshal(body, v)
-	}
-
-	eventually(t, "the cluster's Thyra to have a plan", 2*time.Minute, 2*time.Second, func() error {
-		var p plan
-
-		return get("/v1/plan", &p)
-	})
-
-	t.Log("Hand over from the laptop")
-	out := run(t, l.thyraBin, "handover", "--url", url, "--token", adminToken, "--state-dir", laptop)
-	t.Logf("  %s", strings.TrimSpace(string(out)))
-
-	t.Log("The laptop refuses to sync from now on")
-
-	_, err = tryRun(t, l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgsIn(r, laptop)...)...)
-	if err == nil || !strings.Contains(err.Error(), "handed over") {
-		t.Fatalf("sync from the laptop after the handover: %v, want refused as handed over", err)
-	}
-
-	eventually(t, "the cluster's Thyra to plan nothing to do", 2*time.Minute, 2*time.Second, func() error {
-		var p plan
-		if err := get("/v1/plan", &p); err != nil {
-			return err
-		}
-
-		for _, m := range p.Machines {
-			if m.Action != "none" {
-				return fmt.Errorf("%s plans %s", m.Name, m.Action)
-			}
-		}
-
-		return nil
-	})
-
-	t.Log("A new commit, and the cluster's Thyra is lent the bundle: it syncs by itself")
-	r.setSysctl(t, "604")
-	r.commit(t, r.trusted, "lab: "+sysctlParam+" 604, synced by the cluster's Thyra")
-	head := r.head(t)
-
-	run(t, l.thyraBin, "unlock", "--url", url, "--token", adminToken, "--secrets", l.secrets, "--ttl", "30m")
-	t.Cleanup(func() { _, _ = tryRun(t, l.thyraBin, "lock", "--url", url, "--token", adminToken) })
-
-	eventually(t, "the cluster's Thyra to roll out "+head[:12], 10*time.Minute, 5*time.Second, func() error {
 		var ro rolloutStatus
-		if err := get("/v1/rollout", &ro); err != nil {
+		if err := json.Unmarshal(out, &ro); err != nil {
 			return err
 		}
 
@@ -515,7 +466,10 @@ func scenarioHandover(t *testing.T, l *lab) {
 	})
 
 	l.waitSysctl(t, nodes, "604")
-	run(t, l.thyraBin, "lock", "--url", url, "--token", adminToken)
+
+	t.Log("Stop thyra serve: the plan has nothing left to do")
+	stop()
+	l.wantIdle(t, r)
 }
 
 // scenarioReset: thyra node reset wipes the last machine's STATE and EPHEMERAL partitions

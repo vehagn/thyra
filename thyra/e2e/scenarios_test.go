@@ -30,7 +30,7 @@ func TestLab(t *testing.T) {
 		{"sync-signed", scenarioSyncSigned},
 		{"gates", scenarioGates},
 		{"upgrade", scenarioUpgrade},
-		{"handover", scenarioHandover},
+		{"serve", scenarioServe},
 		{"reset", scenarioReset},
 	} {
 		if !t.Run(s.name, func(t *testing.T) { s.fn(t, l) }) {

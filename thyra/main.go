@@ -1,21 +1,14 @@
-// Command thyra hands Talos machine configs to approved machines.
+// Command thyra brings up a Talos cluster from a git repository and keeps it in line with
+// signed commits, from your own machine.
 //
 // A machine boots Talos from its boot medium (a USB stick, an SD card, an eMMC) with
 //
-//	talos.config=https://<domain>:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
+//	talos.config=https://<address>:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
 //
-// and keeps asking until someone approves it by pushing a rendered config with the admin
-// API. The config is held in memory only, served once, then dropped. Nothing is written to
-// disk except the ACME account and certificate.
-//
-// The same binary is the admin CLI: thyra machines | approve | revoke | forget,
-// thyra render for the configs in talos/, thyra plan and status for the followed
-// repository, and thyra hash-password for the web login.
-//
-// Given a repository (THYRA_REPO) and trusted signers (THYRA_ALLOWED_SIGNERS), the server
-// also follows a branch: it verifies the head's SSH signature, plans what it would change
-// and checks the rollout gates, and serves that at GET /v1/plan and GET /v1/rollout.
-// thyra serve runs the server, which is how the container starts it.
+// and keeps asking until thyra serve (or thyra bootstrap, which runs it) hands it its
+// config. thyra serve holds the cluster's secrets in memory for as long as it runs; it
+// never writes a config to disk. Later changes are a signed commit, thyra plan and
+// thyra sync.
 package main
 
 import (
@@ -29,7 +22,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -91,24 +83,19 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 
 	var (
-		listen     = fs.String("listen", env("THYRA_LISTEN", ":8443"), "address to listen on")
-		tlsMode    = fs.String("tls", env("THYRA_TLS", "acme"), "acme, files or off")
-		domain     = fs.String("domain", env("THYRA_DOMAIN", ""), "name the certificate is for (acme)")
-		email      = fs.String("acme-email", env("ACME_EMAIL", ""), "ACME account email (acme)")
-		acmeCA     = fs.String("acme-ca", env("ACME_CA", "https://acme-v02.api.letsencrypt.org/directory"), "ACME directory URL")
-		dataDir    = fs.String("data", env("THYRA_DATA", "/data"), "directory for the ACME account and certificate")
-		certFile   = fs.String("cert", env("THYRA_TLS_CERT", ""), "certificate file (files)")
-		keyFile    = fs.String("key", env("THYRA_TLS_KEY", ""), "key file (files)")
-		adminHash  = fs.String("admin-token-sha256", env("THYRA_ADMIN_TOKEN_SHA256", ""), "hex sha256 of the admin bearer token")
-		adminUser  = fs.String("admin-user", env("THYRA_ADMIN_USER", "admin"), "username for the web login")
-		pwHash     = fs.String("admin-password-hash", env("THYRA_ADMIN_PASSWORD_HASH", ""), "bcrypt hash of the web login password (thyra hash-password); empty disables web login")
-		sessionTTL = fs.Duration("session-ttl", envDuration("THYRA_SESSION_TTL", 12*time.Hour), "how long a web login lasts")
-		defaultTTL = fs.Duration("ttl", envDuration("THYRA_TTL", 2*time.Hour), "how long an approved config waits to be fetched")
-		maxTTL     = fs.Duration("max-ttl", envDuration("THYRA_MAX_TTL", 6*time.Hour), "longest ttl an approval may ask for")
-		maxEntries = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
-		interval   = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to fetch the repository")
-		gitOpts    = addGitFlags(fs)
-		publish    = fs.String("publish", env("THYRA_PUBLISH", "auto"), "write the status mirror, the thyroros.dev Cluster, Machines and RolloutPolicy with their status, into the cluster: auto (when Thyra runs in it), true (also with --kubeconfig) or false")
+		listen       = fs.String("listen", env("THYRA_LISTEN", ":8443"), "address to listen on")
+		tlsMode      = fs.String("tls", env("THYRA_TLS", "files"), "files (a certificate from thyra ca) or off")
+		certFile     = fs.String("cert", env("THYRA_TLS_CERT", ""), "certificate file (files)")
+		keyFile      = fs.String("key", env("THYRA_TLS_KEY", ""), "key file (files)")
+		adminHash    = fs.String("admin-token-sha256", env("THYRA_ADMIN_TOKEN_SHA256", ""), "hex sha256 of the admin bearer token")
+		defaultTTL   = fs.Duration("ttl", envDuration("THYRA_TTL", 2*time.Hour), "how long a config approved by hand waits to be fetched")
+		maxTTL       = fs.Duration("max-ttl", envDuration("THYRA_MAX_TTL", 6*time.Hour), "longest ttl an approval by hand may ask for")
+		maxEntries   = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
+		interval     = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to read the checkout again")
+		gitOpts      = addGitFlags(fs)
+		secretsFile  = fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle: with it, serve hands machines listed in git their configs and syncs while it runs (THYRA_SECRETS)")
+		registryAuth = registryAuthFlag(fs)
+		hold         = fs.Duration("hold", envDuration("THYRA_HOLD", 12*time.Hour), "how long serve keeps the secrets before it drops them and only records machines (THYRA_HOLD)")
 	)
 
 	if pos, err := parseArgs(fs, args); err != nil {
@@ -129,17 +116,8 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		return errors.New("THYRA_ADMIN_TOKEN_SHA256 must be the hex sha256 of the admin token")
 	}
 
-	if *pwHash != "" && !strings.HasPrefix(*pwHash, "$2") {
-		return errors.New("THYRA_ADMIN_PASSWORD_HASH must be a bcrypt hash from 'thyra hash-password'")
-	}
-
-	if *pwHash == "" {
-		log.Warn("web login disabled: THYRA_ADMIN_PASSWORD_HASH is not set")
-	}
-
 	srv := &Server{
 		store:            NewStore(*maxEntries),
-		auth:             NewAuth(*adminUser, *pwHash, *sessionTTL),
 		adminTokenSHA256: *adminHash,
 		maxConfigBytes:   4 << 20,
 		defaultTTL:       *defaultTTL,
@@ -157,9 +135,18 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		srv.watch = &watcher{planner: planner, interval: *interval, log: log,
 			opts: gitOpts, vault: srv.vault, store: srv.store}
 
-		if srv.watch.pub, err = gitOpts.publisher(*publish, log); err != nil {
-			return err
+		if *secretsFile != "" {
+			bundle, docs, err := loadLend(*secretsFile, *registryAuth)
+			if err != nil {
+				return err
+			}
+
+			u := srv.vault.lend(bundle, docs, *hold)
+			log.Info("holding the secrets", "until", u.Until)
+		} else {
+			log.Warn("no secrets bundle (THYRA_SECRETS): machines are recorded, but get no config")
 		}
+
 		go srv.watch.run(ctx)
 	}
 
@@ -179,24 +166,12 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	)
 
 	switch *tlsMode {
-	case "acme":
-		if *domain == "" || *email == "" {
-			return errors.New("acme mode needs THYRA_DOMAIN and ACME_EMAIL")
-		}
-
-		certs, err = acmeCerts(ctx, log, acmeConfig{
-			Domain:     *domain,
-			Email:      *email,
-			Dir:        filepath.Join(*dataDir, "acme"),
-			CADirURL:   *acmeCA,
-			RenewBelow: 30 * 24 * time.Hour,
-		})
 	case "files":
 		certs, err = fileCerts(ctx, log, *certFile, *keyFile, time.Hour)
 	case "off":
 		log.Warn("TLS is off: configs travel in clear text, use only for testing")
 	default:
-		return fmt.Errorf("unknown tls mode %q", *tlsMode)
+		return fmt.Errorf("unknown tls mode %q: files or off", *tlsMode)
 	}
 
 	if err != nil {
@@ -210,7 +185,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	errCh := make(chan error, 1)
 
 	go func() {
-		log.Info("listening", "addr", *listen, "tls", *tlsMode, "domain", *domain)
+		log.Info("listening", "addr", *listen, "tls", *tlsMode)
 
 		if httpServer.TLSConfig != nil {
 			errCh <- httpServer.ListenAndServeTLS("", "")

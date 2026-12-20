@@ -42,7 +42,7 @@ jobs:
   quick:
     runs-on: ubuntu-latest
     steps:
-      # SHA-256 repo: actions/checkout can't fetch it (see thyra-image.yaml).
+      # SHA-256 repo: actions/checkout can't fetch it (see thyra.yaml).
       - name: Checkout
         run: |
           git init -q --object-format=sha256 .
@@ -53,10 +53,6 @@ jobs:
           go-version-file: thyra/go.mod
           # The module is in thyra/, not at the top, so say where the cache key comes from.
           cache-dependency-path: thyra/go.sum
-      - name: The chart's CRDs match the Go types
-        run: |
-          go -C thyra generate ./api/mirror
-          git diff --exit-code charts/thyra/crds || { echo "run just thyra crds and commit"; exit 1; }
       - name: Lint the lab scripts
         run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh
       - name: Vet the scenarios
@@ -71,7 +67,7 @@ jobs:
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
           private_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
           token=$(openssl rand -hex 32)
-          "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 --data "$RUNNER_TEMP/data" \
+          "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 \
             --tls files --cert "$RUNNER_TEMP/tls/server.crt" --key "$RUNNER_TEMP/tls/server.key" \
             --admin-token-sha256 "$(sha256 "$token")" &
           sleep 1

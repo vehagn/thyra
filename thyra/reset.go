@@ -7,11 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -23,7 +21,6 @@ begin from nothing again. Machines are not touched.
 
   · .thyra/ moves aside to .thyra.reset-<time>/ (git ignores it), secrets and all: delete
     it yourself once you are sure. Machines that installed with them trust only them.
-  · this machine forgets the cluster (thyra context)
   · zot stops, when thyra runs it here
   · with --scaffold, the Talos documents (talos/) go too; git has what was committed
 
@@ -100,12 +97,6 @@ func cmdReset(args []string) error {
 
 	okf(".thyra/ is %s/ now; delete it once you are sure", filepath.Base(aside))
 
-	if err := forgetPath(w.Root); err != nil {
-		return err
-	}
-
-	okf("this machine forgot the cluster")
-
 	if *scaffold {
 		if err := os.RemoveAll(w.ClusterDir()); err != nil {
 			return err
@@ -155,36 +146,6 @@ func stopZot(w *workspace.Workspace) {
 	}
 
 	okf("stopped zot (container %s)", name)
-}
-
-// forgetPath drops the clusters this machine knows at path.
-func forgetPath(path string) error {
-	c, err := loadUserConfig()
-	if err != nil {
-		return err
-	}
-
-	var gone []string
-
-	c.Spec.Clusters = slices.DeleteFunc(c.Spec.Clusters, func(k v1alpha1.KnownCluster) bool {
-		if k.Path == path {
-			gone = append(gone, k.Name)
-
-			return true
-		}
-
-		return false
-	})
-
-	if slices.Contains(gone, c.Spec.CurrentCluster) {
-		c.Spec.CurrentCluster = ""
-	}
-
-	if len(gone) == 0 {
-		return nil
-	}
-
-	return saveUserConfig(c)
 }
 
 // ignoreResets keeps the folders reset moves .thyra/ to out of git.

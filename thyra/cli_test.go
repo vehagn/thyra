@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -11,36 +10,24 @@ import (
 	"time"
 )
 
-func TestWebPageIsServedWithCSP(t *testing.T) {
+// There is no web page: / is not found, and every answer carries the headers.
+func TestNoWebPage(t *testing.T) {
 	e := newTestEnv(t)
 
-	for path, want := range map[string]string{
-		"/":             "<title>Thyra</title>",
-		"/ui/app.js":    "/v1/login",
-		"/ui/style.css": "--pending",
-	} {
+	for _, path := range []string{"/", "/ui/app.js", "/nope"} {
 		resp, err := http.Get(e.srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
 		}
-
-		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
-		if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), want) {
-			t.Errorf("%s: got %d, body without %q", path, resp.StatusCode, want)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s: got %d, want 404", path, resp.StatusCode)
 		}
 
-		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		if !strings.Contains(resp.Header.Get("Content-Security-Policy"), "default-src 'none'") {
 			t.Errorf("%s: missing CSP", path)
 		}
-	}
-
-	resp, _ := http.Get(e.srv.URL + "/nope")
-	resp.Body.Close()
-
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("/nope: got %d, want 404", resp.StatusCode)
 	}
 }
 

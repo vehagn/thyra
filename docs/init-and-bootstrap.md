@@ -5,7 +5,7 @@ end a run. Parallelograms are questions. Diamonds are choices thyra makes itself
 with double edges stop the run with an error.
 
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
-`~/.config/thyra/config.yaml` can hold defaults for some of them. With `--yes`, or without
+many read an environment variable too (`thyra init --help`). With `--yes`, or without
 a terminal, nothing is asked: each question takes its default, and a flag value that
 doesn't pass its check is an error. (Secure Boot without `--installer` then keeps the
 signed installer in zot here, as the wizard's default does, and Talos 1.15 or later gets a
@@ -32,18 +32,10 @@ flowchart TD
   br -- missing --> errbr[[error: --new-branch creates it]]
 
   ctx{.thyra/context.yaml?}
-  ctx -- "yes: kept<br/>(--thyra-url, --tls, ... warned as changing nothing)" --> scaf
+  ctx -- "yes: kept<br/>(--thyra-url, ... warned as changing nothing)" --> scaf
   ctx -- no --> url[/Where machines reach Thyra<br/>default https://this machine:8443/]
   url -- "not https://host:port" --> url
-  url --> ipq{IP or name?<br/>--tls decides if given}
-  ipq -- IP --> pca[private CA]
-  ipq -- name --> le[/Let's Encrypt through<br/>Cloudflare DNS? Y/n/]
-  le -- no --> pca
-  le -- yes --> mail[/Email for the<br/>Let's Encrypt account/]
-  mail -- not an email --> mail
-  mail --> acme[Let's Encrypt]
-  pca --> wctx[write .thyra/context.yaml,<br/>git-ignore .thyra/]
-  acme --> wctx
+  url --> wctx[write .thyra/context.yaml,<br/>git-ignore .thyra/]
   wctx --> scaf
 
   scaf{talos/cluster.yaml?}
@@ -85,12 +77,7 @@ flowchart TD
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
-  sec --> pw{Web password set?}
-  pw -- yes --> rem
-  pw -- no --> pwq[/Web password, twice<br/>empty: web login off/]
-  pwq -- "too short, too long, or the two differ" --> pwq
-  pwq --> rem[remember the cluster in ~/.config/thyra]
-  rem --> next([Next: edit talos/ for your hardware,<br/>then thyra bootstrap])
+  sec --> next([Next: edit talos/ for your hardware,<br/>then thyra bootstrap])
 ```
 
 ## thyra bootstrap
@@ -130,8 +117,8 @@ flowchart TD
   isos -- none --> thyra
   isos -- some --> iso[boot ISO per machine, or one with --shared-iso;<br/>an ISO that is there is kept] --> thyra
   thyra{Does Thyra answer<br/>at its URL already?}
-  thyra -- yes --> useit[use it]
-  thyra -- no --> runit[run Thyra in this process]
+  thyra -- yes --> useit[use it: a thyra serve<br/>in this checkout holds the secrets]
+  thyra -- no --> runit[run Thyra in this process,<br/>holding the secrets]
   useit --> enrol
   runit --> enrol
   enrol{Any machines left to enrol?}
@@ -140,18 +127,17 @@ flowchart TD
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
   wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit and push]
   add --> install
-  install[lend the secrets: machines fetch their configs,<br/>install and reboot; wait for Talos]
+  install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> k8s
   etcdq -- yes --> k8s
   k8s[wait for Kubernetes; write .thyra/talosconfig<br/>and kubeconfig; Flux's pull secret if needed]
-  k8s --> lock[take the secrets back] --> done([cluster up, with next steps])
+  k8s --> lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```
 
 ## A second run
 
-Both commands keep what is there and do what is missing. A second `thyra init` asks only
-for what it doesn't have yet (in practice, the web password, if you left it empty). A
-second `thyra bootstrap` commits nothing new, keeps the ISOs, finds every machine in
+Both commands keep what is there and do what is missing. A second `thyra init` asks
+nothing and writes nothing new. A second `thyra bootstrap` commits nothing new, keeps the ISOs, finds every machine in
 `machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers. Run
 with more names in `--nodes`, it enrols only the new machines.

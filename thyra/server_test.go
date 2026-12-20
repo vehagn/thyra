@@ -34,7 +34,6 @@ func newTestEnv(t *testing.T) *testEnv {
 
 	s := &Server{
 		store:            e.store,
-		auth:             NewAuth("admin", "", time.Hour),
 		adminTokenSHA256: HashToken(testAdminToken),
 		maxConfigBytes:   1 << 20,
 		defaultTTL:       time.Hour,

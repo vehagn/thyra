@@ -181,12 +181,6 @@ func forgetMachine(c *clusterCommand, name string) error {
 		return err
 	}
 
-	if h := st.HandedOver; h != nil {
-		warnf("this state was handed over to %s: Thyra there still expects %s until it enrols again", h.To, name)
-
-		return nil
-	}
-
 	if _, ok := st.Machines[name]; !ok {
 		return nil
 	}

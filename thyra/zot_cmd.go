@@ -8,6 +8,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"golang.org/x/crypto/bcrypt"
 	"net"
 	"net/http"
 	"os"
@@ -646,4 +647,14 @@ func plural(n int, one, many string) string {
 	}
 
 	return many
+}
+
+// bcryptHash is the bcrypt hash of a password for zot's htpasswd file.
+func bcryptHash(pw string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), 12)
+	if err != nil {
+		return "", err
+	}
+
+	return string(h), nil
 }

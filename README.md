@@ -1,9 +1,10 @@
 # Thyra
 
-Thyra keeps a bare-metal [Talos](https://www.talos.dev) cluster in line with git. It
-hands new machines their config when they first boot, and from then on applies every
-signed commit to your cluster's `talos/` folder through the Talos API, one machine at a
-time and behind health checks you choose. Thyra looks after Talos and nothing else:
+Thyra keeps a bare-metal [Talos](https://www.talos.dev) cluster in line with git, from
+your own machine. It hands new machines their config when they first boot, and from then
+on `thyra sync` applies the signed head of your cluster's `talos/` folder through the
+Talos API, one machine at a time and behind health checks you choose. Nothing of Thyra
+runs in the cluster or keeps running between commands. Thyra looks after Talos and nothing else:
 what runs inside Kubernetes is for [Flux](https://fluxcd.io), Argo CD or `kubectl apply`,
 and `thyra bootstrap` can start the Flux Operator for you.
 
@@ -36,12 +37,9 @@ thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kub
 ```
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
-installer (in the cache, by default), Flux, and a password for the web page (empty turns
-the web login off; the CLI works with the admin token either way). An answer it can't use
-is asked again, and a second `thyra init` keeps what the first made and asks only for
-what is missing. [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as
-decision trees. Your answers can be defaults in `~/.config/thyra/config.yaml`:
-[Your own settings](#your-own-settings-for-every-cluster).
+installer (in the cache, by default) and Flux. An answer it can't use is asked again,
+and a second `thyra init` keeps what the first made and asks only for what is missing.
+[docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as decision trees.
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
 clones one first, `--branch <name> --new-branch` starts a branch for it). It writes
@@ -58,18 +56,18 @@ edit the documents for your hardware.
    machine knows. `thyra node flash <name> <disk>` writes one to a USB stick, an SD card or
    an eMMC in an adapter, and reads it back.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
-3. It runs Thyra on your machine and waits for the machines you boot from them. Each one
-   asks Thyra for its config, presenting its token.
+3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
+   boot from them. Each one asks Thyra for its config, presenting its token.
 4. It adds a `Machine` for each to `talos/machines/`, with the address Thyra saw it from,
    sets the cluster's endpoint to the first control plane, commits and pushes.
-5. It lends Thyra the secrets: Thyra hands each machine its config, and they install.
+5. Thyra hands each machine in git its config, and they install.
 6. It starts etcd, waits for every node to be Ready, and writes `.thyra/talosconfig` and
    `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
 
 Every step is skipped when it is done already, so after an interruption you run it again.
-`--yes` asks nothing, for scripts. When it is done, Thyra stops. `thyra serve` runs it
-again (more machines), and later changes are a signed commit and `thyra sync`. To keep
-Thyra running for good, it moves into the cluster: [Handover](#handover-into-the-cluster).
+`--yes` asks nothing, for scripts. When it is done, Thyra stops and drops the secrets.
+`thyra serve` runs it again (more machines), and later changes are a signed commit,
+`thyra plan` and `thyra sync`.
 
 | Flag (init and bootstrap) | |
 |---|---|
@@ -77,7 +75,6 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--path talos` | the folder for `cluster.yaml`, e.g. `clusters/home/talos` for one per cluster |
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
-| `--tls private-ca` or `acme` | Thyra's certificate: a CA of your own (the default for an IP; boot media trust it), or Let's Encrypt through Cloudflare DNS (`CF_DNS_API_TOKEN`, `--acme-email`) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
 | `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
@@ -97,7 +94,7 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
   context.yaml           this workstation's Context: the repository, branch and folder, Thyra's URL
   cluster-secrets.yaml   the Talos secrets bundle: back it up
   admin-token            for Thyra's admin API
-  ca/                    the private CA and Thyra's certificate (private-ca)
+  ca/                    the private CA and Thyra's certificate
   secureboot/            Secure Boot signing keys: back them up
   registry-auth.yaml     logins the machines pull images with (thyra talos registry-login)
   zot/                   the registry cache: config, logins, certificate, data (thyra zot)
@@ -130,7 +127,7 @@ metadata:
   name: local
 spec:
   repository:
-    url: https://github.com/example/home-cluster.git   # what Thyra in the cluster and Flux fetch
+    url: https://github.com/example/home-cluster.git   # what Flux fetches
     branch: main
     path: talos
   thyra:
@@ -138,10 +135,9 @@ spec:
     tls: private-ca
 ```
 
-On your machine Thyra follows the checkout itself, so it needs no access to the remote:
-a signed commit counts once it is committed, pushed or not (`thyra bootstrap --no-push`
-works). Thyra in the cluster follows `repository.url`, so `thyra handover` first checks
-that the remote has the commit applied from here.
+Thyra follows the checkout itself, so it needs no access to the remote: a signed commit
+counts once it is committed, pushed or not (`thyra bootstrap --no-push` works). Push
+what you apply, so Flux and the next checkout see the same.
 
 #### Your own settings, for every cluster
 
@@ -151,40 +147,13 @@ than one cluster's:
 ```
 ~/.config/thyra/
   allowed_signers        the SSH keys whose signed commits Thyra applies
-  config.yaml            UserConfig: the clusters thyra knows, the current one, your defaults
   registry-auth.yaml     registry logins every cluster's machines get (registry-login --user)
 ```
 
-`thyra init` remembers each cluster it makes. Outside a cluster repository, thyra acts on
-the current one, like a kube context; inside one, that repository wins.
-
-```sh
-thyra context                  # the clusters thyra knows, * marks the current one
-thyra context use home         # act on home from anywhere
-thyra context add ~/src/lab    # a checkout thyra didn't make, e.g. a fresh clone
-thyra context remove lab       # forget it; the folder stays as it is
-```
-
-The defaults are what `thyra init` asks with, so you don't repeat them for each cluster:
-
-```yaml
-apiVersion: thyroros.dev/v1alpha1
-kind: UserConfig
-metadata:
-  name: user
-spec:
-  defaults:
-    arch: arm64
-    tls: private-ca
-    secureBoot: true
-    installer: zot.example.com:5000/talos/installer
-    fluxOperator: true
-```
-
 A setting comes from the first of: a flag, a `THYRA_*` variable, the repository's `.thyra/`,
-`~/.config/thyra`, the built-in default. Per-cluster secrets never go in
-`~/.config/thyra`: they stay in the repository's `.thyra/`. Registry logins may be in
-both; the repository's wins for the same registry.
+the built-in default. Per-cluster secrets never go in `~/.config/thyra`: they stay in the
+repository's `.thyra/`. Registry logins may be in both; the repository's wins for the
+same registry.
 
 ### Flux
 
@@ -211,10 +180,9 @@ their own folders.
 
 ## Overview
 
-Thyra is one Go binary, also shipped as a scratch container image. It is a server (the
-enrolment endpoint, a web page and an admin API) and the CLI that drives it. It starts
-on your machine, since there is no cluster to run in yet, and can move into the cluster
-once the cluster is healthy.
+Thyra is one Go binary, a CLI you run on your own machine. `thyra serve` (which
+`thyra bootstrap` runs for you) is a small server for enrolment: the endpoint machines
+fetch their config from, and an admin API for the CLI. It runs only while you need it.
 
 ```mermaid
 flowchart LR
@@ -225,20 +193,20 @@ flowchart LR
 
   subgraph ws["Your machine"]
     secrets[".thyra/<br/>Talos secrets bundle, admin token,<br/>node tokens, registry logins"]
-    user["~/.config/thyra/<br/>allowed_signers (your SSH keys),<br/>known clusters, shared logins"]
+    user["~/.config/thyra/<br/>allowed_signers (your SSH keys),<br/>shared logins"]
     cli["thyra CLI"]
   end
 
-  thyra["Thyra<br/>(on your machine first,<br/>then a Deployment)"]
-  zot["zot: registry cache<br/>(optional: here, a NAS,<br/>or in the cluster)"]
+  thyra["thyra serve and thyra sync<br/>(on your machine, while they run)"]
+  zot["zot: registry cache<br/>(optional: here, or a NAS)"]
   registries["docker.io, ghcr.io,<br/>registry.k8s.io, quay.io,<br/>factory.talos.dev"]
   nodes["Talos nodes"]
   k8s["Kubernetes API"]
   fluxc["Flux"]
 
-  talos -- "fetch every minute,<br/>verify SSH signature" --> thyra
+  talos -- "read the checkout,<br/>verify SSH signature" --> thyra
   user -. "allowed_signers: given to Thyra,<br/>never read from git" .-> thyra
-  cli -- "unlock: lend the bundle and logins<br/>(memory only, 2 h)" --> thyra
+  cli -- "the bundle and logins,<br/>in memory while it runs" --> thyra
   secrets --- cli
   user --- cli
   nodes -- "pull images<br/>(mirrors, TLS, login)" --> zot
@@ -246,7 +214,7 @@ flowchart LR
   nodes -. "when zot is down" .-> registries
   nodes -- "GET /v1/config<br/>at first boot" --> thyra
   thyra -- "Talos API: dry-run, apply,<br/>upgrade, bootstrap" --> nodes
-  thyra -- "gates, drain,<br/>sync lease" --> k8s
+  thyra -- "gates, drain" --> k8s
   flux --> fluxc --> k8s
 ```
 
@@ -260,9 +228,10 @@ Three ideas shape the rest of this document.
 - **Only signed commits count.** Thyra checks every commit's SSH signature itself,
   against keys you give it. A commit can't add its own key, since that list never comes
   from the repository.
-- **Locked by default.** Thyra holds no admin credentials. Rendering a config and
-  applying it both need the cluster's secrets bundle, which stays on your machine until
-  you lend it. While locked, Thyra plans and reports, and changes wait for you.
+- **Nothing runs unattended.** Rendering a config and applying it both need the
+  cluster's secrets bundle, which stays in `.thyra/` on your machine. Thyra holds it only
+  while a command you started runs: `thyra sync`, `thyra serve` or `thyra bootstrap`.
+  `thyra plan` needs no secrets, and a change waits until you sync.
 
 Thyra's own documents are Kubernetes-style, in the group `thyroros.dev`, and are read
 strictly: an unknown field is an error, not ignored. Every file in `common/`,
@@ -296,54 +265,46 @@ spec:
 
 ```
 thyra/                Thyra (Go): the CLI and the server
-  api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context, UserConfig
-  api/mirror/         the status mirror's types, which the chart's CRDs are generated from
+  api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
   scaffold/           what thyra init writes into a cluster's repository
   workspace/          the .thyra folder
   keys/               secrets bundle, private CA, Secure Boot keys
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
-  zot/                the registry cache: zot's config, the machines' mirrors, its chart values
+  zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from talos/
   source/             fetching git and verifying signatures
   plan/               what a commit would change, without secrets
   gates/              health gates
-  rollout/            sync: dry-run, apply, drain, upgrade, bootstrap, sync lease
+  rollout/            sync: dry-run, apply, drain, reinstall, bootstrap
   state/              what Thyra remembers between runs
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
-charts/thyra/         Thyra in the cluster: the Helm chart, published as OCI, with the CRDs
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 Secure Boot; init and bootstrap as decision trees; docs/sketches/ has untested designs
 .devcontainer/        development container with every tool the recipes need
-justfile              working on Thyra: `just thyra install|test|image|chart|check`, `just lab ...`
+justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`
 ```
 
 ## Lifecycle
 
-A cluster goes through three stages, and Thyra changes where it runs between the first
-two.
+A cluster goes through two stages, both driven from your machine.
 
 ```mermaid
 flowchart TB
-  subgraph s1["1. Bootstrap, from your machine"]
+  subgraph s1["1. Bootstrap"]
     direction LR
     a1["thyra init"] --> a0["zot here<br/>(optional)"] --> a2["thyra bootstrap:<br/>machines boot and enrol"] --> a3["install"] --> a4["etcd"] --> a5["Flux comes up"]
   end
-  subgraph s2["2. Handover"]
+  subgraph s2["2. Day two"]
     direction LR
-    b1["Flux installs<br/>the Thyra chart"] --> b2["thyra handover<br/>(state, no secrets)"] --> b3["DNS name moves<br/>to the cluster"]
-    b3 --> b4["thyra zot cluster<br/>or bundle (NAS):<br/>zot moves, a signed commit"]
+    c1["signed commit"] --> c2["thyra plan"] --> c3["thyra sync"] --> c4["rollout, one<br/>node at a time"]
+    c5["more machines:<br/>thyra serve"]
   end
-  subgraph s3["3. Day two, in the cluster"]
-    direction LR
-    c1["signed commit"] --> c2["plan on the<br/>web page"] --> c3["thyra unlock"] --> c4["rollout, one<br/>node at a time"]
-  end
-  s1 --> s2 --> s3
+  s1 --> s2
 ```
 
-*From your machine to the cluster. The nodes only know Thyra's address, so the move needs
-no change on them when it is a DNS name. A registry cache moves by a commit that changes
-its address in `common/registry-cache.yaml`; the machines fall back to the registries
-until it answers there.*
+*Everything is a command you run. Between commands nothing of Thyra runs, and the
+secrets stay in `.thyra/`. Talos and Kubernetes versions move with tuppr, which Flux runs
+in the cluster: [Upgrades](#upgrades).*
 
 ## Rendering
 
@@ -404,11 +365,10 @@ sequenceDiagram
 
   N->>T: GET /v1/config?uuid, serial, mac, token
   T-->>N: 503 (pending), so Talos backs off and asks again
-  T->>Y: web page: pending, with serial, MAC and address
+  T->>Y: thyra machines: pending, with serial, MAC and address
   Y->>G: add the machine with its tokenSha256 (signed commit)
-  Y->>T: thyra unlock (lend the secrets bundle)
-  T->>G: fetch, verify signature
-  T->>T: render its config, approve until the lend ends
+  T->>G: read the checkout, verify signature
+  T->>T: render its config with the bundle it holds, approve it
   N->>T: GET /v1/config (next try)
   T->>T: sha256(token) matches?
   T-->>N: 200, the config, once. Deleted from memory.
@@ -416,13 +376,14 @@ sequenceDiagram
   T->>N: next sync adopts it through the Talos API
 ```
 
-*A machine is approved by being listed in git while Thyra holds the bundle.*
+*A machine is approved by being listed in git while `thyra serve` (or bootstrap) runs
+with the bundle.*
 
 Note that Thyra serves a config once. A machine that asks again after it enrolled is
 never approved by itself, since that is either a reinstall or another machine with the
-same uuid, and a human should look first. Without lending the bundle, you can still
-render and push a single config by hand with `thyra approve`, held in memory for up
-to 2 hours.
+same uuid, and a human should look first. With a `thyra serve` that holds no bundle,
+you can still render and push a single config by hand with `thyra approve`, held in
+memory for up to 2 hours.
 
 A few Talos 1.14.7 behaviours, read from its source, shape this:
 
@@ -523,7 +484,7 @@ The installer's repository doesn't have to be public. `thyra talos registry-logi
 (and `thyra init`, when it asks for the installer) keeps a read-only login for the
 machines in `.thyra/registry-auth.yaml`, as Talos `RegistryAuthConfig` documents. Like the
 secrets bundle, it never goes into git: Thyra adds it to every machine's config when it
-renders with the secrets, and `thyra unlock` lends it with the bundle. Talos uses it for
+renders with the secrets, and `thyra serve` holds it with the bundle. Talos uses it for
 every pull from that registry, the installer at install and at each upgrade included.
 For ghcr.io, that is your user name and a classic token with only `read:packages`.
 
@@ -564,7 +525,6 @@ Where it runs:
 |---|---|
 | `thyra zot up` / `down` | here, as a container (podman or docker); its images in `.thyra/zot/data` |
 | `thyra zot bundle <folder> --address nas.lan` | a folder with `compose.yaml`, the config, logins and certificate, to copy to a NAS or any container host and `docker compose up -d` |
-| `thyra zot cluster --address <LB IP>` | in the cluster: zot's Helm chart (a HelmRelease for Flux under `clusters/<name>/zot/`, else values for `helm`), and its Secret, made by thyra in the cluster, never in git |
 
 A laptop goes away, so a zot that bootstrap started there is for the bootstrap.
 Moving it is a new address in `registry-cache.yaml`: the command for the new place
@@ -663,7 +623,7 @@ default the one Thyra's Talos library ships). Left out, it would follow Thyra's 
 
 Talos API access for tuppr means a standing `os:admin` grant: anyone who can run a pod in
 `system-upgrade` can do anything on every machine. Thyra itself has admin access only
-while you have unlocked it. Keep that namespace to tuppr.
+while a sync, serve or bootstrap runs on your machine. Keep that namespace to tuppr.
 
 #### Reinstalls: a new schematic or installer
 
@@ -756,15 +716,17 @@ from its boot medium.
 ## Running Thyra
 
 `thyra bootstrap` runs Thyra for as long as it needs it. Afterwards, in your cluster's
-repository, `thyra serve` runs it again with the same settings (from `.thyra/`): to enrol
-more machines, or to leave it running and `thyra unlock` it. Machines reach it at the
-Context's `spec.thyra.url`, so that address has to stay yours: a DNS name you can move
-later, or your machine's IP with a private CA.
+repository, `thyra serve` runs it again with the same settings (from `.thyra/`), to enrol
+more machines. It holds the secrets bundle in memory while it runs (`--hold`, 12 hours
+at most by default), hands each machine listed in git its config, and syncs the signed
+head, which adopts a machine once it has installed. Stop it when the machines are in.
+Machines reach it at the Context's `spec.thyra.url`, so that address has to stay yours:
+your machine's IP, or a name that points at it.
 
 Adding a machine later is the same as at the start, by hand: `thyra node iso <name>`,
 `thyra node flash <name> <disk>`, boot it, `thyra machines` to see it pending with its
 uuid and the address it was seen from, then a `Machine` in `talos/machines/<name>.yaml`
-with its `tokenSha256` (`thyra node token <name>`), a signed commit, and `thyra unlock`.
+with its `tokenSha256` (`thyra node token <name>`), a signed commit, and `thyra serve`.
 The address Thyra sees is the machine's own when nothing sits in between. Behind a NAT or
 a proxy, take it from the machine's console or your DHCP server's leases, by the MAC.
 
@@ -774,168 +736,39 @@ so they expire: after 12 hours unless you ask for longer (a week at most).
 
 Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/secure-boot.md).
 
-### Certificates: public or private CA
+### Certificates: a private CA
 
 Machines fetch their configs from Thyra over HTTPS, so they have to trust its
-certificate. There are two ways (`--tls`, kept as `spec.thyra.tls` in the Context):
+certificate. `thyra init` makes a CA in `.thyra/ca/` once, and a certificate for Thyra
+that it signs, and:
 
-- **Public (`acme`).** Thyra gets a Let's Encrypt certificate through a DNS-01 challenge
-  at Cloudflare, for the name in `--thyra-url`. Machines trust it out of the box, nothing
-  has to be built into their ISOs, and nothing needs renewing by hand. Put a Cloudflare
-  token (Zone:DNS:Edit, ideally on a spare zone that `_acme-challenge.<name>` is a CNAME
-  to) in `CF_DNS_API_TOKEN` when you run `thyra init` (it is kept in
-  `.thyra/cloudflare-token`), and point the name at your machine on the machines'
-  network. A local DNS record is enough, since only the challenge is public.
-- **Private CA (`private-ca`, the default when Thyra's address is an IP).** For when
-  there is no public domain or DNS API, or you'd rather not depend on one. It works for
-  the whole lifecycle, not only testing. `thyra init` makes a CA in `.thyra/ca/` once,
-  and a certificate for Thyra that it signs, and:
-  - `thyra serve` (and bootstrap's Thyra) serves that certificate,
-  - the CLI trusts the CA (`THYRA_CA_CERT`), not through the system's trust store,
-  - `thyra node iso` adds a `talos.config.early` kernel argument that carries the CA as
-    a `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the
-    machine trusts Thyra from its first boot. The CA certificate is public, so this is
-    safe. `thyra node iso` refuses when the certificate doesn't name Thyra's address.
+- `thyra serve` (and bootstrap's Thyra) serves that certificate,
+- the CLI trusts the CA (`THYRA_CA_CERT`), not through the system's trust store,
+- `thyra node iso` adds a `talos.config.early` kernel argument that carries the CA as a
+  `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the machine
+  trusts Thyra from its first boot. The CA certificate is public, so this is safe.
+  `thyra node iso` refuses when the certificate doesn't name Thyra's address.
 
-  The CA has an ECDSA P-384 key (`--key-type ecdsa-p256` for P-256), and the
-  certificates it signs use the same curve. Its key type is set when it is made, since
-  boot media carry it. ECDSA only: an RSA or ML-DSA CA certificate doesn't fit in a
-  kernel argument (an ML-DSA-65 one is about 5.5 KB; the x86 command line holds 2 KB).
-  Connections already use hybrid post-quantum key exchange (X25519MLKEM768), Go's
-  default since 1.24.
+The CA has an ECDSA P-384 key (`--key-type ecdsa-p256` for P-256), and the certificates
+it signs use the same curve. Its key type is set when it is made, since boot media carry
+it. ECDSA only: an RSA or ML-DSA CA certificate doesn't fit in a kernel argument (an
+ML-DSA-65 one is about 5.5 KB; the x86 command line holds 2 KB). Connections already use
+hybrid post-quantum key exchange (X25519MLKEM768), Go's default since 1.24.
 
-  `thyra ca [names...]` makes a new server certificate, e.g.
-  `thyra ca thyra.example.com 192.0.2.5 192.0.2.20` for the name, your machine's IP and
-  the cluster's LoadBalancer IP. It lasts 397 days; run `thyra ca` again to renew it (the
-  CA stays). Thyra reloads the files every hour, so no restart is needed. The CA lasts
-  ten years. Back up `ca.key` with the secrets bundle: whoever holds it can mint
-  certificates the machines accept. A new CA means building the ISOs again.
-
-Switching from the private CA to Let's Encrypt later only means rebuilding the ISOs
-without it, since an installed machine doesn't fetch from Thyra again.
+`thyra ca [names...]` makes a new server certificate, e.g. `thyra ca thyra.example.com
+192.0.2.5` for a name and your machine's IP. It lasts 397 days; run `thyra ca` again to
+renew it (the CA stays). Thyra reloads the files every hour, so no restart is needed. The
+CA lasts ten years. Back up `ca.key` with the secrets bundle: whoever holds it can mint
+certificates the machines accept. A new CA means building the ISOs again.
 
 ### Secrets
 
 Nothing secret is committed: `.thyra/` holds the cluster's secrets bundle, Thyra's admin
-token and password hash, the node tokens, the private CA and the Secure Boot keys, and
-git ignores it. Thyra only ever gets the sha256 of the admin token, the bcrypt hash of
-the password (`thyra password` sets it; without one the web login is off), and the sha256
-of each node token. Registry logins for the machines (`registry-auth.yaml`) are lent with
-the bundle and held in memory, like it. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
+token, the node tokens, the private CA and the Secure Boot keys, and git ignores it.
+`thyra serve` only ever gets the sha256 of the admin token and of each node token.
+Registry logins for the machines (`registry-auth.yaml`) go with the bundle and are held
+in memory, like it. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
 be managed without the first, and machines trust the others.
-
-### Handover into the cluster
-
-Once the cluster is up and Flux runs, Thyra moves in.
-
-```mermaid
-sequenceDiagram
-  participant L as Thyra on the laptop
-  participant Y as You
-  participant F as Flux
-  participant C as Thyra in the cluster
-  participant D as DNS
-
-  Y->>C: kubectl create secret thyra/thyra<br/>(token hash, password hash, allowed_signers)
-  F->>C: Helm chart: Deployment, PVC,<br/>LoadBalancer Service, RBAC
-  C->>C: own certificate for the same name (DNS-01)
-  Y->>L: thyra handover, to the LB address
-  L->>C: PUT /v1/state (applied commit, redacted renders, no secrets)
-  L->>L: mark the state handed over: syncs from here are refused
-  Y->>D: thyra.example.com → the Service's address
-  Y->>C: thyra unlock
-  Note over L,C: every sync, from either, holds the<br/>kube-system/thyra-sync Lease
-```
-
-*The handover. Nodes keep asking the same name, so nothing on them changes.*
-
-Thyra is installed with its Helm chart (`charts/thyra`). Each `thyra/v*` release publishes
-the chart next to the image, as `oci://ghcr.io/vehagn/thyra/charts/thyra` with the same
-version: tag `thyra/v0.1.0` is chart `0.1.0`, which runs image `v0.1.0`. With Flux that is an
-`OCIRepository` and a `HelmRelease`. By hand it is
-
-```
-helm install thyra oci://ghcr.io/vehagn/thyra/charts/thyra --version 0.1.0 \
-  --namespace thyra --set domain=thyra.example.com \
-  --set repo.url=https://github.com/example/cluster
-```
-
-The values that matter are `domain` and `repo.url` (both required), `persistence.storageClass`,
-`service.annotations` (a fixed address for the DNS record) and `rbac.gateRules` (what the
-condition gates in `talos/rollout.yaml` read, e.g. Rook's `cephclusters`). See
-`charts/thyra/values.yaml`. `just thyra chart` lints and renders it as CI does.
-
-The chart reads its settings from a Secret `thyra/thyra` that you make, outside git:
-
-```
-kubectl create namespace thyra
-kubectl -n thyra create secret generic thyra \
-  --from-literal=THYRA_ADMIN_TOKEN_SHA256="$(tr -d '\n' < .thyra/admin-token | sha256sum | cut -d' ' -f1)" \
-  --from-literal=THYRA_ADMIN_PASSWORD_HASH="$(cat .thyra/password.bcrypt)" \
-  --from-file=allowed_signers="$HOME/.config/thyra/allowed_signers" \
-  --from-literal=THYRA_TLS=files --from-literal=THYRA_TLS_CERT=/etc/thyra/tls.crt \
-  --from-literal=THYRA_TLS_KEY=/etc/thyra/tls.key \
-  --from-file=tls.crt=.thyra/ca/server.crt --from-file=tls.key=.thyra/ca/server.key
-```
-
-(With Let's Encrypt, `CF_DNS_API_TOKEN` and `ACME_EMAIL` instead of the four TLS
-entries; for a private repository, `THYRA_REPO_TOKEN`.) Then `thyra handover --connect
-<LB address>:8443` moves the state, once it has checked that the remote has the commit
-applied from the laptop (push first, or `--force`).
-
-The Secret is made outside git on purpose. A signer list that came from the repository
-would let a commit trust itself. For the same reason, Flux should verify commit
-signatures with the same keys, since Flux deploys Thyra too.
-
-During the move both Thyras can see the cluster. Every sync, from either one, holds the
-`kube-system/thyra-sync` Lease and renews it while it runs, so the two can't roll out at
-the same time. Before the cluster has an API there is nothing to hold a lease in, and only
-the laptop exists.
-
-#### The status mirror: kubectl get tcluster,tmachine
-
-Once it runs in the cluster, Thyra publishes what it follows as `thyroros.dev` objects: the
-commit's Cluster, a Machine for each file in `machines/`, and the RolloutPolicy. Their
-spec is a copy of the signed commit; their status is Thyra's: the head and applied
-commits, the rollout and its step, the gates, how long the bundle is lent, and for each
-machine its planned action, enrolment, Talos version and installer. Each has the usual
-`Ready`, `Reconciling` and `Stalled` conditions, and each rollout step is an Event.
-
-```
-$ kubectl get tcluster,tmachine
-NAME                              TALOS     HEAD           PHASE   LENT UNTIL   READY   AGE
-cluster.thyroros.dev/home         v1.15.0   3f9c2a1b7d04   idle                 True    2d
-NAME                              ROLE           ADDRESS      TALOS     ACTION   READY   AGE
-machine.thyroros.dev/node-1       controlplane   192.0.2.11   v1.15.0   none     True    2d
-```
-
-So Flux or Argo CD can wait for the Cluster to be Ready before what depends on a Talos
-change (a `dependsOn` with a health check on `Cluster`), and `kubectl describe tmachine
-node-1` shows what happened to it.
-
-They are a mirror, never an input: Thyra never reads them back, so what it does still
-comes from signed commits alone. The chart's `ValidatingAdmissionPolicy` lets only Thyra's
-service account write them (cluster admins included: an edit would only make the mirror
-disagree with git); `mirror.writers` adds more. Whoever may view in a namespace may read
-them. The CRDs are in the chart's `crds/`, generated from `thyra/api/mirror` (`just thyra
-crds`); Helm installs them but never upgrades them, so with Flux set `install.crds` and
-`upgrade.crds` to `CreateReplace` in the HelmRelease. `mirror.enabled=false` turns it off,
-and without the CRDs Thyra just goes on without it. `thyra serve --publish true` writes it
-from a workstation too, with `.thyra/kubeconfig`.
-
-## Web page and CLI
-
-Thyra serves a small page at its URL, e.g. `https://thyra.example.com:8443/`. It
-shows the followed commit and its signer, the applied commit, the rollout's state, whether
-Thyra holds the bundle (with a **Lock now** button), each machine's planned action and the
-gates. Below that are the machines asking for a config, with their state, serial, MAC,
-address and token hash.
-
-The login is local to Thyra on purpose. Thyra has to work before there is a cluster, so it
-can't depend on an identity provider running in one. You log in as `admin` with the
-password from `thyra password`, and get an HttpOnly, Secure, SameSite=Strict cookie
-(`__Host-thyra`) for 12 hours. Sessions live in memory, so a restart logs you out. Five
-failed logins lock an address out for 15 minutes. The CLI uses the admin token instead.
 
 ### Commands
 
@@ -945,30 +778,27 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), this machine forgets the cluster, zot stops; `--scaffold` removes `talos/` too. Machines are not touched, and it refuses while `talos/machines/` names any, unless `--force` |
-| `thyra serve [--publish auto\|true\|false]` | the server: enrolment, web page, admin API, following the repository, and in the cluster the [status mirror](#the-status-mirror-kubectl-get-tclustertmachine) |
+| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `talos/` too. Machines are not touched, and it refuses while `talos/machines/` names any, unless `--force` |
+| `thyra serve [--hold 12h]` | the server, while you enrol machines: it holds the secrets, hands machines in git their configs, and syncs the signed head |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
-| `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
+| `thyra zot up\|down\|status\|config\|bundle` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
-| `thyra context [list\|use\|add\|remove\|current]` | the clusters thyra knows, and which one it acts on outside a repository |
 | `thyra render <name>… \| --all` | render and validate machine configs |
 | `thyra plan [--detailed-exitcode]` | what the signed head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled drift check |
 | `thyra status` | the rollout: state, machine, step and gates |
 | `thyra sync` | apply the signed head from here, in the foreground |
-| `thyra unlock [--ttl 2h]` / `thyra lock` | lend the bundle to a running Thyra, or take it back |
 | `thyra etcd bootstrap`, `thyra etcd snapshot` | start etcd, once; save a snapshot |
 | `thyra talosconfig`, `thyra kubeconfig` | mint your own short-lived access for `talosctl` and `kubectl` |
-| `thyra ca`, `thyra password` | Thyra's certificate from the private CA; the web login's password |
-| `thyra handover --url <other> [--connect host:port]` | move the state folder to another Thyra |
+| `thyra ca` | Thyra's certificate from the private CA |
 | `thyra machines`, `approve`, `revoke`, `forget` | the machine table, by hand |
-| `thyra cluster env`, `thyra version`, `thyra hash-password` | for scripts |
+| `thyra cluster env`, `thyra version` | for scripts |
 
 Outside a cluster repository, the commands that follow the repository take `--repo`,
 `--branch`, `--path`, `--allowed-signers`, `--state-dir` and `--secrets`, or
 `THYRA_REPO`, `THYRA_BRANCH` and so on, and the client commands take `--url` and
-`--token`, or `THYRA_URL` and `THYRA_ADMIN_TOKEN`. That is how Thyra's container runs.
+`--token`, or `THYRA_URL` and `THYRA_ADMIN_TOKEN`.
 
 ## Test lab
 
@@ -1044,11 +874,11 @@ The scenarios run in order, each building on the one before:
 | `sync-signed` | unsigned commits and commits signed by an unknown key are refused. A trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
 | `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
 | `upgrade` | a second schematic at the same Talos version plans an upgrade (a reinstall) everywhere. `thyra sync` drains, reinstalls and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
-| `handover` | `thyra handover` moves the lab's state to a second `thyra serve`. Syncs from the old state are refused, and the new Thyra, unlocked, rolls out the next commit by itself |
+| `serve` | a `thyra serve` holding the bundle rolls out a new signed commit by itself while it runs; stopped, it leaves a plan with nothing to do |
 | `reset` | `thyra node reset` wipes the last machine's STATE and EPHEMERAL partitions after it left etcd; it comes back in maintenance mode, and the next plan installs it again. Every plan in the lab also checks `--detailed-exitcode` |
 
-All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs last and
-leaves the lab's own state untouched, so every scenario can run again on the same lab.
+They run on three amd64 VMs in CI, in about ten minutes. `reset` runs last, and leaves
+the lab with one control plane fewer.
 
 Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
 `LAB_ARCH`, `LAB_SCHEMATIC` (a schematic file; vanilla Talos without), `LAB_TLS` (`private-ca` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
@@ -1083,38 +913,38 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 - **Removing a key from `allowed_signers` is how you revoke it.** The `valid-before`
   option is checked against the commit's own date, as git does, and whoever holds the key
   chooses that date.
-- **The admin token and the web password** are equal: either can approve any config for
-  a machine that is waiting to enrol, lock, and replace Thyra's state (the handover).
-  Neither can read the secrets bundle or reach an installed machine.
-- **The secrets bundle** is the cluster. Certificates minted from it (by a sync, an
-  unlock, `thyra talosconfig`) can't be revoked, only left to expire.
+- **The admin token** can approve any config for a machine that is waiting to enrol, and
+  revoke or forget one, while `thyra serve` runs. It can't read the secrets bundle or
+  reach an installed machine.
+- **The secrets bundle** is the cluster, and it sits beside your signing key on your
+  machine: the signature check guards against applying a commit you didn't sign (one an
+  agent or a colleague pushed), not against someone who holds your machine. Certificates
+  minted from the bundle (by a sync, `thyra talosconfig`) can't be revoked, only left to
+  expire.
 - **A boot medium holds its node's enrolment token**, with Secure Boot too: the token is
   signed, not hidden. Until the node has enrolled, whoever reads the medium can ask for
   its config, cluster keys included, while it is approved. After that Thyra serves that
   uuid nothing without a human.
 - `GET /v1/config` is open to the network by design and isn't rate limited. The token is
   256 bits, so guessing isn't the worry; filling the machine table (256 entries, pending
-  ones evicted first) is only a nuisance. The web login is limited to five failures per
-  address in 15 minutes, which behind a load balancer that hides client addresses is
-  shared by everyone. The chart's Service keeps them (`externalTrafficPolicy: Local`).
+  ones evicted first) is only a nuisance, and it lasts only while `thyra serve` runs.
 - An `http` gate fetches a URL from wherever Thyra runs. Gates come from signed commits,
   so that is as trusted as the rest of `talos/`.
 
 ## Caveats
 
-- Bootstrap, upgrades and the handover pass in the lab, but haven't been through on real hardware yet.
+- Bootstrap and reinstalls pass in the lab, but have only been through on one real machine so far.
 - `--flux-operator` writes Talos documents that render and validate, but Flux coming up
   from them isn't tested in the lab yet, and neither is tuppr installed by Flux from
   `--tuppr`, nor a `TalosUpgrade` or `KubernetesUpgrade` next to Thyra.
 - A `TalosUpgrade` or `KubernetesUpgrade` comes through Flux, which doesn't check commit
   signatures: version changes don't need a signed commit the way Thyra's do.
-- Flux applies whatever is on the branch: its `FluxInstance` can't check SSH commit
-  signatures. Protect the branch, or keep `talos/` in a repository Flux doesn't follow,
-  since an unsigned commit could otherwise change Thyra's own Deployment.
-- The DNS switch at the handover is done by hand.
+- Flux applies whatever is on the branch unless its `GitRepository` verifies commit
+  signatures (source-controller 1.9 and later take SSH keys; `FluxInstance` needs a patch
+  for it). Protect the branch until then.
 - Where etcd snapshots go, and how often, is open.
-- Thyra's own CRDs (a read-only status of the cluster's machines, kept up to date by the
-  Thyra in the cluster) are planned; desired state stays in signed git.
+- Nothing applies a signed commit until you run `thyra sync` (or `thyra serve`): there is
+  no Thyra in the cluster. `thyra plan --detailed-exitcode` on a schedule shows drift.
 
 ## Licence
 

@@ -96,7 +96,6 @@ func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
-	newClient := clientFlags(fs)
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -144,19 +143,7 @@ func cmdStatus(args []string) error {
 
 		r = stored(st)
 	default:
-		c, err := newClient()
-		if err != nil {
-			return errors.New("give --url for a running Thyra, --repo (with --allowed-signers and --state-dir) to work it out here, or --state-dir alone")
-		}
-
-		body, err := c.do("GET", "/v1/rollout", nil)
-		if err != nil {
-			return err
-		}
-
-		if err := json.Unmarshal(body, &r); err != nil {
-			return err
-		}
+		return errors.New("give --repo (with --allowed-signers and --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
 	}
 
 	if *output == "json" {

@@ -18,7 +18,7 @@ up:
 status:
     hack/lab/status.sh
 
-# Run the end-to-end scenarios against the lab: all, or one of token, enrol, bootstrap, sync-signed, gates, upgrade, handover
+# Run the end-to-end scenarios against the lab: all, or one of token, enrol, bootstrap, sync-signed, gates, upgrade, serve, reset
 e2e scenario="":
     hack/lab/e2e.sh {{scenario}}
 

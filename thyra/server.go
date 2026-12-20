@@ -1,20 +1,15 @@
 package main
 
 import (
-	"embed"
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
-
-	"github.com/vehagn/thyra/thyra/plan"
-	"github.com/vehagn/thyra/thyra/state"
 )
 
 var (
@@ -24,22 +19,19 @@ var (
 	labelPattern = regexp.MustCompile(`^[\x21-\x7e]{0,128}$`)
 )
 
-//go:embed web
-var webFS embed.FS
-
 // Server is the HTTP API. Machines call GET /v1/config; the machine list and actions need
-// the admin bearer token (CLI) or a web login session (page).
+// the admin bearer token.
 type Server struct {
 	store            *Store
-	auth             *Auth
 	adminTokenSHA256 string
 	maxConfigBytes   int64
 	defaultTTL       time.Duration
 	maxTTL           time.Duration
 	log              *slog.Logger
-	// watch follows the repository; nil when Thyra isn't given one.
+	// watch follows the checkout; nil when Thyra isn't given one.
 	watch *watcher
-	// vault holds the secrets bundle while it is lent; nil without a repository.
+	// vault holds the secrets bundle while thyra serve runs with it; nil without a
+	// repository.
 	vault *vault
 }
 
@@ -52,27 +44,10 @@ func (s *Server) Handler() http.Handler {
 
 	mux.HandleFunc("GET /v1/config", s.handleConfig)
 
-	// The web page is static and public; it logs in and then calls the API.
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFileFS(w, r, webFS, "web/index.html")
-	})
-	mux.Handle("GET /ui/", http.StripPrefix("/ui/", http.FileServerFS(mustSub(webFS, "web"))))
-
-	mux.Handle("POST /v1/login", sameOriginOnly(s.handleLogin))
-	mux.Handle("POST /v1/logout", sameOriginOnly(s.handleLogout))
-	mux.HandleFunc("GET /v1/session", s.handleSession)
-
 	mux.Handle("GET /v1/machines", s.admin(s.handleList))
 	mux.Handle("PUT /v1/machines/{uuid}/config", s.admin(s.handleApprove))
 	mux.Handle("DELETE /v1/machines/{uuid}/config", s.admin(s.handleRevoke))
 	mux.Handle("DELETE /v1/machines/{uuid}", s.admin(s.handleForget))
-
-	mux.Handle("GET /v1/plan", s.admin(s.handlePlan))
-	mux.Handle("GET /v1/rollout", s.admin(s.handleRollout))
-	mux.Handle("GET /v1/unlock", s.admin(s.handleUnlockStatus))
-	mux.Handle("PUT /v1/unlock", s.admin(s.handleUnlock))
-	mux.Handle("DELETE /v1/unlock", s.admin(s.handleLock))
-	mux.Handle("PUT /v1/state", s.admin(s.handleState))
 
 	return securityHeaders(mux)
 }
@@ -80,21 +55,12 @@ func (s *Server) Handler() http.Handler {
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		next.ServeHTTP(w, r)
 	})
-}
-
-func mustSub(fsys embed.FS, dir string) fs.FS {
-	sub, err := fs.Sub(fsys, dir)
-	if err != nil {
-		panic(err)
-	}
-
-	return sub
 }
 
 // handleConfig is called by Talos with talos.config=https://<host>/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<token>.
@@ -249,44 +215,8 @@ func (s *Server) handleForget(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handlePlan is the latest plan for the followed branch: what a sync would change.
-func (s *Server) handlePlan(w http.ResponseWriter, _ *http.Request) {
-	if p, _, ok := s.watched(w); ok {
-		writeJSON(w, http.StatusOK, p)
-	}
-}
-
-// handleRollout is the rollout: the sync in progress, or what is waiting for one.
-func (s *Server) handleRollout(w http.ResponseWriter, _ *http.Request) {
-	if _, r, ok := s.watched(w); ok {
-		writeJSON(w, http.StatusOK, r)
-	}
-}
-
-func (s *Server) watched(w http.ResponseWriter) (*plan.Plan, *state.Rollout, bool) {
-	if s.watch == nil {
-		http.Error(w, "not following a repository (THYRA_REPO)", http.StatusNotFound)
-
-		return nil, nil, false
-	}
-
-	p, r, errText := s.watch.snapshot()
-	if p == nil {
-		if errText == "" {
-			errText = "no plan yet"
-		}
-
-		http.Error(w, errText, http.StatusServiceUnavailable)
-
-		return nil, nil, false
-	}
-
-	return p, r, true
-}
-
 // admin lets a request through with "Authorization: Bearer <token>" matching the configured
-// sha256 (the CLI), or with a web login session (the page). Session writes must also come
-// from the page itself.
+// sha256.
 func (s *Server) admin(next http.HandlerFunc) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
@@ -295,14 +225,6 @@ func (s *Server) admin(next http.HandlerFunc) http.Handler {
 
 				return
 			}
-		} else if s.auth.session(r) {
-			if r.Method == http.MethodGet {
-				next(w, r)
-			} else {
-				sameOriginOnly(next).ServeHTTP(w, r)
-			}
-
-			return
 		}
 
 		s.log.Warn("admin request rejected", "path", r.URL.Path, "remote", remoteIP(r))

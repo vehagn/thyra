@@ -35,19 +35,13 @@ func allowedSignersDefault() string {
 }
 
 // findWorkspace is the workspace the current folder is in: THYRA_WORKSPACE if set (off:
-// none), else .thyra in this folder or one above it, else the current cluster in
-// ~/.config/thyra/config.yaml (thyra context).
+// none), else .thyra in this folder or one above it.
 func findWorkspace() (*workspace.Workspace, error) {
 	switch root := os.Getenv("THYRA_WORKSPACE"); root {
 	case "off":
 		return nil, workspace.ErrNotFound
 	case "":
-		w, err := workspace.Find(".")
-		if errors.Is(err, workspace.ErrNotFound) {
-			return currentClusterWorkspace()
-		}
-
-		return w, err
+		return workspace.Find(".")
 	default:
 		return workspace.Open(root)
 	}
@@ -92,19 +86,15 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 		"THYRA_BRANCH":        w.Branch(),
 		"THYRA_PATH":          w.Path(),
 		"THYRA_STATE_DIR":     w.File(workspace.StateDir),
-		"THYRA_DATA":          w.File(workspace.StateDir),
 		"THYRA_SECRETS":       existing(w.File(workspace.SecretsBundle)),
 		"THYRA_REGISTRY_AUTH": existing(w.File(workspace.RegistryAuth)),
 		"THYRA_TALOSCONFIG":   existing(w.File(workspace.TalosConfig)),
 		"THYRA_KUBECONFIG":    existing(w.File(workspace.KubeConfig)),
 		"THYRA_URL":           spec.Thyra.URL,
 		"THYRA_LISTEN":        spec.Thyra.Listen,
-		"ACME_EMAIL":          spec.Thyra.ACMEEmail,
 	}
 
 	if u, err := url.Parse(spec.Thyra.URL); err == nil && u.Hostname() != "" {
-		e["THYRA_DOMAIN"] = u.Hostname()
-
 		// Thyra here listens on the port machines reach it at, unless told otherwise.
 		if e["THYRA_LISTEN"] == "" && u.Port() != "" {
 			e["THYRA_LISTEN"] = ":" + u.Port()
@@ -117,23 +107,18 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 	}
 
 	for k, file := range map[string]string{
-		"THYRA_ADMIN_PASSWORD_HASH": workspace.PasswordHash,
-		"CF_DNS_API_TOKEN":          workspace.CloudflareToken,
-		"THYRA_REPO_TOKEN":          workspace.RepoToken,
+		"THYRA_REPO_TOKEN": workspace.RepoToken,
 	} {
 		if v, err := w.ReadSecret(file); err == nil {
 			e[k] = v
 		}
 	}
 
-	switch spec.Thyra.TLS {
-	case v1alpha1.TLSPrivateCA:
+	if spec.Thyra.TLS == "" || spec.Thyra.TLS == v1alpha1.TLSPrivateCA {
 		e["THYRA_TLS"] = "files"
 		e["THYRA_TLS_CERT"] = w.File(workspace.CADir, "server.crt")
 		e["THYRA_TLS_KEY"] = w.File(workspace.CADir, "server.key")
 		e["THYRA_CA_CERT"] = existing(w.File(workspace.CADir, "ca.crt"))
-	case v1alpha1.TLSACME:
-		e["THYRA_TLS"] = "acme"
 	}
 
 	return e

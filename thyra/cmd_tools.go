@@ -571,39 +571,6 @@ func defaultCertNames(rawURL string) []string {
 	return names
 }
 
-// cmdPassword sets the web login's password: only its bcrypt hash is kept, in
-// .thyra/password.bcrypt.
-func cmdPassword(args []string) error {
-	fs := flag.NewFlagSet("password", flag.ContinueOnError)
-
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	pw, err := newPrompter(false).password("New password for Thyra's web login, user admin (12 to 72 characters)", checkPassword)
-	if err != nil {
-		return err
-	}
-
-	h, err := bcryptHash(pw)
-	if err != nil {
-		return err
-	}
-
-	if err := workspace.WritePrivate(w.File(workspace.PasswordHash), []byte(h+"\n")); err != nil {
-		return err
-	}
-
-	item(w.File(workspace.PasswordHash), "its bcrypt hash; a running Thyra uses it once restarted")
-
-	return nil
-}
-
 // localAddress is this machine's address on the network that leads to the internet: the
 // address machines on the same network reach it at, as a guess for Thyra's URL.
 func localAddress() string {

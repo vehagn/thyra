@@ -46,7 +46,6 @@ const (
 	KindMachine       = "Machine"
 	KindRolloutPolicy = "RolloutPolicy"
 	KindContext       = "Context"
-	KindUserConfig    = "UserConfig"
 )
 
 // Roles a Machine can have.
@@ -262,8 +261,6 @@ func (r *RolloutPolicy) typeMeta() *TypeMeta { return &r.TypeMeta }
 func (r *RolloutPolicy) name() string        { return r.Metadata.Name }
 func (c *Context) typeMeta() *TypeMeta       { return &c.TypeMeta }
 func (c *Context) name() string              { return c.Metadata.Name }
-func (u *UserConfig) typeMeta() *TypeMeta    { return &u.TypeMeta }
-func (u *UserConfig) name() string           { return u.Metadata.Name }
 
 // SchematicID is the Image Factory ID of the cluster's schematic.
 func (s *TalosSpec) SchematicID() (string, error) {
@@ -410,59 +407,17 @@ type RepositorySpec struct {
 type ThyraSpec struct {
 	// URL the CLI reaches Thyra at. Empty: the Cluster's spec.enrolment.url.
 	URL string `yaml:"url,omitempty" json:"url,omitempty"`
-	// TLS is where Thyra's certificate comes from when it runs here: acme (a public
-	// certificate from Let's Encrypt through Cloudflare DNS) or private-ca (a CA of your
-	// own in .thyra/ca, whose certificate boot media carry).
+	// TLS is where Thyra's certificate comes from when it runs here: private-ca, a CA of
+	// your own in .thyra/ca, whose certificate boot media carry. Empty means the same.
 	TLS string `yaml:"tls,omitempty" json:"tls,omitempty"`
-	// ACMEEmail is the Let's Encrypt account's email (acme).
-	ACMEEmail string `yaml:"acmeEmail,omitempty" json:"acmeEmail,omitempty"`
 	// Listen is the address Thyra listens on here. Default :8443.
 	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
 }
 
 // TLS modes of ThyraSpec.
 const (
-	TLSACME      = "acme"
 	TLSPrivateCA = "private-ca"
 )
-
-// UserConfig is a person's own settings on a workstation, for every cluster: the clusters
-// they work on (so thyra works outside their repositories), and defaults for thyra init.
-// It lives in ~/.config/thyra/config.yaml ($XDG_CONFIG_HOME), never in git.
-type UserConfig struct {
-	TypeMeta `yaml:",inline" json:",inline"`
-	Metadata ObjectMeta     `yaml:"metadata" json:"metadata"`
-	Spec     UserConfigSpec `yaml:"spec" json:"spec"`
-}
-
-// UserConfigSpec is a UserConfig's settings.
-type UserConfigSpec struct {
-	// CurrentCluster is the cluster commands act on outside every cluster repository.
-	CurrentCluster string `yaml:"currentCluster,omitempty" json:"currentCluster,omitempty"`
-	// Clusters are the cluster repositories on this workstation that thyra knows.
-	Clusters []KnownCluster `yaml:"clusters,omitempty" json:"clusters,omitempty"`
-	// Defaults fill in thyra init's and thyra bootstrap's flags that are not given.
-	Defaults InitDefaults `yaml:"defaults,omitempty" json:"defaults,omitzero"`
-}
-
-// KnownCluster is a cluster repository's checkout, the folder with .thyra/.
-type KnownCluster struct {
-	Name string `yaml:"name" json:"name"`
-	Path string `yaml:"path" json:"path"`
-}
-
-// InitDefaults are a person's usual answers to thyra init.
-type InitDefaults struct {
-	Arch         string `yaml:"arch,omitempty" json:"arch,omitempty"`
-	TLS          string `yaml:"tls,omitempty" json:"tls,omitempty"`
-	ACMEEmail    string `yaml:"acmeEmail,omitempty" json:"acmeEmail,omitempty"`
-	SecureBoot   *bool  `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`
-	Installer    string `yaml:"installer,omitempty" json:"installer,omitempty"`
-	FluxOperator *bool  `yaml:"fluxOperator,omitempty" json:"fluxOperator,omitempty"`
-	Tuppr        *bool  `yaml:"tuppr,omitempty" json:"tuppr,omitempty"`
-	// Zot is the registry cache's address, or here.
-	Zot string `yaml:"zot,omitempty" json:"zot,omitempty"`
-}
 
 // NewContext is a Context with its type filled in.
 func NewContext(name string, spec ContextSpec) *Context {

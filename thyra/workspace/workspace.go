@@ -6,9 +6,7 @@
 //	  context.yaml          Context: the repository, branch and folder; how Thyra runs here
 //	  cluster-secrets.yaml  the Talos secrets bundle (back it up)
 //	  admin-token           the bearer token for Thyra's admin API
-//	  password.bcrypt       the bcrypt hash of the web login's password
-//	  ca/                   a private CA and Thyra's certificate (private-ca)
-//	  cloudflare-token      for a Let's Encrypt certificate through Cloudflare DNS (acme)
+//	  ca/                   a private CA and Thyra's certificate
 //	  repo-token            read access to a private repository, for Thyra
 //	  registry-auth.yaml    logins the machines pull images with
 //	  zot/                  the registry cache's config, logins, certificate and data
@@ -40,22 +38,20 @@ const DirName = ".thyra"
 
 // Files in the folder.
 const (
-	ContextFile     = "context.yaml"
-	SecretsBundle   = "cluster-secrets.yaml"
-	AdminToken      = "admin-token"
-	PasswordHash    = "password.bcrypt"
-	CADir           = "ca"
-	CloudflareToken = "cloudflare-token"
-	RepoToken       = "repo-token"
-	RegistryAuth    = "registry-auth.yaml"
-	ZotDir          = "zot"
-	SecureBootDir   = "secureboot"
-	NodesDir        = "nodes"
-	TalosConfig     = "talosconfig"
-	KubeConfig      = "kubeconfig"
-	StateDir        = "state"
-	ISODir          = "iso"
-	BuildDir        = "build"
+	ContextFile   = "context.yaml"
+	SecretsBundle = "cluster-secrets.yaml"
+	AdminToken    = "admin-token"
+	CADir         = "ca"
+	RepoToken     = "repo-token"
+	RegistryAuth  = "registry-auth.yaml"
+	ZotDir        = "zot"
+	SecureBootDir = "secureboot"
+	NodesDir      = "nodes"
+	TalosConfig   = "talosconfig"
+	KubeConfig    = "kubeconfig"
+	StateDir      = "state"
+	ISODir        = "iso"
+	BuildDir      = "build"
 )
 
 // Defaults for a Context's repository.
