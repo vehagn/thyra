@@ -298,6 +298,7 @@ flowchart TB
     direction LR
     c1["signed commit"] --> c2["thyra plan"] --> c3["thyra sync"] --> c4["rollout, one<br/>node at a time"]
     c5["more machines:<br/>thyra serve"]
+    c6["zot in the cluster:<br/>thyra zot cluster"]
   end
   s1 --> s2
 ```
@@ -525,10 +526,19 @@ Where it runs:
 |---|---|
 | `thyra zot up` / `down` | here, as a container (podman or docker); its images in `.thyra/zot/data` |
 | `thyra zot bundle <folder> --address nas.lan` | a folder with `compose.yaml`, the config, logins and certificate, to copy to a NAS or any container host and `docker compose up -d` |
+| `thyra zot cluster --address <LB IP>` | in the cluster: zot's Helm chart (a HelmRelease for Flux under `clusters/<name>/zot/`, else values for `helm`), and its Secret, which thyra puts in the cluster, never in git. Flux or helm runs zot; thyra only writes its config |
 
-A laptop goes away, so a zot that bootstrap started there is for the bootstrap.
-Moving it is a new address in `registry-cache.yaml`: the command for the new place
-rewrites it, and a signed commit and `thyra sync` (no reboot) points the machines there.
+A laptop goes away, so a zot that bootstrap started there is for the bootstrap, and for
+the times you run Thyra there. Moving it is a new address in `registry-cache.yaml`: the
+command for the new place rewrites it, and a signed commit and `thyra sync` (no reboot)
+points the machines there.
+
+In the cluster, zot pulls its own image and the CNI's through the mirrors that point at
+it; since a machine falls back to the registry when zot doesn't answer, that works. Pin
+the LoadBalancer IP (`--address`), give it a volume (`--storage-class`, one replica), and
+push your own installer to it with `thyra talos installer` before an upgrade: tuppr's
+controller looks the image up itself, so it needs the CA and a login, through its chart's
+values.
 
 ### Gates
 
@@ -783,7 +793,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
-| `thyra zot up\|down\|status\|config\|bundle` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
+| `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
 | `thyra render <name>… \| --all` | render and validate machine configs |
 | `thyra plan [--detailed-exitcode]` | what the signed head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled drift check |
