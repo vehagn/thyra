@@ -1,5 +1,5 @@
 // Package imager builds Talos boot media and installer images on this machine with the
-// Talos imager, run in a container (podman or docker), and pushes installer images.
+// imager of the Talos distribution (Talos Linux or HeimdallOS), run in a container (podman or docker), and pushes installer images.
 //
 // The imager builds from its own kernel and initramfs: whatever the Cluster's schematic
 // adds (official extensions, extra kernel arguments) is passed to it as arguments, so a
@@ -26,6 +26,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 )
 
@@ -63,7 +64,9 @@ func Engine() (string, error) {
 type Build struct {
 	// Engine runs the container; empty: Engine().
 	Engine string
-	// TalosVersion picks the imager, ghcr.io/siderolabs/imager:<version>.
+	// Distribution and TalosVersion pick the imager, e.g. ghcr.io/siderolabs/imager:<version>.
+	// An empty Distribution is Talos.
+	Distribution string
 	TalosVersion string
 	Arch         string
 	// Kind is ISO, SecureBootISO, Installer or SecureBootInstaller.
@@ -80,7 +83,7 @@ type Build struct {
 }
 
 // Image is the imager's container image.
-func (b *Build) Image() string { return "ghcr.io/siderolabs/imager:" + b.TalosVersion }
+func (b *Build) Image() string { return distro.MustGet(b.Distribution).Imager(b.TalosVersion) }
 
 // File is the name of what the imager writes for the kind.
 func (b *Build) File() string {
@@ -162,13 +165,13 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 }
 
 // SchematicArgs are the imager arguments that stand for a schematic: every official
-// extension, pinned by digest from the Talos version's catalog, and the extra kernel
-// arguments.
-func SchematicArgs(ctx context.Context, talosVersion string, s *schematic.Schematic) ([]string, error) {
+// extension, pinned by digest from the catalog of a siderolabs/extensions release (for
+// Talos, its own version), and the extra kernel arguments.
+func SchematicArgs(ctx context.Context, extensionsVersion string, s *schematic.Schematic) ([]string, error) {
 	var args []string
 
 	if exts := s.Customization.SystemExtensions.OfficialExtensions; len(exts) > 0 {
-		refs, err := ExtensionImages(ctx, talosVersion, exts)
+		refs, err := ExtensionImages(ctx, extensionsVersion, exts)
 		if err != nil {
 			return nil, err
 		}
@@ -186,9 +189,9 @@ func SchematicArgs(ctx context.Context, talosVersion string, s *schematic.Schema
 }
 
 // ExtensionImages looks the named official extensions (siderolabs/i915, say) up in the
-// extensions catalog of a Talos version and returns their image references, pinned.
-func ExtensionImages(ctx context.Context, talosVersion string, names []string) ([]string, error) {
-	catalog, err := extensionCatalog(ctx, talosVersion)
+// catalog of a siderolabs/extensions release and returns their image references, pinned.
+func ExtensionImages(ctx context.Context, extensionsVersion string, names []string) ([]string, error) {
+	catalog, err := extensionCatalog(ctx, extensionsVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +201,7 @@ func ExtensionImages(ctx context.Context, talosVersion string, names []string) (
 	for _, n := range names {
 		ref, ok := catalog["ghcr.io/"+n]
 		if !ok {
-			return nil, fmt.Errorf("extension %s is not in the Talos %s catalog", n, talosVersion)
+			return nil, fmt.Errorf("extension %s is not in the siderolabs/extensions %s catalog", n, extensionsVersion)
 		}
 
 		refs = append(refs, ref)
@@ -209,8 +212,8 @@ func ExtensionImages(ctx context.Context, talosVersion string, names []string) (
 
 // extensionCatalog reads image-digests from ghcr.io/siderolabs/extensions:<version>: one
 // pinned reference a line, repository:tag@digest. The map is repository → reference.
-func extensionCatalog(ctx context.Context, talosVersion string) (map[string]string, error) {
-	image := "ghcr.io/siderolabs/extensions:" + talosVersion
+func extensionCatalog(ctx context.Context, version string) (map[string]string, error) {
+	image := "ghcr.io/siderolabs/extensions:" + version
 
 	img, err := crane.Pull(image, crane.WithContext(ctx))
 	if err != nil {

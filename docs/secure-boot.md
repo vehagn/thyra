@@ -5,7 +5,7 @@ Talos this means a Unified Kernel Image (UKI): the kernel, the initramfs and the
 command line in one file, signed as a whole. Thyra's recipes can sign every boot image
 and installer with keys of your own. It is optional and off by default
 (`secureBoot: false` in the Cluster's `spec.talos`), and nothing here is specific to one kind of
-hardware.
+hardware, nor to one distribution: HeimdallOS's imager signs with your keys the same way.
 
 ## Why our own keys
 
@@ -23,8 +23,8 @@ image, and not a Linux USB stick signed by Microsoft (unless you choose otherwis
 | | Without Secure Boot | With Secure Boot |
 |---|---|---|
 | Boot ISO (`thyra node iso`) | `iso`, token added as a kernel argument | `secureboot-iso`, token in the signed UKI command line |
-| Installer | Image Factory's, for the schematic | Ours, signed: `thyra talos installer` pushes it to `spec.talos.installer` |
-| Upgrades | tuppr upgrades from the Factory installer | tuppr upgrades from `<installer>:<version>`, which must be pushed first |
+| Installer | Image Factory's, for the schematic (HeimdallOS: ours, unsigned) | Ours, signed: `thyra talos installer` pushes it to `spec.talos.installer` |
+| Upgrades | tuppr upgrades from the Factory installer (HeimdallOS: ours, pushed first) | tuppr upgrades from `<installer>:<version>`, which must be pushed first |
 | Keys | none | `.thyra/secureboot/`, kept with the secrets bundle |
 
 Every machine installs from `TALOS_INSTALLER_IMAGE` (`talos/common/install.yaml`), which

@@ -11,8 +11,10 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/distro"
 )
 
 // Roles a machine can have.
@@ -255,6 +257,10 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.talos.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.Talos.Arch)
 	}
 
+	if err := validateDistribution(&inv.Spec.Talos); err != nil {
+		return fmt.Errorf("%s: %w", ClusterFile, err)
+	}
+
 	names, uuids := map[string]bool{}, map[string]bool{}
 
 	for _, m := range inv.Machines {
@@ -287,6 +293,34 @@ func (inv *Inventory) validate() error {
 		}
 
 		names[m.Name], uuids[m.UUID] = true, true
+	}
+
+	return nil
+}
+
+// validateDistribution checks what the Cluster's distribution needs: an installer of its
+// own without an Image Factory, and an extensions release when HeimdallOS takes official
+// extensions (its own versions are no siderolabs/extensions tags).
+func validateDistribution(t *v1alpha1.TalosSpec) error {
+	d, err := distro.Get(t.Distribution)
+	if err != nil {
+		return fmt.Errorf("spec.talos.%w", err)
+	}
+
+	if t.ExtensionsVersion != "" && !versionPattern.MatchString(t.ExtensionsVersion) {
+		return fmt.Errorf("spec.talos.extensionsVersion %q: want e.g. v1.15.0", t.ExtensionsVersion)
+	}
+
+	if !d.HasFactory() && (t.Installer == "" || strings.HasPrefix(t.Installer, "factory.talos.dev/")) {
+		return fmt.Errorf("spec.talos.installer: %s has no Image Factory, so machines install from an installer of "+
+			"your own: name its repository, e.g. <zot>/%s/installer, and thyra talos installer builds and pushes it", d.Title, d.Name)
+	}
+
+	if d.Name != distro.Talos && t.ExtensionsVersion == "" &&
+		len(t.Schematic.Customization.SystemExtensions.OfficialExtensions) > 0 {
+		return fmt.Errorf("spec.talos.extensionsVersion: %s builds no extensions, so name the siderolabs/extensions "+
+			"release built for the kernel %s %s carries (%s for %s)",
+			d.Title, d.Title, t.Version, distro.DefaultHeimdallOSExtensions, distro.DefaultHeimdallOSVersion)
 	}
 
 	return nil

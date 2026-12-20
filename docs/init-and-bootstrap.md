@@ -7,8 +7,8 @@ with double edges stop the run with an error.
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
 many read an environment variable too (`thyra init --help`). With `--yes`, or without
 a terminal, nothing is asked: each question takes its default, and a flag value that
-doesn't pass its check is an error. (Secure Boot without `--installer` then keeps the
-signed installer in zot here, as the wizard's default does, and Talos 1.15 or later gets a
+doesn't pass its check is an error. (Secure Boot or HeimdallOS without `--installer` then
+keeps the installer thyra builds in zot here, as the wizard's default does, and Talos 1.15 or later gets a
 post-quantum Talos API unless `--pqc=false`.) On a terminal, an answer that doesn't pass is asked
 again. Ctrl-C at any question ends the run (exit 130), and changes nothing the question
 was about; a second Ctrl-C during a slow step ends it at once. `thyra reset` starts the
@@ -43,21 +43,23 @@ flowchart TD
   scaf -- "there, but broken" --> errscaf[[error: fix it first]]
   scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
   name -- "not a-z, 0-9, -" --> name
-  name --> sb[/Secure Boot with your own keys? y/N/]
+  name --> dist[/Which Talos, talos or heimdallos?<br/>heimdallos: its own version and extensions release/]
+  dist -- "neither" --> dist
+  dist --> sb[/Secure Boot with your own keys? y/N/]
   sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
   pqcv -- no --> hasz
   pqcv -- yes --> pqq[/A post-quantum Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
   pqq --> hasz{zot in .thyra,<br/>or --zot?}
   hasz -- yes --> inst
-  hasz -- no --> zq[/Run a registry cache, zot?<br/>default: yes with Secure Boot/]
+  hasz -- no --> zq[/Run a registry cache, zot?<br/>default: yes with Secure Boot or HeimdallOS/]
   zq -- no --> inst
   zq -- yes --> zw[/Where the machines reach it:<br/>here, or host:port/]
   zw -- bad host or port --> zw
   zw --> inst
 
-  inst{Secure Boot,<br/>and no --installer?}
+  inst{Secure Boot or HeimdallOS,<br/>and no --installer?}
   inst -- no --> instset
-  inst -- yes --> repo[/Installer repository, no tag<br/>default zot/talos/installer with a cache/]
+  inst -- yes --> repo[/Installer repository, no tag<br/>default zot/talos/installer with a cache,<br/>zot/heimdallos/installer for HeimdallOS/]
   repo -- "a tag, a scheme, not a repository" --> repo
   repo --> instset
 
@@ -109,7 +111,7 @@ flowchart TD
   own -- "no, with extensions or kernel args" --> fac[register the schematic<br/>with the Image Factory] --> isos
   own -- yes --> there{Does its registry have<br/>this Talos version?}
   there -- yes --> isos
-  there -- no --> build[build it, signed with Secure Boot,<br/>and push it] --> isos
+  there -- no --> build[build it with the distribution's imager,<br/>signed with Secure Boot, and push it] --> isos
   there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
   unr -- no --> errinst[[error: the machines install from it]]
   unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> isos

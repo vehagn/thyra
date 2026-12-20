@@ -135,3 +135,64 @@ func TestWriteKeepsExisting(t *testing.T) {
 		}
 	}
 }
+
+// TestScaffoldHeimdallOS: a HeimdallOS cluster.yaml says its distribution and extensions
+// release, Renovate follows HeimdallOS's releases, and it loads as written.
+func TestScaffoldHeimdallOS(t *testing.T) {
+	root := t.TempDir()
+	v := values()
+	v.Distribution, v.TalosVersion, v.ExtensionsVersion = "heimdallos", "v1.15.0-heimdall.3", "v1.15.0-rc.0"
+	v.Installer = "192.0.2.5:5000/heimdallos/installer"
+
+	if _, err := Write(root, v); err != nil {
+		t.Fatal(err)
+	}
+
+	for file, wants := range map[string][]string{
+		"talos/cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
+			"depName=HeimdallOS/heimdall", "It has no Image Factory"},
+		"infrastructure/tuppr/upgrades/talos-upgrade.yaml": {"depName=HeimdallOS/heimdall", "version: v1.15.0-heimdall.3",
+			"pushes 192.0.2.5:5000/heimdallos/installer:<version>"},
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s: no %q:\n%s", file, want, data)
+			}
+		}
+	}
+
+	inv, err := render.LoadInventory(filepath.Join(root, "talos"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if inv.Spec.Talos.Distribution != "heimdallos" || inv.Spec.Talos.ExtensionsVersion != "v1.15.0-rc.0" {
+		t.Errorf("talos = %+v", inv.Spec.Talos)
+	}
+}
+
+// TestScaffoldTalosSaysNoDistribution: Talos, the default, writes no distribution line.
+func TestScaffoldTalosSaysNoDistribution(t *testing.T) {
+	root := t.TempDir()
+	v := values()
+	v.Distribution = "talos"
+
+	if _, err := Write(root, v); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "talos/cluster.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if s := string(data); strings.Contains(s, "distribution:") || strings.Contains(s, "extensionsVersion:") ||
+		!strings.Contains(s, "depName=siderolabs/talos") || !strings.Contains(s, "Empty: the Image Factory's installer") {
+		t.Errorf("cluster.yaml:\n%s", s)
+	}
+}

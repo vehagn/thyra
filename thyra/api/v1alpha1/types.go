@@ -4,8 +4,8 @@
 // Three kinds live in the cluster's git repository, in the folder Thyra follows:
 //
 //   - Cluster (cluster.yaml): what every machine shares: the Kubernetes endpoint, the
-//     Talos version, the Image Factory schematic, the installer, Secure Boot, and where
-//     machines enrol.
+//     Talos distribution and version, the Image Factory schematic, the installer, Secure
+//     Boot, and where machines enrol.
 //   - Machine (machines/<name>.yaml): one machine: its role, identity, address, and the
 //     Talos documents only it gets (spec.patches).
 //   - RolloutPolicy (rollout.yaml, optional): how changes roll out: gates and drains.
@@ -94,8 +94,19 @@ type ClusterSpec struct {
 
 // TalosSpec is the Talos every machine runs.
 type TalosSpec struct {
-	// Version, e.g. v1.15.0. Changing it upgrades the machines, one at a time.
+	// Distribution is which Talos: talos (Sidero Labs' Talos Linux, the default) or
+	// heimdallos (HeimdallOS, a community fork with the same API and machine
+	// configuration). It picks where the imager and installer-base come from. HeimdallOS
+	// has no Image Factory, so it needs an installer of your own (spec.talos.installer).
+	Distribution string `yaml:"distribution,omitempty" json:"distribution,omitempty"`
+	// Version, e.g. v1.15.0 or v1.15.0-heimdall.3. Changing it upgrades the machines, one
+	// at a time.
 	Version string `yaml:"version" json:"version"`
+	// ExtensionsVersion is the siderolabs/extensions release the official extensions are
+	// taken from. Empty: Version, which is right for Talos. HeimdallOS builds no
+	// extensions: name the release built against the kernel its images carry, e.g.
+	// v1.15.0-rc.0 for v1.15.0-heimdall.3.
+	ExtensionsVersion string `yaml:"extensionsVersion,omitempty" json:"extensionsVersion,omitempty"`
 	// Arch of the machines: amd64 (the default) or arm64.
 	Arch string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	// Schematic is an Image Factory schematic, as the Factory takes it: the system
@@ -103,8 +114,9 @@ type TalosSpec struct {
 	// the machines. Empty is vanilla Talos.
 	Schematic schematic.Schematic `yaml:"schematic,omitempty" json:"schematic,omitzero"`
 	// Installer is the repository (without a tag) machines install and upgrade from.
-	// Empty: the Image Factory's metal installer for the schematic. Secure Boot needs an
-	// installer of your own, signed with your keys.
+	// Empty: the Image Factory's metal installer for the schematic. Secure Boot, and a
+	// distribution without an Image Factory (HeimdallOS), need an installer of your own
+	// (thyra talos installer builds and pushes it).
 	Installer string `yaml:"installer,omitempty" json:"installer,omitempty"`
 	// SecureBoot builds signed boot media with your own keys.
 	SecureBoot bool `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`
@@ -265,6 +277,24 @@ func (c *Context) name() string              { return c.Metadata.Name }
 // SchematicID is the Image Factory ID of the cluster's schematic.
 func (s *TalosSpec) SchematicID() (string, error) {
 	return s.Schematic.ID()
+}
+
+// DistributionOrDefault is Distribution, talos when empty.
+func (s *TalosSpec) DistributionOrDefault() string {
+	if s.Distribution == "" {
+		return "talos"
+	}
+
+	return s.Distribution
+}
+
+// ExtensionsVersionOrDefault is the extensions release: ExtensionsVersion, else Version.
+func (s *TalosSpec) ExtensionsVersionOrDefault() string {
+	if s.ExtensionsVersion == "" {
+		return s.Version
+	}
+
+	return s.ExtensionsVersion
 }
 
 // ArchOrDefault is Arch, amd64 when empty.

@@ -74,6 +74,7 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--clone <url>`, `--branch <name>`, `--new-branch` | which repository and branch; by default the checkout you are in and its branch |
 | `--path talos` | the folder for `cluster.yaml`, e.g. `clusters/home/talos` for one per cluster |
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
+| `--distribution talos` or `heimdallos`, `--extensions-version` | which Talos: Talos Linux, or [HeimdallOS](#talos-linux-or-heimdallos), whose installer thyra builds (to `--installer`, else `<zot>/heimdallos/installer`); `--extensions-version` is the siderolabs/extensions release its extensions come from |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
 | `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
@@ -455,6 +456,42 @@ privileged Job pinned to the node can write the medium in place, sketched (untes
 names the medium by its `/dev/disk/by-id` name, so eMMC, USB and SD are the same Job, and
 it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 
+### Talos Linux or HeimdallOS
+
+`spec.talos.distribution` says which Talos the machines run: `talos`, Sidero Labs'
+[Talos Linux](https://www.talos.dev) (the default, left out of `cluster.yaml`), or
+`heimdallos`, [HeimdallOS](https://github.com/HeimdallOS/heimdall), a community fork that
+keeps Talos's API and machine configuration. Thyra, `talosctl` and tuppr talk to both the
+same way, and the Talos documents in `talos/` are the same. What differs is where the
+images come from:
+
+| | Talos Linux | HeimdallOS |
+|---|---|---|
+| imager and `installer-base` | `ghcr.io/siderolabs` | `ghcr.io/heimdallos` (amd64 only, for now) |
+| versions | `v1.15.0` | its own, e.g. `v1.15.0-heimdall.3` (Talos 1.15's API) |
+| Image Factory | yes | none: `spec.talos.installer` is required, and `thyra talos installer` builds it |
+| official extensions | `ghcr.io/siderolabs/extensions:<version>` | the same catalog, at `spec.talos.extensionsVersion` |
+
+HeimdallOS builds no extensions of its own yet. Its images carry the kernel of Sidero's
+pkgs, so the siderolabs/extensions release built against the same pkgs loads on it:
+`spec.talos.extensionsVersion: v1.15.0-rc.0` for `v1.15.0-heimdall.3`. Thyra refuses a
+HeimdallOS Cluster with official extensions and no `extensionsVersion`. Move the two
+versions together, by hand: the newest extensions are not always built for that kernel.
+
+A new HeimdallOS cluster:
+
+```sh
+thyra init --distribution heimdallos --zot here   # v1.15.0-heimdall.3, installer in zot
+```
+
+With tuppr, an upgrade swaps the tag of the installer a machine was installed from, so the
+new version's installer must be in the registry first: set the new version in
+`cluster.yaml`, run `thyra talos installer`, then let the version bump through (both
+versions are bumped by the same Renovate comment). Thyra doesn't move a running cluster
+from one distribution to the other: that is a `talosctl upgrade --image` to the other's
+installer on each machine, then a commit of the new `distribution`, `version` and
+`installer`, after which `thyra plan` shows nothing to do.
+
 ### Where Talos images come from
 
 A machine runs two images in its life, and both come from the Cluster's
@@ -465,15 +502,15 @@ registers it with the Factory, and `thyra bootstrap` does that for you.
 - **The boot ISO** is always built here (`thyra node iso`), as above, for
   `spec.talos.arch` (`amd64` unless you set `arm64`).
 - **The installer**, which is what ends up on the OS disk and what upgrades install, is
-  `TALOS_INSTALLER_IMAGE` in `talos/common/install.yaml`. By default that is the
-  [Image Factory](https://factory.talos.dev)'s:
+  `TALOS_INSTALLER_IMAGE` in `talos/common/install.yaml`. By default (Talos Linux) that is
+  the [Image Factory](https://factory.talos.dev)'s:
   `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`. `TALOS_FACTORY_URL`
   points `thyra talos schematic --register` at a self-hosted Image Factory instead.
 
 To run without Image Factory, or with Secure Boot, build the installer yourself: set
 `spec.talos.installer` to a repository the machines can pull from (the path, without the
-tag), and `thyra talos installer` builds it from Sidero's `installer-base` plus the
-schematic and pushes it as `<installer>:<version>`. `--push-to` (`TALOS_REGISTRY`)
+tag), and `thyra talos installer` builds it from the distribution's `installer-base`
+plus the schematic and pushes it as `<installer>:<version>`. `--push-to` (`TALOS_REGISTRY`)
 overrides where it is pushed, for when your laptop reaches the registry by another name
 than the machines do. A `host:port` registry is taken to speak plain HTTP, and the
 machines then need a `RegistryMirrorConfig` saying so
@@ -908,7 +945,9 @@ report `secureBoot: true` and run the schematic's extension and kernel argument;
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
 upgrade to a second signed installer too. It needs Linux with KVM, `swtpm`, `crane`,
 `ssh-keygen`, `kubectl` and a container engine that can run privileged containers, and CI
-runs it next to the lab. `WALK_SECUREBOOT=false` leaves Secure Boot out, and
+runs it next to the lab, once on Talos Linux and once on HeimdallOS
+(`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also run
+that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
 `just lab walkthrough destroy` removes everything.
 
 ## Security notes

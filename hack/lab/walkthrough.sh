@@ -14,8 +14,10 @@
 #
 # Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git, ssh-keygen,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3), WALK_SECUREBOOT
-# (true), WALK_UPGRADE (true: also roll out a second signed installer), and the lab's
-# LAB_MEMORY, LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
+# (true), WALK_UPGRADE (true: also roll out a second signed installer), WALK_DISTRIBUTION
+# (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
+# HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
+# LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
 unset THYRA_WORKSPACE
@@ -25,6 +27,17 @@ WALK_SECUREBOOT=${WALK_SECUREBOOT:-true}
 WALK_PQC=${WALK_PQC:-true}
 WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
+WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
+# The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
+# HeimdallOS keeps its API for.
+case $WALK_DISTRIBUTION in
+  talos) WALK_VERSION=$TALOS_VERSION ;;
+  heimdallos) WALK_VERSION=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.3} ;;
+  *) die "WALK_DISTRIBUTION is $WALK_DISTRIBUTION: want talos or heimdallos" ;;
+esac
+# An installer of our own: for Secure Boot, and for HeimdallOS, which has no Image Factory.
+own_installer=false
+if [ "$WALK_SECUREBOOT" = true ] || [ "$WALK_DISTRIBUTION" != talos ]; then own_installer=true; fi
 WALK_DIR="$PWD/build/walkthrough"
 # The VMs' state: a short path, because swtpm's control socket lives under it and a unix
 # socket path may be at most 107 characters.
@@ -106,15 +119,18 @@ mkdir -p "$repo"
   git remote add origin "$WALK_DIR/remote.git"
 )
 
-step "3. thyra init: Thyra at the lab bridge's address, with a private CA"
+step "3. thyra init: $WALK_DISTRIBUTION $WALK_VERSION, Thyra at the lab bridge's address, with a private CA"
 sbflags=()
 installer="$LAB_GATEWAY:$registry_port/talos/installer"
-[ "$WALK_SECUREBOOT" != true ] || sbflags=(--secure-boot --installer "$installer")
+[ "$own_installer" != true ] || sbflags=(--installer "$installer")
+[ "$WALK_SECUREBOOT" != true ] || sbflags+=(--secure-boot)
+distflags=(--distribution "$WALK_DISTRIBUTION")
+[ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
 pqcflags=()
 [ "$WALK_PQC" = true ] && pqcflags=(--pqc) || pqcflags=(--pqc=false)
-run init --yes --name walkthrough --talos-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
+run init --yes --name walkthrough "${distflags[@]}" --talos-version "$WALK_VERSION" --arch "$LAB_ARCH" \
   --thyra-url "https://$LAB_GATEWAY:8443" "${sbflags[@]}" "${pqcflags[@]}"
 if [ "$WALK_PQC" = true ]; then
   # ML-DSA-65's OID, for an openssl that doesn't know the name yet.
@@ -135,10 +151,15 @@ yq -i '.spec.enrolment.serial = false |
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
 # The install disk: the VMs' OS disk is virtio.
 perl -pi -e 's|match: .*|match: disk.transport == "virtio"|' "$repo/talos/common/install.yaml"
-run talos schematic --register
+# HeimdallOS has no Image Factory: its installer is the one thyra builds below.
+[ "$WALK_DISTRIBUTION" != talos ] || run talos schematic --register
 
-if [ "$WALK_SECUREBOOT" = true ]; then
-  step "Secure Boot: thyra init made the keys; thyra talos installer signs and pushes the installer"
+if [ "$own_installer" = true ]; then
+  if [ "$WALK_SECUREBOOT" = true ]; then
+    step "Secure Boot: thyra init made the keys; thyra talos installer signs and pushes the installer"
+  else
+    step "$WALK_DISTRIBUTION has no Image Factory: thyra talos installer builds and pushes the installer"
+  fi
   note "a registry on this machine, as the place the machines pull the installer from"
   nohup crane registry serve --address "0.0.0.0:$registry_port" > "$WALK_DIR/registry.log" 2>&1 &
   echo $! > "$WALK_DIR/registry.pid"
@@ -165,7 +186,7 @@ note "(in the background here, so that this script can power the VMs on when the
    > "$WALK_DIR/bootstrap.log" 2>&1 || rc=$?
  echo "$rc" > "$WALK_DIR/bootstrap.exit") &
 echo $! > "$WALK_DIR/bootstrap.pid"
-iso="$repo/.thyra/iso/shared-$TALOS_VERSION.iso"
+iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso"
 ca="$repo/.thyra/ca/ca.crt"
 bootstrap_failed() { [ -f "$WALK_DIR/bootstrap.exit" ]; }
 start=$SECONDS
@@ -215,7 +236,9 @@ for a in "${addrs[@]}"; do
   sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
   cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
   ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
-  note "$a: secureBoot=$sb extensions=$ext"
+  ver=$(talosctl -n "$a" -e "$a" get version -o json | jq -r '.spec.version')
+  note "$a: $ver secureBoot=$sb extensions=$ext"
+  [ "$ver" = "$WALK_VERSION" ] || die "$a runs $ver, not $WALK_DISTRIBUTION $WALK_VERSION"
   [ "$WALK_SECUREBOOT" != true ] || [ "$sb" = true ] || die "$a runs without Secure Boot"
   [[ "$cmdline" == *thyra.walkthrough=1* ]] || die "$a lacks the schematic's kernel argument: $cmdline"
   [[ ",$ext," == *,util-linux-tools,* ]] || die "$a lacks the schematic's extension: $ext"
@@ -228,7 +251,7 @@ zot_holds() {
   out=$(cd "$repo" && thyra zot status 2>&1)
   [[ "$out" == *"$1"* ]]
 }
-if [ "$WALK_SECUREBOOT" = true ]; then
+if [ "$own_installer" = true ]; then
   step "Check: the machines pulled the installer through zot"
   run zot status 2>&1 | sed 's/^/   | /'
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"

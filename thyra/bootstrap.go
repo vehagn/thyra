@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
@@ -68,7 +69,9 @@ type bootstrapOptions struct {
 	path         string
 	repoURL      string
 	name         string
+	distribution string
 	talosVersion string
+	extensions   string
 	arch         string
 	thyraURL     string
 	secureBoot   bool
@@ -103,7 +106,9 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.path, "path", workspace.DefaultPath, "folder in the repository for cluster.yaml and the Talos documents")
 	fs.StringVar(&o.repoURL, "repo-url", "", "URL Thyra in the cluster and Flux fetch the repository from (default: origin's)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
-	fs.StringVar(&o.talosVersion, "talos-version", defaultTalosVersion(), "Talos version")
+	fs.StringVar(&o.distribution, "distribution", distro.Talos, "which Talos: talos (Talos Linux) or heimdallos (HeimdallOS, a community fork with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here)")
+	fs.StringVar(&o.talosVersion, "talos-version", defaultTalosVersion(), "Talos version (with --distribution heimdallos: "+distro.DefaultHeimdallOSVersion+")")
+	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (the installer goes to --installer, else to zot here)")
@@ -157,7 +162,30 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 		}
 	}
 
+	d, err := distro.Get(o.distribution)
+	if err != nil {
+		return fmt.Errorf("--%w", err)
+	}
+
+	// HeimdallOS's versions are its own: the Talos library's is no HeimdallOS release, and
+	// its extensions come from the siderolabs/extensions release built for its kernel.
+	if d.Name == distro.HeimdallOS {
+		if !o.set["talos-version"] {
+			o.talosVersion = distro.DefaultHeimdallOSVersion
+		}
+
+		if !o.set["extensions-version"] {
+			o.extensions = distro.DefaultHeimdallOSExtensions
+		}
+	}
+
 	return nil
+}
+
+// ownInstaller reports whether the cluster needs an installer of its own: for Secure
+// Boot, or for a distribution without an Image Factory.
+func (o *bootstrapOptions) ownInstaller() bool {
+	return o.secureBoot || !distro.MustGet(o.distribution).HasFactory()
 }
 
 // defaultTalosVersion is the Talos version Thyra was built against.
@@ -237,7 +265,8 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	if err == nil {
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
-			"name", "talos-version", "kubernetes-version", "arch", "secure-boot", "installer", "flux-operator", "flux-path", "tuppr")
+			"name", "distribution", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
+			"installer", "flux-operator", "flux-path", "tuppr")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
 
@@ -424,20 +453,26 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		return nil, err
 	}
 
-	// Secure Boot needs an installer of our own. Without a repository for it, zot here
-	// keeps it, as the wizard offers by default.
-	if o.secureBoot && o.installer == "" {
-		if zotAddress(w, o) == "" {
-			o.zot = "here"
-			infof("Secure Boot without --installer: a registry cache (zot) here keeps the signed installer (--installer names another registry)")
+	// Secure Boot, and a distribution without an Image Factory, need an installer of our
+	// own. Without a repository for it, zot here keeps it, as the wizard offers by default.
+	if o.ownInstaller() && o.installer == "" {
+		why := "Secure Boot"
+		if d := distro.MustGet(o.distribution); !d.HasFactory() {
+			why = d.Title + " (no Image Factory)"
 		}
 
-		o.installer = zotAddress(w, o) + "/talos/installer"
+		if zotAddress(w, o) == "" {
+			o.zot = "here"
+			infof("%s without --installer: a registry cache (zot) here keeps the installer thyra builds (--installer names another registry)", why)
+		}
+
+		o.installer = zotAddress(w, o) + defaultInstallerPath(o)
 	}
 
 	v := scaffold.Values{
 		Name: name, TalosVersion: o.talosVersion, Arch: o.arch, EnrolmentURL: w.Context.Spec.Thyra.URL,
 		Installer: o.installer, SecureBoot: o.secureBoot, TalosPath: w.Path(),
+		Distribution: o.distribution, ExtensionsVersion: o.extensions,
 		KubernetesVersion: "v" + strings.TrimPrefix(orDefault(o.kubeVersion, render.DefaultKubernetesVersion()), "v"),
 	}
 
@@ -495,6 +530,27 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, name string) error {
 	var err error
 
+	if !o.set["distribution"] && p.interactive() {
+		hintf("Talos Linux comes from Sidero Labs; HeimdallOS is a community fork with the same API and")
+		hintf("machine configuration, and no Image Factory: thyra then builds its installer here")
+
+		if o.distribution, err = p.askValid("Which Talos, "+strings.Join(distro.Names(), " or "), o.distribution, checkDistribution); err != nil {
+			return err
+		}
+
+		if o.distribution == distro.HeimdallOS {
+			if !o.set["talos-version"] {
+				o.talosVersion = distro.DefaultHeimdallOSVersion
+			}
+
+			if !o.set["extensions-version"] {
+				o.extensions = distro.DefaultHeimdallOSExtensions
+			}
+
+			infof("HeimdallOS %s, with the extensions of siderolabs/extensions %s", o.talosVersion, o.extensions)
+		}
+	}
+
 	if !o.set["secure-boot"] {
 		if o.secureBoot, err = p.yesNo("Secure Boot, with signing keys of your own? Machines then boot only what you sign", false); err != nil {
 			return err
@@ -514,11 +570,11 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		hintf("a registry cache (zot) keeps every image the machines pull, so installs and upgrades")
 		hintf("don't fetch them again; the machines fall back to the registries when it's down")
 
-		if o.secureBoot {
-			hintf("it can hold your signed installer too, so you need no registry account")
+		if o.ownInstaller() {
+			hintf("it can hold the installer thyra builds too, so you need no registry account")
 		}
 
-		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", o.secureBoot)
+		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", o.ownInstaller())
 		if err != nil {
 			return err
 		}
@@ -535,14 +591,18 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 	cache := zotAddress(w, o)
 
-	if o.secureBoot && o.installer == "" && p.interactive() {
-		hintf("the installer is the image machines install and upgrade Talos from; with Secure Boot")
-		hintf("thyra builds it signed with your keys and pushes it to a repository in any OCI registry:")
+	if o.ownInstaller() && o.installer == "" && p.interactive() {
+		hintf("the installer is the image machines install and upgrade Talos from; thyra builds it")
+		if o.secureBoot {
+			hintf("signed with your keys and pushes it to a repository in any OCI registry:")
+		} else {
+			hintf("with the schematic's extensions and pushes it to a repository in any OCI registry:")
+		}
 		hintf("zot, Harbor, ghcr.io/<you>/talos-installer, docker.io/<you>/talos-installer, ...")
 
 		def := ""
 		if cache != "" {
-			def = cache + "/talos/installer"
+			def = cache + defaultInstallerPath(o)
 		}
 
 		for o.installer == "" {
@@ -1552,4 +1612,20 @@ func (b *bootstrapper) done() {
 		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
 		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
 	)
+}
+
+// defaultInstallerPath is where in zot the installer thyra builds goes: /talos/installer,
+// or /<distribution>/installer for another distribution.
+func defaultInstallerPath(o *bootstrapOptions) string {
+	if o.distribution == "" || o.distribution == distro.Talos {
+		return "/talos/installer"
+	}
+
+	return "/" + o.distribution + "/installer"
+}
+
+func checkDistribution(name string) error {
+	_, err := distro.Get(name)
+
+	return err
 }

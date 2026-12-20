@@ -3,7 +3,8 @@ name: e2e
 # The test lab (hack/lab/, README "Test lab") in CI. `quick` needs no VMs and runs on every
 # change. `lab` boots Talos VMs with KVM on the runner, no nesting, and runs every scenario:
 # on changes to the lab or Thyra, every night, and by hand. `walkthrough` sets a cluster up
-# as a new user would, with the thyra CLI (init, bootstrap, sync) and Secure Boot on.
+# as a new user would, with the thyra CLI (init, bootstrap, sync) and Secure Boot on, once
+# on Talos Linux and once on HeimdallOS.
 on:
   push:
     branches: [main]
@@ -31,6 +32,10 @@ env:
   # Pinned like the devcontainer. Update them together.
   TALOS_VERSION: v1.15.0-rc.0
   TALOSCTL_SHA256: efa65cd6be20d8ad0a406285d07163cb182ecf0af333c91e1740cc1dd555d736
+  # HeimdallOS keeps Talos's API: the same talosctl manages it. Its extensions come from
+  # the siderolabs/extensions release built for the kernel it carries.
+  HEIMDALLOS_VERSION: v1.15.0-heimdall.3
+  HEIMDALLOS_EXTENSIONS: v1.15.0-rc.0
   JUST_VERSION: 1.59.0
   JUST_SHA256: 409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e
   YQ_VERSION: v4.54.3
@@ -161,11 +166,17 @@ jobs:
         run: just lab destroy || true
 
   walkthrough:
+    name: walkthrough (${{ matrix.distribution }})
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [talos, heimdallos]
     env:
       # The imager needs a privileged container with loop devices: the runner's Docker.
       CONTAINER_CLI: docker
+      WALK_DISTRIBUTION: ${{ matrix.distribution }}
     steps:
       - name: Checkout
         run: |
@@ -214,7 +225,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()
         with:
-          name: walkthrough-logs
+          name: walkthrough-logs-${{ matrix.distribution }}
           path: logs/
       - name: Destroy
         if: always()

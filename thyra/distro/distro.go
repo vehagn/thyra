@@ -1,0 +1,101 @@
+// Package distro is which Talos the machines run: Sidero Labs' Talos Linux, or
+// HeimdallOS, a community fork that keeps Talos's API and machine configuration. The
+// two differ in where their images come from, not in how Thyra talks to the machines.
+package distro
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Names of the distributions, as spec.talos.distribution takes them.
+const (
+	Talos      = "talos"
+	HeimdallOS = "heimdallos"
+)
+
+// Defaults for a new HeimdallOS cluster. HeimdallOS builds no system extensions yet: its
+// images run Sidero's kernel, so the official extensions of the siderolabs/extensions
+// release built against that kernel load on it.
+const (
+	// renovate: datasource=github-releases depName=HeimdallOS/heimdall
+	DefaultHeimdallOSVersion = "v1.15.0-heimdall.3"
+	// DefaultHeimdallOSExtensions is the siderolabs/extensions release built against the
+	// pkgs (and so the kernel) DefaultHeimdallOSVersion carries: v1.15.0, as in its
+	// Makefile's PKGS. Move the two together, by hand.
+	DefaultHeimdallOSExtensions = "v1.15.0-rc.0"
+)
+
+// Distribution is where a Talos distribution's images come from.
+type Distribution struct {
+	// Name, as spec.talos.distribution takes it.
+	Name string
+	// Title, as people write it.
+	Title string
+	// Registry holds its imager and installer-base, e.g. ghcr.io/siderolabs.
+	Registry string
+	// Factory is its Image Factory, without a scheme; empty when it has none.
+	Factory string
+	// Releases is its GitHub repository, owner/name, for Renovate.
+	Releases string
+}
+
+var all = []Distribution{
+	{Name: Talos, Title: "Talos Linux", Registry: "ghcr.io/siderolabs", Factory: "factory.talos.dev", Releases: "siderolabs/talos"},
+	{Name: HeimdallOS, Title: "HeimdallOS", Registry: "ghcr.io/heimdallos", Releases: "HeimdallOS/heimdall"},
+}
+
+// Names lists the distributions, the default first.
+func Names() []string {
+	names := make([]string, 0, len(all))
+	for _, d := range all {
+		names = append(names, d.Name)
+	}
+
+	return names
+}
+
+// Get is the named distribution; empty is Talos.
+func Get(name string) (Distribution, error) {
+	if name == "" {
+		name = Talos
+	}
+
+	i := slices.IndexFunc(all, func(d Distribution) bool { return d.Name == name })
+	if i < 0 {
+		return Distribution{}, fmt.Errorf("distribution %q: want %s", name, strings.Join(Names(), " or "))
+	}
+
+	return all[i], nil
+}
+
+// MustGet is Get for a name already checked, such as a validated Cluster's.
+func MustGet(name string) Distribution {
+	d, err := Get(name)
+	if err != nil {
+		panic(err)
+	}
+
+	return d
+}
+
+// Imager is the imager of a version, which builds boot media and installers.
+func (d Distribution) Imager(version string) string { return d.Registry + "/imager:" + version }
+
+// InstallerBase is the installer an installer of our own is built from.
+func (d Distribution) InstallerBase(version string) string {
+	return d.Registry + "/installer-base:" + version
+}
+
+// HasFactory reports whether the distribution has an Image Factory to install from.
+func (d Distribution) HasFactory() bool { return d.Factory != "" }
+
+// FactoryURL is the Image Factory's address, https://<Factory>.
+func (d Distribution) FactoryURL() string {
+	if d.Factory == "" {
+		return ""
+	}
+
+	return "https://" + d.Factory
+}

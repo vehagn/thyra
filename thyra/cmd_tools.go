@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
@@ -127,6 +128,12 @@ func cmdSchematic(args []string) error {
 	}
 
 	if *register {
+		// HeimdallOS has no Image Factory: one of your own still takes --factory.
+		if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
+			return fmt.Errorf("%s has no Image Factory: its machines install from spec.talos.installer, "+
+				"which thyra talos installer builds (--factory names a Factory of your own)", d.Title)
+		}
+
 		ctx, stop := signalContext()
 		defer stop()
 
@@ -236,22 +243,23 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		return "", errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.Talos.Version, &spec.Talos.Schematic)
+	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), &spec.Talos.Schematic)
 	if err != nil {
 		return "", err
 	}
 
+	d := distro.MustGet(spec.Talos.Distribution)
 	b := &imager.Build{
-		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
+		Distribution: d.Name, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
 		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
-		Args: append([]string{"--base-installer-image", "ghcr.io/siderolabs/installer-base:" + spec.Talos.Version}, args...),
+		Args: append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
 	}
 
 	if spec.Talos.SecureBoot {
 		b.Kind = imager.SecureBootInstaller
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("building the %s for Talos %s", b.Kind, spec.Talos.Version))
+	file, err := runImager(ctx, b, fmt.Sprintf("building the %s for %s %s", b.Kind, d.Title, spec.Talos.Version))
 	if err != nil {
 		return "", err
 	}
@@ -358,7 +366,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return "", err
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.Talos.Version, &spec.Talos.Schematic)
+	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), &spec.Talos.Schematic)
 	if err != nil {
 		return "", err
 	}
@@ -383,7 +391,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	b := &imager.Build{
-		TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.ISO,
+		Distribution: spec.Talos.Distribution, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.ISO,
 		Out: w.File(workspace.BuildDir, "iso-"+name), SecureBootDir: w.File(workspace.SecureBootDir),
 	}
 

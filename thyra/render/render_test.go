@@ -177,10 +177,18 @@ func TestInventoryRejects(t *testing.T) {
 		"bad version":    {"cluster.yaml": testdocs.Cluster("https://x:6443", "1.14")},
 		"bad arch":       {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "arch: riscv64")},
 		"bad schematic":  {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "schematic:\n  customisation: {}")},
-		"no such class":  {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu"}})},
-		"bad class":      {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"GPU"}}), "classes/GPU/x.yaml": "machine: {}\n"},
-		"class twice":    {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu", "gpu"}}), "classes/gpu/x.yaml": "machine: {}\n"},
-		"patch a string": {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Patches: "- not a document"})},
+		"bad distro":     {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "distribution: flatcar")},
+		// HeimdallOS has no Image Factory, and no extensions of its own.
+		"heimdallos without installer": {"cluster.yaml": testdocs.Cluster("https://x:6443", heimdallVersion, "distribution: heimdallos")},
+		"heimdallos from the factory": {"cluster.yaml": testdocs.Cluster("https://x:6443", heimdallVersion,
+			"distribution: heimdallos", "installer: factory.talos.dev/metal-installer/abc")},
+		"heimdallos extensions without a release": {"cluster.yaml": testdocs.Cluster("https://x:6443", heimdallVersion,
+			"distribution: heimdallos", "installer: zot.example:5000/heimdallos/installer", heimdallExtensions)},
+		"bad extensions version": {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "extensionsVersion: latest")},
+		"no such class":          {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu"}})},
+		"bad class":              {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"GPU"}}), "classes/GPU/x.yaml": "machine: {}\n"},
+		"class twice":            {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Classes: []string{"gpu", "gpu"}}), "classes/gpu/x.yaml": "machine: {}\n"},
+		"patch a string":         {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Patches: "- not a document"})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -311,5 +319,50 @@ func TestSecretDocuments(t *testing.T) {
 
 	if !strings.Contains(string(res.Config), "kind: RegistryAuthConfig") || !strings.Contains(string(res.Config), "s3cret") {
 		t.Error("the registry login is not in the config")
+	}
+}
+
+const (
+	heimdallVersion    = "v1.15.0-heimdall.3"
+	heimdallExtensions = "schematic:\n  customization:\n    systemExtensions:\n      officialExtensions: [siderolabs/i915]"
+)
+
+// TestHeimdallOS: a HeimdallOS cluster with its own installer and the extensions release
+// built for its kernel loads, and its installer image is the one named, with its version.
+func TestHeimdallOS(t *testing.T) {
+	dir := t.TempDir()
+	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", heimdallVersion, "distribution: heimdallos",
+		"extensionsVersion: v1.15.0-rc.0", "installer: zot.example:5000/heimdallos/installer", heimdallExtensions))
+
+	inv, err := LoadInventory(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := inv.Spec.Talos.ExtensionsVersionOrDefault(); got != "v1.15.0-rc.0" {
+		t.Errorf("extensions version %s", got)
+	}
+
+	vars, err := inv.Vars()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, want := vars[VarInstallerImage], "zot.example:5000/heimdallos/installer:"+heimdallVersion; got != want {
+		t.Errorf("installer image %s, want %s", got, want)
+	}
+
+	r := newRenderer(t, dir)
+	r.TalosVersion, r.Vars = heimdallVersion, vars
+
+	res, err := r.Machine(inv.Cluster, Machine{Name: "a", Role: RoleControlPlane, UUID: "u1"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+
+	// The scaffold's install.yaml takes ${TALOS_INSTALLER_IMAGE}.
+	if !strings.Contains(string(res.Config), "zot.example:5000/heimdallos/installer:"+heimdallVersion) {
+		t.Errorf("the installer is not HeimdallOS's own:\n%s", res.Config)
 	}
 }

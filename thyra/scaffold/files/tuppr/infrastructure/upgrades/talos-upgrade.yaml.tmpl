@@ -5,11 +5,17 @@
 # machines install: Renovate bumps both with the same comment. Thyra waits while tuppr
 # has a node in flight, and reinstalls for a new schematic or installer at the version a
 # machine runs, so change those in a commit of their own.
+[[- if .Installer ]]
+#
+# tuppr upgrades a machine to the image it was installed from with the new tag, so push
+# that installer before you bump the version: thyra talos installer, with the new version
+# in cluster.yaml, builds and pushes [[ .Installer ]]:<version>.
+[[- end ]]
 apiVersion: tuppr.home-operations.com/v1alpha1
 kind: TalosUpgrade
 metadata:
   name: cluster
 spec:
   talos:
-    # renovate: datasource=github-releases depName=siderolabs/talos
+    # renovate: datasource=github-releases depName=[[ .Releases ]]
     version: [[ .TalosVersion ]]

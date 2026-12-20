@@ -18,6 +18,7 @@ import (
 	"strings"
 	"text/template"
 
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/render"
 )
 
@@ -50,6 +51,15 @@ type Values struct {
 	EnrolmentURL string
 	Installer    string
 	SecureBoot   bool
+	// Distribution is spec.talos.distribution; empty or talos writes none.
+	Distribution string
+	// DistributionTitle, Releases (owner/name on GitHub, for Renovate) and HasFactory
+	// describe it: Write fills them in.
+	DistributionTitle string
+	Releases          string
+	HasFactory        bool
+	// ExtensionsVersion is spec.talos.extensionsVersion; empty writes none.
+	ExtensionsVersion string
 	// TalosPath is the folder in the repository with cluster.yaml.
 	TalosPath string
 	// Flux, when set, adds the Flux Operator and a FluxInstance.
@@ -91,6 +101,17 @@ func Write(root string, v Values) ([]string, error) {
 	if v.KubernetesVersion == "" {
 		v.KubernetesVersion = render.DefaultKubernetesVersion()
 	}
+
+	d, err := distro.Get(v.Distribution)
+	if err != nil {
+		return nil, fmt.Errorf("scaffold: %w", err)
+	}
+
+	if v.Distribution == distro.Talos {
+		v.Distribution = "" // the default: cluster.yaml doesn't say it
+	}
+
+	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
 	trees := map[string]string{"files/talos": v.TalosPath}
 
