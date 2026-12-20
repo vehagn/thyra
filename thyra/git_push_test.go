@@ -1,0 +1,118 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// GitHub's and GitLab's hints to open a pull (merge) request go; anything else the
+// remote says stays.
+func TestPushFilter(t *testing.T) {
+	in := "remote: \n" +
+		"remote: Create a pull request for 'feature/new-homelab' on GitHub by visiting:\n" +
+		"remote:      https://github.com/vehagn/homelab/pull/new/feature/new-homelab\n" +
+		"remote: \n" +
+		"remote: To create a merge request for x, visit:\n" +
+		"remote:   https://gitlab.com/a/b/-/merge_requests/new?merge_request%5Bsource_branch%5D=x\n" +
+		"remote: warning: File big.iso is 52.00 MB\n" +
+		"error: failed to push some refs"
+
+	var out bytes.Buffer
+
+	f := &pushFilter{w: &out}
+	// In pieces, as a pipe hands them over.
+	for _, piece := range []string{in[:7], in[7:90], in[90:]} {
+		f.Write([]byte(piece))
+	}
+
+	f.flush()
+
+	want := "remote: warning: File big.iso is 52.00 MB\nerror: failed to push some refs"
+	if out.String() != want {
+		t.Errorf("got %q, want %q", out.String(), want)
+	}
+}
+
+// commitAndPush with --yes shows what it commits, commits it signed, and pushes the
+// branch to origin.
+func TestCommitAndPushShowsTheCommit(t *testing.T) {
+	if _, err := exec.LookPath("ssh-keygen"); err != nil {
+		t.Skip("no ssh-keygen")
+	}
+
+	isolateGit(t)
+
+	home := t.TempDir()
+	key := filepath.Join(home, "id_ed25519")
+	remote := filepath.Join(home, "remote.git")
+	dir := filepath.Join(home, "repo")
+
+	run := func(name string, args ...string) string {
+		t.Helper()
+
+		out, err := exec.Command(name, args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
+		}
+
+		return string(out)
+	}
+
+	run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", key)
+	run("git", "init", "-q", "--bare", remote)
+	run("git", "init", "-q", "-b", "feature/x", dir)
+
+	for _, kv := range [][2]string{
+		{"user.name", "Dev"}, {"user.email", "dev@example.com"}, {"gpg.format", "ssh"},
+		{"gpg.ssh.program", "ssh-keygen"}, {"user.signingkey", key + ".pub"},
+	} {
+		run("git", "-C", dir, "config", kv[0], kv[1])
+	}
+
+	run("git", "-C", dir, "remote", "add", "origin", remote)
+
+	if err := os.MkdirAll(filepath.Join(dir, "talos"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, content := range map[string]string{"talos/cluster.yaml": "kind: Cluster\n", ".gitignore": ".thyra/\n", "other.txt": "not mine\n"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	w := newTestWorkspace(t, dir, "feature/x")
+	b := &bootstrapper{o: &bootstrapOptions{}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
+
+	if err := b.commitAndPush("thyra bootstrap: cluster test"); err != nil {
+		t.Fatal(err)
+	}
+
+	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "talos/cluster.yaml") {
+		t.Errorf("committed: %s", files)
+	}
+
+	if got := strings.TrimSpace(run("git", "--git-dir", remote, "rev-parse", "feature/x")); got != strings.TrimSpace(run("git", "-C", dir, "rev-parse", "HEAD")) {
+		t.Errorf("remote feature/x is %s", got)
+	}
+
+	// Nothing new: no commit, no push, no error.
+	if err := b.commitAndPush("again"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
+	t.Helper()
+
+	return &workspace.Workspace{Root: root, Context: &v1alpha1.Context{
+		Spec: v1alpha1.ContextSpec{Repository: v1alpha1.RepositorySpec{Branch: branch, Path: "talos"}},
+	}}
+}

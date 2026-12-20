@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -1094,7 +1095,8 @@ func truncate(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// commitAndPush commits the cluster's folders, signed, and pushes them.
+// commitAndPush commits the cluster's folders, signed, and pushes them. It shows what
+// the commit holds first and, on a terminal without --yes, asks.
 func (b *bootstrapper) commitAndPush(message string) error {
 	paths := []string{b.w.Path(), ".gitignore"}
 
@@ -1104,16 +1106,32 @@ func (b *bootstrapper) commitAndPush(message string) error {
 		}
 	}
 
-	committed, err := b.g.commit(message, paths...)
+	changed, err := b.g.stage(paths...)
 	if err != nil {
 		return err
 	}
 
-	if committed {
+	push := !b.o.noPush && b.g.remoteURL() != ""
+
+	if changed {
+		ok, err := b.previewCommit(message, push, paths)
+		if err != nil {
+			return err
+		}
+
+		if !ok {
+			return fmt.Errorf("stopped before committing: the changes stay staged (git diff --cached; git restore --staged %s undoes that). "+
+				"Run thyra bootstrap again to commit them", strings.Join(paths, " "))
+		}
+
+		if err := b.g.commitStaged(message); err != nil {
+			return err
+		}
+
 		okf("signed commit: %s", ui.style(styleBold, message))
 	}
 
-	if b.o.noPush || b.g.remoteURL() == "" {
+	if !push {
 		return nil
 	}
 
@@ -1123,7 +1141,64 @@ func (b *bootstrapper) commitAndPush(message string) error {
 
 	infof("git push origin %s", b.w.Branch())
 
-	return b.g.interactive("push", "-q", "-u", "origin", b.w.Branch())
+	if err := b.g.push(b.w.Branch()); err != nil {
+		return err
+	}
+
+	okf("pushed to %s: Thyra follows this branch as it is, no pull request needed", ui.style(styleBold, b.w.Branch()))
+
+	return nil
+}
+
+// previewCommit shows what the commit would hold and asks whether to make it: d shows
+// the whole diff, then asks again. With --yes, or not on a terminal, it only shows.
+func (b *bootstrapper) previewCommit(message string, push bool, paths []string) (bool, error) {
+	summary, err := b.g.stagedSummary(paths...)
+	if err != nil {
+		return false, err
+	}
+
+	infof("the commit %s, on branch %s:", ui.style(styleBold, message), ui.style(styleBold, b.w.Branch()))
+
+	// git indents each line by one space; run trims the first one's.
+	for _, l := range strings.Split(summary, "\n") {
+		say("       %s", strings.TrimPrefix(l, " "))
+	}
+
+	if !b.p.interactive() {
+		return true, nil
+	}
+
+	question := "Commit it, signed"
+	if push {
+		question += ", and push to origin"
+	}
+
+	question += "? (d: show the diff)"
+
+	for {
+		fmt.Fprint(b.p.out, promptLine(question, "Y/n/d"))
+
+		line, err := b.p.readLine()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, err
+		}
+
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "", "y", "yes":
+			return true, nil
+		case "n", "no":
+			return false, nil
+		case "d", "diff":
+			if err := b.g.showStaged(paths...); err != nil {
+				return false, err
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			return false, nil
+		}
+	}
 }
 
 // installer pushes the installer of our own (Secure Boot, or spec.talos.installer)

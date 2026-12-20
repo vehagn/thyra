@@ -95,10 +95,13 @@ flowchart TD
   nodes[/How many machines, or their names<br/>--nodes; default 1/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
   nodes --> signk{Does allowed_signers (SSH) or<br/>allowed_pgp_keys.asc (GnuPG)<br/>trust your git signing key?}
-  signk -- yes --> commit
+  signk -- yes --> preview
   signk -- no --> addk[/Add it to ~/.config/thyra/allowed_signers<br/>or allowed_pgp_keys.asc?/]
   addk -- no --> errk[[error: Thyra acts only on signed commits]]
-  addk -- yes --> commit
+  addk -- yes --> preview
+  preview[/show the files the commit holds;<br/>commit and push? d shows the diff/]
+  preview -- no --> stopc[[stop: the changes stay staged]]
+  preview -- yes --> commit
   commit[signed commit of talos/ and clusters/;<br/>push, unless --no-push or no remote]
   commit --> zot{zot?}
   zot -- here --> zup[start it, or keep the one running]

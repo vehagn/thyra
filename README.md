@@ -50,8 +50,10 @@ edit the documents for your hardware.
 
 `thyra bootstrap` then goes the rest of the way, saying what it does as it goes:
 
-1. It commits `talos/` with a signed commit (your git signs it, the way you sign
-   everything else) and pushes it. Thyra only ever acts on commits signed by a key in
+1. It shows what it is about to commit (each file, new or changed; `d` shows the whole
+   diff), and on your yes commits `talos/` with a signed commit (your git signs it, the
+   way you sign everything else) and pushes it to the branch Thyra follows. Thyra follows
+   that branch as it is, so a branch of its own needs no pull request. Thyra only ever acts on commits signed by a key in
    `~/.config/thyra/allowed_signers` (SSH) or `allowed_pgp_keys.asc` (GnuPG), and
    bootstrap offers to add your signing key there.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that

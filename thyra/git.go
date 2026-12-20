@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -194,22 +195,115 @@ func (g gitRepo) staged() bool {
 	return err != nil
 }
 
-// commit stages paths and makes a signed commit of them, if anything changed. It reports
-// whether it committed.
-func (g gitRepo) commit(message string, paths ...string) (bool, error) {
+// stage stages paths and reports whether there is anything to commit.
+func (g gitRepo) stage(paths ...string) (bool, error) {
 	if _, err := g.run(append([]string{"add", "-A", "--"}, paths...)...); err != nil {
 		return false, err
 	}
 
-	if g.hasCommits() && !g.staged() {
-		return false, nil
+	return !g.hasCommits() || g.staged(), nil
+}
+
+// stagedSummary is what a commit of the index would hold: a file per line, with its
+// lines added and removed and whether it is new or gone.
+func (g gitRepo) stagedSummary(paths ...string) (string, error) {
+	if !g.hasCommits() {
+		return g.run(append([]string{"diff", "--cached", "--compact-summary", "--root", "--no-color", "--"}, paths...)...)
 	}
 
-	if err := g.interactive("commit", "-q", "-S", "-m", message); err != nil {
+	return g.run(append([]string{"diff", "--cached", "--compact-summary", "--find-renames", "--no-color", "--"}, paths...)...)
+}
+
+// showStaged shows the staged diff on the terminal, through git's pager.
+func (g gitRepo) showStaged(paths ...string) error {
+	cmd := exec.Command("git", append([]string{"-C", g.dir, "diff", "--cached", "--find-renames", "--"}, paths...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	return cmd.Run()
+}
+
+// commitStaged makes a signed commit of the index.
+func (g gitRepo) commitStaged(message string) error {
+	return g.interactive("commit", "-q", "-S", "-m", message)
+}
+
+// commit stages paths and makes a signed commit of them, if anything changed. It reports
+// whether it committed.
+func (g gitRepo) commit(message string, paths ...string) (bool, error) {
+	changed, err := g.stage(paths...)
+	if err != nil || !changed {
+		return false, err
+	}
+
+	if err := g.commitStaged(message); err != nil {
 		return false, err
 	}
 
 	return true, nil
+}
+
+// push pushes branch to origin, with the terminal attached for a passphrase or a touch.
+// The forge's "create a pull request" hint is left out: Thyra follows the branch itself,
+// so a branch of its own needs no pull request. Every other line of the remote is kept.
+func (g gitRepo) push(branch string) error {
+	cmd := exec.Command("git", "-C", g.dir, "push", "-q", "-u", "origin", branch)
+
+	f := &pushFilter{w: os.Stderr}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, f
+
+	err := cmd.Run()
+	f.flush()
+
+	if err != nil {
+		return fmt.Errorf("git push origin %s: %w", branch, err)
+	}
+
+	return nil
+}
+
+// pushFilter drops the pull (or merge) request hints GitHub and GitLab send on a push of
+// a new branch, and the blank remote lines around them.
+type pushFilter struct {
+	w   io.Writer
+	buf []byte
+}
+
+func (f *pushFilter) Write(p []byte) (int, error) {
+	f.buf = append(f.buf, p...)
+
+	for {
+		i := bytes.IndexByte(f.buf, '\n')
+		if i < 0 {
+			break
+		}
+
+		f.line(f.buf[:i+1])
+		f.buf = f.buf[i+1:]
+	}
+
+	return len(p), nil
+}
+
+func (f *pushFilter) flush() {
+	if len(f.buf) > 0 {
+		f.line(f.buf)
+		f.buf = nil
+	}
+}
+
+func (f *pushFilter) line(l []byte) {
+	if rest, ok := bytes.CutPrefix(l, []byte("remote:")); ok {
+		text := strings.ToLower(strings.TrimSpace(string(rest)))
+
+		switch {
+		case text == "",
+			strings.Contains(text, "pull request"), strings.Contains(text, "/pull/new/"),
+			strings.Contains(text, "merge request"), strings.Contains(text, "/merge_requests/new"):
+			return
+		}
+	}
+
+	f.w.Write(l)
 }
 
 func orDefault(s, def string) string {
