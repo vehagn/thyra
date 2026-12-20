@@ -465,6 +465,7 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	defer cleanup()
 
 	runner.Planner, runner.Log = w.planner, w.log
+	runner.Rerender = func(name, kube string) ([]byte, error) { return rollout.RenderMachine(res, bundle, docs, name, kube) }
 
 	w.log.Info("sync started", "commit", res.Plan.Hash)
 

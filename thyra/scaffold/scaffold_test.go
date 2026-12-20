@@ -14,9 +14,10 @@ import (
 
 func values() Values {
 	return Values{
-		Name: "home", TalosVersion: "v1.14.7", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
+		Name: "home", TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
 		TalosPath: "talos",
 		Flux:      &Flux{URL: "https://github.com/example/home.git", Branch: "main", Path: "clusters/home"},
+		Tuppr:     &Tuppr{},
 	}
 }
 
@@ -31,9 +32,26 @@ func TestScaffoldRenders(t *testing.T) {
 	}
 
 	for _, want := range []string{"talos/cluster.yaml", "talos/common/install.yaml", "talos/machines/README.md",
-		"talos/controlplane/flux-operator.yaml", "talos/controlplane/flux-instance.yaml", "clusters/home/README.md"} {
+		"talos/controlplane/flux-operator.yaml", "talos/controlplane/flux-instance.yaml", "clusters/home/README.md",
+		"talos/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
+		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/talos-upgrade.yaml",
+		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
 		if !strings.Contains(strings.Join(written, "\n"), want) {
 			t.Errorf("%s not written: %v", want, written)
+		}
+	}
+
+	// tuppr's upgrades start on the Cluster's versions, its chart is pinned, and the Flux
+	// Kustomizations point at where it went.
+	for file, want := range map[string]string{
+		"infrastructure/tuppr/upgrades/talos-upgrade.yaml":      "version: v1.14.7",
+		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml": "version: v1.35.2",
+		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + TupprChartVersion,
+		"clusters/home/tuppr.yaml":                              "path: ./infrastructure/tuppr/upgrades",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: no %q (%v):\n%s", file, want, err, data)
 		}
 	}
 
@@ -42,7 +60,8 @@ func TestScaffoldRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if inv.Cluster.Name != "home" || inv.Spec.Enrolment.URL != "https://192.0.2.5:8443" || inv.Cluster.Endpoint != "" {
+	if inv.Cluster.Name != "home" || inv.Spec.Enrolment.URL != "https://192.0.2.5:8443" || inv.Cluster.Endpoint != "" ||
+		inv.Cluster.KubernetesVersion != "v1.35.2" {
 		t.Fatalf("cluster = %+v, enrolment %q", inv.Cluster, inv.Spec.Enrolment.URL)
 	}
 
@@ -72,6 +91,10 @@ func TestScaffoldRenders(t *testing.T) {
 		cfg := string(res.Config)
 		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: FluxInstance") {
 			t.Errorf("%s: FluxInstance only on control planes:\n%s", m.Name, cfg)
+		}
+
+		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
+			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
 		}
 
 		if m.Role == render.RoleControlPlane && !strings.Contains(cfg, "flux-operator/releases/download/"+FluxOperatorVersion+"/install.yaml") {

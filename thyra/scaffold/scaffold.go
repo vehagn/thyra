@@ -17,10 +17,19 @@ import (
 	"path/filepath"
 	"strings"
 	"text/template"
+
+	"github.com/vehagn/thyra/thyra/render"
 )
 
 //go:embed files
 var files embed.FS
+
+// TupprChartVersion is the tuppr Helm chart the Flux documents install.
+// renovate: datasource=docker depName=ghcr.io/home-operations/charts/tuppr
+const TupprChartVersion = "0.5.16"
+
+// TupprPath is the folder Flux applies tuppr from, by default.
+const TupprPath = "infrastructure/tuppr"
 
 // FluxOperatorVersion is the Flux Operator release the Talos documents install.
 // renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
@@ -33,7 +42,10 @@ type Values struct {
 	// Endpoint is the Kubernetes API; empty until the first machine enrols.
 	Endpoint     string
 	TalosVersion string
-	Arch         string
+	// KubernetesVersion, with a v: written into cluster.yaml, so that it doesn't move with
+	// Thyra's releases. Default: the one Thyra's Talos library ships.
+	KubernetesVersion string
+	Arch              string
 	// EnrolmentURL is where machines reach Thyra from their boot media.
 	EnrolmentURL string
 	Installer    string
@@ -42,6 +54,17 @@ type Values struct {
 	TalosPath string
 	// Flux, when set, adds the Flux Operator and a FluxInstance.
 	Flux *Flux
+	// Tuppr, when set, grants tuppr the Talos API, and with Flux installs it with a
+	// TalosUpgrade and a KubernetesUpgrade.
+	Tuppr *Tuppr
+}
+
+// Tuppr is tuppr's install (github.com/home-operations/tuppr), which upgrades Talos and
+// Kubernetes.
+type Tuppr struct {
+	ChartVersion string
+	// Path is the folder Flux applies tuppr from: controller/ and upgrades/.
+	Path string
 }
 
 // Flux is the FluxInstance's sync.
@@ -57,11 +80,16 @@ type Flux struct {
 }
 
 // Write writes the scaffold into the checkout root: talos/ under v.TalosPath and, with
-// Flux, flux/clusters/ under v.Flux.Path. A file that exists is left as it is. It
+// Flux, flux/clusters/ under v.Flux.Path. With tuppr, its Talos API access, and with
+// Flux too, tuppr/clusters/ under v.Flux.Path and tuppr/infrastructure/ under v.Tuppr.Path. A file that exists is left as it is. It
 // returns the files it wrote, relative to root.
 func Write(root string, v Values) ([]string, error) {
 	if v.TalosPath == "" {
 		return nil, errors.New("scaffold: no TalosPath")
+	}
+
+	if v.KubernetesVersion == "" {
+		v.KubernetesVersion = render.DefaultKubernetesVersion()
 	}
 
 	trees := map[string]string{"files/talos": v.TalosPath}
@@ -75,9 +103,27 @@ func Write(root string, v Values) ([]string, error) {
 		trees["files/flux/clusters"] = v.Flux.Path
 	}
 
+	if v.Tuppr != nil {
+		if v.Tuppr.ChartVersion == "" {
+			v.Tuppr.ChartVersion = TupprChartVersion
+		}
+
+		if v.Tuppr.Path == "" {
+			v.Tuppr.Path = TupprPath
+		}
+
+		trees["files/tuppr/talos"] = v.TalosPath
+
+		if v.Flux != nil {
+			trees["files/tuppr/clusters"] = v.Flux.Path
+			trees["files/tuppr/infrastructure"] = v.Tuppr.Path
+		}
+	}
+
 	var written []string
 
-	for _, src := range []string{"files/talos", "files/flux/talos", "files/flux/clusters"} {
+	for _, src := range []string{"files/talos", "files/flux/talos", "files/flux/clusters",
+		"files/tuppr/talos", "files/tuppr/clusters", "files/tuppr/infrastructure"} {
 		dest, ok := trees[src]
 		if !ok {
 			continue

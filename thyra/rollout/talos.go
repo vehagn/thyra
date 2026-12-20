@@ -9,13 +9,17 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/siderolabs/crypto/x509"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	configres "github.com/siderolabs/talos/pkg/machinery/resources/config"
 	"github.com/siderolabs/talos/pkg/machinery/role"
 	"k8s.io/client-go/rest"
+
+	"github.com/vehagn/thyra/thyra/render"
 )
 
 // CredentialTTL is how long the certificates a sync mints from the bundle are valid.
@@ -145,6 +149,20 @@ func (n *talosNode) DryRun(ctx context.Context, config []byte) (string, bool, er
 
 	// Talos says "No changes." in place of the diff when the documents are the same.
 	return text, !strings.Contains(text, "\nNo changes."), nil
+}
+
+// KubernetesVersion reads the live machine config (os:admin: it is sensitive) for the
+// Kubernetes version the machine runs.
+func (n *talosNode) KubernetesVersion(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.COSI, configres.ActiveID)
+	if err != nil {
+		return "", fmt.Errorf("reading the live config: %w", err)
+	}
+
+	return render.KubernetesVersion(mc.Config())
 }
 
 func (n *talosNode) Apply(ctx context.Context, config []byte) error {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"golang.org/x/crypto/ssh"
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -83,6 +84,24 @@ func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
 	}
 
 	return "Config diff:\n\n(something)", true, nil
+}
+
+func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	return liveKubernetes(n.f.live[n.addr])
+}
+
+// liveKubernetes is the Kubernetes version of a live config, as a machine would read it.
+// A stand-in that isn't a config runs the version Thyra's Clusters default to.
+func liveKubernetes(live []byte) (string, error) {
+	cfg, err := configloader.NewFromBytes(live)
+	if err != nil {
+		return render.DefaultKubernetesVersion(), nil //nolint:nilerr
+	}
+
+	return render.KubernetesVersion(cfg)
 }
 
 func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
@@ -253,6 +272,8 @@ func (f *fixture) sync(t *testing.T) (*state.Rollout, map[string][]byte, error) 
 		}
 	}
 
+	f.runner.Rerender = func(name, kube string) ([]byte, error) { return RenderMachine(res, f.bundle, nil, name, kube) }
+
 	ro, err := f.runner.Run(context.Background(), res, configs)
 
 	return ro, configs, err
@@ -307,13 +328,14 @@ func TestFirstSyncAdopts(t *testing.T) {
 		t.Fatalf("rollout %+v", ro)
 	}
 
-	// On another Talos version than the Cluster: upgraded first, then given its config.
-	if want := []string{"gates", "upgrade 192.0.2.11", "apply 192.0.2.11", "gates"}; !slices.Equal(f.events, want) {
+	// On another Talos version than the Cluster: given its config, and left on its
+	// version, which is tuppr's to move.
+	if want := []string{"gates", "apply 192.0.2.11", "gates"}; !slices.Equal(f.events, want) {
 		t.Fatalf("events %v, want %v", f.events, want)
 	}
 
-	if want := "factory.talos.dev/metal-installer/" + vanilla + ":v1.14.7"; f.machines.images[0] != want {
-		t.Fatalf("installer %s, want %s", f.machines.images[0], want)
+	if len(f.machines.images) != 0 || f.machines.version["192.0.2.11"] != "v1.14.6" {
+		t.Fatalf("upgraded to %v", f.machines.images)
 	}
 
 	if string(f.machines.live["192.0.2.11"]) != string(configs["node-1"]) {
@@ -334,8 +356,9 @@ func TestFirstSyncAdopts(t *testing.T) {
 	}
 }
 
-// An upgrade cordons and drains the node (but leaves DaemonSet pods), upgrades it, waits
-// for the new boot, and uncordons it. The config is the same, so nothing is applied.
+// A reinstall for another installer (or schematic) cordons and drains the node (but leaves
+// DaemonSet pods), upgrades it at the version it runs, waits for the new boot, and
+// uncordons it.
 func TestUpgrade(t *testing.T) {
 	f := newFixture(t, nil)
 	f.machines.live["192.0.2.11"] = nil
@@ -375,8 +398,8 @@ func TestUpgrade(t *testing.T) {
 	})
 	f.runner.Kube = kube
 
-	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8")
-	f.repo.Commit("talos 1.14.8", f.key, f.files)
+	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer")
+	f.repo.Commit("our own installer", f.key, f.files)
 
 	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade {
 		t.Fatalf("plan: %v", a)
@@ -405,12 +428,86 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal("the DaemonSet pod was evicted")
 	}
 
-	if f.machines.version["192.0.2.11"] != "v1.14.8" {
-		t.Fatal("not upgraded")
+	if want := "registry.example.com/talos/installer:v1.14.7"; f.machines.images[0] != want || f.machines.version["192.0.2.11"] != "v1.14.7" {
+		t.Fatalf("reinstalled with %v, want %s", f.machines.images, want)
 	}
 
 	if a := actions(f.plan(t)); a["node-1"] != plan.ActionNone || a["node-2"] != plan.ActionNone {
 		t.Fatalf("after upgrade: %v", a)
+	}
+}
+
+// A new installer while the Cluster's Talos version isn't the one the machine runs waits
+// for tuppr: Thyra reinstalls only at the version a machine runs, and never moves it.
+func TestReinstallWaitsForTuppr(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer")
+	f.repo.Commit("new version and installer", f.key, f.files)
+
+	f.events = nil
+
+	ro, _, err := f.sync(t)
+	if err == nil || !strings.Contains(ro.Error, "tuppr") || !strings.Contains(ro.Error, "v1.14.7") {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if len(f.machines.images) != 0 {
+		t.Fatalf("upgraded: %v", f.machines.images)
+	}
+
+	// tuppr moves both machines; the reinstall goes ahead.
+	f.machines.version["192.0.2.11"], f.machines.version["192.0.2.12"] = "v1.14.8", "v1.14.8"
+
+	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if want := []string{"registry.example.com/talos/installer:v1.14.8", "registry.example.com/talos/installer:v1.14.8"}; !slices.Equal(f.machines.images, want) {
+		t.Fatalf("reinstalled with %v, want %v", f.machines.images, want)
+	}
+}
+
+// A machine that tuppr moved to another Kubernetes version keeps it: its config is
+// rendered for the version it runs, so an apply doesn't undo the KubernetesUpgrade.
+func TestKeepsKubernetes(t *testing.T) {
+	f := newFixture(t, nil)
+
+	res, err := f.runner.Planner.Make(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	moved, err := RenderMachine(res, f.bundle, nil, "node-1", "v1.36.2")
+	res.Cleanup()
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.machines.live["192.0.2.11"] = moved
+
+	ro, configs, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if v, err := liveKubernetes(f.machines.live["192.0.2.11"]); err != nil || v != "v1.36.2" {
+		t.Fatalf("node-1 runs Kubernetes %s (%v) after the sync, want v1.36.2", v, err)
+	}
+
+	if string(f.machines.live["192.0.2.11"]) == string(configs["node-1"]) {
+		t.Fatal("node-1 got the Cluster's Kubernetes version")
+	}
+
+	if len(f.machines.applies) != 0 {
+		t.Fatalf("applied %v: nothing but the Kubernetes version differed", f.machines.applies)
 	}
 }
 

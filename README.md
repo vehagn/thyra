@@ -82,6 +82,8 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
 | `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([docs/secure-boot.md](docs/secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
+| `--tuppr` | let [tuppr](https://github.com/home-operations/tuppr) upgrade Talos and Kubernetes: [Upgrades](#upgrades) |
+| `--kubernetes-version` | the Kubernetes new machines get, written into `cluster.yaml` (default the one Thyra's Talos library ships) |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
 | `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
@@ -104,7 +106,8 @@ Thyra running for good, it moves into the cluster: [Handover](#handover-into-the
   state/                 Thyra's state and log when it runs here (no secrets)
 talos/
   cluster.yaml           Cluster: endpoint, Talos version, schematic, installer, Secure Boot,
-                         enrolment URL (a new version or schematic is an upgrade)
+                         enrolment URL (versions: what new machines install; a new
+                         schematic or installer reinstalls)
   machines/<name>.yaml   Machine: role, uuid, address, enrolment token hash (no secrets),
                          and spec.patches: the Talos documents only this machine gets
   rollout.yaml           optional RolloutPolicy: health gates, drain and pause
@@ -112,6 +115,7 @@ talos/
   controlplane/          Talos documents for control-plane nodes
   worker/                Talos documents for worker nodes
 clusters/<name>/         with --flux-operator: what Flux syncs
+infrastructure/tuppr/    with --tuppr and --flux-operator: tuppr and its upgrades
 ```
 
 In that repository every command finds its settings in `.thyra/`, the way `git` finds
@@ -572,9 +576,11 @@ can never make Thyra run code.
 - `condition` – a field of any Kubernetes object, picked by a JSONPath, equals a value.
   This is where clusters differ, e.g. Ceph's health.
 - `http` – a URL answers with the expected status (200 by default).
+- `tuppr` – no [tuppr](#upgrades) upgrade has a node in flight. Always checked, listed or
+  not; it passes where tuppr isn't installed.
 
-Without `talos/rollout.yaml`, the gates are `etcd` and `nodes`. With a RolloutPolicy
-there, they are what you list:
+Without `talos/rollout.yaml`, the gates are `etcd`, `nodes` and `tuppr`. With a
+RolloutPolicy there, they are what you list, and `tuppr`:
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -583,7 +589,7 @@ metadata:
   name: rollout
 spec:
   paused: false        # true holds every apply and upgrade, so pausing is a commit too
-  drain: true          # cordon and evict before an upgrade
+  drain: true          # cordon and evict before a reinstall
   drainTimeout: 15m
   gateTimeout: 30m
   gates:
@@ -601,10 +607,52 @@ spec:
 
 ### Upgrades
 
-A new `spec.talos.version` or schematic in the Cluster plans as `upgrade` on every
-machine, and so does another `spec.talos.installer`. Thyra compares the image reference, not
-its content: an installer pushed again under the same name and version is not noticed, so
-push a changed one to a new repository (`.../talos-installer-2`) and name that.
+New Talos and Kubernetes versions are [tuppr](https://github.com/home-operations/tuppr)'s
+to roll out, not Thyra's. tuppr is a controller in the cluster: its `TalosUpgrade` holds
+the Talos version every machine runs and its `KubernetesUpgrade` the Kubernetes one. It
+upgrades one machine at a time behind its own health checks, and Kubernetes in the order
+Kubernetes needs (every API server before any kubelet, then CoreDNS and kube-proxy), as
+`talosctl upgrade-k8s` does. `--tuppr` on `thyra init` grants it the Talos API, and with
+`--flux-operator` writes it for Flux to install:
+
+```
+talos/controlplane/tuppr-talos-api-access.yaml   os:admin for pods in system-upgrade
+clusters/<name>/tuppr.yaml                       two Flux Kustomizations: tuppr, then the upgrades
+infrastructure/tuppr/controller/                 the namespace and tuppr's Helm chart
+infrastructure/tuppr/upgrades/                   the TalosUpgrade and the KubernetesUpgrade
+```
+
+For Thyra, `spec.talos.version` and `spec.kubernetesVersion` in the Cluster are what new
+machines install and get. Keep them the same as tuppr's: the Renovate comments on both
+are the same, so one update bumps them together. Running machines keep what they run:
+
+- A new Talos version plans as `apply`, for the installer image in the config, and the
+  reason says tuppr moves the machines.
+- A new Kubernetes version plans as `apply` too, but at sync Thyra reads the version each
+  machine runs and renders its config for that one, so an apply never undoes, or gets
+  ahead of, a `KubernetesUpgrade`. A machine half way through a Kubernetes upgrade (API
+  server moved, kubelet not yet) stops the sync until tuppr is done.
+- While tuppr has a node in flight (draining, upgrading, rebooting, or in a hook), the
+  `tuppr` gate holds Thyra's rollout. It is always checked, and passes where tuppr isn't
+  installed.
+
+`thyra init` writes `kubernetesVersion` into `cluster.yaml` (`--kubernetes-version`,
+default the one Thyra's Talos library ships). Left out, it would follow Thyra's releases.
+
+Talos API access for tuppr means a standing `os:admin` grant: anyone who can run a pod in
+`system-upgrade` can do anything on every machine. Thyra itself has admin access only
+while you have unlocked it. Keep that namespace to tuppr.
+
+#### Reinstalls: a new schematic or installer
+
+tuppr only moves a machine whose Talos version differs from its target, so a new
+schematic (another extension, another kernel argument) or another `spec.talos.installer`
+at the same version is Thyra's. It plans as `upgrade` and Thyra reinstalls each machine at
+the Talos version it runs. If that isn't the Cluster's version, the sync stops and says
+so: let the `TalosUpgrade` finish first, and change the schematic in a commit of its own.
+Thyra compares the image reference, not its content: an installer pushed again under the
+same name and version is not noticed, so push a changed one to a new repository
+(`.../talos-installer-2`) and name that.
 
 ```mermaid
 sequenceDiagram
@@ -612,16 +660,16 @@ sequenceDiagram
   participant K as Kubernetes API
   participant N as Machine
 
-  T->>K: gates pass?
+  T->>K: gates pass? (tuppr idle too)
   T->>K: cordon
   loop until no pods left, or drainTimeout
     T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
   end
   T->>N: read boot_id
-  T->>N: upgrade to the installer image
+  T->>N: upgrade to the new installer, same version
   Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
   N->>N: install, reboot
-  loop until a new boot_id on the new version, or 30 min
+  loop until a new boot_id on the same version, or 30 min
     T->>N: boot_id, version?
   end
   loop until the API answers
@@ -631,11 +679,11 @@ sequenceDiagram
   T->>K: gates pass?
 ```
 
-*An upgrade of one machine. DaemonSet, static and finished Pods are left on the node.*
+*A reinstall of one machine. DaemonSet, static and finished Pods are left on the node.*
 
 The uncordon retries because the API server may not answer straight after the reboot: it
 may run on the very machine that just came back, or a VIP may be moving. A machine that
-comes back on its old version means the upgrade didn't take, since Talos falls back to
+comes back on another version means the reinstall didn't take, since Talos falls back to
 the previous boot entry, and the rollout stops there.
 
 ### Bootstrap and etcd snapshots
@@ -947,7 +995,7 @@ The scenarios run in order, each building on the one before:
 | `bootstrap` | `thyra etcd bootstrap` starts etcd on lab-01, and a second run leaves it alone. `talosctl health` passes and etcd has one member per VM |
 | `sync-signed` | unsigned commits and commits signed by an unknown key are refused. A trusted commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
 | `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
-| `upgrade` | a second schematic plans an upgrade everywhere. `thyra sync` drains, upgrades and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
+| `upgrade` | a second schematic at the same Talos version plans an upgrade (a reinstall) everywhere. `thyra sync` drains, reinstalls and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
 | `handover` | `thyra handover` moves the lab's state to a second `thyra serve`. Syncs from the old state are refused, and the new Thyra, unlocked, rolls out the next commit by itself |
 
 All seven pass on three amd64 VMs in CI, in about ten minutes. `handover` runs last and
@@ -1007,7 +1055,10 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 
 - Bootstrap, upgrades and the handover pass in the lab, but haven't been through on real hardware yet.
 - `--flux-operator` writes Talos documents that render and validate, but Flux coming up
-  from them isn't tested in the lab yet.
+  from them isn't tested in the lab yet, and neither is tuppr installed by Flux from
+  `--tuppr`, nor a `TalosUpgrade` or `KubernetesUpgrade` next to Thyra.
+- A `TalosUpgrade` or `KubernetesUpgrade` comes through Flux, which doesn't check commit
+  signatures: version changes don't need a signed commit the way Thyra's do.
 - Flux applies whatever is on the branch: its `FluxInstance` can't check SSH commit
   signatures. Protect the branch, or keep `talos/` in a repository Flux doesn't follow,
   since an unsigned commit could otherwise change Thyra's own Deployment.

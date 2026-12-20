@@ -24,12 +24,13 @@ image, and not a Linux USB stick signed by Microsoft (unless you choose otherwis
 |---|---|---|
 | Boot ISO (`thyra node iso`) | `iso`, token added as a kernel argument | `secureboot-iso`, token in the signed UKI command line |
 | Installer | Image Factory's, for the schematic | Ours, signed: `thyra talos installer` pushes it to `spec.talos.installer` |
-| Upgrades | Thyra upgrades from the Factory installer | Thyra upgrades from `<installer>:<version>`, which must be pushed first |
+| Upgrades | tuppr upgrades from the Factory installer | tuppr upgrades from `<installer>:<version>`, which must be pushed first |
 | Keys | none | `.thyra/secureboot/`, kept with the secrets bundle |
 
 Every machine installs from `TALOS_INSTALLER_IMAGE` (`talos/common/install.yaml`), which
-Thyra makes from the Cluster's `spec.talos.installer` and `spec.talos.version`. The same image is used for
-upgrades, so installs and upgrades always match.
+Thyra makes from the Cluster's `spec.talos.installer` and `spec.talos.version`. tuppr
+upgrades a machine by swapping the tag of that image for the new version, so installs and
+upgrades always come from the same repository.
 
 ## Turning it on
 
@@ -147,20 +148,23 @@ the documents in `common/` apply to all of them.
 
 ## Upgrades
 
-Thyra upgrades a machine to `<installer>:<version>`. With Secure Boot that image is ours,
-so it must exist before `spec.talos.version` changes in git. When Renovate (or
-you) bumps the version, run `thyra talos installer` with the new version first, then merge.
-Boot ISOs only need rebuilding for a new minor version, or to re-enrol a node.
+A new Talos version is tuppr's (README, Upgrades): it upgrades each machine to
+`<installer>:<new version>`, the image in its config with the tag swapped. With Secure
+Boot that image is ours, so it must exist before the version changes. When Renovate (or
+you) bumps the version, run `thyra talos installer` with the new version first, then merge
+the `TalosUpgrade` and `cluster.yaml` together. Boot ISOs only need rebuilding for a new
+minor version, or to re-enrol a node.
 
-A change to the schematic (an extension, a kernel argument) needs a new installer too,
-and Thyra must be able to tell it from the old one. It compares the image reference, so
-push the new installer to another repository and name that in `spec.talos.installer`:
+A change to the schematic (an extension, a kernel argument) is Thyra's: tuppr only moves
+versions. It needs a new installer, and Thyra must be able to tell it from the old one. It
+compares the image reference, so push the new installer to another repository and name
+that in `spec.talos.installer`. Thyra reinstalls each machine at the version it runs:
 
 ```
 # talos/cluster.yaml, spec.talos: installer: ghcr.io/<you>/talos-installer-2
 thyra talos installer
 git commit -S -am "installer with the new extension" && git push
-thyra sync             # plans an upgrade on every machine, one at a time
+thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time
 ```
 
 ## What has been verified
@@ -169,8 +173,9 @@ thyra sync             # plans an upgrade on every machine, one at a time
 with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.14.7): keys made by
 `thyra init --secure-boot`, a signed installer with a system extension pushed to a registry of
 our own, a signed boot ISO that enrols the keys, an unattended install, and
-`SecurityState` reporting Secure Boot on every machine. It then upgrades all three to a
-second signed installer, one at a time, and checks that Secure Boot is still on.
+`SecurityState` reporting Secure Boot on every machine. It then reinstalls all three from a
+second signed installer, one at a time, and checks that Secure Boot is still on. tuppr's
+upgrades with an installer of our own are not in the lab yet.
 
 Not verified yet: real hardware (firmware differs in how it reaches setup mode and
 whether it accepts the enrolment), arm64, `SECUREBOOT_MS_CERTS=true`, enrolment modes

@@ -95,7 +95,7 @@ func TestRolloutEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if r.Commit != head || r.Phase != state.PhaseWaitingForSync || len(r.Gates) != 1 || r.Gates[0].OK {
+	if r.Commit != head || r.Phase != state.PhaseWaitingForSync || len(r.Gates) != 2 || r.Gates[0].OK || r.Gates[1].Kind != "tuppr" {
 		t.Errorf("rollout: %+v", r)
 	}
 

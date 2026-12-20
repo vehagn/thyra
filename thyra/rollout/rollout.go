@@ -53,6 +53,9 @@ type Node interface {
 	Version(ctx context.Context) (string, error)
 	// DryRun reports Talos's diff of config against the live one, and whether they differ.
 	DryRun(ctx context.Context, config []byte) (diff string, changed bool, err error)
+	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
+	// fails half way through a Kubernetes upgrade.
+	KubernetesVersion(ctx context.Context) (string, error)
 	// Apply applies config without a reboot.
 	Apply(ctx context.Context, config []byte) error
 	// BootID changes with every boot.
@@ -87,6 +90,10 @@ type Runner struct {
 	RebootTimeout time.Duration
 	// Holder names this Thyra in the sync lease. Default thyra@<hostname>.
 	Holder string
+	// Rerender renders one machine again for another Kubernetes version: the one it runs,
+	// which tuppr's KubernetesUpgrade moves, not Thyra. Nil: a machine on another version
+	// than the Cluster's stops the rollout.
+	Rerender func(machine, kubernetesVersion string) ([]byte, error)
 }
 
 // InstallerImage is the installer an upgrade boots into, the same one machines install
@@ -96,19 +103,41 @@ func InstallerImage(vars map[string]string) string { return render.InstallerImag
 // Render renders every listed machine with the cluster's real secrets: the bundle, and
 // the secret documents that come with it (registry logins).
 func Render(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document) (map[string][]byte, error) {
-	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars, SecretDocs: secretDocs}
 	out := map[string][]byte{}
 
 	for _, m := range res.Inventory.Machines {
-		cfg, err := r.Machine(res.Inventory.Cluster, m)
+		cfg, err := RenderMachine(res, bundle, secretDocs, m.Name, "")
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", m.Name, err)
+			return nil, err
 		}
 
-		out[m.Name] = cfg.Config
+		out[m.Name] = cfg
 	}
 
 	return out, nil
+}
+
+// RenderMachine renders one machine as Render does, for kubernetesVersion if it isn't
+// empty, or else the Cluster's.
+func RenderMachine(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document, name, kubernetesVersion string) ([]byte, error) {
+	m, ok := res.Inventory.Machine(name)
+	if !ok {
+		return nil, fmt.Errorf("%s: not among the machines", name)
+	}
+
+	cluster := res.Inventory.Cluster
+	if kubernetesVersion != "" {
+		cluster.KubernetesVersion = kubernetesVersion
+	}
+
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars, SecretDocs: secretDocs}
+
+	cfg, err := r.Machine(cluster, m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
+	return cfg.Config, nil
 }
 
 // Run carries out res with configs (from Render). It saves its progress in the state
@@ -217,11 +246,19 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return err
 	}
 
+	// Talos and Kubernetes versions are tuppr's to move. Thyra reinstalls only for a new
+	// schematic or installer, at the version the machine runs, so the two agree first.
 	target := res.Vars["TALOS_VERSION"]
-	upgrade := m.Action == plan.ActionUpgrade || (m.Action == plan.ActionInstall && version != target)
+	upgrade := m.Action == plan.ActionUpgrade
 
 	if m.Action == plan.ActionInstall {
 		log.Info("adopting an installed machine", "talos", version)
+	}
+
+	if upgrade && version != target {
+		return fmt.Errorf("runs Talos %s, and cluster.yaml says %s: a new schematic or installer is installed at the version a machine runs, "+
+			"and versions are tuppr's to move. Let its TalosUpgrade finish (or set cluster.yaml back to %s), then sync again",
+			version, target, version)
 	}
 
 	ro.Node = m.Name
@@ -234,6 +271,10 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		if err := r.upgrade(ctx, res, ro, m, node, target); err != nil {
 			return err
 		}
+	}
+
+	if config, err = r.keepKubernetes(ctx, log, res, m, node, config); err != nil {
+		return err
 	}
 
 	diff, changed, err := node.DryRun(ctx, config)
@@ -274,6 +315,29 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	ro.Done = append(ro.Done, m.Name)
 
 	return r.save(ro)
+}
+
+// keepKubernetes renders the machine again for the Kubernetes version it runs, if that
+// isn't the Cluster's: tuppr's KubernetesUpgrade moves running machines (in the order
+// Kubernetes needs: every API server before any kubelet), and an apply mustn't undo it.
+func (r *Runner) keepKubernetes(ctx context.Context, log *slog.Logger, res *plan.Result, m plan.Machine, node Node, config []byte) ([]byte, error) {
+	live, err := node.KubernetesVersion(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("Kubernetes version: %w", err)
+	}
+
+	want := res.Inventory.Cluster.EffectiveKubernetesVersion()
+	if live == want {
+		return config, nil
+	}
+
+	if r.Rerender == nil {
+		return nil, fmt.Errorf("runs Kubernetes %s, not %s, and this sync can't render it for another version", live, want)
+	}
+
+	log.Info("keeping the Kubernetes version it runs: a KubernetesUpgrade (tuppr) moves running machines", "runs", live, "cluster", want)
+
+	return r.Rerender(m.Name, live)
 }
 
 // upgrade drains the node, upgrades it, waits for it to come back on target and

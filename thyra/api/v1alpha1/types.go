@@ -198,7 +198,8 @@ type RolloutPolicySpec struct {
 type Gate struct {
 	// Name defaults to the type.
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
-	// Type is etcd, nodes, condition or http.
+	// Type is etcd, nodes, condition, http or tuppr. A tuppr gate is always checked,
+	// listed or not.
 	Type string `yaml:"type" json:"type"`
 
 	// condition: a field of any Kubernetes object, picked by JSONPath, equals a value.
@@ -445,6 +446,7 @@ type InitDefaults struct {
 	SecureBoot   *bool  `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`
 	Installer    string `yaml:"installer,omitempty" json:"installer,omitempty"`
 	FluxOperator *bool  `yaml:"fluxOperator,omitempty" json:"fluxOperator,omitempty"`
+	Tuppr        *bool  `yaml:"tuppr,omitempty" json:"tuppr,omitempty"`
 	// Zot is the registry cache's address, or here.
 	Zot string `yaml:"zot,omitempty" json:"zot,omitempty"`
 }

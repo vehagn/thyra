@@ -149,6 +149,10 @@ func applyUserDefaults(o *bootstrapOptions) error {
 		o.flux, o.set["flux-operator"] = *d.FluxOperator, true
 	}
 
+	if !o.set["tuppr"] && d.Tuppr != nil {
+		o.tuppr, o.set["tuppr"] = *d.Tuppr, true
+	}
+
 	return nil
 }
 

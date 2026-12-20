@@ -39,6 +39,8 @@ Makes, in the folder's git checkout (git init or --clone first, when there is no
   .thyra/               this workstation's Context and the cluster's secrets, git-ignored
   <path>/cluster.yaml   the Cluster, and Talos documents in common/, controlplane/, worker/
   <flux path>/          with --flux-operator: the folder Flux syncs
+  infrastructure/tuppr/ with --tuppr and --flux-operator: tuppr, which upgrades Talos and
+                        Kubernetes, and its TalosUpgrade and KubernetesUpgrade
 and the secrets: the Talos bundle, Thyra's admin token, a private CA (--tls private-ca)
 and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed: edit
 cluster.yaml for your hardware, then run thyra bootstrap.
@@ -75,6 +77,8 @@ type bootstrapOptions struct {
 	installer    string
 	flux         bool
 	fluxPath     string
+	tuppr        bool
+	kubeVersion  string
 	zot          string
 	yes          bool
 	set          map[string]bool // the flags given, or set by ~/.config/thyra
@@ -110,6 +114,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, in any OCI registry, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). With --secure-boot the installer is signed with your keys and needs a repository: with --zot it defaults to <zot>/talos/installer. Without it, machines use the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
 	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
+	fs.BoolVar(&o.tuppr, "tuppr", false, "let tuppr (github.com/home-operations/tuppr) upgrade Talos and Kubernetes: grant it the Talos API, and with --flux-operator install it with a TalosUpgrade and a KubernetesUpgrade")
+	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "Kubernetes version new machines get, written into cluster.yaml")
 	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
 	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
 	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA). The default from Talos 1.15 on; --pqc=false for the classic P-384 CA")
@@ -239,7 +245,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	if err == nil {
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
-			"name", "talos-version", "arch", "secure-boot", "installer", "flux-operator", "flux-path")
+			"name", "talos-version", "kubernetes-version", "arch", "secure-boot", "installer", "flux-operator", "flux-path", "tuppr")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
 
@@ -489,6 +495,15 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 	v := scaffold.Values{
 		Name: name, TalosVersion: o.talosVersion, Arch: o.arch, EnrolmentURL: w.Context.Spec.Thyra.URL,
 		Installer: o.installer, SecureBoot: o.secureBoot, TalosPath: w.Path(),
+		KubernetesVersion: "v" + strings.TrimPrefix(orDefault(o.kubeVersion, render.DefaultKubernetesVersion()), "v"),
+	}
+
+	if o.tuppr {
+		v.Tuppr = &scaffold.Tuppr{}
+
+		if !o.flux {
+			infof("--tuppr without --flux-operator: tuppr gets the Talos API; install its chart and upgrades yourself (tuppr.home-operations.com/quickstart)")
+		}
 	}
 
 	if o.flux {
@@ -532,7 +547,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 }
 
 // askImageOptions asks, when no flag said, for Secure Boot, a registry cache, the
-// installer's repository (in the cache, by default) and the Flux Operator, and checks
+// installer's repository (in the cache, by default), the Flux Operator and tuppr, and checks
 // that the installer can be pushed.
 func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, name string) error {
 	var err error
@@ -621,6 +636,17 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	if !o.set["flux-operator"] && w.Context.Spec.Repository.URL != "" {
 		path := orDefault(o.fluxPath, "clusters/"+name)
 		if o.flux, err = p.yesNo("Add the Flux Operator, with a FluxInstance that syncs "+path+"/?", false); err != nil {
+			return err
+		}
+	}
+
+	if !o.set["tuppr"] {
+		q := "Let tuppr upgrade Talos and Kubernetes? It gets os:admin on the Talos API from its namespace"
+		if o.flux {
+			q += ", and Flux installs it"
+		}
+
+		if o.tuppr, err = p.yesNo(q, true); err != nil {
 			return err
 		}
 	}

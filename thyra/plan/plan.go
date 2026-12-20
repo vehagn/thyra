@@ -32,7 +32,7 @@ const (
 	ActionNone    = "none"
 	ActionInstall = "install" // listed, never applied: served at enrolment
 	ActionApply   = "apply"   // config changed
-	ActionUpgrade = "upgrade" // Talos version or schematic changed (and maybe the config)
+	ActionUpgrade = "upgrade" // schematic or installer changed: reinstall at the same Talos version
 	ActionRemove  = "remove"  // no longer listed
 )
 
@@ -228,12 +228,13 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		Action:  ActionNone,
 		render:  out.Config,
 		state: state.Machine{
-			Role:         m.Role,
-			UUID:         m.UUID,
-			TalosVersion: vars["TALOS_VERSION"],
-			SchematicID:  vars["SCHEMATIC_ID"],
-			Installer:    render.InstallerImage(vars),
-			ConfigSHA256: hash(out.Config),
+			Role:              m.Role,
+			UUID:              m.UUID,
+			TalosVersion:      vars["TALOS_VERSION"],
+			KubernetesVersion: inv.Cluster.EffectiveKubernetesVersion(),
+			SchematicID:       vars["SCHEMATIC_ID"],
+			Installer:         render.InstallerImage(vars),
+			ConfigSHA256:      hash(out.Config),
 		},
 	}
 
@@ -244,16 +245,29 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		return pm, nil
 	}
 
-	// An upgrade is a new Talos version, a new schematic, or another installer image
-	// (TALOS_INSTALLER: an installer of your own, e.g. signed for Secure Boot).
+	// Versions are tuppr's to move (TalosUpgrade, KubernetesUpgrade): in cluster.yaml they
+	// are what new machines install, and the running ones keep theirs. A new schematic or
+	// another installer repository (TALOS_INSTALLER: one of your own, e.g. signed for
+	// Secure Boot) is Thyra's: a reinstall at the same Talos version, which tuppr can't do.
 	switch {
-	case old.TalosVersion != pm.state.TalosVersion || old.SchematicID != pm.state.SchematicID:
+	case old.SchematicID != pm.state.SchematicID:
 		pm.Action = ActionUpgrade
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Talos %s (%s) → %s (%s)",
-			old.TalosVersion, short(old.SchematicID), pm.state.TalosVersion, short(pm.state.SchematicID)))
-	case old.Installer != "" && old.Installer != pm.state.Installer:
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("schematic %s → %s: reinstall at the same Talos version",
+			short(old.SchematicID), short(pm.state.SchematicID)))
+	case old.Installer != "" && render.ImageRepository(old.Installer) != render.ImageRepository(pm.state.Installer):
 		pm.Action = ActionUpgrade
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s", old.Installer, pm.state.Installer))
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s: reinstall at the same Talos version",
+			render.ImageRepository(old.Installer), render.ImageRepository(pm.state.Installer)))
+	}
+
+	if old.TalosVersion != pm.state.TalosVersion {
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Talos %s → %s: new machines install it; a TalosUpgrade (tuppr) moves running ones",
+			old.TalosVersion, pm.state.TalosVersion))
+	}
+
+	if old.KubernetesVersion != "" && old.KubernetesVersion != pm.state.KubernetesVersion {
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Kubernetes %s → %s: new machines get it; a KubernetesUpgrade (tuppr) moves running ones, and Thyra keeps their version",
+			old.KubernetesVersion, pm.state.KubernetesVersion))
 	}
 
 	if old.UUID != m.UUID {

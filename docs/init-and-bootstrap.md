@@ -78,9 +78,10 @@ flowchart TD
   pushchk --> flux
 
   flux{Is the repository's<br/>remote URL known?}
-  flux -- no --> write
+  flux -- no --> tq
   flux -- yes --> fq[/Flux Operator and a FluxInstance? y/N/]
-  fq --> write[write talos/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>Flux files; zot's config and<br/>common/registry-cache.yaml]
+  fq --> tq[/tuppr for Talos and Kubernetes upgrades? Y/n/]
+  tq --> write[write talos/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>Flux files; tuppr's; zot's config and<br/>common/registry-cache.yaml]
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]

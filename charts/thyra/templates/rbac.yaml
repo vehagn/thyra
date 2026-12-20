@@ -1,5 +1,5 @@
-# What Thyra does with Kubernetes: read health for the gates, drain a node before a Talos
-# upgrade, and hold the sync lease. Talos itself is reached with certificates minted from
+# What Thyra does with Kubernetes: read health for the gates, see whether tuppr is upgrading,
+# drain a node before a reinstall (a new schematic or installer), and hold the sync lease. Talos itself is reached with certificates minted from
 # the lent secrets bundle, never with anything stored here.
 apiVersion: v1
 kind: ServiceAccount
@@ -26,6 +26,10 @@ rules:
   - apiGroups: [""]
     resources: [pods/eviction]
     verbs: [create]
+  # tuppr gate: Thyra waits while tuppr upgrades a node
+  - apiGroups: [tuppr.home-operations.com]
+    resources: [talosupgrades, kubernetesupgrades]
+    verbs: [get, list]
   {{- if .Values.mirror.enabled }}
   # the status mirror: the commit's Cluster, Machines and RolloutPolicy, their status,
   # and Events for each rollout step

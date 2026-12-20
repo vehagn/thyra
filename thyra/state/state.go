@@ -70,10 +70,15 @@ type Applied struct {
 
 // Machine is one machine as last applied.
 type Machine struct {
-	Role         string `json:"role"`
-	UUID         string `json:"uuid"`
+	Role string `json:"role"`
+	UUID string `json:"uuid"`
+	// TalosVersion is the cluster's version when this was recorded: what the machine
+	// installed with, or was later moved to by tuppr.
 	TalosVersion string `json:"talosVersion"`
-	SchematicID  string `json:"schematicId"`
+	// KubernetesVersion is the Cluster's at the time. Empty in state written before Thyra
+	// recorded it.
+	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
+	SchematicID       string `json:"schematicId"`
 	// Installer is the installer image the machine was installed or last upgraded with.
 	// Empty in state written before Thyra recorded it.
 	Installer string `json:"installer,omitempty"`

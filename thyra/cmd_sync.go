@@ -81,6 +81,8 @@ func cmdSync(args []string) error {
 			return err
 		}
 		defer cleanup()
+
+		runner.Rerender = func(name, kube string) ([]byte, error) { return rollout.RenderMachine(res, bundle, docs, name, kube) }
 	}
 
 	runner.Planner, runner.Log = planner, slog.New(logHandler())

@@ -146,15 +146,20 @@ func TestPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// An upgrade, and a machine removed.
-	f.repo.Commit("upgrade, drop node-2", f.key, map[string]string{
+	// A new Talos version is tuppr's to roll out: for Thyra it is the installer image in the
+	// config, an apply, and what new machines install. And a machine removed.
+	f.repo.Commit("new Talos version, drop node-2", f.key, map[string]string{
 		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8"),
 		testdocs.MachinesPath: testdocs.Machines(testdocs.Node1),
 	})
 
 	res = f.plan(t)
-	if a := actions(res.Plan); a["node-1"] != ActionUpgrade || a["node-2"] != ActionRemove {
+	if a := actions(res.Plan); a["node-1"] != ActionApply || a["node-2"] != ActionRemove {
 		t.Fatalf("actions: %v", a)
+	}
+
+	if r := strings.Join(res.Plan.Machines[0].Reasons, "; "); !strings.Contains(r, "TalosUpgrade (tuppr)") {
+		t.Errorf("the reasons don't say tuppr moves the version: %s", r)
 	}
 
 	// An installer of our own in place of the factory's is an upgrade too, although the
@@ -205,7 +210,7 @@ func TestPlanGates(t *testing.T) {
 		t.Errorf("control planes: %v", cps)
 	}
 
-	if len(res.Plan.Gates) != 2 || gates.AllOK(res.Plan.Gates) {
+	if len(res.Plan.Gates) != 3 || gates.AllOK(res.Plan.Gates) {
 		t.Errorf("gates without access should fail with a reason: %+v", res.Plan.Gates)
 	}
 }

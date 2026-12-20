@@ -16,6 +16,7 @@ import (
 	"time"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"go.yaml.in/yaml/v4"
 
@@ -54,6 +55,15 @@ func (n *fakeNode) Version(context.Context) (string, error) {
 
 func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
 	return "", !bytes.Equal(n.f.live[n.addr], cfg), nil
+}
+
+func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
+	cfg, err := configloader.NewFromBytes(n.f.live[n.addr])
+	if err != nil {
+		return render.DefaultKubernetesVersion(), nil //nolint:nilerr // a stand-in, not a config
+	}
+
+	return render.KubernetesVersion(cfg)
 }
 
 func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
