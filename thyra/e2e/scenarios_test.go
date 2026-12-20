@@ -212,11 +212,17 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 
 	// A machine can still reboot right after the install shows (seen in CI: answered, then
 	// refused): ask again for a while before calling it a failure.
-	var out []byte
+	// Both reads in one go, since the reboot can come between them too (seen in CI:
+	// disks answered, discoveredvolumes refused).
+	var out, vols []byte
 
 	eventually(t, n.name+" to answer from its installed disk", 5*time.Minute, 10*time.Second, func() error {
 		var err error
-		out, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "disks", "-o", "json")
+		if out, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "disks", "-o", "json"); err != nil {
+			return err
+		}
+
+		vols, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "discoveredvolumes", "-o", "json")
 
 		return err
 	})
@@ -243,12 +249,7 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 		t.Fatalf("%s should have an mmc and an NVMe disk, found %v", n.name, untouched)
 	}
 
-	out, err = l.talosctl(t, "-n", n.addr, "-e", n.addr, "get", "discoveredvolumes", "-o", "json")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	volumes, err := resources(out)
+	volumes, err := resources(vols)
 	if err != nil {
 		t.Fatal(err)
 	}
