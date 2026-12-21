@@ -241,6 +241,7 @@ type spinner struct {
 	frame int
 	stop  chan struct{}
 	done  chan struct{}
+	once  sync.Once
 }
 
 var spinFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
@@ -313,17 +314,20 @@ func (s *spinner) update(format string, a ...any) {
 	ui.mu.Unlock()
 }
 
+// end stops the spinner. It may be called more than once (a deferred end after succeed).
 func (s *spinner) end() time.Duration {
 	if s.stop != nil {
-		close(s.stop)
-		<-s.done
+		s.once.Do(func() {
+			close(s.stop)
+			<-s.done
 
-		ui.mu.Lock()
-		if ui.spin == s {
-			ui.spin = nil
-			io.WriteString(ui.out, "\r\033[K")
-		}
-		ui.mu.Unlock()
+			ui.mu.Lock()
+			if ui.spin == s {
+				ui.spin = nil
+				io.WriteString(ui.out, "\r\033[K")
+			}
+			ui.mu.Unlock()
+		})
 	}
 
 	return time.Since(s.start).Round(time.Second)
