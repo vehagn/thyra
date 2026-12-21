@@ -6,18 +6,26 @@ require (
 	charm.land/fang/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/ProtonMail/go-crypto v1.5.2
+	github.com/anatol/smart.go v0.0.0-20261201170436-8da543c15c33
 	github.com/cosi-project/runtime v1.17.1
+	github.com/dustin/go-humanize v1.1.0
 	github.com/go-git/go-git/v6 v6.0.0-beta.2
 	github.com/google/go-containerregistry v0.22.1
+	github.com/google/go-tpm v0.9.8
 	github.com/hiddeco/sshsig v0.6.0
 	github.com/klauspost/compress v1.20.5
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
+	github.com/safchain/ethtool v0.7.0
 	github.com/siderolabs/crypto v0.7.1
+	github.com/siderolabs/go-blockdevice/v2 v2.0.37
+	github.com/siderolabs/go-pcidb v0.3.5
+	github.com/siderolabs/go-smbios v0.3.5
 	github.com/siderolabs/talos/pkg/machinery v1.15.0-rc.0
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.60.0
+	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/grpc v1.85.0
 	k8s.io/api v0.37.4
@@ -50,7 +58,6 @@ require (
 	github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc // indirect
 	github.com/docker/cli v29.7.2+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.3 // indirect
-	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/emicklei/go-restful/v3 v3.13.0 // indirect
 	github.com/emirpasic/gods v1.18.1 // indirect
 	github.com/evanphx/json-patch v5.9.11+incompatible // indirect
@@ -131,7 +138,6 @@ require (
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.36.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261208174415-ec42e8b014cb // indirect
