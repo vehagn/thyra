@@ -678,6 +678,13 @@ one in without a login: the machines' own, read only, is in `.thyra/registry-aut
 with the secrets; `admin` (`.thyra/zot/admin-password`) is yours. For private registries
 zot uses the logins in `registry-auth.yaml` too, so the machines only need zot's.
 
+To see what it holds, `thyra zot status` lists its repositories, and zot's web UI is at
+`https://<zot>/home`: sign in as `admin`. Its certificate is for zot's address, not
+localhost, and comes from your own CA, so a browser warns until you trust
+`.thyra/ca/ca.crt` (on macOS, `security add-trusted-cert -r trustRoot -k
+~/Library/Keychains/login.keychain-db .thyra/ca/ca.crt`). With the CA trusted, any registry client works too,
+such as `crane ls <zot>/heimdallos/installer` after `crane auth login`.
+
 zot listens on port 5443 unless `--zot host:port` says otherwise. Not 5000, the
 registry's usual port: on macOS the AirPlay Receiver holds 5000 (and 7000), and podman
 then starts zot without the port, so the machines and thyra reach AirPlay instead.

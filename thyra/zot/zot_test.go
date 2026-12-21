@@ -74,6 +74,13 @@ func TestConfig(t *testing.T) {
 			} `json:"accessControl"`
 		} `json:"http"`
 		Extensions struct {
+			Search struct {
+				Enable bool `json:"enable"`
+				CVE    any  `json:"cve"`
+			} `json:"search"`
+			UI struct {
+				Enable bool `json:"enable"`
+			} `json:"ui"`
 			Sync struct {
 				CredentialsFile string `json:"credentialsFile"`
 				Registries      []struct {
@@ -105,6 +112,11 @@ func TestConfig(t *testing.T) {
 	if len(all.DefaultPolicy) != 0 || len(all.Policies) != 1 || all.Policies[0].Users[0] != MachineUser ||
 		strings.Join(all.Policies[0].Actions, ",") != "read" {
 		t.Errorf("the machines may only read, nobody else anything: %+v", all)
+	}
+
+	// The UI to browse it with needs search; CVE scanning stays off.
+	if !cfg.Extensions.UI.Enable || !cfg.Extensions.Search.Enable || cfg.Extensions.Search.CVE != nil {
+		t.Errorf("ui and search, without CVE scanning: %+v", cfg.Extensions)
 	}
 
 	regs := cfg.Extensions.Sync.Registries

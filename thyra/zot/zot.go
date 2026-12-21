@@ -174,7 +174,8 @@ func Address(address string) (string, error) {
 }
 
 // Config is zot's config.json: TLS, the htpasswd login (the machines may read, the admin
-// may do anything, nobody else anything), and an on-demand sync for every upstream.
+// may do anything, nobody else anything), an on-demand sync for every upstream, and the
+// web UI with the search it needs.
 func Config(port string, upstreams []Upstream) ([]byte, error) {
 	type content struct {
 		Prefix      string `json:"prefix"`
@@ -240,6 +241,11 @@ func Config(port string, upstreams []Upstream) ([]byte, error) {
 		},
 		"log": map[string]string{"level": "info"},
 		"extensions": map[string]any{
+			// A web UI to browse what zot holds, at https://<zot>/home, behind the same
+			// login: the UI needs search, which indexes what zot holds. No CVE scanning:
+			// that downloads a vulnerability database, which a cache has no use for.
+			"search": map[string]any{"enable": true},
+			"ui":     map[string]any{"enable": true},
 			"sync": map[string]any{
 				"enable":          true,
 				"credentialsFile": ConfigDir + "/" + Credentials,
