@@ -12,26 +12,16 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 )
 
-const clusterUsage = "cluster env | schematic [--id] [--dir <folder>]"
-
-// cmdCluster answers questions about the Cluster in a folder, for scripts:
-//
-//	thyra cluster env         the built-in variables and the cluster's own, as shell
-//	                          assignments (eval "$(thyra cluster env)")
-//	thyra cluster schematic   the schematic as the Image Factory takes it (--id: its ID)
-func cmdCluster(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: thyra " + clusterUsage)
-	}
-
-	fs := flag.NewFlagSet("cluster "+args[0], flag.ExitOnError)
+// cmdClusterEnv prints the Cluster's variables, the built-in ones and its own, as shell
+// assignments for scripts: eval "$(thyra cluster env)".
+func cmdClusterEnv(args []string) error {
+	fs := flag.NewFlagSet("cluster env", flag.ContinueOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
-	id := fs.Bool("id", false, "print the schematic's ID instead (schematic)")
 
-	if pos, err := parseArgs(fs, args[1:]); err != nil {
+	if pos, err := parseArgs(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return errors.New("usage: thyra " + clusterUsage)
+		return errors.New("usage: thyra cluster env [--dir <folder>]")
 	}
 
 	inv, err := render.LoadInventory(*dir)
@@ -39,45 +29,20 @@ func cmdCluster(args []string) error {
 		return err
 	}
 
-	switch args[0] {
-	case "env":
-		vars, err := inv.Vars()
-		if err != nil {
-			return err
-		}
-
-		vars["THYRA_ENROL_URL"] = inv.Spec.Enrolment.URL
-		vars["THYRA_URL_SERIAL"] = fmt.Sprint(inv.Spec.Enrolment.SerialOrDefault())
-		vars["THYRA_ENROL_CA"] = ""
-
-		if ca := inv.Spec.Enrolment.CAFile; ca != "" {
-			vars["THYRA_ENROL_CA"] = *dir + "/" + ca
-		}
-
-		return writeShellVars(os.Stdout, vars)
-	case "schematic":
-		if *id {
-			sid, err := inv.Spec.Talos.SchematicID()
-			if err != nil {
-				return err
-			}
-
-			fmt.Println(sid)
-
-			return nil
-		}
-
-		data, err := inv.Spec.Talos.Schematic.Marshal()
-		if err != nil {
-			return err
-		}
-
-		_, err = os.Stdout.Write(data)
-
+	vars, err := inv.Vars()
+	if err != nil {
 		return err
-	default:
-		return errors.New("usage: thyra " + clusterUsage)
 	}
+
+	vars["THYRA_ENROL_URL"] = inv.Spec.Enrolment.URL
+	vars["THYRA_URL_SERIAL"] = fmt.Sprint(inv.Spec.Enrolment.SerialOrDefault())
+	vars["THYRA_ENROL_CA"] = ""
+
+	if ca := inv.Spec.Enrolment.CAFile; ca != "" {
+		vars["THYRA_ENROL_CA"] = *dir + "/" + ca
+	}
+
+	return writeShellVars(os.Stdout, vars)
 }
 
 // writeShellVars writes KEY='value' lines, sorted, safe to eval in a POSIX shell.

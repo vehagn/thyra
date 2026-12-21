@@ -132,14 +132,6 @@ thyra sync`,
 	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from nothing: commit, boot media, enrol, install, etcd", cmdBootstrap)
 	bootstrap.Long = strings.TrimSpace(bootstrapUsage[strings.Index(bootstrapUsage, "\n"):])
 
-	node := func(sub string) func([]string) error {
-		return func(args []string) error { return cmdNode(append([]string{sub}, args...)) }
-	}
-
-	cluster := func(sub string) func([]string) error {
-		return func(args []string) error { return cmdCluster(append([]string{sub}, args...)) }
-	}
-
 	machines := leaf("machines", "List the machines the server has seen", cmdMachines)
 	machines.Aliases = []string{"ls"}
 
@@ -154,7 +146,7 @@ thyra sync`,
 			leaf("installer", "Build our own installer (signed with Secure Boot) and push it", cmdInstaller),
 			leaf("registry-login <host>", "Keep a login the machines pull images with (a private installer, a mirror)", cmdRegistryLogin),
 		),
-		nodeGroup(node),
+		nodeGroup(),
 		group("zot", "A registry cache for the machines: zot, run by thyra",
 			leaf("up", "Set zot up and run it here (podman or docker)", cmdZotUp),
 			leaf("down", "Stop it here; its images stay", cmdZotDown),
@@ -166,8 +158,7 @@ thyra sync`,
 		hardwareGroup(),
 		leaf("render <machine>...", "Render and validate machine configs", cmdRender),
 		group("cluster", "The Cluster, for scripts",
-			leaf("env", "The Cluster's variables, as shell assignments", cluster("env")),
-			leaf("schematic", "The schematic as the Image Factory takes it", cluster("schematic")),
+			leaf("env", "The Cluster's variables, as shell assignments", cmdClusterEnv),
 		),
 	)...)
 	root.AddCommand(in("thyra",
@@ -216,13 +207,13 @@ func hardwareGroup() *cobra.Command {
 }
 
 // nodeGroup is thyra node: a machine's boot media, and its reset.
-func nodeGroup(node func(string) func([]string) error) *cobra.Command {
+func nodeGroup() *cobra.Command {
 	reset := leaf("reset <name>", "Wipe a machine (talosctl reset): to reinstall it, or before it goes", cmdNodeReset)
 	reset.Long = strings.TrimSpace(nodeResetUsage[strings.Index(nodeResetUsage, "\n\n"):])
 
 	return group("node", "A machine's boot media, and its reset",
-		leaf("token <name>", "A machine's enrolment token: prints its sha256", node("token")),
-		leaf("iso <name>", "A machine's boot ISO, with its token", node("iso")),
+		leaf("token <name>", "A machine's enrolment token: prints its sha256", cmdNodeToken),
+		leaf("iso <name>", "A machine's boot ISO, with its token", cmdNodeISO),
 		leaf("flash <name or file> <disk>", "Write it to a boot medium (USB stick, SD card, eMMC) and read it back", cmdFlash),
 		reset,
 	)

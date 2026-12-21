@@ -265,32 +265,17 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	return ref + "@" + digest, nil
 }
 
-const nodeUsage = "node token <name> | iso <name> [--out <file>] | flash <name or image file> <disk> | reset <name>"
+// cmdNodeToken prints the sha256 of a machine's enrolment token, for its Machine.
+func cmdNodeToken(args []string) error {
+	fs := flag.NewFlagSet("node token", flag.ContinueOnError)
 
-// cmdNode runs thyra node token | iso | flash.
-func cmdNode(args []string) error {
-	if len(args) < 1 {
-		return errors.New("usage: thyra " + nodeUsage)
-	}
-
-	switch args[0] {
-	case "flash":
-		return cmdFlash(args[1:])
-	case "reset":
-		return cmdNodeReset(args[1:])
-	}
-
-	fs := flag.NewFlagSet("node "+args[0], flag.ContinueOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
-	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
-
-	pos, err := parseArgs(fs, args[1:])
+	pos, err := parseArgs(fs, args)
 	if err != nil {
 		return err
 	}
 
 	if len(pos) != 1 {
-		return errors.New("usage: thyra " + nodeUsage)
+		return errors.New("usage: thyra node token <name>")
 	}
 
 	w, err := needWorkspace()
@@ -298,33 +283,47 @@ func cmdNode(args []string) error {
 		return err
 	}
 
-	name := pos[0]
-
-	switch args[0] {
-	case "token":
-		token, err := w.NodeToken(name)
-		if err != nil {
-			return err
-		}
-
-		fmt.Printf("tokenSha256 for %s: %s\n", name, workspace.SHA256(token))
-
-		return nil
-	case "iso":
-		inv, err := render.LoadInventory(*dir)
-		if err != nil {
-			return err
-		}
-
-		ctx, stop := signalContext()
-		defer stop()
-
-		_, err = buildISO(ctx, w, &inv.Spec, *dir, name, *out)
-
+	token, err := w.NodeToken(pos[0])
+	if err != nil {
 		return err
-	default:
-		return errors.New("usage: thyra " + nodeUsage)
 	}
+
+	fmt.Printf("tokenSha256 for %s: %s\n", pos[0], workspace.SHA256(token))
+
+	return nil
+}
+
+// cmdNodeISO builds a machine's boot ISO, with its token.
+func cmdNodeISO(args []string) error {
+	fs := flag.NewFlagSet("node iso", flag.ContinueOnError)
+	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
+
+	pos, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+
+	if len(pos) != 1 {
+		return errors.New("usage: thyra node iso <name> [--out <file>]")
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	inv, err := render.LoadInventory(*dir)
+	if err != nil {
+		return err
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+
+	_, err = buildISO(ctx, w, &inv.Spec, *dir, pos[0], *out)
+
+	return err
 }
 
 // isoPath is where a machine's ISO goes by default.
