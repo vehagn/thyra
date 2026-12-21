@@ -610,7 +610,7 @@ func (c *checker) health() {
 		case s.WarningTemperature > 0 && s.Temperature >= s.WarningTemperature:
 			c.add(Warn, "health", "%s (%s): %d °C, at or over its warning limit of %d °C: cooling?", d.ID, d.Model, s.Temperature, s.WarningTemperature)
 		default:
-			c.add(OK, "health", "%s (%s): healthy, %d °C, %d h powered on%s", d.ID, d.Model, s.Temperature, s.PowerOnHours, written(s))
+			c.add(OK, "health", "%s (%s): healthy%s", d.ID, d.Model, figures(s))
 		}
 	}
 
@@ -626,12 +626,27 @@ func (c *checker) health() {
 	}
 }
 
-func written(s *SMART) string {
-	if s.DataWritten == "" {
+// figures are the SMART figures a drive reports; virtual disks report none.
+func figures(s *SMART) string {
+	var parts []string
+
+	if s.Temperature > 0 {
+		parts = append(parts, fmt.Sprintf("%d °C", s.Temperature))
+	}
+
+	if s.PowerOnHours > 0 {
+		parts = append(parts, fmt.Sprintf("%d h powered on", s.PowerOnHours))
+	}
+
+	if s.DataWritten != "" {
+		parts = append(parts, s.DataWritten+" written")
+	}
+
+	if len(parts) == 0 {
 		return ""
 	}
 
-	return ", " + s.DataWritten + " written"
+	return ", " + strings.Join(parts, ", ")
 }
 
 // isNil is whether an interface holds a nil pointer: Talos's config accessors return

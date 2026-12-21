@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
+
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -190,7 +192,7 @@ func summarise(r *hardware.Report) {
 				health = ui.style(styleErr, "UNHEALTHY")
 			}
 
-			hintf("SMART %s, %d °C, %d h on, %d%% used%s", health, sm.Temperature, sm.PowerOnHours, sm.PercentUsed, dimIf(sm.DataWritten != "", ", "+sm.DataWritten+" written"))
+			hintf("SMART %s%s", health, smartFigures(&sm.SMARTStatusSpec, sm.DataWritten))
 		}
 	}
 
@@ -227,6 +229,33 @@ func summarise(r *hardware.Report) {
 			warnf("%s", n)
 		}
 	}
+}
+
+// smartFigures are the SMART figures a drive reports; virtual disks report none.
+func smartFigures(s *block.SMARTStatusSpec, written string) string {
+	var parts []string
+
+	if s.Temperature > 0 {
+		parts = append(parts, fmt.Sprintf("%d °C", s.Temperature))
+	}
+
+	if s.PowerOnHours > 0 {
+		parts = append(parts, fmt.Sprintf("%d h on", s.PowerOnHours))
+	}
+
+	if s.DevType == "nvme" {
+		parts = append(parts, fmt.Sprintf("%d%% used", s.PercentUsed))
+	}
+
+	if written != "" {
+		parts = append(parts, written+" written")
+	}
+
+	if len(parts) == 0 {
+		return ""
+	}
+
+	return ", " + strings.Join(parts, ", ")
 }
 
 func secureBootText(f hardware.Firmware) string {
@@ -399,10 +428,10 @@ func printFindings(findings []hardware.Finding) bool {
 		case hardware.Info:
 			infof("%s", text)
 		case hardware.Warn:
-			warnf("%s", f.Topic+"  "+f.Text)
+			ui.line("   " + ui.style(styleWarn, "!") + " " + text)
 		case hardware.Error:
 			failed = true
-			ui.line("   " + ui.style(styleErr, "✗ "+f.Topic+"  "+f.Text))
+			ui.line("   " + ui.style(styleErr, "✗") + " " + text)
 		}
 
 		for _, d := range f.Detail {

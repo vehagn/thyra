@@ -153,8 +153,8 @@ func collectSystem(r *Report) {
 		}
 
 		locator := m.DeviceLocator
-		if m.BankLocator != "" {
-			locator += " " + m.BankLocator
+		if bank := placeholder(m.BankLocator); bank != "" {
+			locator += " " + bank
 		}
 
 		mod := Module{
