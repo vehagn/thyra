@@ -214,6 +214,10 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 	thyraURL := o.thyraURL
 	if thyraURL == "" {
 		var err error
+		if addrs := describeAddresses(); addrs != "" {
+			hintf("the machines must reach this address from their network; this machine has %s", addrs)
+		}
+
 		def := "https://" + net.JoinHostPort(localAddress(), freePortSaid("8443", "Thyra"))
 		if thyraURL, err = p.askValid("Where machines reach Thyra (this machine, as they see it)", def, checkThyraURL); err != nil {
 			return nil, false, err

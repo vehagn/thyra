@@ -98,10 +98,19 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		path := isoPath(b.w, n, b.inv.Spec.Talos.Version)
 		isos[n] = path
 
-		if _, err := os.Stat(path); err == nil {
+		current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path)
+		if err != nil {
+			return nil, err
+		}
+
+		if current {
 			okf("%s is there %s", path, ui.style(styleDim, "(delete it to build it again)"))
 
 			continue
+		}
+
+		if _, err := os.Stat(path); err == nil {
+			infof("%s was built with other settings (URL, CA, token, schematic or keys), or before thyra noted them: building it again; flash the new one", filepath.Base(path))
 		}
 
 		if _, err := buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path); err != nil {

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -330,39 +332,45 @@ func isoPath(w *workspace.Workspace, name, version string) string {
 	return w.File(workspace.ISODir, name+"-"+version+".iso")
 }
 
-// buildISO builds a machine's boot ISO: Talos with the schematic's extensions and kernel
+// isoBuild prepares a machine's boot ISO: Talos with the schematic's extensions and kernel
 // arguments, and a talos.config URL that asks Thyra for its config with the machine's
 // token. The imager runs here, so the token is never sent anywhere.
-func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
+func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (*imager.Build, error) {
 	enrolURL := spec.Enrolment.URL
 	if err := checkEnrolURL(enrolURL); err != nil {
-		return "", err
+		return nil, err
 	}
 
 	token, err := w.NodeToken(name)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), &spec.Talos.Schematic)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 
 	// A Thyra with a private CA: Talos trusts the CA before it fetches talos.config.
-	if ca := enrolCA(spec, dir); ca != "" {
+	if ca := enrolCA(w, spec, dir); ca != "" {
 		pem, err := os.ReadFile(ca)
 		if err != nil {
-			return "", fmt.Errorf("the CA boot media trust: %w", err)
+			return nil, fmt.Errorf("the CA boot media trust: %w", err)
 		}
 
-		if err := checkServerCert(filepath.Join(filepath.Dir(ca), "server.crt"), enrolURL); err != nil {
-			return "", err
+		served := orDefault(os.Getenv("THYRA_TLS_CERT"), filepath.Join(filepath.Dir(ca), "server.crt"))
+		if err := checkServerCert(served, enrolURL); err != nil {
+			return nil, err
+		}
+
+		// The machine trusts this CA alone: Thyra's certificate must come from it.
+		if err := keys.CheckSignedBy(served, pem); err != nil {
+			return nil, fmt.Errorf("Thyra's certificate %s doesn't come from the CA %s, which the boot medium would trust: %w", served, ca, err)
 		}
 
 		early, err := keys.TrustEarly(pem)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 
 		args = append(args, "--extra-kernel-arg", "talos.config.early="+early)
@@ -377,7 +385,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
 	if spec.Talos.SecureBoot {
 		if spec.Talos.Installer == "" || strings.HasPrefix(spec.Talos.Installer, "factory.talos.dev/") {
-			return "", errors.New("with secureBoot: true, set spec.talos.installer to the installer signed with our keys (thyra talos installer)")
+			return nil, errors.New("with secureBoot: true, set spec.talos.installer to the installer signed with our keys (thyra talos installer)")
 		}
 
 		b.Kind = imager.SecureBootISO
@@ -399,6 +407,54 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		"talos.config="+strings.TrimRight(enrolURL, "/")+"/v1/config?uuid=${uuid}"+serial+"&mac=${mac}&token="+token)
 	b.Args = args
 
+	return b, nil
+}
+
+// isoInputs is a fingerprint of what goes into a boot ISO: the imager, the versions, the
+// kernel arguments (URL, token, CA, schematic) and the Secure Boot signing certificate.
+// An ISO built with other inputs is stale.
+func isoInputs(w *workspace.Workspace, b *imager.Build) string {
+	h := sha256.New()
+	fmt.Fprintln(h, b.Distribution, b.TalosVersion, b.Arch, b.Kind)
+
+	for _, a := range b.Args {
+		fmt.Fprintln(h, a)
+	}
+
+	if cert, err := os.ReadFile(w.File(workspace.SecureBootDir, "uki-signing-cert.pem")); err == nil && b.Kind == imager.SecureBootISO {
+		h.Write(cert)
+	}
+
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// isoCurrent reports whether the ISO at path was built from what buildISO would put in
+// it now, by the fingerprint written beside it.
+func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		return false, nil
+	}
+
+	b, err := isoBuild(ctx, w, spec, dir, name)
+	if err != nil {
+		return false, err
+	}
+
+	have, err := os.ReadFile(path + ".inputs")
+
+	return err == nil && strings.TrimSpace(string(have)) == isoInputs(w, b), nil
+}
+
+// buildISO builds a machine's boot ISO into out (default .thyra/iso/<name>-<version>.iso),
+// with a fingerprint of its inputs beside it.
+func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
+	b, err := isoBuild(ctx, w, spec, dir, name)
+	if err != nil {
+		return "", err
+	}
+
+	enrolURL := spec.Enrolment.URL
+
 	if out == "" {
 		out = isoPath(w, name, spec.Talos.Version)
 	}
@@ -416,6 +472,10 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return "", err
 	}
 
+	if err := os.WriteFile(out+".inputs", []byte(isoInputs(w, b)+"\n"), 0o600); err != nil {
+		return "", err
+	}
+
 	os.RemoveAll(b.Out)
 	item(out, "fetches its config from "+enrolURL)
 	hintf("it holds %s's token: keep it to yourself", name)
@@ -429,8 +489,8 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 }
 
 // enrolCA is the CA file boot media trust: the Cluster's enrolment.caFile, else this
-// workspace's private CA (THYRA_CA_CERT), else none.
-func enrolCA(spec *v1alpha1.ClusterSpec, dir string) string {
+// workspace's private CA (THYRA_CA_CERT, or .thyra/ca), else none.
+func enrolCA(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir string) string {
 	if f := spec.Enrolment.CAFile; f != "" {
 		if filepath.IsAbs(f) {
 			return f
@@ -440,7 +500,14 @@ func enrolCA(spec *v1alpha1.ClusterSpec, dir string) string {
 	}
 
 	if os.Getenv("THYRA_TLS") == "files" {
-		return os.Getenv("THYRA_CA_CERT")
+		if ca := os.Getenv("THYRA_CA_CERT"); ca != "" {
+			return ca
+		}
+
+		// The CA made in this run, after the environment was read from .thyra.
+		if w != nil && w.Has(workspace.CADir, keys.CACert) {
+			return w.File(workspace.CADir, keys.CACert)
+		}
 	}
 
 	return ""
@@ -558,15 +625,94 @@ func defaultCertNames(rawURL string) []string {
 }
 
 // localAddress is this machine's address on the network that leads to the internet: the
-// address machines on the same network reach it at, as a guess for Thyra's URL.
+// address machines on the same network reach it at, as a guess for Thyra's URL. When
+// that way out is a tunnel (a VPN), it is the address on a local network instead, as
+// machines being set up are on the LAN, not on the VPN.
 func localAddress() string {
-	conn, err := net.Dial("udp", "192.0.2.1:9")
-	if err != nil {
-		return "127.0.0.1"
-	}
-	defer conn.Close()
+	route := "127.0.0.1"
 
-	return conn.LocalAddr().(*net.UDPAddr).IP.String()
+	if conn, err := net.Dial("udp", "192.0.2.1:9"); err == nil {
+		route = conn.LocalAddr().(*net.UDPAddr).IP.String()
+		conn.Close()
+	}
+
+	addrs := localAddresses()
+
+	for _, a := range addrs {
+		if a.ip == route && !a.tunnel {
+			return route
+		}
+	}
+
+	for _, a := range addrs {
+		if !a.tunnel {
+			return a.ip
+		}
+	}
+
+	return route
+}
+
+// hostAddress is one of this machine's IPv4 addresses, and its interface.
+type hostAddress struct {
+	ip, iface string
+	// tunnel: a VPN or other point-to-point link, which machines on the LAN don't reach.
+	tunnel bool
+}
+
+// tunnelNames are the interface names of VPNs and overlay networks.
+var tunnelNames = []string{"utun", "tun", "tap", "wg", "tailscale", "ppp", "ipsec", "zt", "gpd", "nordlynx"}
+
+// virtualNames are the bridges of container and VM engines on this machine.
+var virtualNames = []string{"docker", "br-", "veth", "virbr", "vmnet", "podman", "cni", "flannel", "cilium", "bridge", "vboxnet", "lima"}
+
+// localAddresses are this machine's IPv4 addresses that other machines could reach it at:
+// up, not loopback, not a container or VM bridge; tunnels marked.
+func localAddresses() []hostAddress {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+
+	var out []hostAddress
+
+	for _, ifc := range ifaces {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 ||
+			slices.ContainsFunc(virtualNames, func(p string) bool { return strings.HasPrefix(ifc.Name, p) }) {
+			continue
+		}
+
+		tunnel := ifc.Flags&net.FlagPointToPoint != 0 ||
+			slices.ContainsFunc(tunnelNames, func(p string) bool { return strings.HasPrefix(ifc.Name, p) })
+
+		addrs, _ := ifc.Addrs()
+		for _, a := range addrs {
+			ipn, ok := a.(*net.IPNet)
+			if !ok || ipn.IP.To4() == nil || ipn.IP.IsLinkLocalUnicast() {
+				continue
+			}
+
+			out = append(out, hostAddress{ip: ipn.IP.String(), iface: ifc.Name, tunnel: tunnel})
+		}
+	}
+
+	return out
+}
+
+// describeAddresses lists this machine's addresses for a person choosing one.
+func describeAddresses() string {
+	var parts []string
+
+	for _, a := range localAddresses() {
+		d := a.ip + " (" + a.iface
+		if a.tunnel {
+			d += ", a tunnel such as a VPN: machines on the LAN don't reach it"
+		}
+
+		parts = append(parts, d+")")
+	}
+
+	return strings.Join(parts, ", ")
 }
 
 // runImager runs the Talos imager under a spinner. On a terminal its output goes to a

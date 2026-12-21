@@ -47,3 +47,18 @@ func TestFreePort(t *testing.T) {
 		t.Errorf("not a port: %s", got)
 	}
 }
+
+// This machine's addresses leave out loopback, and the guess for Thyra's URL is one of
+// them (or the route's, without any).
+func TestLocalAddresses(t *testing.T) {
+	addrs := localAddresses()
+	for _, a := range addrs {
+		if strings.HasPrefix(a.ip, "127.") {
+			t.Errorf("loopback listed: %+v", a)
+		}
+	}
+
+	if got := localAddress(); net.ParseIP(got) == nil {
+		t.Errorf("localAddress() = %q", got)
+	}
+}

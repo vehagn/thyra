@@ -4,7 +4,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 func TestParseDisk(t *testing.T) {
@@ -44,5 +46,22 @@ func TestFlashScriptSteps(t *testing.T) {
 
 	if !strings.Contains(imager.FlashScript, "sudo -n") {
 		t.Error("write and verify must not ask for a password: thyra asks first")
+	}
+}
+
+// An ISO's fingerprint changes with what the machine reads from it: URL, token, CA.
+func TestISOInputs(t *testing.T) {
+	w := &workspace.Workspace{Root: t.TempDir(), Context: &v1alpha1.Context{}}
+	b := &imager.Build{Distribution: "heimdallos", TalosVersion: "v1.15.0-heimdall.3", Arch: "amd64", Kind: imager.SecureBootISO,
+		Args: []string{"--extra-kernel-arg", "talos.config=https://10.144.12.11:8443/v1/config?token=x"}}
+
+	before := isoInputs(w, b)
+	if isoInputs(w, b) != before {
+		t.Fatal("not stable")
+	}
+
+	b.Args[1] = "talos.config=https://192.168.1.50:8443/v1/config?token=x"
+	if isoInputs(w, b) == before {
+		t.Error("a new URL kept the fingerprint")
 	}
 }

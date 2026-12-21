@@ -306,6 +306,33 @@ func parseKey(b *pem.Block) (any, error) {
 	return x509.ParseECPrivateKey(b.Bytes)
 }
 
+// CheckSignedBy checks that the certificate in certFile is signed by the CA in caPEM.
+func CheckSignedBy(certFile string, caPEM []byte) error {
+	data, err := os.ReadFile(certFile)
+	if err != nil {
+		return err
+	}
+
+	b, _ := pem.Decode(data)
+	if b == nil {
+		return fmt.Errorf("%s: no PEM certificate", certFile)
+	}
+
+	cert, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return err
+	}
+
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return errors.New("no CA certificate")
+	}
+
+	_, err = cert.Verify(x509.VerifyOptions{Roots: pool, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}})
+
+	return err
+}
+
 // CertNames are the DNS names and IP addresses a certificate file is for.
 func CertNames(path string) ([]string, time.Time, error) {
 	data, err := os.ReadFile(path)

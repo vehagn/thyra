@@ -232,3 +232,26 @@ func TestEnsureCA(t *testing.T) {
 		t.Errorf("CA key %s after a second EnsureCA, want it kept", got)
 	}
 }
+
+func TestCheckSignedBy(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+
+	if err := PrivateCA(a, "", "192.0.2.5"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := PrivateCA(b, "", "192.0.2.5"); err != nil {
+		t.Fatal(err)
+	}
+
+	caA, _ := os.ReadFile(filepath.Join(a, CACert))
+	caB, _ := os.ReadFile(filepath.Join(b, CACert))
+
+	if err := CheckSignedBy(filepath.Join(a, ServerCert), caA); err != nil {
+		t.Errorf("its own CA: %v", err)
+	}
+
+	if err := CheckSignedBy(filepath.Join(a, ServerCert), caB); err == nil {
+		t.Error("another CA's certificate passed")
+	}
+}
