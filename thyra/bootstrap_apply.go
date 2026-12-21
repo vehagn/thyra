@@ -214,9 +214,10 @@ func (a *manifestApplier) apply(ctx context.Context, obj *unstructured.Unstructu
 	return err
 }
 
-// waitJob waits until a Job has completed, and on a failure shows its pods' last lines.
+// waitJob waits until a Job has completed. While it runs, the spinner shows its pod's last
+// log line; when it fails or Thyra gives up, its last lines are shown.
 func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
-	return poll(ctx, fmt.Sprintf("Job %s/%s completes", ns, name), a.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+	err := poll(ctx, fmt.Sprintf("Job %s/%s completes", ns, name), a.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
 		job, err := a.kube.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
@@ -231,12 +232,65 @@ func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
 			case batchv1.JobComplete:
 				return true, nil
 			case batchv1.JobFailed:
-				return false, fmt.Errorf("%w: Job %s/%s failed: %s (kubectl -n %s logs job/%s)", errStop, ns, name, c.Message, ns, name)
+				return false, fmt.Errorf("%w: Job %s/%s failed: %s", errStop, ns, name, c.Message)
 			}
+		}
+
+		if line := lastLine(a.jobLog(ctx, ns, name, 1)); line != "" {
+			return false, errors.New(line)
 		}
 
 		return false, fmt.Errorf("%d running, %d failed so far", job.Status.Active, job.Status.Failed)
 	})
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+
+	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+
+	if tail := a.jobLog(logCtx, ns, name, 15); tail != "" {
+		hintf("its last lines (kubectl -n %s logs job/%s):", ns, name)
+		for _, l := range strings.Split(tail, "\n") {
+			ui.line("       " + ui.style(styleDim, l))
+		}
+	}
+
+	return err
+}
+
+// jobLog is the last lines of the log of a Job's newest pod, or "" when there is none yet.
+func (a *manifestApplier) jobLog(ctx context.Context, ns, name string, lines int64) string {
+	pods, err := a.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + name})
+	if err != nil || len(pods.Items) == 0 {
+		return ""
+	}
+
+	newest := pods.Items[0]
+	for _, p := range pods.Items[1:] {
+		if p.CreationTimestamp.After(newest.CreationTimestamp.Time) {
+			newest = p
+		}
+	}
+
+	data, err := a.kube.CoreV1().Pods(ns).GetLogs(newest.Name, &corev1.PodLogOptions{TailLines: &lines}).DoRaw(ctx)
+	if err != nil {
+		return ""
+	}
+
+	return strings.TrimRight(ansi.ReplaceAllString(string(data), ""), "\n")
+}
+
+// lastLine is the last non-empty line of s, without the step markers some tools print.
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+
+	l := strings.TrimSpace(lines[len(lines)-1])
+	for _, mark := range []string{"◎", "✔", "✗", "►", "•"} {
+		l = strings.TrimSpace(strings.TrimPrefix(l, mark))
+	}
+
+	return l
 }
 
 // record reads which files the cluster has had applied.

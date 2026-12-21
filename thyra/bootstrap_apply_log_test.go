@@ -1,0 +1,42 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+)
+
+func TestLastLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"": "",
+		"◎ Downloading artifacts...\n✔ Download completed in 3s\n◎ Waiting for Flux instance to be ready...\n": "Waiting for Flux instance to be ready...",
+		"plain\n\n": "plain",
+	} {
+		if got := lastLine(in); got != want {
+			t.Errorf("lastLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// The newest of a Job's pods is the one whose log counts.
+func TestJobLog(t *testing.T) {
+	pod := func(name string, age time.Duration) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
+			Name: name, Namespace: "kube-system", Labels: map[string]string{"job-name": "flux-install"},
+			CreationTimestamp: metav1.NewTime(time.Now().Add(-age)),
+		}}
+	}
+
+	a := &manifestApplier{kube: fake.NewClientset(pod("old", time.Hour), pod("new", time.Minute))}
+	if got := a.jobLog(context.Background(), "kube-system", "flux-install", 1); got != "fake logs" {
+		t.Errorf("jobLog = %q", got)
+	}
+
+	if got := a.jobLog(context.Background(), "kube-system", "other", 1); got != "" {
+		t.Errorf("jobLog without pods = %q", got)
+	}
+}
