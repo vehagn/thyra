@@ -50,7 +50,8 @@ flowchart TD
   name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
   dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: a Job Talos applies installs it, no kube-proxy/]
-  cni --> adv1{--advanced?}
+  cni --> addr[/How do the machines get their addresses? 1. dhcp default, 2. static<br/>static: bootstrap asks each one as it enrols/]
+  addr --> adv1{--advanced?}
   adv1 -- no --> sb
   adv1 -- yes --> advv[/Talos version, extensions release HeimdallOS,<br/>Kubernetes version, 1. amd64 or 2. arm64<br/>versions with or without v/]
   advv -- "not a release" --> advv
@@ -146,7 +147,10 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
+  wait --> st{spec.network.addresses<br/>static?}
+  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos in maintenance mode;<br/>asked again until valid/]
+  sta --> add
+  st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
   add --> install
   install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> etcdq{etcd bootstrapped?}

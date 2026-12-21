@@ -90,6 +90,9 @@ type Values struct {
 	NTPServers []string
 	// InstallDisk is common/install.yaml's CEL disk selector; empty is DefaultInstallDisk.
 	InstallDisk string
+	// StaticAddresses writes spec.network.addresses: static, so that enrolment asks each
+	// machine's address and writes it into its Machine.
+	StaticAddresses bool
 	// NoControlPlaneWorkloads leaves out controlplane/scheduling.yaml, so control planes
 	// keep the NoSchedule taint.
 	NoControlPlaneWorkloads bool

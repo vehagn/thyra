@@ -69,6 +69,11 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 
 	cni := cniSummary(w)
 
+	addresses := "DHCP (reserve one per machine)"
+	if spec.Network.Static() {
+		addresses = "static, asked as each machine enrols"
+	}
+
 	machines := "none yet"
 	if n := len(inv.Machines); n > 0 {
 		names := make([]string, n)
@@ -89,6 +94,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 		{"installer", installer},
 		{"Secure Boot", secureBoot},
 		{"CNI", cni},
+		{"addresses", addresses},
 		{"machines", machines},
 		{"enrolment", orDefault(spec.Enrolment.URL, orDefault(w.Context.Spec.Thyra.URL, "not set"))},
 		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
@@ -243,6 +249,7 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 	}
 
 	section("Registry cache")
+	hintf("the machines pull through zot first, and straight from the registries when it doesn't answer")
 
 	host, _, err := zot.SplitAddress(spec.Address)
 	if err != nil {
@@ -438,6 +445,39 @@ func (b *bootstrapper) done() {
 		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
 		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
 	)
+
+	if !b.inv.Spec.Network.Static() {
+		box("Addresses",
+			"The machines keep the addresses DHCP gave them, and Thyra and the",
+			"endpoint reach them there: reserve each one in your DHCP server,",
+			"or make one static with `thyra node address <name>`.",
+		)
+	}
+
+	if z := b.w.Context.Spec.Zot; z != nil {
+		lines := []string{
+			"Every pull tries zot at " + z.Address + " first; when it doesn't",
+			"answer, the machines go to the registry itself (docker.io, ghcr.io, ...).",
+			"So zot down costs speed, never a running machine or a reboot.",
+		}
+
+		if inZot(b.w, b.inv.Spec.Talos.Installer) {
+			lines = append(lines,
+				"",
+				"The installer lives only there ("+b.inv.Spec.Talos.Installer+"): new",
+				"machines and upgrades need zot up (`thyra zot up`; bootstrap starts it).",
+			)
+		}
+
+		lines = append(lines,
+			"",
+			"To move it off this machine: `thyra zot bundle <folder> --address <host>`",
+			"(a NAS) or `thyra zot cluster --address <IP>`, then `thyra talos installer`",
+			"to push the installer there, a signed commit and `thyra sync`.",
+		)
+
+		box("Registry cache (zot)", lines...)
+	}
 }
 
 // cniSummary says which CNI the repository sets up, by the files that do it.

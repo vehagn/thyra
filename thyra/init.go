@@ -99,7 +99,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	if err == nil {
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
-			"name", "distribution", "cni", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
+			"name", "distribution", "cni", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
 			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads", "advanced")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
@@ -313,6 +313,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		Installer: o.installer, SecureBoot: o.secureBoot, TalosPath: w.Path(),
 		Distribution: o.distribution, ExtensionsVersion: o.extensions,
 		NTPServers: splitList(o.ntp), InstallDisk: o.installDisk, NoControlPlaneWorkloads: !o.cpWorkloads,
+		StaticAddresses:   o.addresses == v1alpha1.AddressesStatic,
 		KubernetesVersion: "v" + strings.TrimPrefix(orDefault(o.kubeVersion, render.DefaultKubernetesVersion()), "v"),
 	}
 
@@ -407,6 +408,15 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 			{cniCilium, "Cilium " + scaffold.CiliumVersion + ", installed once by a Job Talos applies; replaces kube-proxy"},
 			{cniFlannel, "Flannel and kube-proxy, Talos's own"},
 		}, o.cni); err != nil {
+			return err
+		}
+	}
+
+	if !o.set["addresses"] && p.interactive() {
+		if o.addresses, err = p.choose("How do the machines get their addresses", []choice{
+			{v1alpha1.AddressesDHCP, "DHCP: reserve one per machine in your DHCP server"},
+			{v1alpha1.AddressesStatic, "Static: bootstrap asks each machine's address when it enrols, and writes it into its config"},
+		}, o.addresses); err != nil {
 			return err
 		}
 	}

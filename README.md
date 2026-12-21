@@ -78,6 +78,8 @@ edit the documents for your hardware.
    boot from them. Each one asks Thyra for its config, presenting its token.
 4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
    sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
+   With `--addresses static` it first asks each machine's address, gateway and DNS
+   servers (what DHCP gave it are the defaults): [Addresses](#addresses-dhcp-or-static).
 5. Thyra hands each machine in git its config, and they install.
 6. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
    Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)). Then it waits
@@ -95,6 +97,7 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--path machineconfig` | the folder for `cluster.yaml` and the machine config documents, e.g. `clusters/home/machineconfig` for one per cluster |
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--distribution heimdallos` (default) or `talos`, `--extensions-version` | which Talos: [HeimdallOS](#talos-linux-or-heimdallos), whose installer thyra builds (to `--installer`, else `<zot>/heimdallos/installer`), or Talos Linux; `--extensions-version` is the siderolabs/extensions release its extensions come from |
+| `--addresses dhcp` (default) or `static` | how machines get their addresses: [Addresses](#addresses-dhcp-or-static) |
 | `--cni cilium` (default) or `flannel` | the CNI: Cilium in place of Flannel and kube-proxy (`controlplane/cni.yaml` turns those off; `bootstrap/10-cilium.yaml` installs it), or Talos's own Flannel and kube-proxy |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
@@ -657,6 +660,44 @@ secrets bundle, it never goes into git: Thyra adds it to every machine's config 
 renders with the secrets, and `thyra serve` holds it with the bundle. Talos uses it for
 every pull from that registry, the installer at install and at each upgrade included.
 For ghcr.io, that is your user name and a classic token with only `read:packages`.
+
+#### Addresses: DHCP or static
+
+Thyra reaches a machine at the address in its Machine, and the cluster's endpoint is
+the first control plane's, so a machine must keep its address. With
+`spec.network.addresses: dhcp` (the default) that is your DHCP server's job: reserve one
+per machine. With `static` (`thyra init --addresses static`), bootstrap asks each new
+machine's address, gateway and DNS servers when it enrols. It reads what DHCP gave it
+from Talos in maintenance mode, which also says which link that came in on: the link
+holding the address Thyra saw the machine from. Those are the defaults. Then it writes
+them into the Machine's `spec.patches`:
+
+```yaml
+patches:
+  - apiVersion: v1alpha1
+    kind: LinkAliasConfig            # the link, by its MAC: names differ between boards
+    name: lan
+    selector:
+      match: mac(link.permanent_addr) == "00:1e:06:45:00:02"
+  - apiVersion: v1alpha1
+    kind: LinkConfig
+    name: lan
+    addresses:
+      - address: 192.168.1.203/24
+    routes:
+      - gateway: 192.168.1.1
+  - apiVersion: v1alpha1
+    kind: ResolverConfig
+    nameservers:
+      - address: 192.168.1.1
+```
+
+Talos runs no DHCP on that link; other links keep theirs. Keep the address out of the
+DHCP server's pool, or reserve it there. `thyra node address <name> [<address>/<prefix>]`
+does the same for a machine already in the cluster: it reads the machine's lease over
+the Talos API, asks, and rewrites its Machine. A signed commit and `thyra sync` apply it
+without a reboot. A machine that moves to a new address needs the endpoint in
+`cluster.yaml` changed with it when that names the old one.
 
 #### A registry cache: thyra zot
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
@@ -26,6 +27,7 @@ type bootstrapOptions struct {
 	name         string
 	distribution string
 	cni          string
+	addresses    string
 	talosVersion string
 	extensions   string
 	arch         string
@@ -70,6 +72,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
 	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (a Job Talos applies installs it, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
+	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how machines get their addresses: dhcp (reserve one per machine in your DHCP server) or static (bootstrap asks each machine's address when it enrols, and writes it into its Machine)")
 	fs.StringVar(&o.talosVersion, "talos-version", "", "Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
@@ -143,6 +146,10 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 
 	if o.cni != cniCilium && o.cni != cniFlannel {
 		return fmt.Errorf("--cni %q: want %s or %s", o.cni, cniCilium, cniFlannel)
+	}
+
+	if o.addresses != v1alpha1.AddressesDHCP && o.addresses != v1alpha1.AddressesStatic {
+		return fmt.Errorf("--addresses %q: want %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
 	}
 
 	o.versionDefaults()

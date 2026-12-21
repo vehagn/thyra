@@ -257,6 +257,12 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.talos.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.Talos.Arch)
 	}
 
+	switch inv.Spec.Network.Addresses {
+	case "", v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic:
+	default:
+		return fmt.Errorf("%s: spec.network.addresses %q: want dhcp or static", ClusterFile, inv.Spec.Network.Addresses)
+	}
+
 	if err := validateDistribution(&inv.Spec.Talos); err != nil {
 		return fmt.Errorf("%s: %w", ClusterFile, err)
 	}

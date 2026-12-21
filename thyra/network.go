@@ -1,0 +1,403 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
+	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
+	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
+	"github.com/siderolabs/talos/pkg/machinery/resources/network"
+	"go.yaml.in/yaml/v4"
+)
+
+// staticLink is the alias Thyra gives the link a machine's static address is on.
+const staticLink = "lan"
+
+// lease is what a machine got by DHCP on the link it reached Thyra from.
+type lease struct {
+	link    string
+	mac     string
+	address netip.Prefix
+	gateway netip.Addr
+	dns     []netip.Addr
+}
+
+// staticNet is a machine's static address, and the gateway and DNS servers it uses.
+type staticNet struct {
+	mac     string
+	address netip.Prefix
+	gateway netip.Addr
+	dns     []netip.Addr
+}
+
+// maintenanceLease reads the lease of a machine in maintenance mode, which answers
+// without a client certificate (and has none of its own to check yet).
+func maintenanceLease(ctx context.Context, ip netip.Addr) (lease, error) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	c, err := talosclient.New(ctx, talosclient.WithEndpoints(ip.String()),
+		talosclient.WithTLSConfig(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec // maintenance mode has no certificate to check yet
+	if err != nil {
+		return lease{}, err
+	}
+	defer c.Close()
+
+	return readLease(ctx, c.COSI, ip)
+}
+
+// readLease finds the link that holds ip, its MAC, the address's prefix, the default
+// gateway out of that link and the DNS servers the machine uses.
+func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error) {
+	addrs, err := safe.StateListAll[*network.AddressStatus](ctx, st)
+	if err != nil {
+		return lease{}, fmt.Errorf("reading its addresses: %w", err)
+	}
+
+	var l lease
+
+	for a := range addrs.All() {
+		if a.TypedSpec().Address.Addr() == ip {
+			l.link, l.address = a.TypedSpec().LinkName, a.TypedSpec().Address
+		}
+	}
+
+	if l.link == "" {
+		return lease{}, fmt.Errorf("no link holds %s", ip)
+	}
+
+	link, err := safe.StateGetByID[*network.LinkStatus](ctx, st, l.link)
+	if err != nil {
+		return lease{}, fmt.Errorf("reading link %s: %w", l.link, err)
+	}
+
+	l.mac = macString(link.TypedSpec().PermanentAddr)
+	if l.mac == "" {
+		l.mac = macString(link.TypedSpec().HardwareAddr)
+	}
+
+	if routes, err := safe.StateListAll[*network.RouteStatus](ctx, st); err == nil {
+		best := uint32(0)
+
+		for r := range routes.All() {
+			s := r.TypedSpec()
+			if s.Family != nethelpers.FamilyInet4 || s.Destination.Bits() > 0 || !s.Gateway.IsValid() || s.OutLinkName != l.link {
+				continue
+			}
+
+			if !l.gateway.IsValid() || s.Priority < best {
+				l.gateway, best = s.Gateway, s.Priority
+			}
+		}
+	}
+
+	if r, err := safe.StateGetByID[*network.ResolverStatus](ctx, st, network.ResolverID); err == nil {
+		for _, a := range r.TypedSpec().DNSServers {
+			if a.Is4() {
+				l.dns = append(l.dns, a)
+			}
+		}
+	}
+
+	return l, nil
+}
+
+func macString(a nethelpers.HardwareAddr) string {
+	if len(a) == 0 || bytes.Equal(a, make([]byte, len(a))) {
+		return ""
+	}
+
+	return a.String()
+}
+
+// askStatic asks a machine's static address, gateway and DNS servers: the defaults are
+// what DHCP gave it, else the answers for the machine before (prev).
+func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, error) {
+	s := staticNet{mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
+
+	if prev != nil {
+		if !s.gateway.IsValid() {
+			s.gateway = prev.gateway
+		}
+
+		if len(s.dns) == 0 {
+			s.dns = prev.dns
+		}
+	}
+
+	if !s.gateway.IsValid() && s.address.IsValid() {
+		s.gateway = firstHost(s.address)
+	}
+
+	if len(s.dns) == 0 && s.gateway.IsValid() {
+		s.dns = []netip.Addr{s.gateway}
+	}
+
+	where := ""
+	if l.link != "" {
+		where = fmt.Sprintf(" (on %s, %s)", l.link, l.mac)
+	}
+
+	answer, err := p.askValid(fmt.Sprintf("Static address for %s%s, with its prefix length", name, where), prefixString(s.address), checkHostPrefix)
+	if err != nil {
+		return s, err
+	}
+
+	s.address = netip.MustParsePrefix(strings.TrimSpace(answer))
+
+	if !s.gateway.IsValid() || !s.address.Masked().Contains(s.gateway) {
+		s.gateway = firstHost(s.address)
+	}
+
+	if answer, err = p.askValid("Its gateway", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
+		return s, err
+	}
+
+	s.gateway = netip.MustParseAddr(strings.TrimSpace(answer))
+
+	dns := make([]string, len(s.dns))
+	for i, a := range s.dns {
+		dns[i] = a.String()
+	}
+
+	if answer, err = p.askValid("Its DNS servers (comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
+		return s, err
+	}
+
+	s.dns = nil
+	for _, v := range splitList(answer) {
+		s.dns = append(s.dns, netip.MustParseAddr(v))
+	}
+
+	return s, nil
+}
+
+func prefixString(p netip.Prefix) string {
+	if !p.IsValid() {
+		return ""
+	}
+
+	return p.String()
+}
+
+// firstHost is .1 of a prefix's network, the usual gateway.
+func firstHost(p netip.Prefix) netip.Addr {
+	return p.Masked().Addr().Next()
+}
+
+func checkHostPrefix(v string) error {
+	p, err := netip.ParsePrefix(strings.TrimSpace(v))
+
+	switch {
+	case err != nil:
+		return errors.New("want an address with its prefix length, e.g. 192.168.1.20/24")
+	case !p.Addr().Is4():
+		return errors.New("want an IPv4 address")
+	case p.Bits() < 8 || p.Bits() > 30:
+		return errors.New("want a prefix length from /8 to /30")
+	case p.Addr() == p.Masked().Addr():
+		return fmt.Errorf("%s is the network's own address: give a host's", p.Addr())
+	}
+
+	return nil
+}
+
+func checkGateway(v string, address netip.Prefix) error {
+	a, err := netip.ParseAddr(strings.TrimSpace(v))
+
+	switch {
+	case err != nil:
+		return errors.New("want an IPv4 address, e.g. 192.168.1.1")
+	case !address.Masked().Contains(a):
+		return fmt.Errorf("%s is outside %s", a, address.Masked())
+	case a == address.Addr():
+		return errors.New("that is the machine's own address")
+	}
+
+	return nil
+}
+
+func checkAddrList(v string) error {
+	list := splitList(v)
+	if len(list) == 0 {
+		return errors.New("want at least one address")
+	}
+
+	for _, s := range list {
+		if _, err := netip.ParseAddr(s); err != nil {
+			return fmt.Errorf("%q is not an IP address", s)
+		}
+	}
+
+	return nil
+}
+
+// staticPatches are the Talos documents for a static address: the link named by its MAC
+// (link names differ between kernels and boards; the MAC doesn't), the address and
+// default route on it, and the DNS servers. Talos runs no DHCP on a link configured so;
+// other links keep theirs.
+func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
+	type address struct {
+		Address string `yaml:"address"`
+	}
+
+	type route struct {
+		Gateway string `yaml:"gateway"`
+	}
+
+	type selector struct {
+		Match string `yaml:"match"`
+	}
+
+	type alias struct {
+		APIVersion string   `yaml:"apiVersion"`
+		Kind       string   `yaml:"kind"`
+		Name       string   `yaml:"name"`
+		Selector   selector `yaml:"selector"`
+	}
+
+	type link struct {
+		APIVersion string    `yaml:"apiVersion"`
+		Kind       string    `yaml:"kind"`
+		Name       string    `yaml:"name"`
+		Addresses  []address `yaml:"addresses"`
+		Routes     []route   `yaml:"routes"`
+	}
+
+	type resolver struct {
+		APIVersion  string    `yaml:"apiVersion"`
+		Kind        string    `yaml:"kind"`
+		Nameservers []address `yaml:"nameservers"`
+	}
+
+	nameservers := make([]address, len(s.dns))
+	for i, a := range s.dns {
+		nameservers[i] = address{a.String()}
+	}
+
+	docs := []any{
+		alias{"v1alpha1", "LinkAliasConfig", staticLink, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}},
+		link{"v1alpha1", "LinkConfig", staticLink, []address{{s.address.String()}}, []route{{s.gateway.String()}}},
+		resolver{"v1alpha1", "ResolverConfig", nameservers},
+	}
+
+	nodes := make([]yaml.Node, len(docs))
+
+	for i, d := range docs {
+		if err := nodes[i].Encode(d); err != nil {
+			return nil, err
+		}
+	}
+
+	nodes[0].HeadComment = fmt.Sprintf("%s's static address, on the link with this MAC (Talos runs no DHCP there),\nand its gateway and DNS servers. thyra node address %s changes them. Keep the\naddress out of your DHCP server's pool, or reserve it there.", name, name)
+
+	return nodes, nil
+}
+
+// isStaticPatch says whether a patch is one staticPatches writes, to be replaced.
+func isStaticPatch(n *yaml.Node) bool {
+	var d struct {
+		Kind string `yaml:"kind"`
+		Name string `yaml:"name"`
+	}
+
+	if err := n.Decode(&d); err != nil {
+		return false
+	}
+
+	switch d.Kind {
+	case "LinkAliasConfig", "LinkConfig":
+		return d.Name == staticLink
+	case "ResolverConfig":
+		return true
+	}
+
+	return false
+}
+
+// setMachineStatic writes a static address into a Machine file: its patches (in place of
+// earlier ones for the same link) and spec.address. The rest of the file, comments
+// included, stays as it is.
+func setMachineStatic(file, name string, s staticNet) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: want one Machine", file)
+	}
+
+	spec := mapValue(doc.Content[0], "spec")
+	if spec == nil || spec.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s: no spec", file)
+	}
+
+	patches, err := staticPatches(name, s)
+	if err != nil {
+		return err
+	}
+
+	setScalar(spec, "address", s.address.Addr().String())
+
+	list := mapValue(spec, "patches")
+	if list == nil {
+		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "patches"}, &yaml.Node{Kind: yaml.SequenceNode})
+		list = spec.Content[len(spec.Content)-1]
+	}
+
+	list.Content = slices.DeleteFunc(list.Content, isStaticPatch)
+	for i := range patches {
+		list.Content = append(list.Content, &patches[i])
+	}
+
+	var out bytes.Buffer
+
+	enc := yaml.NewEncoder(&out)
+	enc.SetIndent(2)
+
+	if err := enc.Encode(&doc); err != nil {
+		return err
+	}
+
+	if err := enc.Close(); err != nil {
+		return err
+	}
+
+	return os.WriteFile(file, out.Bytes(), 0o644)
+}
+
+func mapValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+
+	return nil
+}
+
+func setScalar(m *yaml.Node, key, value string) {
+	if v := mapValue(m, key); v != nil {
+		v.Kind, v.Tag, v.Value, v.Style = yaml.ScalarNode, "!!str", value, 0
+
+		return
+	}
+
+	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &yaml.Node{Kind: yaml.ScalarNode, Value: value})
+}

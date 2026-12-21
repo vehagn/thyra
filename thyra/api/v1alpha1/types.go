@@ -86,6 +86,8 @@ type ClusterSpec struct {
 	Talos TalosSpec `yaml:"talos" json:"talos"`
 	// Enrolment is how machines reach Thyra from their boot media.
 	Enrolment EnrolmentSpec `yaml:"enrolment,omitempty" json:"enrolment,omitzero"`
+	// Network is how machines get their addresses.
+	Network NetworkSpec `yaml:"network,omitempty" json:"network,omitzero"`
 	// Variables fill ${NAME} in the Talos documents, besides the built-in ones
 	// (TALOS_VERSION, SCHEMATIC_ID, TALOS_INSTALLER_IMAGE, CLUSTER_NAME). Names are
 	// upper case, digits and underscores, and can't replace a built-in.
@@ -134,6 +136,23 @@ type EnrolmentSpec struct {
 	// folder. Empty: Thyra has a public certificate.
 	CAFile string `yaml:"caFile,omitempty" json:"caFile,omitempty"`
 }
+
+// NetworkSpec is how machines get their addresses.
+type NetworkSpec struct {
+	// Addresses is dhcp (the default: reserve one per machine in your DHCP server) or
+	// static: thyra bootstrap asks each new machine's address when it enrols, and writes
+	// it, its gateway and DNS servers into the Machine's spec.patches.
+	Addresses string `yaml:"addresses,omitempty" json:"addresses,omitempty"`
+}
+
+// How machines get their addresses.
+const (
+	AddressesDHCP   = "dhcp"
+	AddressesStatic = "static"
+)
+
+// Static says whether machines get addresses written into their config.
+func (n NetworkSpec) Static() bool { return n.Addresses == AddressesStatic }
 
 // Machine is one machine of the cluster. Its name is its hostname.
 type Machine struct {

@@ -56,6 +56,13 @@ spec:
     installer: "[[ .Installer ]]"
     # Secure Boot with your own keys (thyra talos keys): signed boot media and installer.
     secureBoot: [[ .SecureBoot ]]
+  network:
+    # How machines get their addresses. dhcp: from your DHCP server; reserve one per
+    # machine there, since the endpoint above and Thyra reach machines at it. static:
+    # thyra bootstrap asks each new machine's address when it enrols (the one DHCP gave
+    # it is the default) and writes it, the gateway and DNS servers into its Machine;
+    # thyra node address <name> does it for a machine already here.
+    addresses: [[ if .StaticAddresses ]]static[[ else ]]dhcp[[ end ]]
   enrolment:
     # Where machines reach Thyra from their boot media.
     url: [[ .EnrolmentURL ]]

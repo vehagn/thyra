@@ -17,7 +17,8 @@
 # (true), WALK_UPGRADE (true: also roll out a second signed installer), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), WALK_CNI (cilium for HeimdallOS,
-# flannel for Talos Linux, unless set: thyra init --cni), and the lab's LAB_MEMORY,
+# flannel for Talos Linux, unless set: thyra init --cni), WALK_ADDRESSES (static for
+# HeimdallOS, dhcp for Talos Linux: thyra init --addresses), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
@@ -30,6 +31,7 @@ WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
 if [ "$WALK_DISTRIBUTION" = talos ]; then WALK_CNI=${WALK_CNI:-flannel}; else WALK_CNI=${WALK_CNI:-cilium}; fi
+if [ "$WALK_DISTRIBUTION" = talos ]; then WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp}; else WALK_ADDRESSES=${WALK_ADDRESSES:-static}; fi
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
 case $WALK_DISTRIBUTION in
@@ -126,7 +128,7 @@ sbflags=()
 installer="$LAB_GATEWAY:$registry_port/talos/installer"
 [ "$own_installer" != true ] || sbflags=(--installer "$installer")
 [ "$WALK_SECUREBOOT" != true ] || sbflags+=(--secure-boot)
-distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI")
+distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI" --addresses "$WALK_ADDRESSES")
 [ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
@@ -229,6 +231,17 @@ mapfile -t addrs < <(cd "$repo/machineconfig/machines" && for f in *.yaml; do yq
 for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
+if [ "$WALK_ADDRESSES" = static ]; then
+  # Static addresses: bootstrap read each lease from Talos in maintenance mode (no guess),
+  # and each Machine names its link by MAC, with the address, gateway and DNS.
+  ! grep -q "couldn't read .*'s network" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read a machine's lease in maintenance mode"
+  for f in "$repo"/machineconfig/machines/*.yaml; do
+    [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
+      && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \
+      || die "$f has no static address with the lab's gateway"
+  done
+  note "static addresses written from the machines' leases"
+fi
 export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
 if [ "$WALK_CNI" = cilium ]; then
   # The nodes are NotReady until the Job Talos applies has installed Cilium.

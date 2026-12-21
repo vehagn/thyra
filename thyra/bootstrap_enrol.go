@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
+	"go.yaml.in/yaml/v4"
 )
 
 // nodeNames are the machines to wait for, from --nodes.
@@ -343,7 +345,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		}
 	}
 
-	return b.addMachines(missing, found)
+	return b.addMachines(ctx, missing, found)
 }
 
 func (b *bootstrapper) pending() ([]Machine, error) {
@@ -381,7 +383,12 @@ func sortByAddress(ms []Machine) {
 
 // addMachines writes a Machine for each, sets the endpoint to the first control plane's
 // address if there is none, and commits.
-func (b *bootstrapper) addMachines(names []string, found map[string]Machine) error {
+func (b *bootstrapper) addMachines(ctx context.Context, names []string, found map[string]Machine) error {
+	static, err := b.staticAddresses(ctx, names, found)
+	if err != nil {
+		return err
+	}
+
 	section("Machines in %s/machines", b.w.Path())
 
 	cps := 0
@@ -399,17 +406,30 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 		m := found[n]
 		role := v1alpha1.RoleWorker
 
+		address := m.RemoteAddr
+
+		var patches []yaml.Node
+
+		if s, ok := static[n]; ok {
+			address = s.address.Addr().String()
+
+			if patches, err = staticPatches(n, s); err != nil {
+				return err
+			}
+		}
+
 		if add > 0 {
 			role = v1alpha1.RoleControlPlane
 			add--
 
 			if firstCP == "" {
-				firstCP = m.RemoteAddr
+				firstCP = address
 			}
 		}
 
 		doc := v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
-			Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
+			Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: address,
+			Patches: patches,
 		})
 
 		data, err := v1alpha1.Marshal(doc)
@@ -422,7 +442,12 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 			return err
 		}
 
-		item(filepath.Join(render.MachinesFolder, n+".yaml"), fmt.Sprintf("%s at %s", role, m.RemoteAddr))
+		what := fmt.Sprintf("%s at %s", role, address)
+		if s, ok := static[n]; ok {
+			what = fmt.Sprintf("%s at %s, static (gateway %s)", role, s.address, s.gateway)
+		}
+
+		item(filepath.Join(render.MachinesFolder, n+".yaml"), what)
 	}
 
 	if b.inv.Cluster.Endpoint == "" && firstCP != "" {
@@ -438,6 +463,50 @@ func (b *bootstrapper) addMachines(names []string, found map[string]Machine) err
 	}
 
 	return b.reload()
+}
+
+// staticAddresses asks each new machine's static address, when the cluster wants them:
+// the defaults are what DHCP gave it on the link it reached Thyra from, which Talos in
+// maintenance mode tells without a certificate.
+func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, found map[string]Machine) (map[string]staticNet, error) {
+	if !b.inv.Spec.Network.Static() {
+		return nil, nil
+	}
+
+	section("Static addresses")
+	hintf("each machine keeps the address it gets here: reserve it in your DHCP server, or pick one outside its pool")
+
+	out := map[string]staticNet{}
+
+	var prev *staticNet
+
+	for _, n := range names {
+		m := found[n]
+
+		ip, err := netip.ParseAddr(m.RemoteAddr)
+		if err != nil {
+			return nil, fmt.Errorf("%s: address %q: %w", n, m.RemoteAddr, err)
+		}
+
+		l, err := maintenanceLease(ctx, ip)
+		if err != nil {
+			warnf("couldn't read %s's network from its Talos API (%v): guessing /24 on the link with MAC %s", n, err, m.MAC)
+			l = lease{mac: m.MAC, address: netip.PrefixFrom(ip, 24)}
+		}
+
+		if l.mac == "" {
+			return nil, fmt.Errorf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", n)
+		}
+
+		s, err := askStatic(b.p, n, l, prev)
+		if err != nil {
+			return nil, err
+		}
+
+		out[n], prev = s, &s
+	}
+
+	return out, nil
 }
 
 // newControlPlanes is how many of the new machines become control planes. --controlplanes

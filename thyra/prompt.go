@@ -21,6 +21,8 @@ type prompter struct {
 	yes bool
 	in  *bufio.Reader
 	out io.Writer
+	// tty makes in count as a terminal, for tests.
+	tty bool
 }
 
 func newPrompter(yes bool) *prompter {
@@ -96,7 +98,7 @@ func (p *prompter) readSecret(fd int) ([]byte, error) {
 }
 
 func (p *prompter) interactive() bool {
-	return !p.yes && term.IsTerminal(int(os.Stdin.Fd()))
+	return !p.yes && (p.tty || term.IsTerminal(int(os.Stdin.Fd())))
 }
 
 // ask asks for a value, with def as the answer to an empty line.
