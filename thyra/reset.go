@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -22,14 +23,15 @@ begin from nothing again. Machines are not touched.
   · .thyra/ moves aside to .thyra.reset-<time>/ (git ignores it), secrets and all: delete
     it yourself once you are sure. Machines that installed with them trust only them.
   · zot stops, when thyra runs it here
-  · with --scaffold, the Talos documents (machineconfig/) go too; git has what was committed
+  · with --scaffold, the Talos documents (machineconfig/) and bootstrap/ go too; git has
+    what was committed
 
 It refuses while machineconfig/machines/ names machines, since they run with the secrets in
 .thyra/; --force resets anyway.`
 
 func cmdReset(args []string) error {
 	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
-	scaffold := fs.Bool("scaffold", false, "remove the Talos documents (machineconfig/) too")
+	withScaffold := fs.Bool("scaffold", false, "remove the Talos documents (machineconfig/) and bootstrap/ too")
 	force := fs.Bool("force", false, "reset although machines are enrolled")
 	yes := fs.Bool("yes", false, "don't ask")
 
@@ -58,8 +60,8 @@ func cmdReset(args []string) error {
 		infof("zot stops, if it runs here")
 	}
 
-	if *scaffold {
-		infof("%s/ is removed", w.Path())
+	if *withScaffold {
+		infof("%s/ and %s/ are removed", w.Path(), scaffold.BootstrapPath)
 	}
 
 	if len(machines) > 0 {
@@ -97,12 +99,16 @@ func cmdReset(args []string) error {
 
 	okf(".thyra/ is %s/ now; delete it once you are sure", filepath.Base(aside))
 
-	if *scaffold {
+	if *withScaffold {
 		if err := os.RemoveAll(w.ClusterDir()); err != nil {
 			return err
 		}
 
-		okf("removed %s/", w.Path())
+		if err := os.RemoveAll(filepath.Join(w.Root, scaffold.BootstrapPath)); err != nil {
+			return err
+		}
+
+		okf("removed %s/ and %s/", w.Path(), scaffold.BootstrapPath)
 	}
 
 	box("Next", "Run `thyra init` or `thyra bootstrap` to start again")

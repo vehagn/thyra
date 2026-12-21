@@ -945,7 +945,7 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `machineconfig/` too. Machines are not touched, and it refuses while `machineconfig/machines/` names any, unless `--force` |
+| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `machineconfig/` and `bootstrap/` too. Machines are not touched, and it refuses while `machineconfig/machines/` names any, unless `--force` |
 | `thyra serve [--hold 12h]` | the server, while you enrol machines: it holds the secrets, hands machines in git their configs, and syncs the signed head |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |

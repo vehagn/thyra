@@ -1,6 +1,12 @@
 package main
 
-import "testing"
+import (
+	"errors"
+	"io"
+	"testing"
+
+	"github.com/spf13/cobra"
+)
 
 func TestCapitalise(t *testing.T) {
 	for in, want := range map[string]string{
@@ -15,6 +21,29 @@ func TestCapitalise(t *testing.T) {
 	} {
 		if got := capitalise(in); got != want {
 			t.Errorf("capitalise(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// A Ctrl-C or an exit code never reaches fang, whose error path asks the terminal for
+// its colours and could wait for a reply the waiting prompt had taken.
+func TestQuieten(t *testing.T) {
+	for _, want := range []error{errInterrupted, exitCode(2)} {
+		root := &cobra.Command{Use: "thyra"}
+		root.AddCommand(&cobra.Command{Use: "init", RunE: func(*cobra.Command, []string) error { return want }})
+		root.SetArgs([]string{"init"})
+		root.SetErr(io.Discard)
+
+		var quiet error
+
+		quieten(root, &quiet)
+
+		if err := root.Execute(); err != nil {
+			t.Fatalf("%v reached cobra's caller: %v", want, err)
+		}
+
+		if !errors.Is(quiet, want) {
+			t.Fatalf("quiet = %v, want %v", quiet, want)
 		}
 	}
 }

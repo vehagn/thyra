@@ -229,16 +229,63 @@ func dispatch(args []string) error {
 
 // execute runs thyra the way a person does: help, errors and completions styled by fang.
 func execute(ctx context.Context) error {
-	return fang.Execute(ctx, newRoot(),
+	root := newRoot()
+
+	var quiet error
+
+	quieten(root, &quiet)
+
+	if err := fang.Execute(ctx, root,
 		fang.WithVersion(version+" (Talos "+defaultTalosVersion()+")"),
 		fang.WithColorSchemeFunc(colourScheme),
 		fang.WithErrorHandler(errorHandler),
-	)
+	); err != nil {
+		return err
+	}
+
+	return quiet
+}
+
+// quieten keeps the errors that print nothing (a Ctrl-C, an exit code) away from fang,
+// and returns them through quiet. Before its error handler runs, fang asks the terminal
+// for its background colour on standard input; after a Ctrl-C at a question, the read
+// still waiting there took the terminal's reply, so thyra sat silent until the ask
+// timed out, or for good, rather than end.
+func quieten(c *cobra.Command, quiet *error) {
+	if run := c.RunE; run != nil {
+		c.RunE = func(cmd *cobra.Command, args []string) error {
+			err := run(cmd, args)
+			if isInterrupt(err) {
+				fmt.Fprintln(cmd.ErrOrStderr(), "interrupted")
+
+				*quiet = err
+
+				return nil
+			}
+
+			if _, ok := errors.AsType[exitCode](err); ok {
+				*quiet = err
+
+				return nil
+			}
+
+			return err
+		}
+	}
+
+	for _, sub := range c.Commands() {
+		quieten(sub, quiet)
+	}
+}
+
+// isInterrupt is a run ended by Ctrl-C, at a question or while it worked.
+func isInterrupt(err error) bool {
+	return errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled)
 }
 
 // errorHandler is fang's, quiet about a Ctrl-C: the person knows they pressed it.
 func errorHandler(w io.Writer, styles fang.Styles, err error) {
-	if errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled) {
+	if isInterrupt(err) {
 		fmt.Fprintln(w, "interrupted")
 
 		return
