@@ -372,7 +372,7 @@ thyra/                Thyra (Go): the CLI and the server
   state/              what Thyra remembers between runs
   e2e/                end-to-end scenarios against the test lab (build tag e2e)
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
-docs/                 Secure Boot; init and bootstrap as decision trees; docs/sketches/ has untested designs
+docs/                 Secure Boot; init and bootstrap as decision trees
 .devcontainer/        development container with every tool the recipes need
 justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`, `just release`
 ```
@@ -597,11 +597,38 @@ just flash-image \
   https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA512SUMS
 ```
 
-Talos has no shell, so there's no `dd` on the node itself. Once the cluster runs, a
-privileged Job pinned to the node can write the medium in place, sketched (untested) in
-[docs/sketches/boot-medium-flash-job.yaml](docs/sketches/boot-medium-flash-job.yaml). It
-names the medium by its `/dev/disk/by-id` name, so eMMC, USB and SD are the same Job, and
-it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
+### Rewriting a boot medium in place
+
+A boot medium built into the machine, such as an eMMC, is awkward to take out. Talos has
+no shell and no API that writes a raw disk, so before a machine is in the cluster its
+medium is rewritten on the laptop (above), or the machine boots a fresh ISO from a USB
+stick once. Once it runs in the cluster, Thyra writes the medium where it is:
+
+```
+thyra node flash node-1 --in-place               # the disk on node-1 that holds a boot ISO
+thyra node flash node-1 --in-place --disk sda    # or name it: mmcblk0, /dev/sda, /dev/disk/by-id/...
+```
+
+1. It builds the machine's ISO here if it is stale, as `thyra node iso` does.
+2. It asks the machine over the Talos API, with the cluster's certificates, which disk to
+   write. Without `--disk` that is the one disk holding an ISO. It never picks a blank
+   disk by itself, and refuses Talos's system disk, a disk with a Talos partition
+   (`META`, `STATE`, `EPHEMERAL`, `BOOT`) or a Talos volume, a disk holding anything but
+   an ISO (`bluestore`, `xfs`, ...), read-only and virtual disks, and disks smaller than
+   the ISO.
+3. It starts a privileged pod pinned to the node in `kube-system`, the namespace Talos
+   exempts from Pod Security, with only the node's `/dev` mounted and no service account
+   token.
+4. The ISO goes to the pod over the Kubernetes API's exec stream, so the token in it is
+   never stored anywhere but here. The pod checks that the disk is still the one Talos
+   named (same size, nothing mounted or stacked on it), writes, flushes, and compares the
+   medium's first bytes with the ISO's sha256.
+5. It removes the pod, whatever happened.
+
+You type the disk's name to confirm, as with a medium on the laptop; `--confirm <disk>`
+does that in a script. The node keeps running from its system disk throughout: the new
+medium matters the next time the machine can't boot that disk, such as after
+`thyra node reset`.
 
 ### Talos Linux or HeimdallOS
 

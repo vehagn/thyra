@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -19,13 +20,38 @@ import (
 )
 
 const flashUsage = "usage: thyra node flash <name or image file> [disk]\n" +
+	"       thyra node flash <name> --in-place [--disk <disk on the machine>] [--confirm <disk>]\n" +
 	"  disk: disk4 on macOS (diskutil list external), /dev/sdb or /dev/disk/by-id/usb-... on Linux;\n" +
-	"  without it, thyra lists the external disks to pick from"
+	"  without it, thyra lists the external disks to pick from\n" +
+	"  --in-place: rewrite the boot medium of a machine in the cluster, through Kubernetes"
 
 // cmdFlash writes a machine's ISO (or any image file) to a boot medium and reads it back,
 // refusing internal, mounted and oversized disks and asking before it erases. Without a
 // disk it offers the external ones. The checks and the writing are imager/flash.sh's.
+// With --in-place the medium stays in the machine (cmdFlashInPlace).
 func cmdFlash(args []string) error {
+	fs := flag.NewFlagSet("node flash", flag.ContinueOnError)
+	inPlace := fs.Bool("in-place", false, "write the boot medium inside a machine that runs in the cluster, through a privileged pod on its node")
+	onDisk := fs.String("disk", "", "with --in-place: the disk on the machine (mmcblk0, /dev/sda or a /dev/disk/by-id name); default the one disk holding a boot ISO")
+	confirm := fs.String("confirm", "", "with --in-place: the name of the disk it will erase, instead of typing it (for scripts)")
+
+	args, err := parseArgs(fs, args)
+	if err != nil {
+		return err
+	}
+
+	if *inPlace {
+		if len(args) != 1 {
+			return errors.New(flashUsage)
+		}
+
+		return cmdFlashInPlace(args[0], *onDisk, *confirm)
+	}
+
+	if *onDisk != "" || *confirm != "" {
+		return errors.New("--disk and --confirm go with --in-place; for a disk on this machine, name it after the image")
+	}
+
 	if len(args) < 1 || len(args) > 2 {
 		return errors.New(flashUsage)
 	}

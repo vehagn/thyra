@@ -215,7 +215,8 @@ mkdir -p "$WALK_DIR/talosctl"
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
   --iso-path "$iso" --skip-injecting-config --wait=false "${tpm[@]}" \
-  --disk-driver virtio --disk 10240)
+  --disk-driver virtio --disk 10240 \
+  --extra-disks 1 --extra-disks-on-controlplanes --extra-disks-size 1024 --extra-disks-drivers mmc)
 
 note "waiting for thyra bootstrap to finish (it enrols, installs, starts etcd and waits for Kubernetes)"
 shown=$(wc -l < "$WALK_DIR/bootstrap.log")
@@ -284,6 +285,27 @@ if [ "$own_installer" = true ]; then
   run zot status 2>&1 | sed 's/^/   | /'
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
 fi
+
+step "Rewrite a boot medium in place: thyra node flash --in-place"
+note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
+a1=$(yq '.spec.address' "$repo/machineconfig/machines/node-1.yaml")
+mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
+[ -n "$mmc" ] || die "node-1 has no mmc disk"
+# A blank disk is only written when named; the second run finds the ISO by itself.
+(cd "$repo" && thyra node flash node-1 --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
+(cd "$repo" && thyra node flash node-1 --in-place --confirm "$mmc" 2>&1 | sed 's/^/   | /')
+vols=$(talosctl -n "$a1" -e "$a1" get discoveredvolumes -o json)
+jq -e --arg d "/dev/$mmc" 'select(.spec.dev_path == $d and .spec.name == "iso9660")' <<<"$vols" > /dev/null \
+  || die "node-1's $mmc holds no ISO after thyra node flash --in-place"
+! kubectl -n kube-system get pods -l app.kubernetes.io/name=thyra-flash -o name | grep -q . \
+  || die "thyra node flash left its pod behind"
+# It refuses the system disk.
+sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
+if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
+  die "thyra node flash --in-place wrote the system disk $sys"
+fi
+grep -q "not writing $sys" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
+note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
 step "A second thyra bootstrap finds everything done and changes nothing"
 before=$(cd "$repo" && git rev-parse HEAD)
