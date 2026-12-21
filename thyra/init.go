@@ -214,7 +214,8 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 	thyraURL := o.thyraURL
 	if thyraURL == "" {
 		var err error
-		if thyraURL, err = p.askValid("Where machines reach Thyra (this machine, as they see it)", "https://"+localAddress()+":8443", checkThyraURL); err != nil {
+		def := "https://" + net.JoinHostPort(localAddress(), freePortSaid("8443", "Thyra"))
+		if thyraURL, err = p.askValid("Where machines reach Thyra (this machine, as they see it)", def, checkThyraURL); err != nil {
 			return nil, false, err
 		}
 	}
@@ -350,7 +351,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		}
 
 		if address == "here" {
-			address = localAddress()
+			address = zotHere()
 		}
 
 		if w.Context.Spec.Zot != nil {
@@ -511,13 +512,20 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	return askAdvancedMachines(p, w, o)
 }
 
+// zotHere is where the machines reach a zot this machine runs: its address, and zot's
+// port, or the next free one when another program holds it.
+func zotHere() string {
+	return net.JoinHostPort(localAddress(), freePortSaid(zot.DefaultPort, "zot"))
+}
+
 // zotAddress is where the machines reach the registry cache, host:port: the one --zot
 // or the wizard chose, else the workspace's; empty without one.
 func zotAddress(w *workspace.Workspace, o *bootstrapOptions) string {
-	address := o.zot
-	if address == "here" {
-		address = localAddress()
+	if o.zot == "here" {
+		o.zot = zotHere()
 	}
+
+	address := o.zot
 
 	if address == "" && w.Context.Spec.Zot != nil {
 		address = w.Context.Spec.Zot.Address

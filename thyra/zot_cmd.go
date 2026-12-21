@@ -106,7 +106,7 @@ func configureZot(w *workspace.Workspace, address string, extra []string) (strin
 	}
 
 	if spec.Address == "" {
-		spec.Address = localAddress()
+		spec.Address = zotHere()
 	}
 
 	addr, err := zot.Address(spec.Address)

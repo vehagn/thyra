@@ -678,8 +678,9 @@ zot uses the logins in `registry-auth.yaml` too, so the machines only need zot's
 
 zot listens on port 5443 unless `--zot host:port` says otherwise. Not 5000, the
 registry's usual port: on macOS the AirPlay Receiver holds 5000 (and 7000), and podman
-then starts zot without the port, so the machines and thyra reach AirPlay instead. thyra
-checks that the port is free before it starts zot, and says what holds it.
+then starts zot without the port, so the machines and thyra reach AirPlay instead.
+`thyra init` offers only ports nothing here holds (zot's, and Thyra's 8443: the next
+free one up when it is taken), and thyra checks again before it starts zot.
 
 zot can hold your own installer too, so Secure Boot needs no registry account: with a
 cache, `thyra init` offers `<zot>/talos/installer` as the installer's repository (and
