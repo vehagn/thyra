@@ -65,10 +65,10 @@ if [ ! -f "$iso" ]; then
 fi
 echo "   install schematic $install_id, upgrade schematic $upgrade_id, boot ISO $iso"
 
-echo "3. The lab's talos/ folder: common/ from what thyra init writes, the lab's Cluster and install disk"
+echo "3. The lab's machineconfig/ folder: common/ from what thyra init writes, the lab's Cluster and install disk"
 rm -rf "$LAB_DIR/talos"
 mkdir -p "$LAB_DIR/talos/worker"
-cp -R thyra/scaffold/files/talos/common "$LAB_DIR/talos/common"
+cp -R thyra/scaffold/files/machineconfig/common "$LAB_DIR/talos/common"
 # The scaffold's install disk selector is for real hardware; the lab installs onto its virtio
 # disk (hack/lab/talos/controlplane/install.yaml), and its NVMe disk stands in for a data disk.
 rm -f "$LAB_DIR/talos/common/install.yaml"

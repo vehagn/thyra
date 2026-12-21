@@ -40,7 +40,7 @@ func TestHead(t *testing.T) {
 			other, _ := gittest.NewKey(t)
 
 			r := gittest.New(t, format)
-			first := r.Commit("first", key, map[string]string{"talos/machines.yaml": "machines: []\n"})
+			first := r.Commit("first", key, map[string]string{"machineconfig/machines.yaml": "machines: []\n"})
 			s := newSource(t, r.Dir, `dev@example.com namespaces="git" `+pub)
 
 			head, err := s.Head(ctx, "")
@@ -62,7 +62,7 @@ func TestHead(t *testing.T) {
 				t.Errorf("unknown key: %v", err)
 			}
 
-			third := r.Commit("signed again", key, map[string]string{"talos/common/a.yaml": "a: 1\n"})
+			third := r.Commit("signed again", key, map[string]string{"machineconfig/common/a.yaml": "a: 1\n"})
 
 			head, err = s.Head(ctx, first)
 			if err != nil {
@@ -73,16 +73,16 @@ func TestHead(t *testing.T) {
 				t.Errorf("head %s, want %s", head.Hash, third)
 			}
 
-			if changed, _ := s.Changed(head, second, "talos"); !changed {
-				t.Error("talos/ changed since the unsigned commit")
+			if changed, _ := s.Changed(head, second, "machineconfig"); !changed {
+				t.Error("machineconfig/ changed since the unsigned commit")
 			}
 
-			if changed, _ := s.Changed(head, third, "talos"); changed {
+			if changed, _ := s.Changed(head, third, "machineconfig"); changed {
 				t.Error("same commit is unchanged")
 			}
 
-			dest := filepath.Join(t.TempDir(), "talos")
-			if err := s.Extract(head, "talos", dest); err != nil {
+			dest := filepath.Join(t.TempDir(), "machineconfig")
+			if err := s.Extract(head, "machineconfig", dest); err != nil {
 				t.Fatal(err)
 			}
 

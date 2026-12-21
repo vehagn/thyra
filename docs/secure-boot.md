@@ -27,7 +27,7 @@ image, and not a Linux USB stick signed by Microsoft (unless you choose otherwis
 | Upgrades | tuppr upgrades from the Factory installer (HeimdallOS: ours, pushed first) | tuppr upgrades from `<installer>:<version>`, which must be pushed first |
 | Keys | none | `.thyra/secureboot/`, kept with the secrets bundle |
 
-Every machine installs from `TALOS_INSTALLER_IMAGE` (`talos/common/install.yaml`), which
+Every machine installs from `TALOS_INSTALLER_IMAGE` (`machineconfig/common/install.yaml`), which
 Thyra makes from the Cluster's `spec.talos.installer` and `spec.talos.version`. tuppr
 upgrades a machine by swapping the tag of that image for the new version, so installs and
 upgrades always come from the same repository.
@@ -44,7 +44,7 @@ installer when its registry doesn't have it yet. By hand, in your cluster's repo
    `pcr-signing-key.pem` signs the TPM policy (the same keys `talosctl gen secureboot`
    makes). Back them up with the secrets bundle. Machines that enrolled them won't boot
    images signed with new ones, and a disk sealed to the TPM only opens with them.
-2. In `talos/cluster.yaml`, set `secureBoot: true` and set `installer` (both under
+2. In `machineconfig/cluster.yaml`, set `secureBoot: true` and set `installer` (both under
    `spec.talos`) to a repository the machines can pull from, in any OCI registry: e.g.
    `ghcr.io/<you>/talos-installer`, Harbor, Docker Hub, or the registry cache thyra runs
    (`<zot>/talos/installer`, see the README's "A registry cache"). For a private one, keep
@@ -77,7 +77,7 @@ pushes to it with zot's admin login: nothing below applies to it.
 
 For another registry, `thyra talos installer` pushes over plain HTTP when `spec.talos.installer` (or `--push-to`)
 starts with `host:port`. Talos pulls over HTTPS unless told otherwise, so the machines
-need this document, e.g. as `talos/common/registry.yaml`, before they enrol:
+need this document, e.g. as `machineconfig/common/registry.yaml`, before they enrol:
 
 ```yaml
 apiVersion: v1alpha1
@@ -116,7 +116,7 @@ With Secure Boot in place, Talos can seal the disk encryption keys in the TPM. T
 unseal only when the machine boots our signed images. Talos binds them to PCR 7 (the
 Secure Boot state and keys), and to the PCR policy signed with `pcr-signing-key.pem`,
 which upgrades keep. This is the document to add, e.g. as
-`talos/common/encryption.yaml`:
+`machineconfig/common/encryption.yaml`:
 
 ```yaml
 apiVersion: v1alpha1
@@ -161,7 +161,7 @@ compares the image reference, so push the new installer to another repository an
 that in `spec.talos.installer`. Thyra reinstalls each machine at the version it runs:
 
 ```
-# talos/cluster.yaml, spec.talos: installer: ghcr.io/<you>/talos-installer-2
+# machineconfig/cluster.yaml, spec.talos: installer: ghcr.io/<you>/talos-installer-2
 thyra talos installer
 git commit -S -am "installer with the new extension" && git push
 thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time

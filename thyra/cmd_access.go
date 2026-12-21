@@ -20,7 +20,7 @@ import (
 // Kubernetes can revoke a client certificate, so a lost file is only safe once it expires.
 const maxAccessTTL = 7 * 24 * time.Hour
 
-// access is what talosconfig and kubeconfig share: the bundle, the inventory in talos/
+// access is what talosconfig and kubeconfig share: the bundle, the inventory in machineconfig/
 // and how long the certificate should last.
 type access struct {
 	bundle *secrets.Bundle

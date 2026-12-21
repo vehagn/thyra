@@ -44,7 +44,7 @@ type rolloutStatus struct {
 	Error string `json:"error"`
 }
 
-// gitRepo is the lab's git repo of its talos/ folder, with a signing key Thyra is told to
+// gitRepo is the lab's git repo of its machineconfig/ folder, with a signing key Thyra is told to
 // trust and one it isn't. It lives in the lab folder, so the scenarios after sync-signed
 // (and `just lab e2e <scenario>` on its own) carry on from the same history.
 type gitRepo struct {
@@ -85,7 +85,7 @@ func (l *lab) repo(t *testing.T) *gitRepo {
 		t.Fatal(err)
 	}
 
-	run(t, "cp", "-R", l.talosDir, filepath.Join(r.dir, "talos"))
+	run(t, "cp", "-R", l.talosDir, filepath.Join(r.dir, "machineconfig"))
 	r.git(t, "init", "-q", "-b", "main")
 	r.git(t, "config", "user.name", "Thyra lab")
 	r.git(t, "config", "user.email", "lab@thyra.invalid")

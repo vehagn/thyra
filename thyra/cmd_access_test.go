@@ -17,10 +17,10 @@ import (
 )
 
 // talosconfig and kubeconfig mint the operator's own access from the bundle, for the
-// machines listed in talos/, with certificates that expire.
+// machines listed in machineconfig/, with certificates that expire.
 func TestAccessConfigs(t *testing.T) {
 	dir := t.TempDir()
-	talos := filepath.Join(dir, "talos")
+	talos := filepath.Join(dir, "machineconfig")
 
 	if err := os.MkdirAll(talos, 0o700); err != nil {
 		t.Fatal(err)

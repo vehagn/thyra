@@ -1,0 +1,65 @@
+# The Flux Operator and Flux, started once: the Job runs `flux-operator install` with the
+# FluxInstance in [[ .Flux.Path ]]/flux-system/flux-instance.yaml (a copy, below). The operator
+# then keeps itself up to date from its signed distribution artifact, and Flux syncs
+# [[ .Flux.Path ]]/, that FluxInstance included, from then on.
+#
+# thyra bootstrap applies this once, after Cilium, when Kubernetes answers. By hand it is
+# `kubectl apply -f` of this file, or `flux-operator install -f [[ .Flux.Path ]]/flux-system/flux-instance.yaml`.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: flux-install
+  namespace: kube-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: flux-install
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - kind: ServiceAccount
+    name: flux-install
+    namespace: kube-system
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: flux-install-instance
+  namespace: kube-system
+data:
+  flux-instance.yaml: |
+[[ indent 4 .Flux.Instance ]]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: flux-install
+  namespace: kube-system
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels:
+        app: flux-install
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: flux-install
+      containers:
+        - name: flux-install
+          # renovate: datasource=docker depName=ghcr.io/controlplaneio-fluxcd/flux-operator-cli
+          image: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:[[ .Flux.OperatorVersion ]]
+          command:
+            - flux-operator
+            - install
+            - --instance-file=/instance/flux-instance.yaml
+            - --timeout=10m
+          volumeMounts:
+            - name: instance
+              mountPath: /instance
+      volumes:
+        - name: instance
+          configMap:
+            name: flux-install-instance

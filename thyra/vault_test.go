@@ -111,14 +111,14 @@ func TestServeWithSecrets(t *testing.T) {
 			testdocs.M{Name: "node-2", Role: "worker", UUID: uuid2, Address: "192.0.2.12", TokenSHA256: HashToken(token)}),
 	}
 
-	common, _ := filepath.Glob("scaffold/files/talos/common/*.yaml")
+	common, _ := filepath.Glob("scaffold/files/machineconfig/common/*.yaml")
 	for _, p := range common {
 		data, err := os.ReadFile(p)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		files["talos/common/"+filepath.Base(p)] = string(data)
+		files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
 	head := repo.Commit("initial", key, files)

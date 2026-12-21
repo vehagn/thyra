@@ -69,6 +69,9 @@ type Values struct {
 	ExtensionsVersion string
 	// TalosPath is the folder in the repository with cluster.yaml.
 	TalosPath string
+	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
+	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
+	BootstrapPath string
 	// Flux, when set, adds the Flux Operator and a FluxInstance.
 	Flux *Flux
 	// Cilium, when set, makes Cilium the CNI in place of Flannel and kube-proxy, installed
@@ -102,12 +105,20 @@ type Flux struct {
 	Path string
 	// PullSecret names the Secret in flux-system with read access to a private repository.
 	PullSecret string
+	// Instance is the FluxInstance document: Write fills it in.
+	Instance string
 }
 
-// Write writes the scaffold into the checkout root: talos/ under v.TalosPath and, with
-// Flux, flux/clusters/ under v.Flux.Path. With tuppr, its Talos API access, and with
-// Flux too, tuppr/clusters/ under v.Flux.Path and tuppr/infrastructure/ under v.Tuppr.Path. A file that exists is left as it is. It
-// returns the files it wrote, relative to root.
+// BootstrapPath is the folder, from the repository's root, of what thyra bootstrap
+// applies to a new cluster once Kubernetes answers.
+const BootstrapPath = "bootstrap"
+
+// Write writes the scaffold into the checkout root: machineconfig/ under v.TalosPath; with Cilium
+// its controlplane/cni.yaml there and its install in bootstrap/; with Flux its install in
+// bootstrap/ and flux/clusters/ under v.Flux.Path. With tuppr, its Talos API access, and
+// with Flux too, tuppr/clusters/ under v.Flux.Path and tuppr/infrastructure/ under
+// v.Tuppr.Path. A file that exists is left as it is. It returns the files it wrote,
+// relative to root.
 func Write(root string, v Values) ([]string, error) {
 	if v.TalosPath == "" {
 		return nil, errors.New("scaffold: no TalosPath")
@@ -128,15 +139,32 @@ func Write(root string, v Values) ([]string, error) {
 
 	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
-	trees := map[string]string{"files/talos": v.TalosPath}
+	v.BootstrapPath = BootstrapPath
+
+	trees := map[string]string{"files/machineconfig": v.TalosPath}
 
 	if v.Flux != nil {
 		if v.Flux.OperatorVersion == "" {
 			v.Flux.OperatorVersion = FluxOperatorVersion
 		}
 
-		trees["files/flux/talos"] = v.TalosPath
+		// The Job that starts Flux carries a copy of the FluxInstance Flux then keeps.
+		const instance = "files/flux/clusters/flux-system/flux-instance.yaml.tmpl"
+
+		data, err := files.ReadFile(instance)
+		if err != nil {
+			return nil, err
+		}
+
+		if data, err = execute(instance, data, v); err != nil {
+			return nil, err
+		}
+
+		v.Flux.Instance = string(data)
+
+		trees["files/flux/bootstrap"] = BootstrapPath
 		trees["files/flux/clusters"] = v.Flux.Path
+		trees["files/bootstrap"] = BootstrapPath
 	}
 
 	if v.Cilium != nil {
@@ -148,7 +176,9 @@ func Write(root string, v Values) ([]string, error) {
 			v.Cilium.CLIVersion = CiliumCLIVersion
 		}
 
-		trees["files/cilium/talos"] = v.TalosPath
+		trees["files/cilium/machineconfig"] = v.TalosPath
+		trees["files/cilium/bootstrap"] = BootstrapPath
+		trees["files/bootstrap"] = BootstrapPath
 	}
 
 	if v.Tuppr != nil {
@@ -160,7 +190,7 @@ func Write(root string, v Values) ([]string, error) {
 			v.Tuppr.Path = TupprPath
 		}
 
-		trees["files/tuppr/talos"] = v.TalosPath
+		trees["files/tuppr/machineconfig"] = v.TalosPath
 
 		if v.Flux != nil {
 			trees["files/tuppr/clusters"] = v.Flux.Path
@@ -170,8 +200,9 @@ func Write(root string, v Values) ([]string, error) {
 
 	var written []string
 
-	for _, src := range []string{"files/talos", "files/cilium/talos", "files/flux/talos", "files/flux/clusters",
-		"files/tuppr/talos", "files/tuppr/clusters", "files/tuppr/infrastructure"} {
+	for _, src := range []string{"files/machineconfig", "files/cilium/machineconfig", "files/bootstrap", "files/cilium/bootstrap",
+		"files/flux/bootstrap", "files/flux/clusters",
+		"files/tuppr/machineconfig", "files/tuppr/clusters", "files/tuppr/infrastructure"} {
 		dest, ok := trees[src]
 		if !ok {
 			continue
@@ -212,7 +243,13 @@ func Write(root string, v Values) ([]string, error) {
 }
 
 func execute(name string, data []byte, v Values) ([]byte, error) {
-	t, err := template.New(name).Delims("[[", "]]").Option("missingkey=error").Parse(string(data))
+	t, err := template.New(name).Delims("[[", "]]").Option("missingkey=error").Funcs(template.FuncMap{
+		"indent": func(n int, s string) string {
+			pad := strings.Repeat(" ", n)
+
+			return pad + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+pad)
+		},
+	}).Parse(string(data))
 	if err != nil {
 		return nil, err
 	}

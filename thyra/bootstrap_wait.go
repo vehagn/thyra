@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
@@ -15,12 +16,16 @@ import (
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 func loadBundle(file string) (*secrets.Bundle, error) {
 	return secrets.LoadBundle(file)
 }
+
+// errStop, wrapped in a check's error, ends a poll at once: waiting longer won't help.
+var errStop = errors.New("giving up")
 
 // poll calls check every interval until it reports done, the timeout passes or ctx ends.
 // what names the wait in messages; check's error is shown when it changes.
@@ -38,6 +43,12 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 			s.succeed("%s", what)
 
 			return nil
+		}
+
+		if errors.Is(err, errStop) {
+			s.fail("%s", what)
+
+			return err
 		}
 
 		if err != nil && err.Error() != last {
@@ -109,6 +120,28 @@ func adminKube(bundle *secrets.Bundle, inv *render.Inventory) (kubernetes.Interf
 	return kubernetes.NewForConfig(rc)
 }
 
+// waitNodes waits until Kubernetes answers and every machine is a node, Ready or not.
+func waitNodes(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, timeout time.Duration) error {
+	kube, err := adminKube(bundle, inv)
+	if err != nil {
+		return err
+	}
+
+	return poll(ctx, fmt.Sprintf("Kubernetes answers and has its %d node(s)", len(inv.Machines)), timeout, 10*time.Second,
+		func(ctx context.Context) (bool, error) {
+			nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+			if err != nil {
+				return false, err
+			}
+
+			if len(nodes.Items) < len(inv.Machines) {
+				return false, fmt.Errorf("%d of %d nodes", len(nodes.Items), len(inv.Machines))
+			}
+
+			return true, nil
+		})
+}
+
 // waitKubernetes waits until every machine is a Ready node.
 func waitKubernetes(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, timeout time.Duration) error {
 	kube, err := adminKube(bundle, inv)
@@ -141,6 +174,13 @@ func waitKubernetes(ctx context.Context, bundle *secrets.Bundle, inv *render.Inv
 		})
 }
 
+// hasFlux reports whether the repository starts Flux: from the bootstrap folder, or from
+// Talos config as thyra init wrote it before.
+func hasFlux(w *workspace.Workspace) bool {
+	return fileExists(filepath.Join(w.Root, scaffold.BootstrapPath, "20-flux.yaml")) ||
+		fileExists(filepath.Join(w.ClusterDir(), "controlplane", "flux-instance.yaml"))
+}
+
 // fluxSecret gives Flux read access to a private repository: the Secret its FluxInstance
 // names, from .thyra/repo-token. Nothing to do without Flux or a token.
 func (b *bootstrapper) fluxSecret(ctx context.Context, bundle *secrets.Bundle) error {
@@ -153,7 +193,7 @@ func (b *bootstrapper) fluxSecret(ctx context.Context, bundle *secrets.Bundle) e
 		return err
 	}
 
-	if _, err := os.Stat(b.w.Root + "/" + b.w.Path() + "/controlplane/flux-instance.yaml"); err != nil {
+	if !hasFlux(b.w) {
 		return nil
 	}
 

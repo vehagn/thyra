@@ -236,9 +236,9 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		testdocs.RolloutPath: testdocs.Rollout("readyFor: 20ms"),
 	}}
 
-	common, err := filepath.Glob("../scaffold/files/talos/common/*.yaml")
+	common, err := filepath.Glob("../scaffold/files/machineconfig/common/*.yaml")
 	if err != nil || len(common) == 0 {
-		t.Fatalf("no talos/common documents in the repo: %v", err)
+		t.Fatalf("no machineconfig/common documents in the repo: %v", err)
 	}
 
 	for _, p := range common {
@@ -247,7 +247,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 			t.Fatal(err)
 		}
 
-		f.files["talos/common/"+filepath.Base(p)] = string(data)
+		f.files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
 	for k, v := range extra {
@@ -640,7 +640,7 @@ func TestApplyFails(t *testing.T) {
 
 	first := f.stored(t).Applied.Commit
 
-	files := map[string]string{"talos/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"}
+	files := map[string]string{"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"}
 	f.repo.Commit("sysctl", f.key, files)
 	f.machines.failOn = "192.0.2.12"
 
@@ -668,7 +668,7 @@ func TestApplyFails(t *testing.T) {
 
 func TestRefusedAndPaused(t *testing.T) {
 	f := newFixture(t, nil)
-	f.repo.Commit("unsigned", nil, map[string]string{"talos/x.txt": "x"})
+	f.repo.Commit("unsigned", nil, map[string]string{"machineconfig/x.txt": "x"})
 
 	if ro, _, err := f.sync(t); err == nil || ro.Phase != state.PhaseRefused {
 		t.Fatalf("unsigned: %+v %v", ro, err)

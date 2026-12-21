@@ -26,7 +26,7 @@ func TestHeadPGP(t *testing.T) {
 			}
 
 			r := gittest.New(t, format)
-			first := r.CommitSigned("first", gittest.PGPSigner{Entity: key}, map[string]string{"talos/a.yaml": "a: 1\n"})
+			first := r.CommitSigned("first", gittest.PGPSigner{Entity: key}, map[string]string{"machineconfig/a.yaml": "a: 1\n"})
 
 			s := &Source{Repo: r.Dir, Branch: "main", PGPKeys: keys}
 			t.Cleanup(func() { s.Close() })

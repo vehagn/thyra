@@ -30,7 +30,7 @@ const sysctlParam = "net.ipv4.tcp_keepalive_time"
 
 func (r *gitRepo) setSysctl(t *testing.T, value string) {
 	t.Helper()
-	r.write(t, "talos/common/lab-sysctl.yaml",
+	r.write(t, "machineconfig/common/lab-sysctl.yaml",
 		fmt.Sprintf("apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  %s: %q\n", sysctlParam, value))
 }
 
@@ -182,7 +182,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	before := l.sysctl(t, nodes[0])
 
 	t.Log("A commit adds a gate that answers 503, and changes the sysctl")
-	r.write(t, "talos/rollout.yaml", rolloutYAML(gateYAML(gate)))
+	r.write(t, "machineconfig/rollout.yaml", rolloutYAML(gateYAML(gate)))
 	r.setSysctl(t, "602")
 	r.commit(t, r.trusted, "lab: a gate the test holds shut, and "+sysctlParam+" 602")
 
@@ -248,7 +248,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.waitSysctl(t, nodes, "602")
 
 	t.Log("paused: true in rollout.yaml: Thyra plans, but a sync changes nothing")
-	r.write(t, "talos/rollout.yaml", rolloutYAML("paused: true\n"+gateYAML(gate)))
+	r.write(t, "machineconfig/rollout.yaml", rolloutYAML("paused: true\n"+gateYAML(gate)))
 	r.setSysctl(t, "603")
 	r.commit(t, r.trusted, "lab: pause, and "+sysctlParam+" 603")
 
@@ -268,7 +268,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.wantSysctl(t, nodes, "602", "the rollout is paused")
 
 	t.Log("Lift the pause: the change rolls out")
-	r.write(t, "talos/rollout.yaml", rolloutYAML(gateYAML(gate)))
+	r.write(t, "machineconfig/rollout.yaml", rolloutYAML(gateYAML(gate)))
 	r.commit(t, r.trusted, "lab: resume")
 
 	if ro := l.sync(t, r); ro.State != "done" {
@@ -278,7 +278,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	l.waitSysctl(t, nodes, "603")
 
 	// Later scenarios shouldn't depend on the test's HTTP server.
-	if err := os.Remove(filepath.Join(r.dir, "talos", "rollout.yaml")); err != nil {
+	if err := os.Remove(filepath.Join(r.dir, "machineconfig", "rollout.yaml")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -311,7 +311,7 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 		boots[n.name] = id
 	}
 
-	path := filepath.Join(r.dir, "talos", "cluster.yaml")
+	path := filepath.Join(r.dir, "machineconfig", "cluster.yaml")
 
 	clusters, err := v1alpha1.DecodeFile(path, v1alpha1.KindCluster, func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if err != nil || len(clusters) != 1 {
@@ -332,7 +332,7 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 	}
 
 	t.Logf("cluster.yaml gets the upgrade schematic %s", l.upgradeSchematic)
-	r.write(t, "talos/cluster.yaml", string(data))
+	r.write(t, "machineconfig/cluster.yaml", string(data))
 	r.commit(t, r.trusted, "lab: upgrade to the schematic with thyra.lab=upgraded")
 
 	p, err := l.plan(t, r)

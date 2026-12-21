@@ -9,6 +9,7 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
+	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -16,7 +17,7 @@ import (
 func values() Values {
 	return Values{
 		Name: "home", TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
-		TalosPath: "talos",
+		TalosPath: "machineconfig",
 		Flux:      &Flux{URL: "https://github.com/example/home.git", Branch: "main", Path: "clusters/home"},
 		Tuppr:     &Tuppr{},
 		Cilium:    &Cilium{},
@@ -33,9 +34,10 @@ func TestScaffoldRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, want := range []string{"talos/cluster.yaml", "talos/common/install.yaml", "talos/machines/README.md",
-		"talos/controlplane/flux-operator.yaml", "talos/controlplane/flux-instance.yaml", "clusters/home/README.md",
-		"talos/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
+	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
+		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
+		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md",
+		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
 		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/talos-upgrade.yaml",
 		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
 		if !strings.Contains(strings.Join(written, "\n"), want) {
@@ -57,7 +59,7 @@ func TestScaffoldRenders(t *testing.T) {
 		}
 	}
 
-	inv, err := render.LoadInventory(filepath.Join(root, "talos"))
+	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +79,7 @@ func TestScaffoldRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	r := &render.Renderer{Dir: filepath.Join(root, "talos"), TalosVersion: "v1.14.7", Vars: vars, Secrets: bundle}
+	r := &render.Renderer{Dir: filepath.Join(root, "machineconfig"), TalosVersion: "v1.14.7", Vars: vars, Secrets: bundle}
 	cluster := inv.Cluster
 	cluster.Endpoint = "https://192.0.2.11:6443"
 
@@ -91,22 +93,17 @@ func TestScaffoldRenders(t *testing.T) {
 		}
 
 		cfg := string(res.Config)
-		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: FluxInstance") {
-			t.Errorf("%s: FluxInstance only on control planes:\n%s", m.Name, cfg)
+		// Flux and Cilium start from bootstrap/, not from Talos config.
+		if strings.Contains(cfg, "FluxInstance") || strings.Contains(cfg, "flux-operator") || strings.Contains(cfg, "cilium-install") {
+			t.Errorf("%s: Flux or Cilium in Talos config:\n%s", m.Name, cfg)
 		}
 
 		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
 			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
 		}
 
-		// Cilium in place of Flannel and kube-proxy, installed by a Job on control planes.
+		// No Flannel and no kube-proxy: Cilium replaces them.
 		if m.Role == render.RoleControlPlane {
-			for _, want := range []string{"name: cilium-install", "--version=" + CiliumVersion, "quay.io/cilium/cilium-cli:" + CiliumCLIVersion} {
-				if !strings.Contains(cfg, want) {
-					t.Errorf("%s: no %q", m.Name, want)
-				}
-			}
-
 			if strings.Contains(cfg, "kind: KubeFlannelCNIConfig") {
 				t.Errorf("%s: Flannel is still there:\n%s", m.Name, cfg)
 			}
@@ -116,17 +113,65 @@ func TestScaffoldRenders(t *testing.T) {
 			}
 		}
 
-		if m.Role == render.RoleControlPlane && !strings.Contains(cfg, "flux-operator/releases/download/"+FluxOperatorVersion+"/install.yaml") {
-			t.Errorf("%s: no pinned flux-operator URL", m.Name)
-		}
 	}
 
 	_ = machine.TypeControlPlane
+
+	// bootstrap/: plain Kubernetes objects, pinned, and Flux started with the FluxInstance
+	// Flux then keeps.
+	instance, err := os.ReadFile(filepath.Join(root, "clusters/home/flux-system/flux-instance.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for file, wants := range map[string][]string{
+		"bootstrap/10-cilium.yaml": {"--version=" + CiliumVersion, "quay.io/cilium/cilium-cli:" + CiliumCLIVersion},
+		"bootstrap/20-flux.yaml":   {"flux-operator-cli:" + FluxOperatorVersion, "--instance-file=/instance/flux-instance.yaml"},
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s: no %q", file, want)
+			}
+		}
+
+		dec := k8syaml.NewYAMLOrJSONDecoder(strings.NewReader(string(data)), 4096)
+
+		var kinds []string
+
+		for {
+			var obj map[string]any
+			if err := dec.Decode(&obj); err != nil {
+				if err.Error() != "EOF" {
+					t.Fatalf("%s: %v", file, err)
+				}
+
+				break
+			}
+
+			kinds = append(kinds, obj["kind"].(string))
+
+			if obj["kind"] == "ConfigMap" && file == "bootstrap/20-flux.yaml" {
+				got := obj["data"].(map[string]any)["flux-instance.yaml"].(string)
+				if strings.TrimSpace(got) != strings.TrimSpace(string(instance)) {
+					t.Errorf("the Job's FluxInstance differs from Flux's:\n%s\n---\n%s", got, instance)
+				}
+			}
+		}
+
+		if strings.Join(kinds, ",") != "ServiceAccount,ClusterRoleBinding,ConfigMap,Job" {
+			t.Errorf("%s: %v", file, kinds)
+		}
+	}
 }
 
 func TestWriteKeepsExisting(t *testing.T) {
 	root := t.TempDir()
-	mine := filepath.Join(root, "talos", "common", "time.yaml")
+	mine := filepath.Join(root, "machineconfig", "common", "time.yaml")
 
 	if err := os.MkdirAll(filepath.Dir(mine), 0o755); err != nil {
 		t.Fatal(err)
@@ -168,7 +213,7 @@ func TestScaffoldHeimdallOS(t *testing.T) {
 	}
 
 	for file, wants := range map[string][]string{
-		"talos/cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
+		"machineconfig/cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
 			"depName=HeimdallOS/heimdall", "It has no Image Factory"},
 		"infrastructure/tuppr/upgrades/talos-upgrade.yaml": {"depName=HeimdallOS/heimdall", "version: v1.15.0-heimdall.3",
 			"pushes 192.0.2.5:5000/heimdallos/installer:<version>"},
@@ -185,7 +230,7 @@ func TestScaffoldHeimdallOS(t *testing.T) {
 		}
 	}
 
-	inv, err := render.LoadInventory(filepath.Join(root, "talos"))
+	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +250,7 @@ func TestScaffoldTalosSaysNoDistribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(root, "talos/cluster.yaml"))
+	data, err := os.ReadFile(filepath.Join(root, "machineconfig/cluster.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

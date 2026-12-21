@@ -2,7 +2,7 @@
 
 Thyra keeps a bare-metal [Talos](https://www.talos.dev) cluster in line with git, from
 your own machine. It hands new machines their config when they first boot, and from then
-on `thyra sync` applies the signed head of your cluster's `talos/` folder through the
+on `thyra sync` applies the signed head of your cluster's `machineconfig/` folder through the
 Talos API, one machine at a time and behind health checks you choose. Nothing of Thyra
 runs in the cluster or keeps running between commands. Thyra looks after Talos and nothing else:
 what runs inside Kubernetes is for [Flux](https://fluxcd.io), Argo CD or `kubectl apply`,
@@ -31,16 +31,16 @@ builds the boot media on your machine.
 
 ```
 mkdir home-cluster && cd home-cluster
-thyra init                       # .thyra/, talos/ and the secrets; asks for what it needs
-$EDITOR talos/cluster.yaml       # the schematic: extensions your NICs and CPU need
-$EDITOR talos/common/install.yaml  # which disk Talos installs onto
+thyra init                       # .thyra/, machineconfig/ and the secrets; asks for what it needs
+$EDITOR machineconfig/cluster.yaml       # the schematic: extensions your NICs and CPU need
+$EDITOR machineconfig/common/install.yaml  # which disk Talos installs onto
 thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kubernetes
 ```
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
 installer (in the cache, by default) and Flux. An answer it can't use is asked again,
 and a second `thyra init` keeps what the first made and asks only for what is missing.
-When `talos/cluster.yaml` and `.thyra/context.yaml` are there already, `thyra bootstrap`
+When `machineconfig/cluster.yaml` and `.thyra/context.yaml` are there already, `thyra bootstrap`
 asks none of that: it shows the settings it found (cluster, endpoint, Talos and version,
 installer, Secure Boot, machines, enrolment, branch, zot) and asks whether to go on.
 Edit the files to change them.
@@ -48,14 +48,14 @@ Edit the files to change them.
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
 clones one first, `--branch <name> --new-branch` starts a branch for it). It writes
-`talos/cluster.yaml` and a set of plain Talos documents to start from, and keeps every
+`machineconfig/cluster.yaml` and a set of plain Talos documents to start from, and keeps every
 secret in `.thyra/`, which git ignores. Nothing is committed yet: that is the moment to
 edit the documents for your hardware.
 
 `thyra bootstrap` then goes the rest of the way, saying what it does as it goes:
 
 1. It shows what it is about to commit (each file, new or changed; `d` shows the whole
-   diff), and on your yes commits `talos/` with a signed commit (your git signs it, the
+   diff), and on your yes commits `machineconfig/` with a signed commit (your git signs it, the
    way you sign everything else) and pushes it to the branch Thyra follows. Thyra follows
    that branch as it is, so a branch of its own needs no pull request. Thyra only ever acts on commits signed by a key in
    `~/.config/thyra/allowed_signers` (SSH) or `allowed_pgp_keys.asc` (GnuPG), and
@@ -66,10 +66,12 @@ edit the documents for your hardware.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token.
-4. It adds a `Machine` for each to `talos/machines/`, with the address Thyra saw it from,
+4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
    sets the cluster's endpoint to the first control plane, commits and pushes.
 5. Thyra hands each machine in git its config, and they install.
-6. It starts etcd, waits for every node to be Ready, and writes `.thyra/talosconfig` and
+6. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
+   Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)). Then it waits
+   for every node to be Ready, and writes `.thyra/talosconfig` and
    `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
 
 Every step is skipped when it is done already, so after an interruption you run it again.
@@ -80,10 +82,10 @@ Every step is skipped when it is done already, so after an interruption you run 
 | Flag (init and bootstrap) | |
 |---|---|
 | `--clone <url>`, `--branch <name>`, `--new-branch` | which repository and branch; by default the checkout you are in and its branch |
-| `--path talos` | the folder for `cluster.yaml`, e.g. `clusters/home/talos` for one per cluster |
+| `--path machineconfig` | the folder for `cluster.yaml` and the machine config documents, e.g. `clusters/home/machineconfig` for one per cluster |
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
 | `--distribution heimdallos` (default) or `talos`, `--extensions-version` | which Talos: [HeimdallOS](#talos-linux-or-heimdallos), whose installer thyra builds (to `--installer`, else `<zot>/heimdallos/installer`), or Talos Linux; `--extensions-version` is the siderolabs/extensions release its extensions come from |
-| `--cni cilium` (default) or `flannel` | the CNI: Cilium in place of Flannel and kube-proxy, installed once by a Job Talos applies (`controlplane/cilium-install.yaml`, values for Talos and KubePrism; let Flux take it over with a HelmRelease named `cilium` in `kube-system`), or Talos's own Flannel and kube-proxy |
+| `--cni cilium` (default) or `flannel` | the CNI: Cilium in place of Flannel and kube-proxy (`controlplane/cni.yaml` turns those off; `bootstrap/10-cilium.yaml` installs it), or Talos's own Flannel and kube-proxy |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
 | `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
@@ -111,7 +113,7 @@ Every step is skipped when it is done already, so after an interruption you run 
   nodes/<name>.token     enrolment tokens; iso/ the boot media that carry them
   talosconfig, kubeconfig  your own access, minted for 12 hours
   state/                 Thyra's state and log when it runs here (no secrets)
-talos/
+machineconfig/
   cluster.yaml           Cluster: endpoint, Talos version, schematic, installer, Secure Boot,
                          enrolment URL (versions: what new machines install; a new
                          schematic or installer reinstalls)
@@ -121,7 +123,8 @@ talos/
   common/                Talos documents every machine gets
   controlplane/          Talos documents for control-plane nodes
   worker/                Talos documents for worker nodes
-clusters/<name>/         with --flux-operator: what Flux syncs
+bootstrap/               what bootstrap applies once when Kubernetes answers: Cilium, Flux
+clusters/<name>/         with --flux-operator: what Flux syncs, Flux's own FluxInstance too
 infrastructure/tuppr/    with --tuppr and --flux-operator: tuppr and its upgrades
 ```
 
@@ -197,28 +200,42 @@ signature counts. A GnuPG key counts by being in the file: GnuPG's own trust lev
 no part, and a signing subkey counts for its primary key. A file that doesn't parse, or
 holds a private key, is an error rather than a key quietly left out.
 
+### What starts first: bootstrap/
+
+The machine config holds only what a machine needs to boot and join. What the cluster
+needs before anything else runs on it is plain Kubernetes manifests in `bootstrap/`, and
+`thyra bootstrap` applies each file once, in name order, as soon as Kubernetes answers,
+waiting for each file's Jobs to finish:
+
+- `10-cilium.yaml` (`--cni cilium`, the default): a Job that runs `cilium install` from a
+  control plane's host network, with the values Talos needs (no cgroup automount, Talos's
+  capabilities, the API through KubePrism). It goes first: without a CNI the nodes stay
+  NotReady and nothing else is scheduled. `machineconfig/controlplane/cni.yaml` keeps
+  Talos's own Flannel and kube-proxy out.
+- `20-flux.yaml` (`--flux-operator`): a Job that runs `flux-operator install` with the
+  FluxInstance in `clusters/<name>/flux-system/flux-instance.yaml`.
+
+The cluster notes each applied file in the ConfigMap `kube-system/thyra-bootstrap`, so a
+later `thyra bootstrap` (more machines) applies only new files, and a changed file is
+reported, not applied again. By hand it is `kubectl apply -f bootstrap/<file>`. From then
+on what they installed is Flux's, or yours: a HelmRelease named `cilium` in `kube-system`
+with the same values takes Cilium over.
+
 ### Flux
 
-`--flux-operator` (with `thyra init`, or the first `thyra bootstrap`) adds two Talos
-documents to `talos/controlplane/`, which Talos applies when the cluster starts:
+`--flux-operator` (with `thyra init`, or the first `thyra bootstrap`) writes
+`bootstrap/20-flux.yaml` and `clusters/<name>/flux-system/flux-instance.yaml`, a
+`FluxInstance` that syncs `clusters/<name>/` from the repository (`--flux-path`,
+`--repo-url`), itself included. The [Flux Operator](https://fluxcd.control-plane.io/operator/)
+keeps itself up to date from its signed distribution artifact; Flux is upgraded by a
+commit to the FluxInstance. Nothing of Flux is in the machine config. For a private
+repository, set `THYRA_REPO_TOKEN` (a read-only token) when you run `thyra init`: it is
+kept in `.thyra/repo-token`, the FluxInstance names a pull secret, and bootstrap creates
+that Secret before it starts Flux.
 
-- `flux-operator.yaml`, a `KubeExternalManifestConfig` with the
-  [Flux Operator](https://fluxcd.control-plane.io/operator/)'s `install.yaml`, pinned to a
-  release, and
-- `flux-instance.yaml`, a `KubeInlineManifestConfig` with a `FluxInstance` that syncs
-  `clusters/<name>/` from the repository (`--flux-path`, `--repo-url`).
-
-So Flux comes up with the cluster, with nothing to install by hand and no credentials on your
-machine. Talos creates what is missing and changes nothing that exists, so once Flux
-manages the operator and itself from `clusters/<name>/`, their upgrades are Flux's. For a
-private repository, set `THYRA_REPO_TOKEN` (a read-only token) when you run `thyra init`:
-it is kept in `.thyra/repo-token`, the FluxInstance names a pull secret, and bootstrap
-creates that Secret once Kubernetes answers.
-
-Thyra does not need Flux. Without the flag nothing of Flux is written: install Argo CD
-the same way (a `KubeExternalManifestConfig` of your own in `controlplane/`), or apply
-manifests with `kubectl` and the kubeconfig bootstrap writes. Flux and Thyra each keep to
-their own folders.
+Thyra does not need Flux. Without the flag nothing of Flux is written: put Argo CD's
+install in `bootstrap/` instead, or apply manifests with `kubectl` and the kubeconfig
+bootstrap writes. Flux and Thyra each keep to their own folders.
 
 ## Overview
 
@@ -229,7 +246,7 @@ fetch their config from, and an admin API for the CLI. It runs only while you ne
 ```mermaid
 flowchart LR
   subgraph git["git: your cluster's repository"]
-    talos["talos/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
+    talos["machineconfig/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
     flux["clusters/(name)/<br/>(everything in Kubernetes)"]
   end
 
@@ -266,7 +283,7 @@ to the other's.*
 Three ideas shape the rest of this document.
 
 - **Git is the record.** A machine joins the cluster by having a `Machine` in
-  `talos/machines/`. A setting changes by being committed. There is no Approve button.
+  `machineconfig/machines/`. A setting changes by being committed. There is no Approve button.
 - **Only signed commits count.** Thyra checks every commit's SSH or GnuPG signature itself,
   against keys you give it. A commit can't add its own key, since that list never comes
   from the repository.
@@ -313,7 +330,7 @@ thyra/                Thyra (Go): the CLI and the server
   keys/               secrets bundle, private CA, Secure Boot keys
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
-  render/             machine configs from talos/
+  render/             machine configs from machineconfig/
   source/             fetching git and verifying signatures
   plan/               what a commit would change, without secrets
   gates/              health gates
@@ -351,7 +368,7 @@ in the cluster: [Upgrades](#upgrades).*
 
 ## Rendering
 
-`thyra render` turns `talos/` into one machine config per machine. It takes the slim
+`thyra render` turns `machineconfig/` into one machine config per machine. It takes the slim
 `v1alpha1` document Talos generates from a secrets bundle, and merges the documents onto
 it in this order:
 
@@ -504,7 +521,7 @@ it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 `heimdallos`, [HeimdallOS](https://github.com/HeimdallOS/heimdall), a community fork that
 keeps Talos's API and machine configuration. `thyra init` writes `heimdallos` unless you
 pick Talos Linux (`--distribution talos`, or `2` when it asks). Thyra, `talosctl` and tuppr talk to both the
-same way, and the Talos documents in `talos/` are the same. What differs is where the
+same way, and the Talos documents in `machineconfig/` are the same. What differs is where the
 images come from:
 
 | | Talos Linux | HeimdallOS |
@@ -544,7 +561,7 @@ registers it with the Factory, and `thyra bootstrap` does that for you.
 - **The boot ISO** is always built here (`thyra node iso`), as above, for
   `spec.talos.arch` (`amd64` unless you set `arm64`).
 - **The installer**, which is what ends up on the OS disk and what upgrades install, is
-  `TALOS_INSTALLER_IMAGE` in `talos/common/install.yaml`. By default (Talos Linux) that is
+  `TALOS_INSTALLER_IMAGE` in `machineconfig/common/install.yaml`. By default (Talos Linux) that is
   the [Image Factory](https://factory.talos.dev)'s:
   `factory.talos.dev/metal-installer/<SCHEMATIC_ID>:<TALOS_VERSION>`. `TALOS_FACTORY_URL`
   points `thyra talos schematic --register` at a self-hosted Image Factory instead.
@@ -581,7 +598,7 @@ thyra bootstrap                  # starts zot here before the first machine boot
 thyra zot status                 # whether it answers, and what it holds
 ```
 
-`thyra zot config` writes `talos/common/registry-cache.yaml`: a `RegistryMirrorConfig`
+`thyra zot config` writes `machineconfig/common/registry-cache.yaml`: a `RegistryMirrorConfig`
 for each of docker.io, ghcr.io, registry.k8s.io, quay.io, factory.talos.dev and the
 installer's registry (`--upstream` adds more; `http://host:port` for one without TLS),
 each pointing at zot under that registry's name, and the CA as a `TrustedRootsConfig`.
@@ -636,7 +653,7 @@ can never make Thyra run code.
 - `tuppr` – no [tuppr](#upgrades) upgrade has a node in flight. Always checked, listed or
   not; it passes where tuppr isn't installed.
 
-Without `talos/rollout.yaml`, the gates are `etcd`, `nodes` and `tuppr`. With a
+Without `machineconfig/rollout.yaml`, the gates are `etcd`, `nodes` and `tuppr`. With a
 RolloutPolicy there, they are what you list, and `tuppr`:
 
 ```yaml
@@ -687,7 +704,7 @@ Kubernetes needs (every API server before any kubelet, then CoreDNS and kube-pro
 `--flux-operator` writes it for Flux to install:
 
 ```
-talos/controlplane/tuppr-talos-api-access.yaml   os:admin for pods in system-upgrade
+machineconfig/controlplane/tuppr-talos-api-access.yaml   os:admin for pods in system-upgrade
 clusters/<name>/tuppr.yaml                       two Flux Kustomizations: tuppr, then the upgrades
 infrastructure/tuppr/controller/                 the namespace and tuppr's Helm chart
 infrastructure/tuppr/upgrades/                   the TalosUpgrade and the KubernetesUpgrade
@@ -814,7 +831,7 @@ your machine's IP, or a name that points at it.
 
 Adding a machine later is the same as at the start, by hand: `thyra node iso <name>`,
 `thyra node flash <name> <disk>`, boot it, `thyra machines` to see it pending with its
-uuid and the address it was seen from, then a `Machine` in `talos/machines/<name>.yaml`
+uuid and the address it was seen from, then a `Machine` in `machineconfig/machines/<name>.yaml`
 with its `tokenSha256` (`thyra node token <name>`), a signed commit, and `thyra serve`.
 The address Thyra sees is the machine's own when nothing sits in between. Behind a NAT or
 a proxy, take it from the machine's console or your DHCP server's leases, by the MAC.
@@ -867,7 +884,7 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `talos/` too. Machines are not touched, and it refuses while `talos/machines/` names any, unless `--force` |
+| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `machineconfig/` too. Machines are not touched, and it refuses while `machineconfig/machines/` names any, unless `--force` |
 | `thyra serve [--hold 12h]` | the server, while you enrol machines: it holds the secrets, hands machines in git their configs, and syncs the signed head |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
@@ -1021,13 +1038,13 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
   256 bits, so guessing isn't the worry; filling the machine table (256 entries, pending
   ones evicted first) is only a nuisance, and it lasts only while `thyra serve` runs.
 - An `http` gate fetches a URL from wherever Thyra runs. Gates come from signed commits,
-  so that is as trusted as the rest of `talos/`.
+  so that is as trusted as the rest of `machineconfig/`.
 
 ## Caveats
 
 - Bootstrap and reinstalls pass in the lab, but have only been through on one real machine so far.
-- `--flux-operator` writes Talos documents that render and validate, but Flux coming up
-  from them isn't tested in the lab yet, and neither is tuppr installed by Flux from
+- `bootstrap/` (Cilium, then Flux) is applied in the lab with Cilium on HeimdallOS; Flux
+  coming up from it isn't tested in the lab yet, and neither is tuppr installed by Flux from
   `--tuppr`, nor a `TalosUpgrade` or `KubernetesUpgrade` next to Thyra.
 - A `TalosUpgrade` or `KubernetesUpgrade` comes through Flux, which doesn't check commit
   signatures: version changes don't need a signed commit the way Thyra's do.

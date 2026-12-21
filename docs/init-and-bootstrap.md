@@ -38,7 +38,7 @@ flowchart TD
   url --> wctx[write .thyra/context.yaml,<br/>git-ignore .thyra/]
   wctx --> scaf
 
-  scaf{talos/cluster.yaml?}
+  scaf{machineconfig/cluster.yaml?}
   scaf -- "valid: kept<br/>(--name, --zot, ... warned as changing nothing)" --> sec
   scaf -- "there, but broken" --> errscaf[[error: fix it first]]
   scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
@@ -76,11 +76,11 @@ flowchart TD
   flux -- no --> tq
   flux -- yes --> fq[/Flux Operator and a FluxInstance? y/N/]
   fq --> tq[/tuppr for Talos and Kubernetes upgrades? Y/n/]
-  tq --> write[write talos/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>Flux files; tuppr's; zot's config and<br/>common/registry-cache.yaml]
+  tq --> write[write machineconfig/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>bootstrap/ for Cilium and Flux; tuppr's; zot's config and<br/>common/registry-cache.yaml]
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
-  sec --> next([Next: edit talos/ for your hardware,<br/>then thyra bootstrap])
+  sec --> next([Next: edit machineconfig/ for your hardware,<br/>then thyra bootstrap])
 ```
 
 ## thyra bootstrap
@@ -88,8 +88,8 @@ flowchart TD
 ```mermaid
 flowchart TD
   b0([thyra bootstrap]) --> init[the thyra init tree above]
-  init --> fresh{Did init just write talos/,<br/>on a terminal?}
-  fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit talos/ first/]
+  init --> fresh{Did init just write machineconfig/,<br/>on a terminal?}
+  fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit machineconfig/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])
   goon -- yes --> nodes
   fresh -- "no: it was all there" --> review[/show the settings found;<br/>go on with these? on a terminal/]
@@ -105,7 +105,7 @@ flowchart TD
   preview[/show the files the commit holds;<br/>commit and push? d shows the diff/]
   preview -- no --> stopc[[stop: the changes stay staged]]
   preview -- yes --> commit
-  commit[signed commit of talos/ and clusters/;<br/>push, unless --no-push or no remote]
+  commit[signed commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/; push, unless --no-push or no remote]
   commit --> zot{zot?}
   zot -- here --> zup[start it, or keep the one running]
   zot -- elsewhere --> zchk[check that it answers; warn if not]
@@ -139,7 +139,9 @@ flowchart TD
   install --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> k8s
   etcdq -- yes --> k8s
-  k8s[wait for Kubernetes; write .thyra/talosconfig<br/>and kubeconfig; Flux's pull secret if needed]
+  k8s[wait until Kubernetes answers with every node;<br/>Flux's pull secret if needed] --> boot
+  boot[apply bootstrap/ once, in name order: Cilium, Flux;<br/>wait for their Jobs; skip files kube-system/thyra-bootstrap names] --> ready
+  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig]
   k8s --> lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```
 

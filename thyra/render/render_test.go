@@ -17,7 +17,7 @@ import (
 const talosVersion = "v1.14.7"
 
 // repoTalos is the scaffold thyra bootstrap writes, so the tests also check its documents.
-const repoTalos = "../scaffold/files/talos"
+const repoTalos = "../scaffold/files/machineconfig"
 
 func newRenderer(t *testing.T, dir string) *Renderer {
 	t.Helper()

@@ -80,11 +80,11 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 
 	run("git", "-C", dir, "remote", "add", "origin", remote)
 
-	if err := os.MkdirAll(filepath.Join(dir, "talos"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "machineconfig"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
-	for name, content := range map[string]string{"talos/cluster.yaml": "kind: Cluster\n", ".gitignore": ".thyra/\n", "other.txt": "not mine\n"} {
+	for name, content := range map[string]string{"machineconfig/cluster.yaml": "kind: Cluster\n", ".gitignore": ".thyra/\n", "other.txt": "not mine\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +97,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "talos/cluster.yaml") {
+	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "machineconfig/cluster.yaml") {
 		t.Errorf("committed: %s", files)
 	}
 
@@ -115,14 +115,14 @@ func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 	t.Helper()
 
 	return &workspace.Workspace{Root: root, Context: &v1alpha1.Context{
-		Spec: v1alpha1.ContextSpec{Repository: v1alpha1.RepositorySpec{Branch: branch, Path: "talos"}},
+		Spec: v1alpha1.ContextSpec{Repository: v1alpha1.RepositorySpec{Branch: branch, Path: "machineconfig"}},
 	}}
 }
 
 // A bootstrap that asked nothing shows the settings it goes by; with --yes it goes on.
 func TestReviewSettings(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "talos"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "machineconfig"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,5 +156,18 @@ func TestDistributionDefaults(t *testing.T) {
 		if o.distribution != tc.dist || o.talosVersion != tc.version || o.extensions != tc.exts {
 			t.Errorf("%v: %s %s %s", tc.args, o.distribution, o.talosVersion, o.extensions)
 		}
+	}
+}
+
+// The bootstrap folder's files: every document an object, empty and comment-only ones
+// skipped, and one without a name refused.
+func TestDecodeManifests(t *testing.T) {
+	objs, err := decodeManifests([]byte("# a comment\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: a\n  namespace: kube-system\n---\n---\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: b\n"))
+	if err != nil || len(objs) != 2 || objs[1].GetKind() != "Job" || objs[0].GetNamespace() != "kube-system" {
+		t.Fatalf("%v, %v", objs, err)
+	}
+
+	if _, err := decodeManifests([]byte("apiVersion: v1\nkind: ConfigMap\n")); err == nil {
+		t.Error("no name should be an error")
 	}
 }

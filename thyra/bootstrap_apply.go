@@ -1,0 +1,256 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
+	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+	"k8s.io/client-go/discovery"
+	"k8s.io/client-go/discovery/cached/memory"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/restmapper"
+)
+
+// bootstrapRecord is the ConfigMap that notes which files of the bootstrap folder a
+// cluster has had applied, by name, with their SHA-256.
+const (
+	bootstrapRecordNamespace = "kube-system"
+	bootstrapRecordName      = "thyra-bootstrap"
+	fieldManager             = "thyra"
+)
+
+// manifestApplier applies the bootstrap folder's manifests to a new cluster.
+type manifestApplier struct {
+	kube    kubernetes.Interface
+	dynamic dynamic.Interface
+	mapper  *restmapper.DeferredDiscoveryRESTMapper
+	timeout time.Duration
+}
+
+func newManifestApplier(rc *rest.Config, timeout time.Duration) (*manifestApplier, error) {
+	kube, err := kubernetes.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+
+	dyn, err := dynamic.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+
+	disco, err := discovery.NewDiscoveryClientForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+
+	return &manifestApplier{
+		kube: kube, dynamic: dyn, timeout: timeout,
+		mapper: restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(disco)),
+	}, nil
+}
+
+// applyFolder applies every *.yaml in dir, in name order, each file once per cluster: a
+// file the cluster's record names is skipped, with a note when it changed since. After
+// each file it waits for the file's Jobs to complete, so a later file can count on it.
+func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
+	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil || len(files) == 0 {
+		return err
+	}
+
+	sort.Strings(files)
+
+	record, err := a.record(ctx)
+	if err != nil {
+		return err
+	}
+
+	for _, file := range files {
+		name := filepath.Base(file)
+
+		data, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+
+		sum := sha256.Sum256(data)
+		hash := hex.EncodeToString(sum[:])
+
+		if prev, ok := record[name]; ok {
+			if prev != hash {
+				infof("%s changed since it was applied; thyra bootstrap applies a file once, so apply it by hand if you mean to", name)
+			} else {
+				infof("%s applied already", name)
+			}
+
+			continue
+		}
+
+		objs, err := decodeManifests(data)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+
+		for _, obj := range objs {
+			if err := a.apply(ctx, obj); err != nil {
+				return fmt.Errorf("%s: %s %s: %w", name, obj.GetKind(), obj.GetName(), err)
+			}
+		}
+
+		okf("applied %s (%d objects)", name, len(objs))
+
+		for _, obj := range objs {
+			if obj.GetKind() == "Job" && obj.GroupVersionKind().Group == "batch" {
+				if err := a.waitJob(ctx, obj.GetNamespace(), obj.GetName()); err != nil {
+					return fmt.Errorf("%s: %w", name, err)
+				}
+			}
+		}
+
+		if err := a.note(ctx, name, hash); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// decodeManifests reads the Kubernetes objects of a multi-document YAML file.
+func decodeManifests(data []byte) ([]*unstructured.Unstructured, error) {
+	dec := utilyaml.NewYAMLOrJSONDecoder(bytes.NewReader(data), 4096)
+
+	var objs []*unstructured.Unstructured
+
+	for {
+		var m map[string]any
+
+		err := dec.Decode(&m)
+		if errors.Is(err, io.EOF) {
+			return objs, nil
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		if len(m) == 0 {
+			continue // an empty document, or one of comments only
+		}
+
+		obj := &unstructured.Unstructured{Object: m}
+		if obj.GetKind() == "" || obj.GetAPIVersion() == "" || obj.GetName() == "" {
+			return nil, fmt.Errorf("a document without apiVersion, kind or metadata.name")
+		}
+
+		objs = append(objs, obj)
+	}
+}
+
+// apply server-side applies one object, as field manager thyra.
+func (a *manifestApplier) apply(ctx context.Context, obj *unstructured.Unstructured) error {
+	gvk := obj.GroupVersionKind()
+
+	mapping, err := a.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	if meta.IsNoMatchError(err) {
+		a.mapper.Reset() // a CRD an earlier file installed
+		mapping, err = a.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
+	}
+
+	if err != nil {
+		return err
+	}
+
+	data, err := obj.MarshalJSON()
+	if err != nil {
+		return err
+	}
+
+	var res dynamic.ResourceInterface = a.dynamic.Resource(mapping.Resource)
+	if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
+		ns := obj.GetNamespace()
+		if ns == "" {
+			ns = metav1.NamespaceDefault
+		}
+
+		res = a.dynamic.Resource(mapping.Resource).Namespace(ns)
+	}
+
+	force := true
+	_, err = res.Patch(ctx, obj.GetName(), types.ApplyPatchType, data, metav1.PatchOptions{FieldManager: fieldManager, Force: &force})
+
+	return err
+}
+
+// waitJob waits until a Job has completed, and on a failure shows its pods' last lines.
+func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
+	return poll(ctx, fmt.Sprintf("Job %s/%s completes", ns, name), a.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+		job, err := a.kube.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
+		if err != nil {
+			return false, err
+		}
+
+		for _, c := range job.Status.Conditions {
+			if c.Status != corev1.ConditionTrue {
+				continue
+			}
+
+			switch c.Type {
+			case batchv1.JobComplete:
+				return true, nil
+			case batchv1.JobFailed:
+				return false, fmt.Errorf("%w: Job %s/%s failed: %s (kubectl -n %s logs job/%s)", errStop, ns, name, c.Message, ns, name)
+			}
+		}
+
+		return false, fmt.Errorf("%d running, %d failed so far", job.Status.Active, job.Status.Failed)
+	})
+}
+
+// record reads which files the cluster has had applied.
+func (a *manifestApplier) record(ctx context.Context) (map[string]string, error) {
+	cm, err := a.kube.CoreV1().ConfigMaps(bootstrapRecordNamespace).Get(ctx, bootstrapRecordName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return map[string]string{}, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	if cm.Data == nil {
+		return map[string]string{}, nil
+	}
+
+	return cm.Data, nil
+}
+
+// note adds a file to the cluster's record.
+func (a *manifestApplier) note(ctx context.Context, file, hash string) error {
+	patch := fmt.Sprintf(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":%q,"namespace":%q},"data":{%q:%q}}`,
+		bootstrapRecordName, bootstrapRecordNamespace, file, hash)
+
+	force := true
+	_, err := a.kube.CoreV1().ConfigMaps(bootstrapRecordNamespace).Patch(ctx, bootstrapRecordName, types.ApplyPatchType,
+		[]byte(patch), metav1.PatchOptions{FieldManager: fieldManager + "-" + strings.TrimSuffix(file, ".yaml"), Force: &force})
+
+	return err
+}

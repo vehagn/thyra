@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -29,6 +30,7 @@ import (
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -1216,7 +1218,7 @@ func truncate(s string, n int) string {
 func (b *bootstrapper) commitAndPush(message string) error {
 	paths := []string{b.w.Path(), ".gitignore"}
 
-	for _, f := range []string{"clusters"} {
+	for _, f := range []string{scaffold.BootstrapPath, "clusters", scaffold.TupprPath} {
 		if _, err := os.Stat(filepath.Join(b.w.Root, f)); err == nil {
 			paths = append(paths, f)
 		}
@@ -1851,6 +1853,19 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
+	if err := waitNodes(ctx, bundle, b.inv, b.o.timeout); err != nil {
+		return err
+	}
+
+	// Flux's read access first: the Flux the bootstrap folder starts reads the repository.
+	if err := b.fluxSecret(ctx, bundle); err != nil {
+		return err
+	}
+
+	if err := b.applyBootstrap(ctx, bundle); err != nil {
+		return err
+	}
+
 	if err := waitKubernetes(ctx, bundle, b.inv, b.o.timeout); err != nil {
 		return err
 	}
@@ -1864,7 +1879,30 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		}
 	}
 
-	return b.fluxSecret(ctx, bundle)
+	return nil
+}
+
+// applyBootstrap applies the repository's bootstrap folder (Cilium, Flux) once, as soon as
+// Kubernetes answers: before the nodes are Ready, since without a CNI they never are.
+func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundle) error {
+	dir := filepath.Join(b.w.Root, scaffold.BootstrapPath)
+	if _, err := os.Stat(dir); err != nil {
+		return nil
+	}
+
+	rc, err := rollout.AdminKubeConfigFor(bundle, b.inv.Cluster.Endpoint, time.Hour)
+	if err != nil {
+		return err
+	}
+
+	a, err := newManifestApplier(rc, b.o.timeout)
+	if err != nil {
+		return err
+	}
+
+	hintf("%s/: applied once, in name order; Flux, or you, own what they install from then on", scaffold.BootstrapPath)
+
+	return a.applyFolder(ctx, dir)
 }
 
 func (b *bootstrapper) done() {

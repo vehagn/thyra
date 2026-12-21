@@ -27,7 +27,7 @@ const (
 	PhaseIdle           = "idle"             // the cluster matches the last applied commit
 	PhaseWaitingForSync = "waiting_for_sync" // a verified commit has changes; a sync applies them
 	PhaseRefused        = "refused"          // the branch head failed verification
-	PhasePaused         = "paused"           // talos/rollout.yaml says paused: true
+	PhasePaused         = "paused"           // machineconfig/rollout.yaml says paused: true
 	PhaseRunning        = "running"
 	PhaseBlocked        = "blocked" // waiting on a gate
 	PhaseDone           = "done"

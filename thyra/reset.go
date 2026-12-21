@@ -22,14 +22,14 @@ begin from nothing again. Machines are not touched.
   · .thyra/ moves aside to .thyra.reset-<time>/ (git ignores it), secrets and all: delete
     it yourself once you are sure. Machines that installed with them trust only them.
   · zot stops, when thyra runs it here
-  · with --scaffold, the Talos documents (talos/) go too; git has what was committed
+  · with --scaffold, the Talos documents (machineconfig/) go too; git has what was committed
 
-It refuses while talos/machines/ names machines, since they run with the secrets in
+It refuses while machineconfig/machines/ names machines, since they run with the secrets in
 .thyra/; --force resets anyway.`
 
 func cmdReset(args []string) error {
 	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
-	scaffold := fs.Bool("scaffold", false, "remove the Talos documents (talos/) too")
+	scaffold := fs.Bool("scaffold", false, "remove the Talos documents (machineconfig/) too")
 	force := fs.Bool("force", false, "reset although machines are enrolled")
 	yes := fs.Bool("yes", false, "don't ask")
 

@@ -57,7 +57,7 @@ const (
 // Defaults for a Context's repository.
 const (
 	DefaultBranch = "main"
-	DefaultPath   = "talos"
+	DefaultPath   = "machineconfig"
 )
 
 // ErrNotFound means no .thyra folder in this folder or any above it.

@@ -65,7 +65,7 @@ func cmdZotCluster(args []string) error {
 		}
 	}
 
-	flux := fileExists(filepath.Join(w.ClusterDir(), "controlplane", "flux-instance.yaml")) ||
+	flux := hasFlux(w) ||
 		filepath.Base(filepath.Dir(dir)) == inv.Cluster.Name
 
 	var file string

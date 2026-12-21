@@ -20,7 +20,7 @@ import (
 
 var machines = testdocs.Machines(testdocs.Node1, testdocs.Node2)
 
-// talosFiles is a minimal talos/ folder: the repository's common/ documents, a cluster
+// talosFiles is a minimal machineconfig/ folder: the repository's common/ documents, a cluster
 // and two machines.
 func talosFiles(t *testing.T) map[string]string {
 	t.Helper()
@@ -30,9 +30,9 @@ func talosFiles(t *testing.T) map[string]string {
 		testdocs.MachinesPath: machines,
 	}
 
-	common, err := filepath.Glob("../scaffold/files/talos/common/*.yaml")
+	common, err := filepath.Glob("../scaffold/files/machineconfig/common/*.yaml")
 	if err != nil || len(common) == 0 {
-		t.Fatalf("no talos/common documents in the repo: %v", err)
+		t.Fatalf("no machineconfig/common documents in the repo: %v", err)
 	}
 
 	for _, p := range common {
@@ -41,7 +41,7 @@ func talosFiles(t *testing.T) map[string]string {
 			t.Fatal(err)
 		}
 
-		files["talos/common/"+filepath.Base(p)] = string(data)
+		files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
 	return files
@@ -126,7 +126,7 @@ func TestPlan(t *testing.T) {
 
 	// A config change for every machine.
 	f.repo.Commit("time servers", f.key, map[string]string{
-		"talos/common/zz-time.yaml": "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [time.cloudflare.com]\n",
+		"machineconfig/common/zz-time.yaml": "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [time.cloudflare.com]\n",
 	})
 
 	res = f.plan(t)
@@ -222,7 +222,7 @@ func TestPath(t *testing.T) {
 
 	files := map[string]string{}
 	for k, v := range talosFiles(t) {
-		files["clusters/home/talos/"+strings.TrimPrefix(k, "talos/")] = v
+		files["clusters/home/talos/"+strings.TrimPrefix(k, "machineconfig/")] = v
 	}
 
 	repo.Commit("initial", key, files)
@@ -247,6 +247,6 @@ func TestPath(t *testing.T) {
 
 	f.planner.Path = ""
 	if _, err := f.planner.Make(context.Background()); err == nil {
-		t.Error("the default path talos/ isn't in this repository, so planning it should fail")
+		t.Error("the default path machineconfig/ isn't in this repository, so planning it should fail")
 	}
 }

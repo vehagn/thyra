@@ -169,7 +169,7 @@ func buildTree(files []string) *treeNode {
 }
 
 func writeTree(b *strings.Builder, n *treeNode, indent string) {
-	// One folder at the top (talos/) is shown as the root.
+	// One folder at the top (machineconfig/) is shown as the root.
 	top := n.children
 	if len(top) == 1 && len(top[0].children) > 0 {
 		b.WriteString(indent + ui.style(styleDir, top[0].name+"/") + "\n")

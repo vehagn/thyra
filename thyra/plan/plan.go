@@ -37,7 +37,7 @@ const (
 )
 
 // DefaultPath is the folder in the repository Thyra reads when none is given.
-const DefaultPath = "talos"
+const DefaultPath = "machineconfig"
 
 // Plan is what a commit would change.
 type Plan struct {

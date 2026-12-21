@@ -6,11 +6,11 @@ import (
 	"strings"
 )
 
-// Paths of the documents in a test repository whose folder is talos/.
+// Paths of the documents in a test repository whose folder is machineconfig/.
 const (
-	ClusterPath  = "talos/cluster.yaml"
-	MachinesPath = "talos/machines/machines.yaml"
-	RolloutPath  = "talos/rollout.yaml"
+	ClusterPath  = "machineconfig/cluster.yaml"
+	MachinesPath = "machineconfig/machines/machines.yaml"
+	RolloutPath  = "machineconfig/rollout.yaml"
 )
 
 // Cluster is a cluster.yaml for the cluster "test" at endpoint, running Talos version.

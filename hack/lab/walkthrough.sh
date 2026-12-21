@@ -142,17 +142,17 @@ if [ "$WALK_PQC" = true ]; then
   note "the Talos API CA is ML-DSA-65"
 fi
 
-step "4. Edit talos/ for the hardware: schematic, serial numbers, install disk"
+step "4. Edit machineconfig/ for the hardware: schematic, serial numbers, install disk"
 # One extension and one kernel argument, so the walkthrough sees that boot media and the
 # installer carry what the schematic asks for. VMs have no serial number, and Talos would
 # wait 90 seconds for one before each ask: enrolment.serial false leaves it out.
-cluster="$repo/talos/cluster.yaml"
+cluster="$repo/machineconfig/cluster.yaml"
 yq -i '.spec.enrolment.serial = false |
   .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
 # The install disk: the VMs' OS disk is virtio.
-perl -pi -e 's|match: .*|match: disk.transport == "virtio"|' "$repo/talos/common/install.yaml"
+perl -pi -e 's|match: .*|match: disk.transport == "virtio"|' "$repo/machineconfig/common/install.yaml"
 # HeimdallOS has no Image Factory: its installer is the one thyra builds below.
 [ "$WALK_DISTRIBUTION" != talos ] || run talos schematic --register
 
@@ -174,7 +174,7 @@ if [ "$own_installer" = true ]; then
   # read-only login. This registry speaks plain HTTP: --upstream says so, and its mirror
   # falls back to it over http.
   run zot up --address "$LAB_GATEWAY:$zot_port" --upstream "http://$LAB_GATEWAY:$registry_port"
-  sed 's/^/   | /' "$repo/talos/common/registry-cache.yaml" | grep -E 'name:|url:'
+  sed 's/^/   | /' "$repo/machineconfig/common/registry-cache.yaml" | grep -E 'name:|url:'
 fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
@@ -224,7 +224,7 @@ done
 sed -n "$((shown + 1)),\$p" "$WALK_DIR/bootstrap.log" | sed 's/^/   | /'
 [ "$(cat "$WALK_DIR/bootstrap.exit")" = 0 ] || die "thyra bootstrap failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
 
-mapfile -t addrs < <(cd "$repo/talos/machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)
+mapfile -t addrs < <(cd "$repo/machineconfig/machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)
 # The address Thyra saw a machine from is the machine's own only when nothing sits in between.
 for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
@@ -274,7 +274,7 @@ before=$(cd "$repo" && git rev-parse HEAD)
 [ "$(cd "$repo" && git rev-parse HEAD)" = "$before" ] || die "the second bootstrap committed"
 
 step "7. A later change: commit signed, push, thyra plan, thyra sync"
-cat > "$repo/talos/common/sysctl.yaml" <<'EOF'
+cat > "$repo/machineconfig/common/sysctl.yaml" <<'EOF'
 apiVersion: v1alpha1
 kind: SysctlConfig
 params:
@@ -282,11 +282,11 @@ params:
 EOF
 # One machine's own documents are in its Machine's spec.patches.
 yq -i '.spec.patches = [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "params": {"net.ipv4.tcp_keepalive_probes": "7"}}]' \
-  "$repo/talos/machines/node-1.yaml"
+  "$repo/machineconfig/machines/node-1.yaml"
 commit "walkthrough: a sysctl, and one for node-1 alone"
 run plan
 run sync
-node1=$(yq '.spec.address' "$repo/talos/machines/node-1.yaml")
+node1=$(yq '.spec.address' "$repo/machineconfig/machines/node-1.yaml")
 for a in "${addrs[@]}"; do
   v=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_time)
   [ "$v" = 601 ] || die "$a has tcp_keepalive_time=$v, not 601"
