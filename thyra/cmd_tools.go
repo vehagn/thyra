@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"slices"
@@ -568,37 +567,6 @@ func localAddress() string {
 	defer conn.Close()
 
 	return conn.LocalAddr().(*net.UDPAddr).IP.String()
-}
-
-// cmdFlash writes a machine's ISO (or any image file) to a boot medium and reads it back,
-// refusing internal, mounted and oversized disks and asking before it erases.
-func cmdFlash(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: thyra node flash <name or image file> <disk>\n" +
-			"  disk: disk4 on macOS (diskutil list external), /dev/sdb or /dev/disk/by-id/usb-... on Linux")
-	}
-
-	image := args[0]
-
-	if _, err := os.Stat(image); err != nil {
-		w, werr := needWorkspace()
-		if werr != nil {
-			return fmt.Errorf("%s: no such file, and %w", image, werr)
-		}
-
-		matches, _ := filepath.Glob(w.File(workspace.ISODir, image+"-v*.iso"))
-		if len(matches) == 0 {
-			return fmt.Errorf("no ISO for %s in %s: thyra node iso %s", image, w.File(workspace.ISODir), image)
-		}
-
-		slices.Sort(matches)
-		image = matches[len(matches)-1]
-	}
-
-	cmd := exec.Command("bash", "-c", imager.FlashScript, "thyra-node-flash", image, args[1])
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-
-	return cmd.Run()
 }
 
 // runImager runs the Talos imager under a spinner. On a terminal its output goes to a

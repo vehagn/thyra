@@ -1,100 +1,139 @@
 #!/usr/bin/env bash
 # Write a raw disk image or hybrid ISO (a node's Talos ISO, a Debian installer, anything
-# else bootable) to a removable boot medium and read it back.
+# else bootable) to a removable boot medium and read it back. thyra node flash carries
+# this script and runs it with bash, one step at a time:
 #
-#   thyra node flash <name or image> <disk>   (Thyra carries this script and runs it with bash)
+#   list                  the disks it would write to, one per line:
+#                         name <tab> bytes <tab> label
+#   check <image> <disk>  the checks below; prints name <tab> bytes <tab> label
+#   write <image> <disk>  unmount, write, flush (sudo, which thyra has asked already)
+#   verify <image> <disk> read back the image's length and compare byte for byte
+#   finish <disk>         eject (macOS), or say it can be removed
 #
-# <image> is an uncompressed local file.
-#
-# The medium can be anything the machine boots from: an eMMC module in a USB adapter, a USB
-# stick, an SD card. <disk> is the whole disk:
+# <image> is an uncompressed local file. The medium can be anything the machine boots
+# from: an eMMC module in a USB adapter, a USB stick, an SD card. <disk> is the whole disk:
 #   macOS: disk4 or /dev/disk4 (see `diskutil list external`)
 #   Linux: /dev/sdb, /dev/mmcblk0, or a stable /dev/disk/by-id/usb-... name
 #
-# It refuses a disk that is internal, mounted (on Linux), part of the running system,
-# smaller than the image, or larger than FLASH_MAX_GB (default 256), and asks you to type
-# the disk's name before it writes. FLASH_ALLOW_INTERNAL=true lifts the internal check, for
-# an eMMC or SD slot built into the machine you run this on.
+# check refuses a disk that is internal, mounted (on Linux), part of the running system,
+# smaller than the image, or larger than FLASH_MAX_GB (default 256). FLASH_ALLOW_INTERNAL=true
+# lifts the internal check, for an eMMC or SD slot built into the machine you run this on.
 set -euo pipefail
 shopt -s inherit_errexit
 
 die() { echo "$*" >&2; exit 1; }
 
-[ $# -eq 2 ] || die "usage: $0 <image> <disk>"
-image=$1
-disk=$2
+step=${1:-}
+shift || true
 max_gb=${FLASH_MAX_GB:-256}
 allow_internal=${FLASH_ALLOW_INTERNAL:-false}
 
-[ -f "$image" ] || die "$image not found"
-image_bytes=$(wc -c < "$image" | tr -d ' ')
+sudo=(sudo -n)
+[ "$(id -u)" -eq 0 ] && sudo=()
 
-case "$(uname -s)" in
-  Darwin)
-    name=${disk#/dev/}
-    [[ "$name" =~ ^disk[0-9]+$ ]] || die "$disk is not a whole disk (want diskN, not diskNsM)"
-    info=$(diskutil info "$name") || die "$name not found"
-    field() { awk -F': *' -v k="$1" '$1 ~ "^ *"k"$" {print $2; exit}' <<<"$info"; }
-    if [ "$allow_internal" != true ]; then
-      [ "$(field 'Device Location')" = External ] || die "$name is not an external disk, refusing (FLASH_ALLOW_INTERNAL=true to override)"
-    fi
-    # The disk the running system boots from, or one holding its APFS container.
-    boot=$(diskutil info / | awk -F': *' '/Part of Whole/ {print $2; exit}')
-    [ "$name" != "$boot" ] || die "$name holds the running system, refusing"
-    disk_bytes=$(field 'Disk Size' | sed -E 's/.*\(([0-9]+) Bytes\).*/\1/')
-    label="$(field 'Device / Media Name') ($(field 'Protocol'))"
-    write_dev=/dev/r$name   # raw device: much faster to write
-    read_dev=/dev/$name     # buffered device: cmp can read any length from it
-    unmount() { diskutil unmountDisk "$name" >/dev/null; }
-    finish() { diskutil eject "$name" >/dev/null && echo "Ejected $name."; }
-    dd_flush=()             # macOS dd has no conv=fsync; the sync below flushes
-    ;;
-  Linux)
-    dev=$(readlink -f "$disk")
-    [ -b "$dev" ] || die "$disk is not a block device"
-    name=$(basename "$dev")
-    [ "$(lsblk -dno TYPE "$dev")" = disk ] || die "$dev is not a whole disk"
-    tran=$(lsblk -dno TRAN "$dev" | tr -d ' ')
-    rm=$(lsblk -dno RM "$dev" | tr -d ' ')
-    if [ "$allow_internal" != true ] && [ "$tran" != usb ] && [ "$rm" != 1 ]; then
-      die "$dev is neither on USB nor removable (transport '${tran:-none}'), refusing (FLASH_ALLOW_INTERNAL=true to override)"
-    fi
-    # Nothing on it may be mounted or in use (swap, LVM, RAID, the root filesystem).
-    if lsblk -nro MOUNTPOINTS "$dev" 2>/dev/null | grep -q .; then
-      die "$dev or one of its partitions is mounted, refusing: $(lsblk -nro NAME,MOUNTPOINTS "$dev" | awk 'NF>1' | tr '\n' ' ')"
-    fi
-    for h in /sys/class/block/"$name"/holders/* /sys/class/block/"$name"/"$name"*/holders/*; do
-      [ -e "$h" ] && die "$dev is in use by $(basename "$h"), refusing"
+# disk_info sets name, disk_bytes, label, write_dev, read_dev and internal for $1, and dies
+# on what is never a boot medium (not a whole disk, the running system's disk).
+disk_info() {
+  local disk=$1
+  case "$(uname -s)" in
+    Darwin)
+      name=${disk#/dev/}
+      [[ "$name" =~ ^disk[0-9]+$ ]] || die "not a whole disk: $disk (want diskN, not diskNsM)"
+      info=$(diskutil info "$name" 2>/dev/null) || die "no disk $name"
+      field() { awk -F': *' -v k="$1" '$1 ~ "^ *"k"$" {print $2; exit}' <<<"$info"; }
+      internal=false
+      [ "$(field 'Device Location')" = External ] || internal=true
+      # The disk the running system boots from, or one holding its APFS container.
+      boot=$(diskutil info / | awk -F': *' '/Part of Whole/ {print $2; exit}')
+      [ "$name" != "$boot" ] || die "refusing $name: it holds the running system"
+      disk_bytes=$(field 'Disk Size' | sed -E 's/.*\(([0-9]+) Bytes\).*/\1/')
+      label="$(field 'Device / Media Name') ($(field 'Protocol'))"
+      write_dev=/dev/r$name   # raw device: much faster to write
+      read_dev=/dev/$name     # buffered device: cmp can read any length from it
+      ;;
+    Linux)
+      local dev
+      dev=$(readlink -f "$disk")
+      [ -b "$dev" ] || die "not a block device: $disk"
+      name=$(basename "$dev")
+      [ "$(lsblk -dno TYPE "$dev")" = disk ] || die "not a whole disk: $dev"
+      local tran rm
+      tran=$(lsblk -dno TRAN "$dev" | tr -d ' ')
+      rm=$(lsblk -dno RM "$dev" | tr -d ' ')
+      internal=true
+      if [ "$tran" = usb ] || [ "$rm" = 1 ]; then internal=false; fi
+      disk_bytes=$(lsblk -bdno SIZE "$dev" | tr -d ' ')
+      label="$(lsblk -dno VENDOR,MODEL "$dev" | xargs) (${tran:-unknown transport})"
+      write_dev=$dev
+      read_dev=$dev
+      ;;
+    *) die "unsupported OS $(uname -s)" ;;
+  esac
+}
+
+unmount() {
+  case "$(uname -s)" in
+    Darwin) diskutil unmountDisk "$name" >/dev/null ;;
+  esac
+}
+
+case "$step" in
+  list)
+    case "$(uname -s)" in
+      Darwin) disks=$(diskutil list external physical 2>/dev/null | awk '/^\/dev\/disk[0-9]+/ {print $1}') ;;
+      Linux) disks=$(lsblk -dnpo NAME,TYPE | awk '$2 == "disk" {print $1}') ;;
+      *) die "unsupported OS $(uname -s)" ;;
+    esac
+    for d in $disks; do
+      (disk_info "$d" 2>/dev/null && [ "$internal" = false ] && printf '%s\t%s\t%s\n' "$name" "$disk_bytes" "$label") || true
     done
-    disk_bytes=$(lsblk -bdno SIZE "$dev" | tr -d ' ')
-    label="$(lsblk -dno VENDOR,MODEL "$dev" | xargs) (${tran:-unknown transport})"
-    write_dev=$dev
-    read_dev=$dev
-    unmount() { :; }
-    finish() { echo "Done. Remove $dev."; }
-    dd_flush=(conv=fsync)
     ;;
-  *) die "unsupported OS $(uname -s)" ;;
+  check)
+    [ $# -eq 2 ] || die "usage: $0 check <image> <disk>"
+    image=$1
+    [ -f "$image" ] || die "no file $image"
+    image_bytes=$(wc -c < "$image" | tr -d ' ')
+    disk_info "$2"
+    if [ "$allow_internal" != true ] && [ "$internal" = true ]; then
+      die "refusing $name: not an external or removable disk (FLASH_ALLOW_INTERNAL=true to override)"
+    fi
+    if [ "$(uname -s)" = Linux ]; then
+      # Nothing on it may be mounted or in use (swap, LVM, RAID, the root filesystem).
+      if lsblk -nro MOUNTPOINTS "$write_dev" 2>/dev/null | grep -q .; then
+        die "refusing $write_dev: it or a partition of it is mounted: $(lsblk -nro NAME,MOUNTPOINTS "$write_dev" | awk 'NF>1' | tr '\n' ' ')"
+      fi
+      for h in /sys/class/block/"$name"/holders/* /sys/class/block/"$name"/"$name"*/holders/*; do
+        [ -e "$h" ] && die "refusing $write_dev: $(basename "$h") uses it"
+      done
+    fi
+    [[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "could not read the size of $2"
+    [ "$disk_bytes" -ge "$image_bytes" ] || die "too small: $name has $disk_bytes bytes, $image $image_bytes"
+    [ "$disk_bytes" -le $((max_gb * 1000 * 1000 * 1000)) ] ||
+      die "refusing $name: $((disk_bytes / 1000 / 1000 / 1000)) GB is more than FLASH_MAX_GB=$max_gb; is it really the boot medium?"
+    printf '%s\t%s\t%s\n' "$name" "$disk_bytes" "$label"
+    ;;
+  write)
+    [ $# -eq 2 ] || die "usage: $0 write <image> <disk>"
+    disk_info "$2"
+    unmount
+    flush=()
+    [ "$(uname -s)" = Linux ] && flush=(conv=fsync) # macOS dd has none; the sync below flushes
+    ${sudo[@]+"${sudo[@]}"} dd if="$1" of="$write_dev" bs=4194304 status=none ${flush[@]+"${flush[@]}"}
+    sync
+    unmount # macOS mounts the ISO's volumes as soon as it's written
+    ;;
+  verify)
+    [ $# -eq 2 ] || die "usage: $0 verify <image> <disk>"
+    disk_info "$2"
+    image_bytes=$(wc -c < "$1" | tr -d ' ')
+    ${sudo[@]+"${sudo[@]}"} cmp -n "$image_bytes" "$1" "$read_dev"
+    ;;
+  finish)
+    [ $# -eq 1 ] || die "usage: $0 finish <disk>"
+    disk_info "$1"
+    case "$(uname -s)" in
+      Darwin) diskutil eject "$name" >/dev/null ;;
+    esac
+    ;;
+  *) die "usage: $0 list | check <image> <disk> | write <image> <disk> | verify <image> <disk> | finish <disk>" ;;
 esac
-
-sudo=sudo
-[ "$(id -u)" -eq 0 ] && sudo=
-
-[[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "could not read the size of $disk"
-[ "$disk_bytes" -ge "$image_bytes" ] || die "$name ($disk_bytes bytes) is smaller than $image ($image_bytes bytes)"
-[ "$disk_bytes" -le $((max_gb * 1000 * 1000 * 1000)) ] ||
-  die "$name is $((disk_bytes / 1000 / 1000 / 1000)) GB, more than FLASH_MAX_GB=$max_gb: is it really the boot medium?"
-
-echo "Image: $image ($image_bytes bytes)"
-echo "Disk:  $name, $label, $((disk_bytes / 1000 / 1000)) MB"
-read -rp "Erase $name and write the image to it? Type the disk name to confirm: " ok
-[ "$ok" = "$name" ] || die "aborted"
-
-unmount
-$sudo dd if="$image" of="$write_dev" bs=4194304 status=progress ${dd_flush[@]+"${dd_flush[@]}"}
-sync
-unmount # macOS mounts the ISO's volumes as soon as it's written
-# Read back exactly the image's length and compare byte for byte.
-$sudo cmp -n "$image_bytes" "$image" "$read_dev"
-echo "Verified: $(shasum -a 256 < "$image" | cut -d' ' -f1)"
-finish

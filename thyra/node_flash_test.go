@@ -1,0 +1,48 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/vehagn/thyra/thyra/imager"
+)
+
+func TestParseDisk(t *testing.T) {
+	d, ok := parseDisk("disk6\t62625000000\tMassStorageClass (USB)\n")
+	if !ok || d.name != "disk6" || d.bytes != 62625000000 || d.label != "MassStorageClass (USB)" {
+		t.Errorf("%+v %v", d, ok)
+	}
+
+	for _, bad := range []string{"", "disk6\tlots\tUSB", "disk6\t1"} {
+		if _, ok := parseDisk(bad); ok {
+			t.Errorf("%q parsed", bad)
+		}
+	}
+}
+
+func TestHumanSize(t *testing.T) {
+	for n, want := range map[int64]string{242528256: "243 MB", 1_500_000_000: "1.5 GB", 62_625_000_000: "63 GB"} {
+		if got := humanSize(n); got != want {
+			t.Errorf("humanSize(%d) = %s, want %s", n, got, want)
+		}
+	}
+}
+
+// flash.sh takes its steps, and refuses what it doesn't know.
+func TestFlashScriptSteps(t *testing.T) {
+	if _, err := flashStep("list"); err != nil {
+		t.Errorf("list: %v", err)
+	}
+
+	if _, err := flashStep("check", "/nonexistent.iso", "disk9"); err == nil || !strings.Contains(err.Error(), "no file") {
+		t.Errorf("check of a missing image: %v", err)
+	}
+
+	if _, err := flashStep("erase"); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Errorf("an unknown step: %v", err)
+	}
+
+	if !strings.Contains(imager.FlashScript, "sudo -n") {
+		t.Error("write and verify must not ask for a password: thyra asks first")
+	}
+}

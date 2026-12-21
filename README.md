@@ -71,8 +71,8 @@ edit the documents for your hardware.
    `~/.config/thyra/allowed_signers` (SSH) or `allowed_pgp_keys.asc` (GnuPG), and
    bootstrap offers to add your signing key there.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that
-   machine knows. `thyra node flash <name> <disk>` writes one to a USB stick, an SD card or
-   an eMMC in an adapter, and reads it back.
+   machine knows. `thyra node flash <name>` writes one to a USB stick, an SD card or
+   an eMMC in an adapter (it lists the external disks to pick from), and reads it back.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token.
@@ -533,7 +533,7 @@ machine: our schematic plus the kernel argument above.
 ```
 thyra node token node-1          # once: prints the tokenSha256 for its Machine
 thyra node iso node-1            # .thyra/iso/node-1-<version>.iso, built here with the imager
-thyra node flash node-1 disk4    # write it to the medium and read it back
+thyra node flash node-1          # pick the medium, write it and read it back (or: node-1 disk4)
 ```
 
 `thyra bootstrap` does all three for the machines it waits for. `node-1` stands for any
@@ -559,7 +559,9 @@ eMMC module in a USB adapter. It works on macOS (`disk4`) and Linux
 (`/dev/sdb`, or better a `/dev/disk/by-id/usb-…` name). It refuses internal disks, disks
 with anything mounted, the disk the laptop runs from and anything larger than 256 GB
 (`FLASH_ALLOW_INTERNAL=true`, `FLASH_MAX_GB`), makes you type the disk's name, and
-compares the written bytes with the ISO afterwards.
+compares the written bytes with the ISO afterwards. Without a disk it lists the external
+ones, with their model and size, to pick by number. Writing needs root: thyra asks for
+sudo's password (your login's) once, before it writes.
 
 In a checkout of this repository, `just flash-image <image> <disk> [checksum]` writes any other OS the same way, say a
 Debian installer for a machine outside the cluster, or a rescue system. The image is a
