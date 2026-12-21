@@ -349,7 +349,7 @@ func TestHeimdallOS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got, want := vars[VarInstallerImage], "zot.example:5000/heimdallos/installer:"+heimdallVersion; got != want {
+	if got, want := vars[VarInstallerImage], "zot.example:5000/heimdallos/installer/"+vars[VarSchematicID]+":"+heimdallVersion; got != want {
 		t.Errorf("installer image %s, want %s", got, want)
 	}
 
@@ -362,7 +362,7 @@ func TestHeimdallOS(t *testing.T) {
 	}
 
 	// The scaffold's install.yaml takes ${TALOS_INSTALLER_IMAGE}.
-	if !strings.Contains(string(res.Config), "zot.example:5000/heimdallos/installer:"+heimdallVersion) {
+	if !strings.Contains(string(res.Config), "zot.example:5000/heimdallos/installer/"+vars[VarSchematicID]+":"+heimdallVersion) {
 		t.Errorf("the installer is not HeimdallOS's own:\n%s", res.Config)
 	}
 }

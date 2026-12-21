@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -179,6 +180,11 @@ type MachineSpec struct {
 	// its role's folder and in the order listed: what a group of machines shares beyond
 	// their role, such as their hardware (classes/odroid-h5/) or a GPU.
 	Classes []string `yaml:"classes,omitempty" json:"classes,omitempty"`
+	// Extensions are official system extensions (siderolabs/nvidia-..., say) this machine
+	// runs on top of the Cluster's schematic: its hardware's, which the others don't
+	// need. A machine with its own has its own schematic, and so its own installer
+	// (<installer>/<schematic id>:<version>); changing them reinstalls it alone.
+	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 	// Patches are Talos documents only this machine gets, such as its static addresses
 	// or a disk of its own, applied after common/, its role's folder and its classes. Each is a plain
 	// Talos document (apiVersion v1alpha1 and a kind, or a v1alpha1 patch), written as
@@ -296,6 +302,31 @@ func (c *Context) name() string              { return c.Metadata.Name }
 // SchematicID is the Image Factory ID of the cluster's schematic.
 func (s *TalosSpec) SchematicID() (string, error) {
 	return s.Schematic.ID()
+}
+
+// SchematicWith is the cluster's schematic with extra official extensions after its
+// own, those not in it already, sorted: a machine's own schematic. With none it is the
+// cluster's.
+func (s *TalosSpec) SchematicWith(extra []string) schematic.Schematic {
+	out := s.Schematic
+	own := s.Schematic.Customization.SystemExtensions.OfficialExtensions
+
+	var add []string
+
+	for _, e := range extra {
+		if !slices.Contains(own, e) && !slices.Contains(add, e) {
+			add = append(add, e)
+		}
+	}
+
+	if len(add) == 0 {
+		return out
+	}
+
+	slices.Sort(add)
+	out.Customization.SystemExtensions.OfficialExtensions = slices.Concat(own, add)
+
+	return out
 }
 
 // DistributionOrDefault is Distribution, talos when empty.

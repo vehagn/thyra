@@ -67,6 +67,11 @@ type Machine struct {
 	Reasons []string `json:"reasons,omitempty"`
 	// Diff is a unified diff of the redacted render against the last applied one.
 	Diff string `json:"diff,omitempty"`
+	// Installer is the installer it installs and upgrades from: its schematic's.
+	Installer string `json:"installer,omitempty"`
+	// Extensions are the official extensions its schematic holds: the Cluster's and
+	// its own.
+	Extensions []string `json:"extensions,omitempty"`
 
 	render []byte
 	state  state.Machine
@@ -221,18 +226,24 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		return Machine{}, err
 	}
 
+	vars = render.MachineVars(vars, m)
+	own := inv.Spec.Talos.SchematicWith(m.Extensions)
+
 	pm := Machine{
-		Name:    m.Name,
-		Role:    m.Role,
-		Address: m.Address,
-		Action:  ActionNone,
-		render:  out.Config,
+		Name:       m.Name,
+		Role:       m.Role,
+		Address:    m.Address,
+		Action:     ActionNone,
+		Installer:  render.InstallerImage(vars),
+		Extensions: own.Customization.SystemExtensions.OfficialExtensions,
+		render:     out.Config,
 		state: state.Machine{
 			Role:              m.Role,
 			UUID:              m.UUID,
 			TalosVersion:      vars["TALOS_VERSION"],
 			KubernetesVersion: inv.Cluster.EffectiveKubernetesVersion(),
 			SchematicID:       vars["SCHEMATIC_ID"],
+			Extensions:        own.Customization.SystemExtensions.OfficialExtensions,
 			Installer:         render.InstallerImage(vars),
 			ConfigSHA256:      hash(out.Config),
 		},
@@ -252,8 +263,8 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 	switch {
 	case old.SchematicID != pm.state.SchematicID:
 		pm.Action = ActionUpgrade
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("schematic %s → %s: reinstall at the same Talos version",
-			short(old.SchematicID), short(pm.state.SchematicID)))
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("schematic %s → %s%s: reinstall at the same Talos version",
+			short(old.SchematicID), short(pm.state.SchematicID), extensionChange(old.Extensions, pm.state.Extensions)))
 	case old.Installer != "" && render.ImageRepository(old.Installer) != render.ImageRepository(pm.state.Installer):
 		pm.Action = ActionUpgrade
 		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s: reinstall at the same Talos version",
@@ -364,4 +375,32 @@ func short(s string) string {
 	}
 
 	return s
+}
+
+// extensionChange says which extensions a new schematic adds and drops, when the old
+// one's are known: " (+siderolabs/i915 -siderolabs/zfs)".
+func extensionChange(old, now []string) string {
+	if old == nil {
+		return ""
+	}
+
+	var out []string
+
+	for _, e := range now {
+		if !slices.Contains(old, e) {
+			out = append(out, "+"+e)
+		}
+	}
+
+	for _, e := range old {
+		if !slices.Contains(now, e) {
+			out = append(out, "-"+e)
+		}
+	}
+
+	if len(out) == 0 {
+		return ""
+	}
+
+	return " (" + strings.Join(out, " ") + ")"
 }

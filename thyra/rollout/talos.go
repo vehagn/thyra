@@ -193,6 +193,26 @@ func (n *talosNode) BootID(ctx context.Context) (string, error) {
 	return strings.TrimSpace(string(id)), nil
 }
 
+func (n *talosNode) Extensions(ctx context.Context) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	list, err := safe.StateListAll[*runtimeres.ExtensionStatus](ctx, n.c.COSI)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+
+	for es := range list.All() {
+		if name := es.TypedSpec().Metadata.Name; name != "schematic" {
+			out = append(out, name)
+		}
+	}
+
+	return out, nil
+}
+
 // upgradeTimeout bounds the upgrade call, which answers only once the machine has pulled
 // and checked the installer.
 const upgradeTimeout = 15 * time.Minute

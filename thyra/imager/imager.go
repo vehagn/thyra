@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/crane"
@@ -208,6 +209,27 @@ func ExtensionImages(ctx context.Context, extensionsVersion string, names []stri
 	}
 
 	return refs, nil
+}
+
+// ExtensionNames are the official extensions of a siderolabs/extensions release, as the
+// schematic names them (siderolabs/i915), sorted.
+func ExtensionNames(ctx context.Context, extensionsVersion string) ([]string, error) {
+	catalog, err := extensionCatalog(ctx, extensionsVersion)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make([]string, 0, len(catalog))
+
+	for repo := range catalog {
+		if name, ok := strings.CutPrefix(repo, "ghcr.io/"); ok {
+			out = append(out, name)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out, nil
 }
 
 // extensionCatalog reads image-digests from ghcr.io/siderolabs/extensions:<version>: one

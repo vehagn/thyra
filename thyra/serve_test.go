@@ -79,6 +79,8 @@ func (n *fakeNode) Upgrade(context.Context, string, bool) error {
 
 func (n *fakeNode) Ready(context.Context) (string, error) { return "", nil }
 
+func (n *fakeNode) Extensions(context.Context) ([]string, error) { return nil, nil }
+
 func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) { return nil, errors.New("no etcd") }
 
 func (n *fakeNode) Bootstrap(context.Context) error { return errors.New("no bootstrap here") }

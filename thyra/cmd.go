@@ -143,7 +143,8 @@ thyra sync`,
 		group("talos", "The Cluster's Talos images",
 			leaf("schematic", "The Cluster's Image Factory schematic, its ID, or register it", cmdSchematic),
 			leaf("keys", "Make the Secure Boot signing keys (once)", cmdTalosKeys),
-			leaf("installer", "Build our own installer (signed with Secure Boot) and push it", cmdInstaller),
+			leaf("installer", "Build our own installers (signed with Secure Boot), one per set of extensions, and push them", cmdInstaller),
+			extensionsGroup(),
 			leaf("registry-login <host>", "Keep a login the machines pull images with (a private installer, a mirror)", cmdRegistryLogin),
 		),
 		nodeGroup(),
@@ -207,6 +208,21 @@ func hardwareGroup() *cobra.Command {
 }
 
 // nodeGroup is thyra node: a machine's boot media, and its reset.
+func extensionsGroup() *cobra.Command {
+	list := leaf("list", "What every machine and each one alone gets, their installers, and what each runs", cmdExtensionsList)
+	list.Aliases = []string{"ls"}
+
+	remove := leaf("remove <name>...", "Take extensions off every machine, or one (--machine)", cmdExtensionsRemove)
+	remove.Aliases = []string{"rm"}
+
+	return group("extensions", "System extensions: every machine's (cluster.yaml) and a machine's own",
+		list,
+		leaf("available [word]", "The official extensions of the cluster's extensions release", cmdExtensionsAvailable),
+		leaf("add <name>...", "Add extensions to every machine, or one (--machine); writes what they need, builds the installer", cmdExtensionsAdd),
+		remove,
+	)
+}
+
 func nodeGroup() *cobra.Command {
 	reset := leaf("reset <name>", "Wipe a machine (talosctl reset): to reinstall it, or before it goes", cmdNodeReset)
 	reset.Long = strings.TrimSpace(nodeResetUsage[strings.Index(nodeResetUsage, "\n\n"):])

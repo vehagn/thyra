@@ -84,7 +84,9 @@ edit the documents for your hardware.
    the first machine it asks names for the links (`lan`, `ceph`) and writes them as
    `LinkAliasConfig`s by PCI bus path into `common/links.yaml`. It offers the system
    extensions the hardware wants and the schematic lacks (CPU microcode, `i915` for an
-   Intel GPU, NIC firmware), and builds the installer again with them, and the hardware
+   Intel GPU, NIC firmware): one every machine of a new cluster wants goes to
+   `cluster.yaml`, one only some want goes to those machines alone (their `Machine`'s
+   `spec.extensions`); it builds the installers again with them. And it offers the hardware
    watchdog (`common/watchdog.yaml`). With `--yes` it asks nothing and only stops when the
    selector doesn't pick exactly one disk.
    It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
@@ -656,7 +658,11 @@ registers it with the Factory, and `thyra bootstrap` does that for you.
 To run without Image Factory, or with Secure Boot, build the installer yourself: set
 `spec.talos.installer` to a repository the machines can pull from (the path, without the
 tag), and `thyra talos installer` builds it from the distribution's `installer-base`
-plus the schematic and pushes it as `<installer>:<version>`. `--push-to` (`TALOS_REGISTRY`)
+plus the schematic and pushes it as `<installer>/<schematic id>:<version>`, one
+repository per schematic as the Image Factory lays them out: another set of extensions is
+another image, never a tag pushed over. It builds one for the Cluster's schematic and one
+for each machine with extensions of its own; `--missing` only those the registry lacks,
+`--machine <name>` only that machine's. `--push-to` (`TALOS_REGISTRY`)
 overrides where it is pushed, for when your laptop reaches the registry by another name
 than the machines do. A `host:port` registry is taken to speak plain HTTP, and the
 machines then need a `RegistryMirrorConfig` saying so
@@ -671,6 +677,39 @@ secrets bundle, it never goes into git: Thyra adds it to every machine's config 
 renders with the secrets, and `thyra serve` holds it with the bundle. Talos uses it for
 every pull from that registry, the installer at install and at each upgrade included.
 For ghcr.io, that is your user name and a classic token with only `read:packages`.
+
+#### System extensions
+
+The Cluster's `spec.talos.schematic` holds the extensions every machine gets. A machine
+can have its own on top (a GPU's driver, say), in its `Machine`:
+
+```yaml
+spec:
+  role: worker
+  extensions: [siderolabs/nvidia-open-gpu-kernel-modules-production]
+```
+
+It then has a schematic of its own, and its own installer; new machines install the
+Cluster's. `thyra talos extensions` does the editing:
+
+```sh
+thyra talos extensions available intel       # the catalogue of spec.talos.extensionsVersion
+thyra talos extensions add i915 lldpd        # every machine (cluster.yaml)
+thyra talos extensions add zfs --machine node-3
+thyra talos extensions remove zfs --machine node-3
+thyra talos extensions list                  # each schematic, its installer, what each machine runs
+```
+
+`add` checks the names against the extensions catalogue (`i915` is enough for
+`siderolabs/i915`, and a typo gets a "did you mean"), edits `cluster.yaml` or the
+`Machine` with its comments kept, writes what some extensions need before they do
+anything (`common/<name>.yaml` for every machine, the `Machine`'s `spec.patches` for one:
+`lldpd`'s and `nut-client`'s `ExtensionServiceConfig`, `zfs`'s `KernelModuleConfig`, ...),
+points at the extension's README, and builds (or registers) the installer. One every
+machine now has leaves the `Machine`s that listed it. `remove` says which files still
+configure what it took off. Then commit signed and `thyra sync`: each machine whose
+schematic changed reinstalls, one at a time and drained, as in
+[Reinstalls](#reinstalls-a-new-schematic-or-installer).
 
 #### Addresses: DHCP or static
 
@@ -876,9 +915,12 @@ schematic (another extension, another kernel argument) or another `spec.talos.in
 at the same version is Thyra's. It plans as `upgrade` and Thyra reinstalls each machine at
 the Talos version it runs. If that isn't the Cluster's version, the sync stops and says
 so: let the `TalosUpgrade` finish first, and change the schematic in a commit of its own.
-Thyra compares the image reference, not its content: an installer pushed again under the
-same name and version is not noticed, so push a changed one to a new repository
-(`.../talos-installer-2`) and name that.
+Each schematic has its own installer (`<installer>/<schematic id>:<version>`), so a new
+one never hides behind an old tag. Before it drains a machine, the sync checks that the
+registry has the installer it reinstalls from; after the reboot, that the machine runs
+every extension its schematic holds, and it stops the rollout if not. `thyra plan` warns
+about any installer the machines need that isn't there yet, also the one for a new
+`version` in `cluster.yaml` that a tuppr `TalosUpgrade` will pull.
 
 ```mermaid
 sequenceDiagram
@@ -1026,7 +1068,8 @@ the repository, the secrets or Thyra's URL.
 | `thyra serve [--hold 12h]` | the server, while you enrol machines: it holds the secrets, hands machines in git their configs, and syncs the signed head |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
-| `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
+| `thyra talos schematic [--id] [--register]`, `keys`, `installer [--missing] [--machine <name>]` | the Image Factory schematic (`--register` registers every machine's); Secure Boot keys; our own installers, one per schematic |
+| `thyra talos extensions list\|available\|add\|remove` | system extensions, for every machine or one (`--machine`): [System extensions](#system-extensions) |
 | `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
 | `thyra hardware report`, `thyra hardware check <report>…` | a machine's hardware, read from a live Linux on it, and whether the cluster's selectors fit it: [Hardware](#hardware) |

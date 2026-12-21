@@ -188,67 +188,109 @@ func aliasDoc(name, match string) (yaml.Node, error) {
 // suggestExtensions offers the system extensions the machines' hardware wants and the
 // schematic lacks: microcode, GPU drivers, NIC firmware. Taken, they go into cluster.yaml
 // and the installer is built again before any machine installs from it.
+
+// suggestExtensions offers the extensions the machines' hardware wants and the schematic
+// lacks: one that every machine of a new cluster wants goes to cluster.yaml, one that only
+// some (or a machine joining a running cluster) want goes to those machines alone, each
+// then with an installer of its own.
 func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*machineHardware) error {
 	have := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
 
-	var (
-		want []string
-		why  []string
-	)
+	who := map[string][]string{} // extension → the machines that want it
+	why := map[string]string{}
+
+	var order []string
 
 	for _, name := range sortedKeys(hw) {
 		for _, h := range hw[name].report.Hints() {
-			if slices.Contains(have, h.Extension) || slices.Contains(want, h.Extension) {
+			if slices.Contains(have, h.Extension) || slices.Contains(who[h.Extension], name) {
 				continue
 			}
 
-			want = append(want, h.Extension)
-			why = append(why, fmt.Sprintf("%s  %s", h.Extension, ui.style(styleDim, "("+name+": "+h.Why+")")))
+			if _, seen := who[h.Extension]; !seen {
+				order = append(order, h.Extension)
+				why[h.Extension] = h.Why
+			}
+
+			who[h.Extension] = append(who[h.Extension], name)
 		}
 	}
 
-	if len(want) == 0 {
+	if len(order) == 0 {
 		return nil
+	}
+
+	// Every machine: only for a new cluster, where nothing installed has to reinstall.
+	var every []string
+
+	own := map[string][]string{}
+
+	for _, e := range order {
+		if len(b.inv.Machines) == 0 && len(who[e]) == len(hw) {
+			every = append(every, e)
+
+			continue
+		}
+
+		for _, n := range who[e] {
+			own[n] = append(own[n], e)
+		}
 	}
 
 	section("System extensions")
 	hintf("the hardware wants these, which the schematic in cluster.yaml lacks:")
 
-	for _, w := range why {
-		say("     %s", w)
+	for _, e := range order {
+		say("     %s  %s", e, ui.style(styleDim, "("+strings.Join(who[e], ", ")+": "+why[e]+")"))
 	}
 
 	if !b.p.interactive() {
-		hintf("add them to spec.talos.schematic in cluster.yaml if you want them")
+		hintf("thyra talos extensions add <name> adds one for every machine, with --machine <name> for one")
 
 		return nil
 	}
 
-	ok, err := b.p.yesNo("Add them? The installer is built again with them", true)
-	if err != nil || !ok {
-		return err
+	changed := false
+
+	if len(every) > 0 {
+		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for every machine (cluster.yaml)?", strings.Join(every, ", ")), true)
+		if err != nil {
+			return err
+		}
+
+		if ok {
+			file := filepath.Join(b.w.ClusterDir(), render.ClusterFile)
+			if err := addExtensions(file, every); err != nil {
+				return err
+			}
+
+			item(filepath.Join(b.w.Path(), render.ClusterFile), "extensions "+strings.Join(every, ", "))
+
+			changed = true
+		}
 	}
 
-	file := filepath.Join(b.w.ClusterDir(), render.ClusterFile)
-	if err := addExtensions(file, want); err != nil {
-		return err
+	for _, n := range sortedKeys(own) {
+		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s alone? It gets an installer of its own", strings.Join(own[n], ", "), n), true)
+		if err != nil {
+			return err
+		}
+
+		if ok {
+			hw[n].extensions = own[n]
+		}
 	}
 
-	item(filepath.Join(b.w.Path(), render.ClusterFile), "extensions "+strings.Join(want, ", "))
+	if !changed {
+		return nil
+	}
 
 	if err := b.reload(); err != nil {
 		return err
 	}
 
-	if b.inv.Spec.Talos.Installer == "" {
-		return b.installer(ctx) // the Image Factory serves the new schematic's installer
-	}
-
-	section("Installer %s:%s, again", b.inv.Spec.Talos.Installer, b.inv.Spec.Talos.Version)
-
-	_, err = buildInstaller(ctx, b.w, &b.inv.Spec, "")
-
-	return err
+	// A new schematic is a new installer: built and pushed (or registered) now.
+	return b.installer(ctx)
 }
 
 // addExtensions adds official extensions to the schematic in cluster.yaml, keeping the

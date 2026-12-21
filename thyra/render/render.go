@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -64,8 +65,17 @@ type Result struct {
 	TalosConfig *clientconfig.Config
 }
 
-// Machine renders a cluster node's config.
+// Machine renders a cluster node's config, with its own schematic's vars if it has
+// extensions of its own.
 func (r *Renderer) Machine(cluster Cluster, m Machine) (*Result, error) {
+	if r.Vars != nil {
+		if vars := MachineVars(r.Vars, m); !maps.Equal(vars, r.Vars) {
+			own := *r
+			own.Vars = vars
+			r = &own
+		}
+	}
+
 	contract, err := ParseContract(r.TalosVersion)
 	if err != nil {
 		return nil, err
@@ -238,17 +248,24 @@ func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType
 // unless set itself.
 const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
 
-// InstallerImage is the installer machines install and upgrade from: the Cluster's
-// spec.talos.installer (a repository without the tag), by default the Image Factory's
-// metal installer for the schematic, tagged with the Talos version. With Secure Boot it
-// must be an installer signed with the same keys as the boot media.
+// InstallerImage is the installer machines install and upgrade from, tagged with the
+// Talos version: the Image Factory's metal installer for the schematic, or one of your
+// own (spec.talos.installer, a repository) as the Image Factory lays them out, one
+// repository per schematic: <installer>/<schematic id>. A new set of extensions is a
+// new image, never a tag pushed over, and tuppr's upgrades swap only the tag. With
+// Secure Boot it must be an installer signed with the same keys as the boot media.
 func InstallerImage(vars map[string]string) string {
-	repo := vars["TALOS_INSTALLER"]
-	if repo == "" {
-		repo = "factory.talos.dev/metal-installer/" + vars["SCHEMATIC_ID"]
+	return InstallerRepository(vars["TALOS_INSTALLER"], vars["SCHEMATIC_ID"]) + ":" + vars["TALOS_VERSION"]
+}
+
+// InstallerRepository is the repository of the installer for a schematic: under
+// installer, or else the Image Factory's.
+func InstallerRepository(installer, schematicID string) string {
+	if installer == "" {
+		return "factory.talos.dev/metal-installer/" + schematicID
 	}
 
-	return repo + ":" + vars["TALOS_VERSION"]
+	return strings.TrimRight(installer, "/") + "/" + schematicID
 }
 
 // substitute fills in ${UPPER_CASE} names from Vars. A document that ends up empty is an

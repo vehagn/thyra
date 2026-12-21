@@ -53,7 +53,8 @@ installer when its registry doesn't have it yet. By hand, in your cluster's repo
    speak plain HTTP: see [A registry of your own](#a-registry-of-your-own).
 3. Run `thyra talos installer`. It builds the signed installer from installer-base and
    the extensions in the Cluster's schematic with the Talos imager, and pushes it as
-   `<installer>:<version>`, with the credentials in your Docker config
+   `<installer>/<schematic id>:<version>` (and one for each machine with extensions of
+   its own), with the credentials in your Docker config
    (`crane auth login ghcr.io` or `docker login` first, for ghcr.io).
 4. Commit `cluster.yaml` signed and push.
 5. Run `thyra node iso <name>` and `thyra node flash <name> <disk>` for each node. The ISO
@@ -149,21 +150,20 @@ the documents in `common/` apply to all of them.
 ## Upgrades
 
 A new Talos version is tuppr's (README, Upgrades): it upgrades each machine to
-`<installer>:<new version>`, the image in its config with the tag swapped. With Secure
+`<installer>/<schematic id>:<new version>`, the image in its config with the tag swapped. With Secure
 Boot that image is ours, so it must exist before the version changes. When Renovate (or
 you) bumps the version, run `thyra talos installer` with the new version first, then merge
 the `TalosUpgrade` and `cluster.yaml` together. Boot ISOs only need rebuilding for a new
 minor version, or to re-enrol a node.
 
 A change to the schematic (an extension, a kernel argument) is Thyra's: tuppr only moves
-versions. It needs a new installer, and Thyra must be able to tell it from the old one. It
-compares the image reference, so push the new installer to another repository and name
-that in `spec.talos.installer`. Thyra reinstalls each machine at the version it runs:
+versions. It needs a new installer, and a new schematic has a new ID, so its installer is
+a new repository (`<installer>/<new id>`) and never hides behind an old tag. Thyra
+reinstalls each machine at the version it runs:
 
 ```
-# machineconfig/cluster.yaml, spec.talos: installer: ghcr.io/<you>/talos-installer-2
-thyra talos installer
-git commit -S -am "installer with the new extension" && git push
+thyra talos extensions add lldpd   # edits cluster.yaml, builds and pushes the signed installer
+git commit -S -am "lldpd" && git push
 thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time
 ```
 

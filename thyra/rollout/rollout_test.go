@@ -57,6 +57,8 @@ type fakeMachines struct {
 	readyCalls map[string]int
 	// powercycles records each upgrade's reboot mode.
 	powercycles []bool
+	// extensions are, per address, the extensions the machine runs.
+	extensions map[string][]string
 }
 
 func (f *fakeMachines) Node(_ context.Context, addr string) (Node, error) {
@@ -162,6 +164,13 @@ func (n *fakeNode) Upgrade(_ context.Context, image string, powercycle bool) err
 	n.f.boots[n.addr]++
 
 	return nil
+}
+
+func (n *fakeNode) Extensions(context.Context) ([]string, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	return n.f.extensions[n.addr], nil
 }
 
 func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) {
@@ -462,7 +471,7 @@ func TestUpgrade(t *testing.T) {
 		t.Fatal("the DaemonSet pod was evicted")
 	}
 
-	if want := "registry.example.com/talos/installer:v1.14.7"; f.machines.images[0] != want || f.machines.version["192.0.2.11"] != "v1.14.7" {
+	if want := "registry.example.com/talos/installer/" + emptySchematic + ":v1.14.7"; f.machines.images[0] != want || f.machines.version["192.0.2.11"] != "v1.14.7" {
 		t.Fatalf("reinstalled with %v, want %s", f.machines.images, want)
 	}
 
@@ -503,7 +512,7 @@ func TestReinstallWaitsForTuppr(t *testing.T) {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
-	if want := []string{"registry.example.com/talos/installer:v1.14.8", "registry.example.com/talos/installer:v1.14.8"}; !slices.Equal(f.machines.images, want) {
+	if want := []string{"registry.example.com/talos/installer/" + emptySchematic + ":v1.14.8", "registry.example.com/talos/installer/" + emptySchematic + ":v1.14.8"}; !slices.Equal(f.machines.images, want) {
 		t.Fatalf("reinstalled with %v, want %v", f.machines.images, want)
 	}
 }
@@ -762,3 +771,6 @@ func TestPowercycleNoWait(t *testing.T) {
 		t.Fatalf("Ready asked %d times with readyFor: 0s", n)
 	}
 }
+
+// emptySchematic is the ID of the schematic with nothing in it.
+const emptySchematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"

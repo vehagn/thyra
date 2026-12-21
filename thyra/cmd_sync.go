@@ -61,6 +61,10 @@ func cmdSync(args []string) error {
 	}
 	defer res.Cleanup()
 
+	if err := checkSyncInstallers(ctx, res.Plan); err != nil {
+		return err
+	}
+
 	runner := &rollout.Runner{}
 
 	var configs map[string][]byte

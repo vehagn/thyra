@@ -24,6 +24,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -118,17 +119,16 @@ func cmdSchematic(args []string) error {
 		ctx, stop := signalContext()
 		defer stop()
 
-		got, err := registerSchematic(ctx, *factory, &inv.Spec)
+		targets, err := installerTargets(inv)
 		if err != nil {
 			return err
 		}
 
-		if got != sid {
-			return fmt.Errorf("the Image Factory says the schematic is %s, Thyra worked out %s", got, sid)
+		for _, t := range targets {
+			if err := registerTarget(ctx, *factory, inv, t); err != nil {
+				return err
+			}
 		}
-
-		okf("registered schematic %s: machines install and upgrade from %s", sid,
-			render.InstallerImage(map[string]string{"SCHEMATIC_ID": sid, "TALOS_VERSION": inv.Spec.Talos.Version}))
 
 		return nil
 	}
@@ -150,8 +150,8 @@ func cmdSchematic(args []string) error {
 }
 
 // registerSchematic posts the schematic to an Image Factory and returns the ID it gives.
-func registerSchematic(ctx context.Context, factory string, spec *v1alpha1.ClusterSpec) (string, error) {
-	data, err := spec.Talos.Schematic.Marshal()
+func registerSchematic(ctx context.Context, factory string, s *schematic.Schematic) (string, error) {
+	data, err := s.Marshal()
 	if err != nil {
 		return "", err
 	}
@@ -189,6 +189,8 @@ func cmdInstaller(args []string) error {
 	fs := flag.NewFlagSet("talos installer", flag.ContinueOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
 	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
+	missing := fs.Bool("missing", false, "build only the installers the registry doesn't have yet")
+	machine := fs.String("machine", "", "build only this machine's installer (default: the cluster's and every machine's own)")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -207,63 +209,7 @@ func cmdInstaller(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	_, err = buildInstaller(ctx, w, &inv.Spec, *pushTo)
-
-	return err
-}
-
-// buildInstaller builds and pushes the installer to pushTo, default spec.talos.installer,
-// tagged with the Talos version. It returns the reference pushed, with its digest.
-func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, pushTo string) (string, error) {
-	repo := pushTo
-	if repo == "" {
-		repo = spec.Talos.Installer
-	}
-
-	if repo == "" {
-		return "", errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
-	}
-
-	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), &spec.Talos.Schematic)
-	if err != nil {
-		return "", err
-	}
-
-	d := distro.MustGet(spec.Talos.Distribution)
-	b := &imager.Build{
-		Distribution: d.Name, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
-		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
-		Args: append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
-	}
-
-	if spec.Talos.SecureBoot {
-		b.Kind = imager.SecureBootInstaller
-	}
-
-	file, err := runImager(ctx, b, fmt.Sprintf("building the %s for %s %s", b.Kind, d.Title, spec.Talos.Version))
-	if err != nil {
-		return "", err
-	}
-
-	ref := repo + ":" + spec.Talos.Version
-
-	s := begin("pushing %s", ref)
-
-	digest, err := imager.Push(ctx, file, ref, registryOptions(w, repo)...)
-	if err != nil {
-		s.fail("pushing %s", ref)
-
-		return "", fmt.Errorf("push %s: %w", ref, err)
-	}
-
-	os.RemoveAll(b.Out)
-	s.succeed("pushed %s", ui.style(styleBold, ref+"@"+digest))
-
-	if spec.Talos.Installer != repo {
-		warnf("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it", spec.Talos.Installer)
-	}
-
-	return ref + "@" + digest, nil
+	return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
 }
 
 // cmdNodeToken prints the sha256 of a machine's enrolment token, for its Machine.
@@ -487,8 +433,9 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	hintf("it holds %s's token: keep it to yourself", name)
 
 	if spec.Talos.SecureBoot {
+		sid, _ := spec.Talos.SchematicID()
 		hintf("Secure Boot: it enrols our keys while the firmware is in setup mode. Machines install %s",
-			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "TALOS_VERSION": spec.Talos.Version}))
+			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.Talos.Version}))
 	}
 
 	return out, nil

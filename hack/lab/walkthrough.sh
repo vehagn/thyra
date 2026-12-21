@@ -14,7 +14,8 @@
 #
 # Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git, ssh-keygen,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3), WALK_SECUREBOOT
-# (true), WALK_UPGRADE (true: also roll out a second signed installer), WALK_DISTRIBUTION
+# (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
+# extension), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), WALK_CNI (cilium for HeimdallOS,
 # flannel for Talos Linux, unless set: thyra init --cni), WALK_ADDRESSES (static for
@@ -333,6 +334,30 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   done
   zot_holds "talos/installer-2" || die "zot doesn't hold the upgrade's installer"
   note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
+fi
+
+if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
+  step "9. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
+  last=$(cd "$repo/machineconfig/machines" && ls ./*.yaml | sort | tail -1 | xargs basename | sed 's/\.yaml$//')
+  run talos extensions add binfmt-misc --machine "$last" --yes
+  [ "$(yq '.spec.extensions[0]' "$repo/machineconfig/machines/$last.yaml")" = siderolabs/binfmt-misc ] \
+    || die "$last's Machine doesn't list siderolabs/binfmt-misc"
+  commit "walkthrough: binfmt-misc for $last alone"
+  run plan
+  run sync
+  for f in "$repo"/machineconfig/machines/*.yaml; do
+    n=$(basename "$f" .yaml)
+    a=$(yq '.spec.address' "$f")
+    ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
+    if [ "$n" = "$last" ]; then
+      [[ ",$ext," == *,binfmt-misc,* ]] || die "$n doesn't run binfmt-misc: $ext"
+      [[ ",$ext," == *,util-linux-tools,* ]] || die "$n lost the cluster's extension: $ext"
+    else
+      [[ ",$ext," != *,binfmt-misc,* ]] || die "$n runs binfmt-misc, which only $last should: $ext"
+    fi
+  done
+  run talos extensions list 2>&1 | sed 's/^/   | /'
+  note "$last alone runs binfmt-misc, from an installer of its own"
 fi
 
 step "Done"

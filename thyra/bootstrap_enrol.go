@@ -423,10 +423,14 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 		address := m.RemoteAddr
 
-		var patches []yaml.Node
+		var (
+			patches []yaml.Node
+			exts    []string
+		)
 
 		if h := hw[n]; h != nil {
 			patches = append(patches, h.patches...)
+			exts = h.extensions
 		}
 
 		if s, ok := static[n]; ok {
@@ -446,7 +450,7 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 		doc := v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
 			Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: address,
-			Patches: patches,
+			Extensions: exts, Patches: patches,
 		})
 
 		data, err := v1alpha1.Marshal(doc)
@@ -464,6 +468,10 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 			what = fmt.Sprintf("%s at %s, static (gateway %s)", role, s.address, s.gateway)
 		}
 
+		if len(exts) > 0 {
+			what += ", its own " + strings.Join(exts, ", ")
+		}
+
 		item(filepath.Join(render.MachinesFolder, n+".yaml"), what)
 	}
 
@@ -479,7 +487,17 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 		return err
 	}
 
-	return b.reload()
+	if err := b.reload(); err != nil {
+		return err
+	}
+
+	// A machine with extensions of its own installs its own installer: there before it
+	// fetches its config.
+	if slices.ContainsFunc(names, func(n string) bool { return hw[n] != nil && len(hw[n].extensions) > 0 }) {
+		return b.installer(ctx)
+	}
+
+	return nil
 }
 
 // staticAddresses asks each new machine's static address, when the cluster wants them:

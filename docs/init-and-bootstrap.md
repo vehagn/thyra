@@ -128,10 +128,10 @@ flowchart TD
   zchk --> own
   own{Your own installer?}
   own -- "no, plain schematic" --> isos
-  own -- "no, with extensions or kernel args" --> fac[register the schematic<br/>with the Image Factory] --> isos
-  own -- yes --> there{Does its registry have<br/>this Talos version?}
+  own -- "no, with extensions or kernel args" --> fac[register each schematic<br/>with the Image Factory] --> isos
+  own -- yes --> there{Does its registry have each schematic's installer<br/>installer/schematic id:version?}
   there -- yes --> isos
-  there -- no --> build[build it with the distribution's imager,<br/>signed with Secure Boot, and push it] --> isos
+  there -- no --> build[build the missing ones with the distribution's imager,<br/>signed with Secure Boot, and push them] --> isos
   there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
   unr -- no --> errinst[[error: the machines install from it]]
   unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> isos
@@ -157,7 +157,7 @@ flowchart TD
   lk -- yes --> lkm[the machine's links get those names by bus path]
   lkn --> ext
   lkm --> ext{extensions the hardware wants<br/>and the schematic lacks?}
-  ext -- yes, on a terminal --> exta[/Add them? default yes<br/>cluster.yaml, installer built again/]
+  ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions;<br/>installers built again/]
   ext -- no --> wd
   exta --> wd{common/watchdog.yaml?}
   wd -- no, on a terminal --> wda[/Use the hardware watchdog? default yes/]
@@ -165,7 +165,7 @@ flowchart TD
   wda --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos in maintenance mode;<br/>asked again until valid/]
   sta --> add
-  st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
+  st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above;<br/>a machine with its own extensions: its installer built]
   add --> install
   install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> etcdq{etcd bootstrapped?}

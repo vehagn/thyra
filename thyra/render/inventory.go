@@ -60,6 +60,10 @@ type Machine struct {
 	// Address is where Thyra reaches the machine's Talos API once it is installed: an
 	// IP or a DNS name. Gates and syncs need it; enrolment does not.
 	Address string
+	// Extensions are the official extensions it runs on top of the Cluster's.
+	Extensions []string
+	// SchematicID is the ID of its schematic: the Cluster's with its Extensions.
+	SchematicID string
 }
 
 // Inventory is the cluster and its machines, as committed in git.
@@ -115,9 +119,17 @@ func LoadInventory(dir string) (*Inventory, error) {
 				docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", filepath.Join(MachinesFolder, filepath.Base(f)), m.Metadata.Name, i), Data: p}
 			}
 
+			own := c.Spec.Talos.SchematicWith(m.Spec.Extensions)
+
+			id, err := own.ID()
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: schematic: %w", f, m.Metadata.Name, err)
+			}
+
 			inv.Machines = append(inv.Machines, Machine{
 				Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
 				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
+				Extensions: m.Spec.Extensions, SchematicID: id,
 			})
 		}
 	}
@@ -190,6 +202,61 @@ func (inv *Inventory) Machine(name string) (Machine, bool) {
 	}
 
 	return Machine{}, false
+}
+
+// ExtensionPattern is an official extension's name, as the schematic takes it:
+// siderolabs/i915.
+var ExtensionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*$`)
+
+// MachineVars are vars for one machine: its own schematic ID, and the installer image
+// that goes with it, when it has extensions of its own.
+func MachineVars(vars map[string]string, m Machine) map[string]string {
+	if len(m.Extensions) == 0 || m.SchematicID == "" || m.SchematicID == vars[VarSchematicID] {
+		return vars
+	}
+
+	out := maps.Clone(vars)
+	out[VarSchematicID] = m.SchematicID
+	out[VarInstallerImage] = InstallerImage(out)
+
+	return out
+}
+
+// Schematic is one schematic the cluster's machines install: the Cluster's, or the
+// Cluster's with a machine's own extensions.
+type Schematic struct {
+	ID string
+	// Extensions are the machine's own ones, on top of the Cluster's (none for the
+	// Cluster's own).
+	Extensions []string
+	// Machines are the machines that install it, by name.
+	Machines []string
+}
+
+// Schematics are the schematics the machines install: the Cluster's first (even when
+// every machine has extensions of its own: new machines install it), then each other
+// one by ID.
+func (inv *Inventory) Schematics() ([]Schematic, error) {
+	id, err := inv.Spec.Talos.SchematicID()
+	if err != nil {
+		return nil, err
+	}
+
+	out := []Schematic{{ID: id}}
+
+	for _, m := range inv.Machines {
+		i := slices.IndexFunc(out, func(s Schematic) bool { return s.ID == m.SchematicID })
+		if i < 0 {
+			out = append(out, Schematic{ID: m.SchematicID, Extensions: m.Extensions})
+			i = len(out) - 1
+		}
+
+		out[i].Machines = append(out[i].Machines, m.Name)
+	}
+
+	slices.SortStableFunc(out[1:], func(a, b Schematic) int { return strings.Compare(a.ID, b.ID) })
+
+	return out, nil
 }
 
 // Built-in variables for ${NAME} in Talos documents.
@@ -283,6 +350,19 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %s has the uuid of another machine", m.Name)
 		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
 			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
+		}
+
+		own := inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
+
+		for i, e := range m.Extensions {
+			switch {
+			case !ExtensionPattern.MatchString(e):
+				return fmt.Errorf("machines: %s has extension %q, want an official one's name, e.g. siderolabs/i915", m.Name, e)
+			case slices.Contains(own, e):
+				return fmt.Errorf("machines: %s lists extension %s, which every machine has already (%s)", m.Name, e, ClusterFile)
+			case slices.Contains(m.Extensions[:i], e):
+				return fmt.Errorf("machines: %s lists extension %s twice", m.Name, e)
+			}
 		}
 
 		seen := map[string]bool{}

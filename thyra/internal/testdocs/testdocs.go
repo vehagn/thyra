@@ -34,6 +34,8 @@ type M struct {
 	Name, Role, UUID, Address, TokenSHA256 string
 	// Classes are its spec.classes.
 	Classes []string
+	// Extensions are its spec.extensions.
+	Extensions []string
 	// Patches is YAML for spec.patches: a list of Talos documents.
 	Patches string
 }
@@ -54,6 +56,10 @@ func Machines(ms ...M) string {
 
 		if len(m.Classes) > 0 {
 			doc += "  classes: [" + strings.Join(m.Classes, ", ") + "]\n"
+		}
+
+		if len(m.Extensions) > 0 {
+			doc += "  extensions: [" + strings.Join(m.Extensions, ", ") + "]\n"
 		}
 
 		if m.Patches != "" {

@@ -38,7 +38,9 @@ type machineHardware struct {
 	report  *hardware.Report
 	lease   lease
 	aliases map[string]string
-	patches []yaml.Node
+	// extensions are the machine's own, on top of the cluster's.
+	extensions []string
+	patches    []yaml.Node
 }
 
 // hardwareStep reads each new machine's hardware from Talos in maintenance mode, before

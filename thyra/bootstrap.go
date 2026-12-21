@@ -12,7 +12,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
 	"github.com/vehagn/thyra/thyra/distro"
-	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
@@ -288,62 +287,30 @@ func (b *bootstrapper) reload() error {
 	return nil
 }
 
-// installer pushes the installer of our own (Secure Boot, or spec.talos.installer)
-// when its registry doesn't have it yet, and registers the schematic with the Image
-// Factory otherwise.
+// installer makes sure the installers the machines install from are there: an
+// installer of our own (Secure Boot, or spec.talos.installer) built and pushed when its
+// registry doesn't have it, one per schematic; the Image Factory's registered.
 func (b *bootstrapper) installer(ctx context.Context) error {
 	spec := &b.inv.Spec
 	if spec.Talos.Installer == "" {
-		if len(spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions) == 0 &&
-			len(spec.Talos.Schematic.Customization.ExtraKernelArgs) == 0 {
-			return nil
+		section("Image Factory")
+		hintf("registering the schematics, so it serves their installers")
+
+		targets, err := installerTargets(b.inv)
+		if err != nil {
+			return err
 		}
 
-		section("Image Factory")
-		hintf("registering the schematic, so it serves the installer")
-
-		id, err := registerSchematic(ctx, env("TALOS_FACTORY_URL", defaultFactory), spec)
-		if err != nil {
-			warnf("could not register it (%v): run thyra talos schematic --register before machines install", err)
-		} else {
-			okf("schematic %s", id)
+		for _, t := range targets {
+			if err := registerTarget(ctx, env("TALOS_FACTORY_URL", defaultFactory), b.inv, t); err != nil {
+				warnf("%v: run thyra talos schematic --register before machines install", err)
+			}
 		}
 
 		return nil
 	}
 
-	section("Installer %s:%s", spec.Talos.Installer, spec.Talos.Version)
-
-	ref := spec.Talos.Installer + ":" + spec.Talos.Version
-
-	askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-
-	ok, err := imager.Exists(askCtx, ref, registryOptions(b.w, spec.Talos.Installer)...)
-
-	switch {
-	case err != nil && b.o.unreachableInstaller:
-		warnf("can't reach %s from here (%v): the machines must find %s there", registryHost(spec.Talos.Installer), err, ref)
-	case err != nil:
-		// The machines install from it: without it, every install would fail later, at
-		// the machines, where it is harder to see why.
-		hint := "check the address and your login, then run thyra bootstrap again"
-		if inZot(b.w, spec.Talos.Installer) {
-			hint = "start zot there first (thyra zot bundle <folder> writes what runs it), then run thyra bootstrap again"
-		}
-
-		return fmt.Errorf("can't reach %s to put the installer there, and the machines install from it: %s; "+
-			"--allow-unreachable-installer goes on if only the machines reach it and the installer is there already (%w)",
-			registryHost(spec.Talos.Installer), hint, err)
-	case ok:
-		okf("the registry has it")
-	default:
-		if _, err := buildInstaller(ctx, b.w, spec, ""); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return ensureInstallers(ctx, b.w, b.inv, installerOptions{unreachable: b.o.unreachableInstaller})
 }
 
 // install waits until every machine answers on the Talos API as a member of the cluster:

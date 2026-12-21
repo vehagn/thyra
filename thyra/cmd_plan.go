@@ -36,6 +36,7 @@ func cmdPlan(args []string) error {
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
 	showDiff := fs.Bool("diff", false, "show each machine's config diff (text output; json always has it)")
+	offline := fs.Bool("offline", false, "don't ask the registry whether the installers are there")
 	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when the head would change a machine, 0 when it changes nothing, 1 on errors (as tofu plan does)")
 
 	if _, err := parseArgs(fs, args); err != nil {
@@ -67,6 +68,10 @@ func cmdPlan(args []string) error {
 		}
 	} else {
 		printPlan(os.Stdout, res.Plan, *showDiff)
+
+		if !*offline {
+			printInstallers(ctx, res.Plan)
+		}
 	}
 
 	// A refused head is still a plan (it says why), but scripts should see a failure.
@@ -395,4 +400,20 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 	}
 
 	return r
+}
+
+// printInstallers says which installers the machines need that the registry doesn't
+// have: one a reinstall needs stops thyra sync; one only new machines (or a tuppr
+// TalosUpgrade to cluster.yaml's version) need would fail them later.
+func printInstallers(ctx context.Context, p *plan.Plan) {
+	for _, c := range checkPlanInstallers(ctx, p, false) {
+		switch {
+		case c.err != nil:
+			warnf("can't ask whether installer %s is there: %v", c.ref, c.err)
+		case !c.ok && c.reinstall:
+			warnf("%s reinstall from %s, which isn't there: thyra sync stops; %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
+		case !c.ok:
+			warnf("installer %s (%s) isn't there: new machines and a TalosUpgrade need it; %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
+		}
+	}
 }

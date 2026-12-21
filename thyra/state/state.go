@@ -71,6 +71,9 @@ type Machine struct {
 	// recorded it.
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
 	SchematicID       string `json:"schematicId"`
+	// Extensions are the official extensions of its schematic. Empty in state written
+	// before Thyra recorded them.
+	Extensions []string `json:"extensions,omitempty"`
 	// Installer is the installer image the machine was installed or last upgraded with.
 	// Empty in state written before Thyra recorded it.
 	Installer string `json:"installer,omitempty"`

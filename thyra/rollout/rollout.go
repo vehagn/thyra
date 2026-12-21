@@ -66,6 +66,9 @@ type Node interface {
 	// services, static pods and Kubernetes node), and its static pods on their current
 	// manifests.
 	Ready(ctx context.Context) (string, error)
+	// Extensions are the names of the system extensions the machine runs (i915, not
+	// siderolabs/i915), without the Image Factory's "schematic" one.
+	Extensions(ctx context.Context) ([]string, error)
 	// EtcdMembers lists etcd's members by hostname; it fails before etcd runs.
 	EtcdMembers(ctx context.Context) ([]string, error)
 	// Bootstrap starts a new etcd cluster on this machine.
@@ -371,7 +374,10 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return fmt.Errorf("boot id: %w", err)
 	}
 
-	image := InstallerImage(res.Vars)
+	image := m.Installer
+	if image == "" {
+		image = InstallerImage(res.Vars)
+	}
 
 	ro.Step = state.StepReboot
 	if err := r.save(ro); err != nil {
@@ -391,6 +397,10 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 	}
 
 	log.Info("upgraded", "talos", target)
+
+	if err := checkExtensions(ctx, node, m.Extensions); err != nil {
+		return err
+	}
 
 	if readyBefore {
 		if err := r.settle(ctx, log, res, ro, node); err != nil {
@@ -663,3 +673,39 @@ func (r *Runner) interval() time.Duration {
 }
 
 func now() time.Time { return time.Now().UTC() }
+
+// checkExtensions stops the rollout when a reinstalled machine doesn't run every
+// extension its schematic holds: the installer it pulled isn't the one built for it.
+func checkExtensions(ctx context.Context, node Node, want []string) error {
+	if len(want) == 0 {
+		return nil
+	}
+
+	running, err := node.Extensions(ctx)
+	if err != nil {
+		return fmt.Errorf("its extensions: %w", err)
+	}
+
+	var missing []string
+
+	for _, e := range want {
+		if !slices.Contains(running, e[strings.LastIndex(e, "/")+1:]) {
+			missing = append(missing, e)
+		}
+	}
+
+	if len(missing) > 0 {
+		return fmt.Errorf("came back without %s (it runs %s): its installer lacks them. "+
+			"thyra talos installer builds it again; then sync again", strings.Join(missing, ", "), orNone(running))
+	}
+
+	return nil
+}
+
+func orNone(s []string) string {
+	if len(s) == 0 {
+		return "none"
+	}
+
+	return strings.Join(s, ", ")
+}
