@@ -103,6 +103,9 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		MaxHeaderBytes:    16 << 10,
+		// net/http's own complaints (a TLS handshake a client gave up on) go to Thyra's
+		// log, not to standard error, where thyra bootstrap shows its progress.
+		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
 
 	var (
