@@ -43,6 +43,7 @@ func installedMachine(t *testing.T) state.State {
 		"mmcblk0":   {DevPath: "/dev/mmcblk0", Type: "disk", Name: "iso9660", Label: "TALOS_V1_15_0"},
 		"mmcblk0p2": {DevPath: "/dev/mmcblk0p2", ParentDevPath: "/dev/mmcblk0", Type: "partition", Name: "vfat"},
 		"nvme0n1":   {DevPath: "/dev/nvme0n1", Type: "disk", Name: "bluestore"},
+		"nvme1n1":   {DevPath: "/dev/nvme1n1", Type: "disk", Name: "gpt"},
 		"nvme1n1p1": {DevPath: "/dev/nvme1n1p1", ParentDevPath: "/dev/nvme1n1", Type: "partition", Name: "vfat", PartitionLabel: "EFI"},
 		"nvme1n1p3": {DevPath: "/dev/nvme1n1p3", ParentDevPath: "/dev/nvme1n1", Type: "partition", PartitionLabel: "META"},
 		"nvme1n1p4": {DevPath: "/dev/nvme1n1p4", ParentDevPath: "/dev/nvme1n1", Type: "partition", Name: "xfs", PartitionLabel: "STATE"},

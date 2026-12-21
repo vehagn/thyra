@@ -47,9 +47,9 @@ const flashPodNamespace = "kube-system"
 // a machine's system disk, wherever Talos says it booted from.
 var talosSystemLabels = []string{"META", "STATE", "EPHEMERAL", "BOOT", "IMAGECACHE"}
 
-// mediumFS are the filesystems a boot medium may already hold: the hybrid ISO's own, and
-// its EFI system partition.
-var mediumFS = []string{"iso9660", "vfat"}
+// mediumFS are what a boot medium may already hold: the hybrid ISO's filesystem, its EFI
+// system partition, and the partition tables around them.
+var mediumFS = []string{"iso9660", "vfat", "gpt", "dos"}
 
 // medium is a disk of a running machine that may take its boot ISO.
 type medium struct {
@@ -135,7 +135,7 @@ func readMedia(ctx context.Context, st state.State, isoBytes int64) ([]medium, e
 				m.holds = append(m.holds, vs.Name)
 			}
 
-			if slices.Contains(talosSystemLabels, vs.PartitionLabel) && m.refused == "" {
+			if slices.Contains(talosSystemLabels, vs.PartitionLabel) && !strings.HasPrefix(m.refused, "it has Talos's") {
 				m.refused = "it has Talos's " + vs.PartitionLabel + " partition"
 			}
 

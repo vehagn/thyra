@@ -304,7 +304,7 @@ sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
 if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
   die "thyra node flash --in-place wrote the system disk $sys"
 fi
-grep -q "not writing $sys" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
+grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
 step "A second thyra bootstrap finds everything done and changes nothing"
