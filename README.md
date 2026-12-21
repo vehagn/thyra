@@ -24,7 +24,9 @@ run, and the [Overview](#overview) has the whole picture in one diagram.
 Install the CLI: download `thyra-<os>-<arch>` from a
 [`thyra/v*` release](https://github.com/vehagn/thyra/releases) (Linux and macOS, amd64
 and arm64; `SHA256SUMS` beside it), make it executable and put it on your `PATH`. From a
-checkout of this repository, `just thyra install` builds and installs it instead.
+checkout of this repository, `just thyra install` builds and installs it instead, and
+builds `build/thyra-linux-amd64` for [`thyra hardware report`](#hardware) on a live Linux
+(`just thyra linux arm64` for arm64).
 `thyra bootstrap` also needs `git`, set up to sign commits with an SSH key or a GnuPG key
 ([Signing commits](#signing-commits)), and podman or Docker for the Talos imager, which
 builds the boot media on your machine.
@@ -382,6 +384,7 @@ Talos ever runs there.
 
 ```
 # on the machine, booted into a live Linux, with the linux-amd64 (or -arm64) binary
+# (a release's, or build/thyra-linux-amd64 from just thyra install)
 sudo ./thyra hardware report --name node-1     # node-1-hardware.yaml, and a summary
 
 # on your workstation, in the cluster's repository
