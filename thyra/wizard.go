@@ -64,12 +64,3 @@ func checkRepository(s string) error {
 
 	return nil
 }
-
-func checkEmail(s string) error {
-	at := strings.LastIndex(s, "@")
-	if at < 1 || at == len(s)-1 || strings.ContainsAny(s, " <>") || !strings.Contains(s[at:], ".") {
-		return fmt.Errorf("%q: want an email address, e.g. you@example.com", s)
-	}
-
-	return nil
-}

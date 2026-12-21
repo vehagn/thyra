@@ -90,12 +90,3 @@ func (d Distribution) InstallerBase(version string) string {
 
 // HasFactory reports whether the distribution has an Image Factory to install from.
 func (d Distribution) HasFactory() bool { return d.Factory != "" }
-
-// FactoryURL is the Image Factory's address, https://<Factory>.
-func (d Distribution) FactoryURL() string {
-	if d.Factory == "" {
-		return ""
-	}
-
-	return "https://" + d.Factory
-}

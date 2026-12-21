@@ -83,8 +83,4 @@ func TestNewControlPlanes(t *testing.T) {
 			t.Errorf("%+v: %d", c, got)
 		}
 	}
-
-	if checkEmail("you@example.com") != nil || checkEmail("you") == nil {
-		t.Error("checkEmail")
-	}
 }

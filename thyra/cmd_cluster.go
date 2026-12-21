@@ -19,26 +19,6 @@ import (
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// cmdEtcd runs thyra etcd bootstrap | snapshot.
-func cmdEtcd(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: thyra etcd bootstrap | snapshot")
-	}
-
-	switch args[0] {
-	case "help", "-h", "--help":
-		fmt.Println("usage: thyra etcd bootstrap [--allow-unreachable] [--wait 5m] | snapshot [--out <file>]")
-
-		return nil
-	case "bootstrap":
-		return cmdEtcdBootstrap(args[1:])
-	case "snapshot":
-		return cmdEtcdSnapshot(args[1:])
-	default:
-		return fmt.Errorf("thyra etcd: unknown command %q (bootstrap or snapshot)", args[0])
-	}
-}
-
 // clusterCommand is what etcd bootstrap and etcd snapshot share: the secrets bundle and the
 // inventory at the signed head of the branch.
 type clusterCommand struct {

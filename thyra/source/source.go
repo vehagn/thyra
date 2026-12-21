@@ -13,9 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -136,31 +134,6 @@ func (s *Source) Head(ctx context.Context, after string) (*Commit, error) {
 	}
 
 	return head, nil
-}
-
-// Changed reports whether any file under dir differs between commit from and the head.
-// A missing from (a commit Thyra no longer has) counts as changed.
-func (s *Source) Changed(head *Commit, from, dir string) (bool, error) {
-	if from == "" || from == head.Hash {
-		return from == "", nil
-	}
-
-	old, err := s.repo.CommitObject(plumbing.NewHash(from))
-	if err != nil {
-		return true, nil //nolint:nilerr // unknown old commit: treat as changed
-	}
-
-	a, err := subtreeHash(old, dir)
-	if err != nil {
-		return false, err
-	}
-
-	b, err := subtreeHash(head.commit, dir)
-	if err != nil {
-		return false, err
-	}
-
-	return a != b, nil
 }
 
 // Extract writes the files under dir in the commit to dest, which must not exist yet.
@@ -544,24 +517,6 @@ func (s *Source) descends(head *object.Commit, after string) error {
 	}
 
 	return nil
-}
-
-func subtreeHash(c *object.Commit, dir string) (plumbing.Hash, error) {
-	tree, err := c.Tree()
-	if err != nil {
-		return plumbing.ZeroHash, err
-	}
-
-	entry, err := tree.FindEntry(path.Clean(dir))
-	if errors.Is(err, object.ErrEntryNotFound) || errors.Is(err, object.ErrDirectoryNotFound) || errors.Is(err, fs.ErrNotExist) {
-		return plumbing.ZeroHash, nil
-	}
-
-	if err != nil {
-		return plumbing.ZeroHash, err
-	}
-
-	return entry.Hash, nil
 }
 
 func short(hash string) string {

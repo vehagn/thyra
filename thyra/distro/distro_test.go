@@ -13,7 +13,7 @@ func TestGet(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if h.HasFactory() || h.FactoryURL() != "" {
+	if h.HasFactory() {
 		t.Errorf("HeimdallOS has no Image Factory, got %q", h.Factory)
 	}
 

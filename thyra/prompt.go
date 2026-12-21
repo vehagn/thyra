@@ -276,61 +276,6 @@ func (p *prompter) secret(question string) (string, error) {
 	return string(data), err
 }
 
-// password reads a new password twice without echo on a terminal, until both match and
-// check accepts it; or once, as a line, from standard input otherwise. check may be nil.
-func (p *prompter) password(question string, check func(string) error) (string, error) {
-	fd := int(os.Stdin.Fd())
-	if !term.IsTerminal(fd) {
-		line, err := p.readLine()
-		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
-		}
-
-		pw := strings.TrimRight(line, "\r\n")
-		if check != nil {
-			if err := check(pw); err != nil {
-				return "", err
-			}
-		}
-
-		return pw, nil
-	}
-
-	for {
-		fmt.Fprint(p.out, promptLine(question, ""))
-
-		first, err := p.readSecret(fd)
-		fmt.Fprintln(p.out)
-
-		if err != nil {
-			return "", err
-		}
-
-		if check != nil {
-			if err := check(string(first)); err != nil {
-				warnf("%v", err)
-
-				continue
-			}
-		}
-
-		fmt.Fprint(p.out, promptLine("Again", ""))
-
-		again, err := p.readSecret(fd)
-		fmt.Fprintln(p.out)
-
-		if err != nil {
-			return "", err
-		}
-
-		if string(first) == string(again) {
-			return string(first), nil
-		}
-
-		warnf("the two differ: once more")
-	}
-}
-
 // promptLine is a question, with its default dimmed: "? The cluster's name [homelab] › "
 // on a terminal, "The cluster's name [homelab]: " otherwise.
 func promptLine(question, def string) string {

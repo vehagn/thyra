@@ -55,26 +55,6 @@ func needWorkspace() (*workspace.Workspace, error) {
 	return w, err
 }
 
-const talosUsage = "talos keys | schematic [--id] [--register] | installer [--push-to <repository>]"
-
-// cmdTalos runs thyra talos keys | schematic | installer.
-func cmdTalos(args []string) error {
-	if len(args) == 0 {
-		return errors.New("usage: thyra " + talosUsage)
-	}
-
-	switch args[0] {
-	case "keys":
-		return cmdTalosKeys(args[1:])
-	case "schematic":
-		return cmdSchematic(args[1:])
-	case "installer":
-		return cmdInstaller(args[1:])
-	default:
-		return errors.New("usage: thyra " + talosUsage)
-	}
-}
-
 // cmdTalosKeys makes the Secure Boot signing keys, once.
 func cmdTalosKeys(args []string) error {
 	fs := flag.NewFlagSet("talos keys", flag.ContinueOnError)

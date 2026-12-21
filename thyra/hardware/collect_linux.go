@@ -6,9 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -318,11 +316,4 @@ func collectWatchdogs(r *Report) {
 
 		r.Watchdogs = append(r.Watchdogs, w)
 	}
-}
-
-// exists is whether a path exists.
-func exists(path string) bool {
-	_, err := os.Stat(path)
-
-	return !errors.Is(err, fs.ErrNotExist)
 }

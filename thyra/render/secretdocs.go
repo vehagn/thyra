@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 
 	"go.yaml.in/yaml/v4"
@@ -54,25 +53,4 @@ func ParseSecretDocuments(name string, data []byte) ([]Document, error) {
 
 		docs = append(docs, Document{Name: fmt.Sprintf("%s: %s", name, head.Kind), Data: out})
 	}
-}
-
-// ReadSecretDocuments reads ParseSecretDocuments from a file; no file (path empty or
-// missing) has none.
-func ReadSecretDocuments(path string) ([]Document, error) {
-	if path == "" {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-
-	if err != nil {
-		return nil, err
-	}
-
-	defer clear(data)
-
-	return ParseSecretDocuments(path, data)
 }

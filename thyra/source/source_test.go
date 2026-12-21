@@ -52,7 +52,7 @@ func TestHead(t *testing.T) {
 				t.Fatalf("head: %+v", head)
 			}
 
-			second := r.Commit("unsigned", nil, map[string]string{"README.md": "hi\n"})
+			r.Commit("unsigned", nil, map[string]string{"README.md": "hi\n"})
 			if _, err := s.Head(ctx, first); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "not signed") {
 				t.Errorf("unsigned commit: %v", err)
 			}
@@ -71,14 +71,6 @@ func TestHead(t *testing.T) {
 
 			if head.Hash != third {
 				t.Errorf("head %s, want %s", head.Hash, third)
-			}
-
-			if changed, _ := s.Changed(head, second, "machineconfig"); !changed {
-				t.Error("machineconfig/ changed since the unsigned commit")
-			}
-
-			if changed, _ := s.Changed(head, third, "machineconfig"); changed {
-				t.Error("same commit is unchanged")
 			}
 
 			dest := filepath.Join(t.TempDir(), "machineconfig")

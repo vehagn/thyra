@@ -36,9 +36,6 @@ import (
 
 var machinesYAML = testdocs.Machines(testdocs.Node1, testdocs.Node2)
 
-// vanilla is the schematic ID of vanilla Talos, which an empty schematic means.
-const vanilla = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
-
 // fakeMachines is a cluster in memory: each address has a live config, or doesn't answer.
 type fakeMachines struct {
 	mu      sync.Mutex

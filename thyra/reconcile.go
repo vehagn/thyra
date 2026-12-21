@@ -473,22 +473,6 @@ func (w *watcher) storeGet(uuid string) (Machine, bool) {
 	return w.store.Get(uuid)
 }
 
-// snapshot is the latest plan and rollout. During a sync the rollout comes from the
-// state folder, where the sync records each step.
-func (w *watcher) snapshot() (*plan.Plan, *state.Rollout, string) {
-	w.mu.RLock()
-	p, r, e := w.plan, w.rollout, w.err
-	w.mu.RUnlock()
-
-	if w.syncing.Load() {
-		if st, err := w.planner.State.Load(); err == nil && st.Rollout != nil {
-			r = st.Rollout
-		}
-	}
-
-	return p, r, e
-}
-
 func commitOf(p *plan.Plan) string {
 	if p == nil || p.Commit == nil {
 		return ""

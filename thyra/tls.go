@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,21 +34,6 @@ func (c *certSource) set(certPEM, keyPEM []byte) error {
 	c.cert.Store(&cert)
 
 	return nil
-}
-
-// notAfter returns the leaf certificate's expiry, or the zero time without a certificate.
-func (c *certSource) notAfter() time.Time {
-	cert := c.cert.Load()
-	if cert == nil || len(cert.Certificate) == 0 {
-		return time.Time{}
-	}
-
-	leaf, err := x509.ParseCertificate(cert.Certificate[0])
-	if err != nil {
-		return time.Time{}
-	}
-
-	return leaf.NotAfter
 }
 
 // fileCerts loads a certificate and key from disk and reloads them every interval,
