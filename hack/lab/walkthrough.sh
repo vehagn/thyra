@@ -222,6 +222,9 @@ until bootstrap_failed; do
   sleep 10
   total=$(wc -l < "$WALK_DIR/bootstrap.log")
   [ "$total" -le "$shown" ] || { sed -n "$((shown + 1)),${total}p" "$WALK_DIR/bootstrap.log" | sed 's/^/   | /'; shown=$total; }
+  # A VM whose QEMU died never asks: stop now rather than wait out bootstrap's 40 minutes.
+  crashed=$(lab_sudo grep -rl --include='*.log' "process exited with error signal" "$WALK_STATE" 2>/dev/null | head -1 || true)
+  [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -o 'process exited with error signal.*' "$crashed" | head -1)); not Thyra, run it again"
 done
 sed -n "$((shown + 1)),\$p" "$WALK_DIR/bootstrap.log" | sed 's/^/   | /'
 [ "$(cat "$WALK_DIR/bootstrap.exit")" = 0 ] || die "thyra bootstrap failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
