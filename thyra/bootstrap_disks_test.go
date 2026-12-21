@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -33,10 +35,12 @@ func TestInstallDisksH5(t *testing.T) {
 		}
 	}
 
-	disks, err := readDisks(ctx, st)
+	rep, err := hardware.FromTalos(ctx, st, "hilbert")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	disks := rep.Disks
 
 	if len(disks) != 3 {
 		t.Fatalf("disks = %v", disks)
@@ -68,3 +72,49 @@ func TestInstallDisksH5(t *testing.T) {
 	}
 }
 
+func TestDiskSelector(t *testing.T) {
+	disks := []hardware.Disk{
+		{ID: "nvme0n1", DiskSpec: block.DiskSpec{Transport: "nvme", Model: "Micron_7450_MTFDKBA480TFR", BusPath: "/pci0000:00/0000:00:1c.0/0000:04:00.0/nvme"}},
+		{ID: "nvme1n1", DiskSpec: block.DiskSpec{Transport: "nvme", Model: "KINGSTON SEDC2000BYM8240G", BusPath: "/pci0000:00/0000:00:1d.0/0000:05:00.0/nvme"}},
+		{ID: "sda", DiskSpec: block.DiskSpec{Transport: "sata", Model: "SSD", BusPath: "/pci0000:00/0000:00:17.0/ata1"}},
+		{ID: "sdb", DiskSpec: block.DiskSpec{Transport: "sata", Model: "SSD", BusPath: "/pci0000:00/0000:00:17.0/ata2"}},
+		{ID: "sdc", DiskSpec: block.DiskSpec{Transport: "usb", Model: "Stick"}},
+		{ID: "sdd", DiskSpec: block.DiskSpec{Transport: "usb", Model: "Stick"}},
+	}
+
+	for i, want := range []string{
+		`disk.transport == "nvme" && disk.model == "Micron_7450_MTFDKBA480TFR"`,
+		`disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`,
+		`disk.bus_path == "/pci0000:00/0000:00:17.0/ata1"`,
+		`disk.bus_path == "/pci0000:00/0000:00:17.0/ata2"`,
+		"",
+	} {
+		got, err := diskSelector(disks[i], disks)
+		if got != want || (want == "") != (err != nil) {
+			t.Errorf("%s: %q, %v; want %q", disks[i].ID, got, err, want)
+		}
+	}
+}
+
+func TestSetInstallSelector(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "install.yaml")
+	orig := "# Where it installs.\n#   match: not this one\napiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.transport == \"nvme\"\n  wipe: true\n"
+
+	if err := os.WriteFile(file, []byte(orig), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	sel := `disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`
+	if err := setInstallSelector(file, sel); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := os.ReadFile(file)
+	if want := strings.Replace(orig, `match: disk.transport == "nvme"`+"\n", "match: "+sel+"\n", 1); string(got) != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+
+	if _, err := configloader.NewFromBytes(got); err != nil {
+		t.Errorf("not valid Talos config: %v", err)
+	}
+}

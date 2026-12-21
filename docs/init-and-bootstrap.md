@@ -147,9 +147,22 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> dk{each machine's disks, read in maintenance mode:<br/>install selector picks exactly one?}
-  dk -- "none or several" --> dkx[stop, listing its disks:<br/>narrow the selector, commit, run again;<br/>the machines keep waiting]
-  dk -- "one, or disks unreadable (warning)" --> st{spec.network.addresses<br/>static?}
+  wait --> hw[each machine's hardware, read in maintenance mode:<br/>system, CPU, memory, Secure Boot, disks, links]
+  hw --> dk{install selector picks<br/>exactly one of its disks?}
+  dk -- "none or several, on a terminal" --> dkp[/Which disk does Talos install on? a number<br/>selector by model, else bus path, into common/install.yaml/]
+  dkp --> lk
+  dk -- "none or several, --yes" --> dkx[stop, listing its disks:<br/>narrow the selector, commit, run again;<br/>the machines keep waiting]
+  dk -- "one, or hardware unreadable (warning)" --> lk{common/links.yaml?}
+  lk -- no, on a terminal --> lkn[/a name per link, lan for the one that reached Thyra<br/>LinkAliasConfig by bus path into common/links.yaml/]
+  lk -- yes --> lkm[the machine's links get those names by bus path]
+  lkn --> ext
+  lkm --> ext{extensions the hardware wants<br/>and the schematic lacks?}
+  ext -- yes, on a terminal --> exta[/Add them? default yes<br/>cluster.yaml, installer built again/]
+  ext -- no --> wd
+  exta --> wd{common/watchdog.yaml?}
+  wd -- no, on a terminal --> wda[/Use the hardware watchdog? default yes/]
+  wd -- yes --> st
+  wda --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos in maintenance mode;<br/>asked again until valid/]
   sta --> add
   st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]

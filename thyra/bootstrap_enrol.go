@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -402,13 +403,12 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 		}
 	}
 
-	section("Install disks")
-
-	if err := b.checkInstallDisks(ctx, roles, found); err != nil {
+	hw, err := b.hardwareStep(ctx, names, roles, found)
+	if err != nil {
 		return err
 	}
 
-	static, err := b.staticAddresses(ctx, names, found)
+	static, err := b.staticAddresses(ctx, names, found, hw)
 	if err != nil {
 		return err
 	}
@@ -425,12 +425,19 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 		var patches []yaml.Node
 
+		if h := hw[n]; h != nil {
+			patches = append(patches, h.patches...)
+		}
+
 		if s, ok := static[n]; ok {
 			address = s.address.Addr().String()
 
-			if patches, err = staticPatches(n, s); err != nil {
+			more, err := staticPatches(n, s)
+			if err != nil {
 				return err
 			}
+
+			patches = append(patches, more...)
 		}
 
 		if role == v1alpha1.RoleControlPlane && firstCP == "" {
@@ -478,7 +485,7 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 // staticAddresses asks each new machine's static address, when the cluster wants them:
 // the defaults are what DHCP gave it on the link it reached Thyra from, which Talos in
 // maintenance mode tells without a certificate.
-func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, found map[string]Machine) (map[string]staticNet, error) {
+func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, found map[string]Machine, hw map[string]*machineHardware) (map[string]staticNet, error) {
 	if !b.inv.Spec.Network.Static() {
 		return nil, nil
 	}
@@ -498,10 +505,18 @@ func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, foun
 			return nil, fmt.Errorf("%s: address %q: %w", n, m.RemoteAddr, err)
 		}
 
-		l, err := maintenanceLease(ctx, ip)
-		if err != nil {
+		var l lease
+
+		if h := hw[n]; h != nil && h.lease.link != "" {
+			l = h.lease
+		} else if l, err = maintenanceLease(ctx, ip); err != nil {
 			warnf("couldn't read %s's network from its Talos API (%v): guessing /24 on the link with MAC %s", n, err, m.MAC)
 			l = lease{mac: m.MAC, address: netip.PrefixFrom(ip, 24)}
+		}
+
+		// The link's own name (common/links.yaml), else one the patches name by MAC.
+		if h := hw[n]; h != nil {
+			l.alias = h.aliases[l.link]
 		}
 
 		if l.mac == "" {
@@ -511,6 +526,10 @@ func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, foun
 		s, err := askStatic(b.p, n, l, prev)
 		if err != nil {
 			return nil, err
+		}
+
+		if h := hw[n]; h != nil && s.alias == "" && slices.Contains(slices.Collect(maps.Values(h.aliases)), staticLink) {
+			s.aliasName = "static0"
 		}
 
 		out[n], prev = s, &s

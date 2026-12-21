@@ -26,6 +26,7 @@ const staticLink = "lan"
 // lease is what a machine got by DHCP on the link it reached Thyra from.
 type lease struct {
 	link    string
+	alias   string // the name a LinkAliasConfig gave the link, if any
 	mac     string
 	address netip.Prefix
 	gateway netip.Addr
@@ -34,10 +35,14 @@ type lease struct {
 
 // staticNet is a machine's static address, and the gateway and DNS servers it uses.
 type staticNet struct {
-	mac     string
-	address netip.Prefix
-	gateway netip.Addr
-	dns     []netip.Addr
+	// alias is the link's name of your own (common/links.yaml); empty: the address's
+	// patches name it themselves, aliasName by MAC.
+	alias     string
+	aliasName string
+	mac       string
+	address   netip.Prefix
+	gateway   netip.Addr
+	dns       []netip.Addr
 }
 
 // maintenanceLease reads the lease of a machine in maintenance mode, which answers
@@ -81,6 +86,7 @@ func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error
 		return lease{}, fmt.Errorf("reading link %s: %w", l.link, err)
 	}
 
+	l.alias = link.TypedSpec().Alias
 	l.mac = macString(link.TypedSpec().PermanentAddr)
 	if l.mac == "" {
 		l.mac = macString(link.TypedSpec().HardwareAddr)
@@ -123,7 +129,7 @@ func macString(a nethelpers.HardwareAddr) string {
 // askStatic asks a machine's static address, gateway and DNS servers: the defaults are
 // what DHCP gave it, else the answers for the machine before (prev).
 func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, error) {
-	s := staticNet{mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
+	s := staticNet{alias: l.alias, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
 
 	if prev != nil {
 		if !s.gateway.IsValid() {
@@ -145,7 +151,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 
 	where := ""
 	if l.link != "" {
-		where = fmt.Sprintf(" (on %s, %s)", l.link, l.mac)
+		where = fmt.Sprintf(" (on %s, %s)", orDefault(l.alias, l.link), l.mac)
 	}
 
 	answer, err := p.askValid(fmt.Sprintf("Static address for %s%s, with its prefix length", name, where), prefixString(s.address), checkHostPrefix)
@@ -285,11 +291,19 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		nameservers[i] = address{a.String()}
 	}
 
-	docs := []any{
-		alias{"v1alpha1", "LinkAliasConfig", staticLink, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}},
-		link{"v1alpha1", "LinkConfig", staticLink, []address{{s.address.String()}}, []route{{s.gateway.String()}}},
-		resolver{"v1alpha1", "ResolverConfig", nameservers},
+	linkName := s.alias
+
+	var docs []any
+
+	if linkName == "" {
+		linkName = orDefault(s.aliasName, staticLink)
+		docs = append(docs, alias{"v1alpha1", "LinkAliasConfig", linkName, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}})
 	}
+
+	docs = append(docs,
+		link{"v1alpha1", "LinkConfig", linkName, []address{{s.address.String()}}, []route{{s.gateway.String()}}},
+		resolver{"v1alpha1", "ResolverConfig", nameservers},
+	)
 
 	nodes := make([]yaml.Node, len(docs))
 
@@ -299,16 +313,21 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		}
 	}
 
-	nodes[0].HeadComment = fmt.Sprintf("%s's static address, on the link with this MAC (Talos runs no DHCP there),\nand its gateway and DNS servers. thyra node address %s changes them. Keep the\naddress out of your DHCP server's pool, or reserve it there.", name, name)
+	nodes[0].HeadComment = fmt.Sprintf("%s's static address on %s (Talos runs no DHCP there), and its gateway\nand DNS servers. thyra node address %s changes them. Keep the address out of\nyour DHCP server's pool, or reserve it there.", name, linkName, name)
 
 	return nodes, nil
 }
 
-// isStaticPatch says whether a patch is one staticPatches writes, to be replaced.
+// isStaticPatch says whether a patch is one staticPatches writes, to be replaced: the
+// link alias it names by MAC, a LinkConfig with addresses, the resolvers.
 func isStaticPatch(n *yaml.Node) bool {
 	var d struct {
-		Kind string `yaml:"kind"`
-		Name string `yaml:"name"`
+		Kind      string `yaml:"kind"`
+		Name      string `yaml:"name"`
+		Addresses []any  `yaml:"addresses"`
+		Selector  struct {
+			Match string `yaml:"match"`
+		} `yaml:"selector"`
 	}
 
 	if err := n.Decode(&d); err != nil {
@@ -316,8 +335,10 @@ func isStaticPatch(n *yaml.Node) bool {
 	}
 
 	switch d.Kind {
-	case "LinkAliasConfig", "LinkConfig":
-		return d.Name == staticLink
+	case "LinkAliasConfig":
+		return d.Name == staticLink && strings.HasPrefix(d.Selector.Match, "mac(")
+	case "LinkConfig":
+		return len(d.Addresses) > 0
 	case "ResolverConfig":
 		return true
 	}

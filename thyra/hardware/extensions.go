@@ -49,6 +49,8 @@ var vendorExtensions = map[string]struct {
 	what  string
 }{
 	"0x10de": {"0x03", driverExtensions["nvidia"], "an NVIDIA GPU"},
+	// Talos's own kernel binds no driver to an Intel GPU: i915 comes as an extension.
+	"0x8086": {"0x03", driverExtensions["i915"], "an Intel GPU"},
 	"0x1ac1": {"", driverExtensions["apex"], "a Google Coral TPU"},
 	"0x1e60": {"", driverExtensions["hailo_pci"], "a Hailo accelerator"},
 }
@@ -94,6 +96,13 @@ func (r *Report) Hints() []Hint {
 			for _, e := range v.ext {
 				add(e, p.Address+" "+what+": "+v.what)
 			}
+		}
+	}
+
+	// A NIC's driver shows on its link too, also where the PCI list lacks it.
+	for _, l := range r.Links {
+		for _, e := range driverExtensions[l.Driver] {
+			add(e, l.Name+" "+strings.TrimSpace(l.Vendor+" "+l.Product)+" (driver "+l.Driver+")")
 		}
 	}
 
