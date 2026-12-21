@@ -230,7 +230,7 @@ func nodeGroup() *cobra.Command {
 	return group("node", "A machine's boot media, its address, and its reset",
 		leaf("token <name>", "A machine's enrolment token: prints its sha256", cmdNodeToken),
 		leaf("iso <name>", "A machine's boot ISO, with its token", cmdNodeISO),
-		leaf("flash <name or file> [disk]", "Write it to a boot medium (USB stick, SD card, eMMC) and read it back; without a disk, pick one", cmdFlash),
+		leaf("flash <name or file> [disk]", "Write it to a boot medium (USB stick, SD card, eMMC) and read it back; without a disk, pick one; --in-place for one inside a machine in the cluster", cmdFlash),
 		leaf("address <name> [address/prefix]", "Give a machine a static address: its link, gateway and DNS from what DHCP gave it", cmdNodeAddress),
 		reset,
 	)
