@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -323,4 +324,43 @@ func orDefault(s, def string) string {
 	}
 
 	return s
+}
+
+// fluxURL is the address Flux fetches a repository from. Flux takes only http(s):// and
+// ssh:// URLs, never git's scp-like git@host:owner/repo, and over SSH it needs a deploy
+// key Thyra doesn't make. The pull secret Thyra writes is a token, which is https: so an
+// SSH remote becomes https://host/owner/repo.
+func fluxURL(remote string) string {
+	remote = strings.TrimSpace(remote)
+
+	var host, path string
+
+	switch {
+	case strings.HasPrefix(remote, "http://"), strings.HasPrefix(remote, "https://"):
+		return remote
+	case strings.Contains(remote, "://"):
+		u, err := url.Parse(remote)
+		if err != nil || (u.Scheme != "ssh" && u.Scheme != "git+ssh" && u.Scheme != "git") {
+			return remote
+		}
+
+		host, path = u.Hostname(), u.Path
+	default:
+		// [user@]host:path, as long as no slash comes before the colon (git's rule).
+		i := strings.Index(remote, ":")
+		if i < 0 || strings.Contains(remote[:i], "/") {
+			return remote
+		}
+
+		host, path = remote[:i], remote[i+1:]
+		if at := strings.LastIndex(host, "@"); at >= 0 {
+			host = host[at+1:]
+		}
+	}
+
+	if host == "" || path == "" {
+		return remote
+	}
+
+	return "https://" + host + "/" + strings.TrimPrefix(path, "/")
 }

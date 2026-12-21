@@ -242,7 +242,10 @@ with the same values takes Cilium over.
 `FluxInstance` that syncs `clusters/<name>/` from the repository (`--flux-path`,
 `--repo-url`), itself included. The [Flux Operator](https://fluxcd.control-plane.io/operator/)
 keeps itself up to date from its signed distribution artifact; Flux is upgraded by a
-commit to the FluxInstance. Nothing of Flux is in the machine config. For a private
+commit to the FluxInstance. Nothing of Flux is in the machine config. Flux fetches over
+https: an SSH remote such as `git@github.com:owner/repo.git` is written as
+`https://github.com/owner/repo.git` (Flux refuses git's `host:path` form, and over SSH
+it would need a deploy key). For a private
 repository, set `THYRA_REPO_TOKEN` (a read-only token) when you run `thyra init`: it is
 kept in `.thyra/repo-token`, the FluxInstance names a pull secret, and bootstrap creates
 that Secret before it starts Flux.

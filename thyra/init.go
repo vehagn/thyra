@@ -334,7 +334,12 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 			return nil, errors.New("--flux-operator needs the URL Flux fetches the repository from: add a remote (origin), or set --repo-url")
 		}
 
-		v.Flux = &scaffold.Flux{URL: repoURL, Branch: w.Branch(), Path: orDefault(o.fluxPath, "clusters/"+name)}
+		syncURL := fluxURL(repoURL)
+		if syncURL != repoURL {
+			infof("Flux fetches %s over https (%s): its pull secret, if any, is a token", syncURL, repoURL)
+		}
+
+		v.Flux = &scaffold.Flux{URL: syncURL, Branch: w.Branch(), Path: orDefault(o.fluxPath, "clusters/"+name)}
 
 		if w.Has(workspace.RepoToken) || os.Getenv("THYRA_REPO_TOKEN") != "" {
 			v.Flux.PullSecret = "flux-system"
