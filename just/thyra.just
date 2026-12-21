@@ -11,7 +11,7 @@ install:
     #!/usr/bin/env bash
     set -euo pipefail
     cd thyra
-    go install -ldflags "-X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" .
+    go install -ldflags "-X main.version={{thyra_version}}" .
     bin=$(go env GOBIN)
     [ -n "$bin" ] || bin=$(go env GOPATH)/bin
     echo "Installed $bin/thyra: $("$bin/thyra" version)"
@@ -28,7 +28,7 @@ linux arch="amd64":
     mkdir -p build
     out="build/thyra-linux-{{arch}}"
     CGO_ENABLED=0 GOOS=linux GOARCH={{arch}} go build -C thyra -trimpath \
-      -ldflags "-s -w -X main.version=$(git describe --tags --always --dirty 2>/dev/null || echo dev)" -o "../$out" .
+      -ldflags "-s -w -X main.version={{thyra_version}}" -o "../$out" .
     echo "Built $out: on the machine, sudo ./thyra-linux-{{arch}} hardware report --name <name>"
 
 # Run Thyra's tests

@@ -14,6 +14,15 @@ mod lab "just/lab.just"
 default:
     @just --list --unsorted
 
+# Tags main's head thyra/v<version>, signed, with the release notes in the tag's message
+# (the commits since the last release, opened in your editor to tidy), and pushes main and
+# the tag. CI then tests, builds the binaries for Linux and macOS and makes the GitHub
+# release from the notes, with the binaries and SHA256SUMS. hack/release.sh says more.
+#
+# Release a version of the thyra CLI, e.g. `just release 0.1.0` (or 0.2.0-rc.1, a pre-release)
+release version:
+    bash hack/release.sh "{{version}}"
+
 # image is a local file or an http(s) URL: a hybrid ISO or a raw disk image, optionally
 # .xz, .gz, .zst or .bz2 (decompressed into build/images/ first). checksum checks the file
 # as published: a sha256 or sha512 hash, or the path or URL of a SHA256SUMS/SHA512SUMS list.

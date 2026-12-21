@@ -63,12 +63,10 @@ jobs:
           path: ${{ runner.temp }}/runner-hardware.yaml
           if-no-files-found: ignore
 
-  # The thyra CLI for Linux and macOS: built on every run, attached to a GitHub release
-  # for thyra/v* tags, with their sha256 sums.
+  # The thyra CLI for Linux and macOS, with their sha256 sums: built on every run, and for
+  # a thyra/v* tag attached to its GitHub release by the release job.
   cli:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
     steps:
       - name: Checkout
         run: |
@@ -82,21 +80,85 @@ jobs:
       - name: Build
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#thyra/}; else version=dev-${GITHUB_SHA:0:12}; fi
-          mkdir -p dist
+          # Outside the checkout: a file in it that git doesn't know would make Go stamp the
+          # next binary as built "with local changes".
+          dist=$RUNNER_TEMP/dist
+          mkdir -p "$dist"
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*} arch=${target#*/}
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -C thyra -trimpath \
-              -ldflags "-s -w -X main.version=$version" -o "../dist/thyra-$os-$arch" .
+              -ldflags "-s -w -X main.version=$version" -o "$dist/thyra-$os-$arch" .
           done
-          (cd dist && sha256sum thyra-* > SHA256SUMS && cat SHA256SUMS)
+          (cd "$dist" && sha256sum thyra-* > SHA256SUMS && cat SHA256SUMS)
+          # The binary must say which release it is, and the others must be what they say.
+          "$dist/thyra-linux-amd64" version | tee /dev/stderr | grep -qF "thyra $version ("
+          if "$dist/thyra-linux-amd64" version | grep -q 'local changes'; then exit 1; fi
+          file "$dist"/thyra-* | tee /dev/stderr | grep -c 'statically linked\|Mach-O' | grep -qx 4
       - uses: actions/upload-artifact@v7
         with:
           name: thyra-cli
-          path: dist/
-      - name: Release
-        if: github.ref_type == 'tag'
+          path: ${{ runner.temp }}/dist/
+
+  # The GitHub release for a thyra/v* tag, once the tests and the build have passed: the
+  # notes `just release` wrote in the tag's message, how to install it, and the binaries
+  # with SHA256SUMS. A run started again brings the release up to date.
+  release:
+    needs: [build, cli]
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'thyra/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # The tag itself, not just its commit: its message is the notes.
+      - name: Checkout the tag
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+      - uses: actions/download-artifact@v8
+        with:
+          name: thyra-cli
+          path: dist
+      - name: Write the notes
+        run: |
+          version=${GITHUB_REF_NAME#thyra/v}
+          {
+            # The message without its first line, the title, and without the signature.
+            printf '%s\n\n' "$(git for-each-ref "refs/tags/$GITHUB_REF_NAME" --format='%(contents:body)')"
+            echo "## Installing it"
+            echo
+            echo "Download the binary for your OS and architecture below, check it against"
+            echo "\`SHA256SUMS\`, make it executable and put it on your \`PATH\`. For example, on an"
+            echo "Apple silicon Mac, with the GitHub CLI:"
+            echo
+            echo '```'
+            echo "gh release download $GITHUB_REF_NAME --repo $GITHUB_REPOSITORY --pattern thyra-darwin-arm64 --pattern SHA256SUMS"
+            echo "shasum -a 256 --check --ignore-missing SHA256SUMS"
+            echo "sudo install -m 755 thyra-darwin-arm64 /usr/local/bin/thyra"
+            echo "thyra version   # thyra v$version (...)"
+            echo '```'
+            echo
+            echo "A binary downloaded in a browser on macOS is quarantined:"
+            echo "\`xattr -d com.apple.quarantine thyra-darwin-arm64\` lets it run."
+            echo "\`thyra-linux-amd64\` and \`-arm64\` also run on a machine booted into a live"
+            echo "Linux, for \`thyra hardware report\`."
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } > notes.md
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --notes "thyra CLI ${GITHUB_REF_NAME#thyra/}: download the binary for your OS, chmod +x, put it on your PATH."
+          version=${GITHUB_REF_NAME#thyra/v}
+          flags=(--repo "$GITHUB_REPOSITORY" --title "Thyra $version" --notes-file notes.md)
+          # A version like 0.2.0-rc.1 is a pre-release.
+          if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" "${flags[@]}"
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --verify-tag "${flags[@]}"
+          fi

@@ -348,8 +348,22 @@ thyra/                Thyra (Go): the CLI and the server
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 Secure Boot; init and bootstrap as decision trees; docs/sketches/ has untested designs
 .devcontainer/        development container with every tool the recipes need
-justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`
+justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`, `just release`
 ```
+
+### Releasing Thyra
+
+`just release 0.2.0` tags main's head `thyra/v0.2.0`, signed with your git signing key
+(GnuPG or SSH), with the release notes in the tag's message: the commits since the last
+release, grouped into breaking changes, features, fixes and the rest by their
+conventional-commit type, opened in your editor to tidy. It asks before it pushes main
+and the tag. CI then runs the tests, builds `thyra-<os>-<arch>` for Linux and macOS
+(amd64 and arm64), checks that each says it is that release, and makes the GitHub
+release from the tag's notes with the binaries and `SHA256SUMS` attached. A version with
+a suffix, `0.2.0-rc.1`, is a pre-release. The tag is `thyra/v…` because the Go module is
+in `thyra/`. Nothing in the repository holds the version, so there is nothing to bump:
+the build takes it from the tag, and `thyra version` also names the commit it was built
+from.
 
 ## Lifecycle
 

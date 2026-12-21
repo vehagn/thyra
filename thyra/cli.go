@@ -311,7 +311,9 @@ func cmdUUID(name, method, suffix string, args []string) error {
 	return nil
 }
 
-// version is Thyra's release, set at build time: -ldflags "-X main.version=v0.1.0".
+// version is Thyra's release, set at build time: -ldflags "-X main.version=v0.1.0". A
+// build between releases has the last release and how far past it, as git describe says,
+// or dev.
 var version = "dev"
 
 // cmdVersion prints Thyra's version and the Talos version it was built against (and
@@ -330,7 +332,12 @@ func cmdVersion(args []string) error {
 		return nil
 	}
 
-	fmt.Printf("thyra %s (Talos %s)\n", version, defaultTalosVersion())
+	details := "Talos " + defaultTalosVersion()
+	if b := build(); b != "" {
+		details += ", " + b
+	}
+
+	fmt.Printf("thyra %s (%s)\n", version, details)
 
 	return nil
 }
