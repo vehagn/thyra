@@ -95,6 +95,11 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 		zot = z.Address
 	}
 
+	cni := "Flannel and kube-proxy (Talos's own)"
+	if _, err := os.Stat(filepath.Join(w.ClusterDir(), "controlplane", "cilium-install.yaml")); err == nil {
+		cni = "Cilium (controlplane/cilium-install.yaml)"
+	}
+
 	machines := "none yet"
 	if n := len(inv.Machines); n > 0 {
 		names := make([]string, n)
@@ -114,6 +119,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 		{"runs", runs},
 		{"installer", installer},
 		{"Secure Boot", secureBoot},
+		{"CNI", cni},
 		{"machines", machines},
 		{"enrolment", orDefault(spec.Enrolment.URL, orDefault(w.Context.Spec.Thyra.URL, "not set"))},
 		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
@@ -144,6 +150,7 @@ type bootstrapOptions struct {
 	repoURL      string
 	name         string
 	distribution string
+	cni          string
 	talosVersion string
 	extensions   string
 	arch         string
@@ -181,6 +188,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.repoURL, "repo-url", "", "URL Thyra in the cluster and Flux fetch the repository from (default: origin's)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
+	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (a Job Talos applies installs it, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
 	fs.StringVar(&o.talosVersion, "talos-version", "", "Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
@@ -240,10 +248,20 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 		return fmt.Errorf("--%w", err)
 	}
 
+	if o.cni != cniCilium && o.cni != cniFlannel {
+		return fmt.Errorf("--cni %q: want %s or %s", o.cni, cniCilium, cniFlannel)
+	}
+
 	o.versionDefaults()
 
 	return nil
 }
+
+// The CNIs thyra init offers.
+const (
+	cniCilium  = "cilium"
+	cniFlannel = "flannel"
+)
 
 // versionDefaults fills in the versions no flag gave, for the distribution. HeimdallOS's
 // are its own: the Talos library's is no HeimdallOS release, and its extensions come from
@@ -349,7 +367,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	if err == nil {
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
-			"name", "distribution", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
+			"name", "distribution", "cni", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
 			"installer", "flux-operator", "flux-path", "tuppr")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
@@ -560,6 +578,10 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		KubernetesVersion: "v" + strings.TrimPrefix(orDefault(o.kubeVersion, render.DefaultKubernetesVersion()), "v"),
 	}
 
+	if o.cni == cniCilium {
+		v.Cilium = &scaffold.Cilium{}
+	}
+
 	if o.tuppr {
 		v.Tuppr = &scaffold.Tuppr{}
 
@@ -628,6 +650,15 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 			infof("HeimdallOS %s, with the extensions of siderolabs/extensions %s", o.talosVersion, o.extensions)
 		} else {
 			infof("Talos Linux %s", o.talosVersion)
+		}
+	}
+
+	if !o.set["cni"] && p.interactive() {
+		if o.cni, err = p.choose("Which CNI", []choice{
+			{cniCilium, "Cilium " + scaffold.CiliumVersion + ", installed once by a Job Talos applies; replaces kube-proxy"},
+			{cniFlannel, "Flannel and kube-proxy, Talos's own"},
+		}, o.cni); err != nil {
+			return err
 		}
 	}
 

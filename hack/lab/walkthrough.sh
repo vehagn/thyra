@@ -16,7 +16,8 @@
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3), WALK_SECUREBOOT
 # (true), WALK_UPGRADE (true: also roll out a second signed installer), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
-# HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
+# HEIMDALLOS_EXTENSIONS, from an installer thyra builds), WALK_CNI (cilium for HeimdallOS,
+# flannel for Talos Linux, unless set: thyra init --cni), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
@@ -28,6 +29,7 @@ WALK_PQC=${WALK_PQC:-true}
 WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
+if [ "$WALK_DISTRIBUTION" = talos ]; then WALK_CNI=${WALK_CNI:-flannel}; else WALK_CNI=${WALK_CNI:-cilium}; fi
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
 case $WALK_DISTRIBUTION in
@@ -124,7 +126,7 @@ sbflags=()
 installer="$LAB_GATEWAY:$registry_port/talos/installer"
 [ "$own_installer" != true ] || sbflags=(--installer "$installer")
 [ "$WALK_SECUREBOOT" != true ] || sbflags+=(--secure-boot)
-distflags=(--distribution "$WALK_DISTRIBUTION")
+distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI")
 [ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
@@ -228,6 +230,15 @@ for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
 export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
+if [ "$WALK_CNI" = cilium ]; then
+  # The nodes are NotReady until the Job Talos applies has installed Cilium.
+  note "waiting for the cilium-install Job and Ready nodes"
+  for _ in $(seq 60); do kubectl -n kube-system get job cilium-install >/dev/null 2>&1 && break; sleep 5; done
+  kubectl -n kube-system wait --for=condition=complete job/cilium-install --timeout=15m \
+    || { kubectl -n kube-system logs job/cilium-install --tail=50 || true; die "the cilium-install Job did not finish"; }
+  kubectl wait --for=condition=Ready nodes --all --timeout=10m || die "the nodes are not Ready with Cilium"
+  ! kubectl -n kube-system get daemonset kube-proxy >/dev/null 2>&1 || die "kube-proxy runs beside Cilium"
+fi
 kubectl get nodes -o wide | sed 's/^/   /'
 (cd "$repo" && git log --format='   %h %G? %s' | head -5)
 

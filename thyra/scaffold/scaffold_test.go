@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -18,6 +19,7 @@ func values() Values {
 		TalosPath: "talos",
 		Flux:      &Flux{URL: "https://github.com/example/home.git", Branch: "main", Path: "clusters/home"},
 		Tuppr:     &Tuppr{},
+		Cilium:    &Cilium{},
 	}
 }
 
@@ -95,6 +97,23 @@ func TestScaffoldRenders(t *testing.T) {
 
 		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
 			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
+		}
+
+		// Cilium in place of Flannel and kube-proxy, installed by a Job on control planes.
+		if m.Role == render.RoleControlPlane {
+			for _, want := range []string{"name: cilium-install", "--version=" + CiliumVersion, "quay.io/cilium/cilium-cli:" + CiliumCLIVersion} {
+				if !strings.Contains(cfg, want) {
+					t.Errorf("%s: no %q", m.Name, want)
+				}
+			}
+
+			if strings.Contains(cfg, "kind: KubeFlannelCNIConfig") {
+				t.Errorf("%s: Flannel is still there:\n%s", m.Name, cfg)
+			}
+
+			if !regexp.MustCompile(`kind: KubeProxyConfig\nenabled: false\n`).MatchString(cfg) {
+				t.Errorf("%s: kube-proxy not disabled", m.Name)
+			}
 		}
 
 		if m.Role == render.RoleControlPlane && !strings.Contains(cfg, "flux-operator/releases/download/"+FluxOperatorVersion+"/install.yaml") {

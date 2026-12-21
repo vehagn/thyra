@@ -36,6 +36,13 @@ const TupprPath = "infrastructure/tuppr"
 // renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
 const FluxOperatorVersion = "v0.65.0"
 
+// CiliumVersion and CiliumCLIVersion are what the Cilium install Job installs, and with.
+// renovate: datasource=github-releases depName=cilium/cilium
+const CiliumVersion = "v1.20.6"
+
+// renovate: datasource=github-releases depName=cilium/cilium-cli
+const CiliumCLIVersion = "v0.20.3"
+
 // Values fill in the templates.
 type Values struct {
 	// Name is the cluster's name.
@@ -64,9 +71,17 @@ type Values struct {
 	TalosPath string
 	// Flux, when set, adds the Flux Operator and a FluxInstance.
 	Flux *Flux
+	// Cilium, when set, makes Cilium the CNI in place of Flannel and kube-proxy, installed
+	// by a Job Talos applies when the cluster starts.
+	Cilium *Cilium
 	// Tuppr, when set, grants tuppr the Talos API, and with Flux installs it with a
 	// TalosUpgrade and a KubernetesUpgrade.
 	Tuppr *Tuppr
+}
+
+// Cilium is the Cilium install Job's versions.
+type Cilium struct {
+	Version, CLIVersion string
 }
 
 // Tuppr is tuppr's install (github.com/home-operations/tuppr), which upgrades Talos and
@@ -124,6 +139,18 @@ func Write(root string, v Values) ([]string, error) {
 		trees["files/flux/clusters"] = v.Flux.Path
 	}
 
+	if v.Cilium != nil {
+		if v.Cilium.Version == "" {
+			v.Cilium.Version = CiliumVersion
+		}
+
+		if v.Cilium.CLIVersion == "" {
+			v.Cilium.CLIVersion = CiliumCLIVersion
+		}
+
+		trees["files/cilium/talos"] = v.TalosPath
+	}
+
 	if v.Tuppr != nil {
 		if v.Tuppr.ChartVersion == "" {
 			v.Tuppr.ChartVersion = TupprChartVersion
@@ -143,7 +170,7 @@ func Write(root string, v Values) ([]string, error) {
 
 	var written []string
 
-	for _, src := range []string{"files/talos", "files/flux/talos", "files/flux/clusters",
+	for _, src := range []string{"files/talos", "files/cilium/talos", "files/flux/talos", "files/flux/clusters",
 		"files/tuppr/talos", "files/tuppr/clusters", "files/tuppr/infrastructure"} {
 		dest, ok := trees[src]
 		if !ok {

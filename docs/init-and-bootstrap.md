@@ -45,7 +45,8 @@ flowchart TD
   name -- "not a-z, 0-9, -" --> name
   name --> dist[/Which Talos? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
-  dist --> sb[/Secure Boot with your own keys? y/N/]
+  dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: a Job Talos applies installs it, no kube-proxy/]
+  cni --> sb[/Secure Boot with your own keys? y/N/]
   sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
   pqcv -- no --> hasz
   pqcv -- yes --> pqq[/A post-quantum Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
