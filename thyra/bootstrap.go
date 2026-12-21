@@ -67,10 +67,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 		zot = z.Address
 	}
 
-	cni := "Flannel and kube-proxy (Talos's own)"
-	if _, err := os.Stat(filepath.Join(w.ClusterDir(), "controlplane", "cilium-install.yaml")); err == nil {
-		cni = "Cilium (controlplane/cilium-install.yaml)"
-	}
+	cni := cniSummary(w)
 
 	machines := "none yet"
 	if n := len(inv.Machines); n > 0 {
@@ -87,7 +84,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 
 	for _, row := range [][2]string{
 		{"cluster", inv.Cluster.Name},
-		{"endpoint", spec.Endpoint},
+		{"endpoint", orDefault(spec.Endpoint, "set when the first control plane enrols")},
 		{"runs", runs},
 		{"installer", installer},
 		{"Secure Boot", secureBoot},
@@ -441,4 +438,21 @@ func (b *bootstrapper) done() {
 		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
 		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
 	)
+}
+
+// cniSummary says which CNI the repository sets up, by the files that do it.
+func cniSummary(w *workspace.Workspace) string {
+	for _, f := range []string{
+		filepath.Join(w.Root, scaffold.BootstrapPath, "10-cilium.yaml"),
+		filepath.Join(w.ClusterDir(), "controlplane", "cni.yaml"),
+		filepath.Join(w.ClusterDir(), "controlplane", "cilium-install.yaml"), // before bootstrap/
+	} {
+		if _, err := os.Stat(f); err == nil {
+			rel, _ := filepath.Rel(w.Root, f)
+
+			return "Cilium (" + filepath.ToSlash(rel) + ")"
+		}
+	}
+
+	return "Flannel and kube-proxy (Talos's own)"
 }

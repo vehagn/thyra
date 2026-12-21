@@ -166,9 +166,27 @@ func TestReviewSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	ok, err := reviewSettings(&prompter{yes: true}, newTestWorkspace(t, dir, "main"))
+	w := newTestWorkspace(t, dir, "main")
+
+	ok, err := reviewSettings(&prompter{yes: true}, w)
 	if err != nil || !ok {
 		t.Fatalf("reviewSettings: %v, %v", ok, err)
+	}
+
+	if got := cniSummary(w); !strings.HasPrefix(got, "Flannel") {
+		t.Errorf("no Cilium files: %s", got)
+	}
+
+	if err := os.MkdirAll(filepath.Join(dir, "bootstrap"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, "bootstrap", "10-cilium.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := cniSummary(w); got != "Cilium (bootstrap/10-cilium.yaml)" {
+		t.Errorf("with bootstrap/10-cilium.yaml: %s", got)
 	}
 }
 

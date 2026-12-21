@@ -24,8 +24,9 @@ import (
 // Image is zot's container image, pinned.
 const Image = "ghcr.io/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"
 
-// DefaultPort is where zot listens unless the address says otherwise.
-const DefaultPort = "5000"
+// DefaultPort is where zot listens unless the address says otherwise. Not 5000, the
+// registry's usual port: macOS's AirPlay Receiver listens there (and on 7000).
+const DefaultPort = "5443"
 
 // Users in zot's htpasswd.
 const (

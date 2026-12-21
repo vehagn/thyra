@@ -15,7 +15,7 @@ func TestZotAddress(t *testing.T) {
 		t.Errorf("no cache: %q", got)
 	}
 
-	if got := zotAddress(w, &bootstrapOptions{zot: "nas.example.com"}); got != "nas.example.com:5000" {
+	if got := zotAddress(w, &bootstrapOptions{zot: "nas.example.com"}); got != "nas.example.com:5443" {
 		t.Errorf("--zot host: %q", got)
 	}
 

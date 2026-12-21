@@ -676,6 +676,11 @@ one in without a login: the machines' own, read only, is in `.thyra/registry-aut
 with the secrets; `admin` (`.thyra/zot/admin-password`) is yours. For private registries
 zot uses the logins in `registry-auth.yaml` too, so the machines only need zot's.
 
+zot listens on port 5443 unless `--zot host:port` says otherwise. Not 5000, the
+registry's usual port: on macOS the AirPlay Receiver holds 5000 (and 7000), and podman
+then starts zot without the port, so the machines and thyra reach AirPlay instead. thyra
+checks that the port is free before it starts zot, and says what holds it.
+
 zot can hold your own installer too, so Secure Boot needs no registry account: with a
 cache, `thyra init` offers `<zot>/talos/installer` as the installer's repository (and
 `--secure-boot --zot here` takes it without asking). thyra pushes it with the `admin`

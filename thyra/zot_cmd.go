@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -335,6 +336,12 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 
 	_ = exec.CommandContext(ctx, engine, "rm", "-f", name).Run()
 
+	// podman on macOS starts the container even when it can't publish the port, and then
+	// another program answers there: say which, rather than wait for zot.
+	if err := portFree(ctx, port); err != nil {
+		return err
+	}
+
 	s := begin("starting zot (%s, container %s)", engine, name)
 
 	run := []string{
@@ -386,6 +393,36 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 	hintf("it keeps running, also after a restart, until %s", code("thyra zot down"))
 
 	return nil
+}
+
+// portFree checks that no other program listens on port here, after a moment for a
+// container just removed to let go of it.
+func portFree(ctx context.Context, port string) error {
+	var err error
+
+	for range 10 {
+		var l net.Listener
+		if l, err = net.Listen("tcp", ":"+port); err == nil {
+			return l.Close()
+		}
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(500 * time.Millisecond):
+		}
+	}
+
+	msg := fmt.Sprintf("port %s is taken here by another program, so zot can't listen there (%v)", port, err)
+	if runtime.GOOS == "darwin" && (port == "5000" || port == "7000") {
+		msg += ". On macOS that is the AirPlay Receiver: turn it off in System Settings > General > " +
+			"AirDrop & Handoff, or give zot another port (thyra zot config --address <host>:5443, " +
+			"then the installer and common/registry-cache.yaml name the new port)"
+	} else {
+		msg += fmt.Sprintf(": stop it, or give zot another port (thyra zot config --address <host>:<port>); lsof -i :%s shows which", port)
+	}
+
+	return errors.New(msg)
 }
 
 // zotGet asks zot at address for path with a login, trusting the workspace's CA, and

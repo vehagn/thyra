@@ -36,8 +36,8 @@ func TestUpstreams(t *testing.T) {
 
 func TestAddress(t *testing.T) {
 	for in, want := range map[string]string{
-		"192.0.2.5":          "192.0.2.5:5000",
-		"zot.example.com":    "zot.example.com:5000",
+		"192.0.2.5":          "192.0.2.5:5443",
+		"zot.example.com":    "zot.example.com:5443",
 		"192.0.2.5:5443":     "192.0.2.5:5443",
 		"[2001:db8::1]:5443": "[2001:db8::1]:5443",
 	} {
@@ -225,7 +225,7 @@ func TestInCluster(t *testing.T) {
 		values := doc["spec"].(map[string]any)["values"].(map[string]any)
 		svc := values["service"].(map[string]any)
 
-		if svc["type"] != "LoadBalancer" || svc["port"] != 5000 ||
+		if svc["type"] != "LoadBalancer" || svc["port"] != 5443 ||
 			svc["annotations"].(map[string]any)["lbipam.cilium.io/ips"] != "192.0.2.240" {
 			t.Errorf("service: %v", svc)
 		}
