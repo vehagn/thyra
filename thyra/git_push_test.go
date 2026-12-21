@@ -91,8 +91,9 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	w := newTestWorkspace(t, dir, "feature/x")
-	b := &bootstrapper{o: &bootstrapOptions{}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
+	b := &bootstrapper{o: &bootstrapOptions{noPush: true}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
 
+	// --no-push: a commit here only, which is all Thyra on this machine reads.
 	if err := b.commitAndPush("thyra bootstrap: cluster test"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,8 +102,43 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Errorf("committed: %s", files)
 	}
 
-	if got := strings.TrimSpace(run("git", "--git-dir", remote, "rev-parse", "feature/x")); got != strings.TrimSpace(run("git", "-C", dir, "rev-parse", "HEAD")) {
-		t.Errorf("remote feature/x is %s", got)
+	if b.g.pushed("feature/x") {
+		t.Fatal("pushed with --no-push")
+	}
+
+	// Flux pulls from origin: with --no-push it waits for a later run...
+	if ok, err := b.fluxCanPull(); ok || err != nil {
+		t.Fatalf("fluxCanPull with --no-push: %v, %v", ok, err)
+	}
+
+	// ...and without, it pushes first.
+	b.o.noPush = false
+
+	if ok, err := b.fluxCanPull(); !ok || err != nil {
+		t.Fatalf("fluxCanPull: %v, %v", ok, err)
+	}
+
+	head := strings.TrimSpace(run("git", "-C", dir, "rev-parse", "HEAD"))
+	if got := strings.TrimSpace(run("git", "--git-dir", remote, "rev-parse", "feature/x")); got != head {
+		t.Errorf("remote feature/x is %s, want %s", got, head)
+	}
+
+	if !b.g.pushed("feature/x") {
+		t.Error("pushed() after the push")
+	}
+
+	// --yes without --no-push pushes the commit it makes.
+	if err := os.WriteFile(filepath.Join(dir, "machineconfig/cluster.yaml"), []byte("kind: Cluster\n# more\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.commitAndPush("thyra bootstrap: more"); err != nil {
+		t.Fatal(err)
+	}
+
+	head = strings.TrimSpace(run("git", "-C", dir, "rev-parse", "HEAD"))
+	if got := strings.TrimSpace(run("git", "--git-dir", remote, "rev-parse", "feature/x")); got != head {
+		t.Errorf("remote feature/x is %s, want %s", got, head)
 	}
 
 	// Nothing new: no commit, no push, no error.

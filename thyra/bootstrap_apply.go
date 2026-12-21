@@ -44,6 +44,9 @@ type manifestApplier struct {
 	dynamic dynamic.Interface
 	mapper  *restmapper.DeferredDiscoveryRESTMapper
 	timeout time.Duration
+	// ready, when set, says whether a file may be applied now; one it holds back is
+	// applied by a later run.
+	ready func(name string) (bool, error)
 }
 
 func newManifestApplier(rc *rest.Config, timeout time.Duration) (*manifestApplier, error) {
@@ -103,6 +106,17 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 			}
 
 			continue
+		}
+
+		if a.ready != nil {
+			ok, err := a.ready(name)
+			if err != nil {
+				return err
+			}
+
+			if !ok {
+				continue
+			}
 		}
 
 		objs, err := decodeManifests(data)

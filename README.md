@@ -63,8 +63,11 @@ edit the documents for your hardware.
 
 1. It shows what it is about to commit (each file, new or changed; `d` shows the whole
    diff), and on your yes commits `machineconfig/` with a signed commit (your git signs it, the
-   way you sign everything else) and pushes it to the branch Thyra follows. Thyra follows
-   that branch as it is, so a branch of its own needs no pull request. Thyra only ever acts on commits signed by a key in
+   way you sign everything else). Then it asks whether to push it now (`--yes` does,
+   `--no-push` doesn't): Thyra here reads this checkout, so the machines need no push;
+   Flux pulls from origin, so before it starts Flux, bootstrap pushes, or asks to, if the
+   commit isn't there yet. Thyra follows the branch as it is, so a branch of its own needs
+   no pull request. Thyra only ever acts on commits signed by a key in
    `~/.config/thyra/allowed_signers` (SSH) or `allowed_pgp_keys.asc` (GnuPG), and
    bootstrap offers to add your signing key there.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that
@@ -74,7 +77,7 @@ edit the documents for your hardware.
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token.
 4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
-   sets the cluster's endpoint to the first control plane, commits and pushes.
+   sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
 5. Thyra hands each machine in git its config, and they install.
 6. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
    Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)). Then it waits
@@ -107,7 +110,7 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
 | `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
-| `--yes`, `--no-push`, `--timeout 1h` | ask nothing; commit but don't push; how long to wait for machines |
+| `--yes`, `--no-push`, `--timeout 1h` | ask nothing (and push); commit but don't push, and leave Flux for a run after you have pushed; how long to wait for machines |
 | `--allow-unreachable-installer` | go on when this machine can't reach the installer's registry but the machines can; the installer must be there already |
 
 ### Your cluster's repository

@@ -245,6 +245,17 @@ func (g gitRepo) commit(message string, paths ...string) (bool, error) {
 // push pushes branch to origin, with the terminal attached for a passphrase or a touch.
 // The forge's "create a pull request" hint is left out: Thyra follows the branch itself,
 // so a branch of its own needs no pull request. Every other line of the remote is kept.
+// pushed reports whether origin's branch has the commit checked out here.
+func (g gitRepo) pushed(branch string) bool {
+	if _, err := g.run("fetch", "-q", "origin", branch); err != nil {
+		return false // not there, or origin out of reach: pushing tells
+	}
+
+	_, err := g.run("merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD")
+
+	return err == nil
+}
+
 func (g gitRepo) push(branch string) error {
 	cmd := exec.Command("git", "-C", g.dir, "push", "-q", "-u", "origin", branch)
 

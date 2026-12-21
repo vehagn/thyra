@@ -416,6 +416,16 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundl
 		return err
 	}
 
+	// Flux's file starts a Flux that pulls the repository from origin: not before the
+	// commit is there.
+	a.ready = func(name string) (bool, error) {
+		if !strings.Contains(name, "flux") {
+			return true, nil
+		}
+
+		return b.fluxCanPull()
+	}
+
 	hintf("%s/: applied once, in name order; Flux, or you, own what they install from then on", scaffold.BootstrapPath)
 
 	return a.applyFolder(ctx, dir)

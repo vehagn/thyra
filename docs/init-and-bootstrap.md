@@ -114,11 +114,12 @@ flowchart TD
   signk -- no --> addk[/Add it to ~/.config/thyra/allowed_signers<br/>or allowed_pgp_keys.asc?/]
   addk -- no --> errk[[error: Thyra acts only on signed commits]]
   addk -- yes --> preview
-  preview[/show the files the commit holds;<br/>commit and push? d shows the diff/]
+  preview[/show the files the commit holds;<br/>commit it, signed? d shows the diff/]
   preview -- no --> stopc[[stop: the changes stay staged]]
   preview -- yes --> commit
-  commit[signed commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/; push, unless --no-push or no remote]
-  commit --> zot{zot?}
+  commit[signed commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/]
+  commit --> pushq[/Push it to origin now? y/N<br/>--yes pushes; --no-push or no remote: no/]
+  pushq --> zot{zot?}
   zot -- here --> zup[start it, or keep the one running]
   zot -- elsewhere --> zchk[check that it answers; warn if not]
   zot -- none --> own
@@ -145,14 +146,19 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit and push]
+  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
   add --> install
   install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> k8s
   etcdq -- yes --> k8s
   k8s[wait until Kubernetes answers with every node;<br/>Flux's pull secret if needed] --> boot
-  boot[apply bootstrap/ once, in name order: Cilium, Flux;<br/>wait for their Jobs; skip files kube-system/thyra-bootstrap names] --> ready
+  boot[apply bootstrap/ once, in name order: Cilium, Flux;<br/>wait for their Jobs; skip files kube-system/thyra-bootstrap names] --> fluxp
+  fluxp{Flux's file: has origin<br/>this commit?}
+  fluxp -- "yes, or no Flux" --> ready
+  fluxp -- no --> fpush[/Push it now? Y/n<br/>--yes pushes; --no-push: no/]
+  fpush -- yes --> ready
+  fpush -- no --> fwait[Flux waits: push, then run<br/>thyra bootstrap again] --> ready
   ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig]
   k8s --> lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```

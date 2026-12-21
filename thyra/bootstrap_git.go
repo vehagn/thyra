@@ -167,7 +167,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 	push := !b.o.noPush && b.g.remoteURL() != ""
 
 	if changed {
-		ok, err := b.previewCommit(message, push, paths)
+		ok, err := b.previewCommit(message, paths)
 		if err != nil {
 			return err
 		}
@@ -192,6 +192,26 @@ func (b *bootstrapper) commitAndPush(message string) error {
 		return nil
 	}
 
+	// Thyra here reads this checkout, so the machines need no push. Flux pulls from
+	// origin: before it starts, fluxCanPull asks again if the commit isn't there yet.
+	if b.p.interactive() {
+		hintf("Thyra here reads this checkout, so the machines need no push")
+
+		if hasFlux(b.w) {
+			hintf("Flux pulls from origin: before it starts, thyra bootstrap asks again if it has to")
+		}
+
+		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin now?", false)
+		if err != nil || !ok {
+			return err
+		}
+	}
+
+	return b.pushBranch()
+}
+
+// pushBranch pushes the branch Thyra follows to origin.
+func (b *bootstrapper) pushBranch() error {
 	infof("git push origin %s", b.w.Branch())
 
 	if err := b.g.push(b.w.Branch()); err != nil {
@@ -203,9 +223,44 @@ func (b *bootstrapper) commitAndPush(message string) error {
 	return nil
 }
 
+// fluxCanPull reports whether origin has the commit checked out here, which the Flux
+// that bootstrap/ starts pulls. When it hasn't, it offers to push (--yes pushes,
+// --no-push doesn't); false leaves Flux for a later thyra bootstrap.
+func (b *bootstrapper) fluxCanPull() (bool, error) {
+	branch := b.w.Branch()
+
+	if b.g.remoteURL() == "" {
+		warnf("Flux pulls the repository from a remote, and there is none: add origin, push %s,", branch)
+		warnf("then run thyra bootstrap again to start Flux")
+
+		return false, nil
+	}
+
+	if b.g.pushed(branch) {
+		return true, nil
+	}
+
+	push := !b.o.noPush
+
+	if push && b.p.interactive() {
+		var err error
+		if push, err = b.p.yesNo("Flux pulls from origin, which hasn't got this commit yet. Push "+branch+" now?", true); err != nil {
+			return false, err
+		}
+	}
+
+	if !push {
+		warnf("Flux waits: push %s, then run thyra bootstrap again to start it", branch)
+
+		return false, nil
+	}
+
+	return true, b.pushBranch()
+}
+
 // previewCommit shows what the commit would hold and asks whether to make it: d shows
 // the whole diff, then asks again. With --yes, or not on a terminal, it only shows.
-func (b *bootstrapper) previewCommit(message string, push bool, paths []string) (bool, error) {
+func (b *bootstrapper) previewCommit(message string, paths []string) (bool, error) {
 	summary, err := b.g.stagedSummary(paths...)
 	if err != nil {
 		return false, err
@@ -222,12 +277,7 @@ func (b *bootstrapper) previewCommit(message string, push bool, paths []string) 
 		return true, nil
 	}
 
-	question := "Commit it, signed"
-	if push {
-		question += ", and push to origin"
-	}
-
-	question += "? (d: show the diff)"
+	question := "Commit it, signed? (d: show the diff)"
 
 	for {
 		fmt.Fprint(b.p.out, promptLine(question, "Y/n/d"))
