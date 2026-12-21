@@ -3,11 +3,14 @@ package main
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"regexp"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/siderolabs/talos/pkg/machinery/cel"
+	"github.com/siderolabs/talos/pkg/machinery/cel/celenv"
 
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -63,4 +66,66 @@ func checkRepository(s string) error {
 	}
 
 	return nil
+}
+
+var (
+	hostPattern    = regexp.MustCompile(`^([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$`)
+	versionPattern = regexp.MustCompile(`^v?\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$`)
+)
+
+func checkNTP(s string) error {
+	servers := splitList(s)
+	if len(servers) == 0 {
+		return errors.New("name at least one NTP server, e.g. time.cloudflare.com or 192.0.2.1")
+	}
+
+	for _, server := range servers {
+		if net.ParseIP(server) == nil && !hostPattern.MatchString(server) {
+			return fmt.Errorf("%q: want a host name or an IP address, e.g. ntp.example.com", server)
+		}
+	}
+
+	return nil
+}
+
+func checkDiskSelector(s string) error {
+	if strings.TrimSpace(s) == "" {
+		return errors.New(`a selector is needed, e.g. disk.transport == "nvme"`)
+	}
+
+	if _, err := cel.ParseBooleanExpression(s, celenv.DiskLocator()); err != nil {
+		return fmt.Errorf("%q: not a disk selector Talos takes (%s); its fields: disk.transport, disk.size, disk.model, disk.serial, disk.rotational, ...", s, celError(err))
+	}
+
+	return nil
+}
+
+// withV writes a version the way releases are tagged: with a v.
+func withV(s string) string {
+	return "v" + strings.TrimPrefix(strings.TrimSpace(s), "v")
+}
+
+func checkVersion(s string) error {
+	if !versionPattern.MatchString(s) {
+		return fmt.Errorf("%q: want a release, e.g. v1.15.0 or v1.15.0-rc.0", s)
+	}
+
+	return nil
+}
+
+// celError is the gist of a CEL error: its first line, without the position and what
+// the parser expected.
+func celError(err error) string {
+	line, _, _ := strings.Cut(err.Error(), "\n")
+	line = strings.TrimPrefix(line, "ERROR: ")
+
+	if _, rest, ok := strings.Cut(line, "<input>:"); ok {
+		if i := strings.Index(rest, ": "); i >= 0 {
+			line = rest[i+2:]
+		}
+	}
+
+	line, _, _ = strings.Cut(line, " expecting ")
+
+	return line
 }

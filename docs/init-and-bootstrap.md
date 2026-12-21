@@ -14,6 +14,10 @@ again. Ctrl-C at any question ends the run (exit 130), and changes nothing the q
 was about; a second Ctrl-C during a slow step ends it at once. `thyra reset` starts the
 repository over.
 
+`--advanced` asks, too, what is otherwise written with defaults: the
+versions and architecture after the CNI, and the machines' NTP servers, install disk,
+workloads on control planes and the CA's key type after tuppr.
+
 ## thyra init
 
 `thyra bootstrap` starts with these same steps.
@@ -46,7 +50,11 @@ flowchart TD
   name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
   dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: a Job Talos applies installs it, no kube-proxy/]
-  cni --> sb[/Secure Boot with your own keys? y/N/]
+  cni --> adv1{--advanced?}
+  adv1 -- no --> sb
+  adv1 -- yes --> advv[/Talos version, extensions release HeimdallOS,<br/>Kubernetes version, 1. amd64 or 2. arm64<br/>versions with or without v/]
+  advv -- "not a release" --> advv
+  advv --> sb[/Secure Boot with your own keys? y/N/]
   sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
   pqcv -- no --> hasz
   pqcv -- yes --> pqq[/A post-quantum Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
@@ -76,7 +84,11 @@ flowchart TD
   flux -- no --> tq
   flux -- yes --> fq[/Flux Operator and a FluxInstance? y/N/]
   fq --> tq[/tuppr for Talos and Kubernetes upgrades? Y/n/]
-  tq --> write[write machineconfig/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>bootstrap/ for Cilium and Flux; tuppr's; zot's config and<br/>common/registry-cache.yaml]
+  tq --> adv2{--advanced?}
+  adv2 -- no --> write
+  adv2 -- yes --> advm[/NTP servers, comma-separated<br/>Install disk, a Talos CEL disk selector<br/>Control planes run workloads? Y/n<br/>CA key type: 1. ecdsa-p384, 2. ecdsa-p256, if no CA yet/]
+  advm -- "not a host or IP; a selector Talos refuses" --> advm
+  advm --> write[write machineconfig/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>bootstrap/ for Cilium and Flux; tuppr's; zot's config and<br/>common/registry-cache.yaml]
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]

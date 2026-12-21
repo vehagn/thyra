@@ -208,6 +208,22 @@ func IssueCert(caDir, outDir string, kt KeyType, names ...string) error {
 	return writeFile(filepath.Join(outDir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
+// EnsureCA makes the private CA in dir, with a kt key (empty: DefaultKeyType), unless
+// it is there already.
+func EnsureCA(dir string, kt KeyType) error {
+	if _, _, err := loadCA(dir); !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+
+	_, _, err := newCA(dir, kt)
+
+	return err
+}
+
 func newCA(dir string, kt KeyType) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	if kt == "" {
 		kt = DefaultKeyType

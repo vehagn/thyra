@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -52,6 +53,20 @@ func TestWizardChecks(t *testing.T) {
 		{checkRepository, "ghcr.io/you/talos-installer:v1.14.7", false},
 		{checkRepository, "https://ghcr.io/you/talos-installer", false},
 		{checkRepository, "Talos Installer", false},
+		{checkNTP, "time.cloudflare.com", true},
+		{checkNTP, "ntp.example.com, 192.0.2.1,2001:db8::1", true},
+		{checkNTP, " , ", false},
+		{checkNTP, "ntp example com", false},
+		{checkDiskSelector, `disk.transport == "nvme"`, true},
+		{checkDiskSelector, `disk.transport == "nvme" && disk.size < 300u * GB`, true},
+		{checkDiskSelector, `!disk.rotational && disk.model.contains("Samsung")`, true},
+		{checkDiskSelector, "disk.size >", false},
+		{checkDiskSelector, "disk.colour == 1", false},
+		{checkDiskSelector, "", false},
+		{checkVersion, "v1.15.0", true},
+		{checkVersion, "1.35.0", true},
+		{checkVersion, "v1.15.0-heimdall.3", true},
+		{checkVersion, "latest", false},
 	} {
 		if err := c.check(c.in); (err == nil) != c.ok {
 			t.Errorf("%q: %v", c.in, err)
@@ -82,5 +97,20 @@ func TestNewControlPlanes(t *testing.T) {
 		if got := newControlPlanes(c.have, c.machines, c.adding, c.want); got != c.out {
 			t.Errorf("%+v: %d", c, got)
 		}
+	}
+}
+
+func TestWithV(t *testing.T) {
+	for in, want := range map[string]string{"1.35.0": "v1.35.0", "v1.35.0": "v1.35.0", " v1.15.0-rc.0 ": "v1.15.0-rc.0"} {
+		if got := withV(in); got != want {
+			t.Errorf("withV(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCELError(t *testing.T) {
+	err := checkDiskSelector("disk.size >")
+	if err == nil || strings.Contains(err.Error(), "<input>") || strings.Contains(err.Error(), "expecting") {
+		t.Errorf("want the gist of the CEL error: %v", err)
 	}
 }

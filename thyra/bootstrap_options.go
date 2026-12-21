@@ -11,6 +11,7 @@ import (
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -39,6 +40,12 @@ type bootstrapOptions struct {
 	yes          bool
 	set          map[string]bool // the flags given, or set by ~/.config/thyra
 	explicit     map[string]bool // the flags given on the command line
+
+	// advanced asks, too, what init otherwise writes with defaults.
+	advanced    bool
+	ntp         string
+	installDisk string
+	cpWorkloads bool
 
 	// bootstrap only
 	nodes         string
@@ -77,6 +84,10 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
 	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA). The default from Talos 1.15 on; --pqc=false for the classic P-384 CA")
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
+	fs.BoolVar(&o.advanced, "advanced", false, "ask, too, what is otherwise written with defaults: Talos, extensions and Kubernetes versions, architecture, NTP servers, install disk, workloads on control planes, key type")
+	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "NTP servers for every machine, comma-separated (common/time.yaml)")
+	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk machines install onto and wipe, a Talos CEL disk selector (common/install.yaml); thyra hardware report lists a machine's disks with its fields")
+	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint); =false keeps them for dedicated workers")
 
 	if full {
 		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); default 1")
@@ -120,6 +131,14 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 
 	if _, err := distro.Get(o.distribution); err != nil {
 		return fmt.Errorf("--%w", err)
+	}
+
+	if err := checkNTP(o.ntp); err != nil {
+		return fmt.Errorf("--ntp: %w", err)
+	}
+
+	if err := checkDiskSelector(o.installDisk); err != nil {
+		return fmt.Errorf("--install-disk: %w", err)
 	}
 
 	if o.cni != cniCilium && o.cni != cniFlannel {

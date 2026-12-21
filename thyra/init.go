@@ -100,7 +100,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
 			"name", "distribution", "cni", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
-			"installer", "flux-operator", "flux-path", "tuppr")
+			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads", "advanced")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
 	}
 
@@ -307,6 +307,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		Name: name, TalosVersion: o.talosVersion, Arch: o.arch, EnrolmentURL: w.Context.Spec.Thyra.URL,
 		Installer: o.installer, SecureBoot: o.secureBoot, TalosPath: w.Path(),
 		Distribution: o.distribution, ExtensionsVersion: o.extensions,
+		NTPServers: splitList(o.ntp), InstallDisk: o.installDisk, NoControlPlaneWorkloads: !o.cpWorkloads,
 		KubernetesVersion: "v" + strings.TrimPrefix(orDefault(o.kubeVersion, render.DefaultKubernetesVersion()), "v"),
 	}
 
@@ -342,6 +343,12 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 
 	// zot: a new one, or the one .thyra has already, whose mirrors the new scaffold needs.
 	if address := o.zot; address != "" || w.Context.Spec.Zot != nil {
+		// zot's certificate comes from the private CA: make it first with the key type
+		// asked for, or zot's would make it with the default.
+		if err := keys.EnsureCA(w.File(workspace.CADir), keys.KeyType(o.keyType)); err != nil {
+			return written, err
+		}
+
 		if address == "here" {
 			address = localAddress()
 		}
@@ -392,6 +399,10 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}, o.cni); err != nil {
 			return err
 		}
+	}
+
+	if err := askAdvancedVersions(p, o); err != nil {
+		return err
 	}
 
 	if !o.set["secure-boot"] {
@@ -497,7 +508,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 	}
 
-	return nil
+	return askAdvancedMachines(p, w, o)
 }
 
 // zotAddress is where the machines reach the registry cache, host:port: the one --zot

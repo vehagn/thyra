@@ -260,3 +260,61 @@ func TestScaffoldTalosSaysNoDistribution(t *testing.T) {
 		t.Errorf("cluster.yaml:\n%s", s)
 	}
 }
+
+// TestScaffoldMachineSettings: init --advanced's answers land in common/ and
+// controlplane/, and the defaults leave the files as they are in the repository.
+func TestScaffoldMachineSettings(t *testing.T) {
+	root := t.TempDir()
+	if _, err := Write(root, values()); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, f := range []string{"common/time.yaml", "common/install.yaml"} {
+		got, _ := os.ReadFile(filepath.Join(root, "machineconfig", f))
+		want, _ := files.ReadFile("files/machineconfig/" + f)
+
+		if string(got) != string(want) {
+			t.Errorf("%s with the defaults differs from the repository's:\n%s", f, got)
+		}
+	}
+
+	root = t.TempDir()
+	v := values()
+	v.NTPServers = []string{"ntp.example.com", "192.0.2.1"}
+	v.InstallDisk = `disk.transport == "nvme" && disk.size < 300u * GB`
+	v.NoControlPlaneWorkloads = true
+
+	written, err := Write(root, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for file, want := range map[string]string{
+		"machineconfig/common/time.yaml":    "  servers:\n    - ntp.example.com\n    - 192.0.2.1\n",
+		"machineconfig/common/install.yaml": "    match: disk.transport == \"nvme\" && disk.size < 300u * GB\n",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(string(data), want) {
+			t.Errorf("%s: no %q:\n%s", file, want, data)
+		}
+	}
+
+	for _, f := range written {
+		if strings.HasSuffix(f, "controlplane/scheduling.yaml") {
+			t.Error("control planes keep their taint: no scheduling.yaml")
+		}
+	}
+
+	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := inv.Vars(); err != nil {
+		t.Fatal(err)
+	}
+}

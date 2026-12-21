@@ -211,3 +211,24 @@ func TestKeyTypes(t *testing.T) {
 		t.Fatal("rsa-4096 accepted")
 	}
 }
+
+func TestEnsureCA(t *testing.T) {
+	dir := t.TempDir()
+
+	if err := EnsureCA(dir, ECDSAP256); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := CAKeyType(dir); got != ECDSAP256 {
+		t.Fatalf("CA key %s, want %s", got, ECDSAP256)
+	}
+
+	// There already: kept, whatever key type is asked for.
+	if err := EnsureCA(dir, ECDSAP384); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := CAKeyType(dir); got != ECDSAP256 {
+		t.Errorf("CA key %s after a second EnsureCA, want it kept", got)
+	}
+}

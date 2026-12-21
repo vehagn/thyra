@@ -15,8 +15,11 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/template"
+
+	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/render"
@@ -42,6 +45,12 @@ const CiliumVersion = "v1.20.6"
 
 // renovate: datasource=github-releases depName=cilium/cilium-cli
 const CiliumCLIVersion = "v0.20.3"
+
+// DefaultNTP is the NTP server common/time.yaml names when Values names none.
+const DefaultNTP = "time.cloudflare.com"
+
+// DefaultInstallDisk is common/install.yaml's disk selector when Values has none.
+const DefaultInstallDisk = `disk.transport == "nvme"`
 
 // Values fill in the templates.
 type Values struct {
@@ -77,6 +86,13 @@ type Values struct {
 	// Cilium, when set, makes Cilium the CNI in place of Flannel and kube-proxy, installed
 	// by a Job Talos applies when the cluster starts.
 	Cilium *Cilium
+	// NTPServers go in common/time.yaml; none is DefaultNTP.
+	NTPServers []string
+	// InstallDisk is common/install.yaml's CEL disk selector; empty is DefaultInstallDisk.
+	InstallDisk string
+	// NoControlPlaneWorkloads leaves out controlplane/scheduling.yaml, so control planes
+	// keep the NoSchedule taint.
+	NoControlPlaneWorkloads bool
 	// Tuppr, when set, grants tuppr the Talos API, and with Flux installs it with a
 	// TalosUpgrade and a KubernetesUpgrade.
 	Tuppr *Tuppr
@@ -140,6 +156,14 @@ func Write(root string, v Values) ([]string, error) {
 	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
 	v.BootstrapPath = BootstrapPath
+
+	if len(v.NTPServers) == 0 {
+		v.NTPServers = []string{DefaultNTP}
+	}
+
+	if v.InstallDisk == "" {
+		v.InstallDisk = DefaultInstallDisk
+	}
 
 	trees := map[string]string{"files/machineconfig": v.TalosPath}
 
@@ -216,6 +240,10 @@ func Write(root string, v Values) ([]string, error) {
 			rel := strings.TrimPrefix(p, src+"/")
 			out := path.Join(dest, strings.TrimSuffix(rel, ".tmpl"))
 
+			if v.NoControlPlaneWorkloads && src == "files/machineconfig" && rel == "controlplane/scheduling.yaml" {
+				return nil
+			}
+
 			data, err := files.ReadFile(p)
 			if err != nil {
 				return err
@@ -223,6 +251,12 @@ func Write(root string, v Values) ([]string, error) {
 
 			if strings.HasSuffix(p, ".tmpl") {
 				if data, err = execute(p, data, v); err != nil {
+					return err
+				}
+			}
+
+			if src == "files/machineconfig" {
+				if data, err = machineDefaults(rel, data, v); err != nil {
 					return err
 				}
 			}
@@ -240,6 +274,48 @@ func Write(root string, v Values) ([]string, error) {
 	}
 
 	return written, nil
+}
+
+// The lines of common/ that hold what init asks with --advanced. The files stay plain
+// YAML, so that tests and the lab take them as they are; Write swaps these lines.
+const (
+	ntpLine  = "    - " + DefaultNTP + "\n"
+	diskLine = "    match: " + DefaultInstallDisk + "\n"
+)
+
+// machineDefaults puts v's NTP servers and install disk into common/.
+func machineDefaults(rel string, data []byte, v Values) ([]byte, error) {
+	swap := func(line, with string) ([]byte, error) {
+		if !bytes.Contains(data, []byte(line)) {
+			return nil, fmt.Errorf("scaffold %s: no line %q to put the setting in", rel, strings.TrimSpace(line))
+		}
+
+		return bytes.Replace(data, []byte(line), []byte(with), 1), nil
+	}
+
+	switch rel {
+	case "common/time.yaml":
+		var b strings.Builder
+		for _, server := range v.NTPServers {
+			b.WriteString("    - " + yamlScalar(server) + "\n")
+		}
+
+		return swap(ntpLine, b.String())
+	case "common/install.yaml":
+		return swap(diskLine, "    match: "+yamlScalar(v.InstallDisk)+"\n")
+	}
+
+	return data, nil
+}
+
+// yamlScalar writes s as a YAML scalar: quoted when it must be.
+func yamlScalar(s string) string {
+	out, err := yaml.Marshal(s)
+	if err != nil {
+		return strconv.Quote(s)
+	}
+
+	return strings.TrimSuffix(string(out), "\n")
 }
 
 func execute(name string, data []byte, v Values) ([]byte, error) {
