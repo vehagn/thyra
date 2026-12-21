@@ -39,7 +39,29 @@ jobs:
           export THYRA_WORKSPACE=off
           "$RUNNER_TEMP/thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
             --flux-operator --repo-url https://git.example.com/cluster.git
-          "$RUNNER_TEMP/thyra" render --dir "$RUNNER_TEMP/cluster/talos" --check --throwaway-secrets --all
+          "$RUNNER_TEMP/thyra" render --dir "$RUNNER_TEMP/cluster/machineconfig" --check --throwaway-secrets --all
+      # thyra hardware report on a real (virtual) machine, the runner, as root: it must
+      # find the UUID, disks and links, and thyra hardware check must read it back and run
+      # the scaffold's selectors against it (they may not fit the runner: exit 1 is fine).
+      - name: thyra hardware report and check
+        run: |
+          cd "$RUNNER_TEMP"
+          sudo ./thyra hardware report --name runner -o runner-hardware.yaml
+          cat runner-hardware.yaml
+          grep -qE '^  uuid: "?[0-9a-f-]{36}"?$' runner-hardware.yaml   # SMBIOS, as root
+          grep -qE '^  - id: ' runner-hardware.yaml                       # a disk
+          grep -qE '^  - name: ' runner-hardware.yaml                     # a link
+          set +e
+          THYRA_WORKSPACE=off ./thyra hardware check --dir cluster/machineconfig runner-hardware.yaml 2>&1 | tee check.txt
+          code=${PIPESTATUS[0]}
+          set -e
+          [ "$code" -le 1 ] && grep -q 'install disk' check.txt
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: runner-hardware
+          path: ${{ runner.temp }}/runner-hardware.yaml
+          if-no-files-found: ignore
 
   # The thyra CLI for Linux and macOS: built on every run, attached to a GitHub release
   # for thyra/v* tags, with their sha256 sums.

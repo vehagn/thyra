@@ -161,6 +161,7 @@ thyra sync`,
 			leaf("bundle <folder>", "A folder that runs it on another host (a NAS) with compose", cmdZotBundle),
 			leaf("cluster", "Run it in the cluster: its chart for Flux or helm, its Secret, the mirrors", cmdZotCluster),
 		),
+		hardwareGroup(),
 		leaf("render <machine>...", "Render and validate machine configs", cmdRender),
 		group("cluster", "The Cluster, for scripts",
 			leaf("env", "The Cluster's variables, as shell assignments", cluster("env")),
@@ -195,6 +196,21 @@ thyra sync`,
 	root.SilenceErrors, root.SilenceUsage = true, true
 
 	return root
+}
+
+// hardwareGroup is thyra hardware: what a machine is, read from any Linux it boots, and
+// whether the cluster's config fits it.
+func hardwareGroup() *cobra.Command {
+	report := leaf("report", "On the machine, from any live Linux: its hardware, for its Talos config", cmdHardwareReport)
+	report.Long = strings.TrimSpace(hardwareReportUsage[strings.Index(hardwareReportUsage, "\n"):])
+
+	check := leaf("check <report>...", "Run the cluster's selectors (install disk, links, volumes) against reports", cmdHardwareCheck)
+	check.Long = strings.TrimSpace(hardwareCheckUsage[strings.Index(hardwareCheckUsage, "\n"):])
+
+	g := group("hardware", "A machine's hardware: read it from a live Linux, check the config fits", report, check)
+	g.Aliases = []string{"hw"}
+
+	return g
 }
 
 // nodeGroup is thyra node: a machine's boot media, and its reset.

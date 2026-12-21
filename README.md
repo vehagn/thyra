@@ -37,6 +37,11 @@ $EDITOR machineconfig/common/install.yaml  # which disk Talos installs onto
 thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kubernetes
 ```
 
+Which disk to install on, which port is which and which extensions the CPU and NICs need
+are easiest to answer from the machine itself: boot it into any live Linux and run
+`thyra hardware report` there, then `thyra hardware check` here once the documents are
+written ([Hardware](#hardware)).
+
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
 installer (in the cache, by default) and Flux. An answer it can't use is asked again,
 and a second `thyra init` keeps what the first made and asks only for what is missing.
@@ -331,6 +336,7 @@ thyra/                Thyra (Go): the CLI and the server
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/
+  hardware/           thyra hardware: a machine's hardware from a live Linux, checked against the selectors
   source/             fetching git and verifying signatures
   plan/               what a commit would change, without secrets
   gates/              health gates
@@ -365,6 +371,44 @@ flowchart TB
 *Everything is a command you run. Between commands nothing of Thyra runs, and the
 secrets stay in `.thyra/`. Talos and Kubernetes versions move with tuppr, which Flux runs
 in the cluster: [Upgrades](#upgrades).*
+
+## Hardware
+
+Talos picks its install disk, names its links and loads its drivers by what it finds on
+the machine, through the CEL selectors in your documents. `thyra hardware` finds the same
+things first, from any Linux the machine boots (a Debian or Ubuntu live image, a rescue
+system), so the documents can be written for the hardware and checked against it before
+Talos ever runs there.
+
+```
+# on the machine, booted into a live Linux, with the linux-amd64 (or -arm64) binary
+sudo ./thyra hardware report --name node-1     # node-1-hardware.yaml, and a summary
+
+# on your workstation, in the cluster's repository
+thyra hardware check node-1-hardware.yaml       # exits 1 when something would fail
+```
+
+The report reads the SMBIOS UUID (what Thyra knows the machine by, as Talos decodes it),
+the firmware (UEFI, Secure Boot, Setup Mode), CPU, memory and ECC counters, the TPM (its
+PCR banks and the key types it takes), every disk with its SMART health, every physical
+link, PCI devices with their drivers, and watchdogs. It changes nothing and starts no
+self-test. Disks and links carry the field names of Talos's selectors (`disk.model`,
+`disk.transport`, `link.bus_path`, `link.permanent_addr`) and are read the way Talos
+reads them (the same libraries and sysfs files), so a selector written against the
+report matches on Talos. The kernel's names for disks (`nvme0n1`) are there to recognise
+them by, not to select by: the kernel numbers disks in the order it finds them.
+
+`thyra hardware check` renders the machine's config with throwaway secrets and runs
+Talos's own CEL against the report: the install disk must be exactly one, and not the
+stick the live Linux ran from; each volume's disk selector; each `LinkAliasConfig` must
+match exactly one link (Talos skips one that matches more); the UUID against
+`machines/`, the architecture, Secure Boot and the TPM; system extensions the hardware
+probably wants that the schematic lacks (microcode, GPU drivers, NIC firmware); and disk
+and memory health. A report is matched to its Machine by UUID, else by name; a machine
+not in `machines/` yet is checked as `--role` (controlplane by default) in `--class`.
+
+Serial numbers and MACs are in the report: keep reports out of a public repository if
+that matters to you.
 
 ## Rendering
 
@@ -891,6 +935,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra talos schematic [--id] [--register]`, `keys`, `installer` | the Image Factory schematic; Secure Boot keys; our own installer |
 | `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
+| `thyra hardware report`, `thyra hardware check <report>…` | a machine's hardware, read from a live Linux on it, and whether the cluster's selectors fit it: [Hardware](#hardware) |
 | `thyra render <name>… \| --all` | render and validate machine configs |
 | `thyra plan [--detailed-exitcode]` | what the signed head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled drift check |
 | `thyra status` | the rollout: state, machine, step and gates |
