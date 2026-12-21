@@ -15,8 +15,9 @@ import (
 var (
 	uuidPattern   = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	sha256Pattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
-	// serials and MACs are only recorded for a human to compare, so keep them short and printable
-	labelPattern = regexp.MustCompile(`^[\x21-\x7e]{0,128}$`)
+	// serials and MACs are only recorded for a human to compare, so keep them short and
+	// printable. Spaces count: firmware that was never given a serial says "Default string".
+	labelPattern = regexp.MustCompile(`^[\x20-\x7e]{0,128}$`)
 )
 
 // Server is the HTTP API. Machines call GET /v1/config; the machine list and actions need
@@ -81,6 +82,9 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	if !uuidPattern.MatchString(req.UUID) || !labelPattern.MatchString(req.Serial) ||
 		!labelPattern.MatchString(req.MAC) || len(req.Token) > 256 {
+		// Said in the log: a machine refused here retries for good, and nothing else shows it.
+		s.log.Warn("config request refused: uuid, serial or mac unreadable", "remote", req.RemoteAddr,
+			"uuid", truncate(req.UUID, 64), "serial", truncate(req.Serial, 64), "mac", truncate(req.MAC, 64))
 		http.Error(w, "bad request", http.StatusBadRequest)
 
 		return

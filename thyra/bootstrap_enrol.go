@@ -110,7 +110,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		}
 
 		if _, err := os.Stat(path); err == nil {
-			infof("%s was built with other settings (URL, CA, token, schematic or keys), or before thyra noted them: building it again; flash the new one", filepath.Base(path))
+			infof("%s was built with other settings (URL, CA, token, schematic or keys): building it again; flash the new one", filepath.Base(path))
 		}
 
 		if _, err := buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path); err != nil {

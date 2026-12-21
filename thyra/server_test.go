@@ -261,3 +261,24 @@ func TestNoSerial(t *testing.T) {
 		t.Fatalf("machine: %+v", m)
 	}
 }
+
+// Firmware that was never given a serial number says "Default string" (the Odroid H5's):
+// a space is fine.
+func TestSerialWithSpace(t *testing.T) {
+	e := newTestEnv(t)
+	uuid := "1e000000-4506-43e1-0101-001e0645e144"
+
+	resp, err := http.Get(e.srv.URL + "/v1/config?uuid=" + uuid + "&serial=Default+string&mac=00:1e:06:45:e6:76&token=t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("status %d, want 503 (pending)", resp.StatusCode)
+	}
+
+	if m, ok := e.store.Get(uuid); !ok || m.Serial != "Default string" {
+		t.Fatalf("machine: %+v, %v", m, ok)
+	}
+}
