@@ -382,7 +382,8 @@ func (s *Source) verifySSH(c *object.Commit, armored string) (string, error) {
 
 // verifyPGP checks the commit's OpenPGP signature against the trusted public keys, as
 // git verify-commit does with gpg. A signing subkey counts for its primary key. Expiry and
-// revocation are read at the committer time, like the SSH validity windows; GnuPG's web
+// revocation are read at the committer time (or the signature's, when later), like the
+// SSH validity windows; GnuPG's web
 // of trust plays no part: a key in the list is trusted, any other is not.
 func (s *Source) verifyPGP(c *object.Commit, armored string) (string, error) {
 	encoded := &plumbing.MemoryObject{}
@@ -396,7 +397,14 @@ func (s *Source) verifyPGP(c *object.Commit, armored string) (string, error) {
 	}
 	defer msg.Close()
 
+	// git takes the committer time before gpg signs: a slow agent or a passphrase prompt
+	// dates the signature seconds later, and go-crypto calls a signature from "the future"
+	// expired. So read the key at the later of the two, as gpg does at the signature's.
 	at := c.Committer.When
+	if made, ok := pgpSignedAt(armored); ok && made.After(at) {
+		at = made
+	}
+
 	cfg := &packet.Config{Time: func() time.Time { return at }}
 
 	signer, err := openpgp.CheckArmoredDetachedSignature(s.PGPKeys, msg, strings.NewReader(armored), cfg)
@@ -411,6 +419,26 @@ func (s *Source) verifyPGP(c *object.Commit, armored string) (string, error) {
 	}
 
 	return "", fmt.Errorf("bad signature: %w", err)
+}
+
+// pgpSignedAt is when an armored OpenPGP signature says it was made.
+func pgpSignedAt(armored string) (time.Time, bool) {
+	block, err := armor.Decode(strings.NewReader(armored))
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	p, err := packet.Read(block.Body)
+	if err != nil {
+		return time.Time{}, false
+	}
+
+	sig, ok := p.(*packet.Signature)
+	if !ok {
+		return time.Time{}, false
+	}
+
+	return sig.CreationTime, true
 }
 
 // pgpName is the email of a key's primary identity, else its name, else its fingerprint.

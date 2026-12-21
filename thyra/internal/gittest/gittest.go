@@ -39,12 +39,18 @@ func (s Signer) Sign(_ context.Context, m io.Reader) ([]byte, error) {
 }
 
 // PGPSigner signs commits the way git does with gpg.format=openpgp (the default).
-type PGPSigner struct{ Entity *openpgp.Entity }
+// Later dates the signature after the commit, as a slow gpg-agent or a passphrase prompt
+// does.
+type PGPSigner struct {
+	Entity *openpgp.Entity
+	Later  time.Duration
+}
 
 // Sign returns an armored detached OpenPGP signature.
 func (s PGPSigner) Sign(_ context.Context, m io.Reader) ([]byte, error) {
 	var buf bytes.Buffer
-	if err := openpgp.ArmoredDetachSign(&buf, s.Entity, m, nil); err != nil {
+	cfg := &packet.Config{Time: func() time.Time { return time.Now().Add(s.Later) }}
+	if err := openpgp.ArmoredDetachSign(&buf, s.Entity, m, cfg); err != nil {
 		return nil, err
 	}
 

@@ -6,6 +6,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 
@@ -76,6 +77,28 @@ func TestHeadPGP(t *testing.T) {
 				t.Errorf("PGP signature with only SSH keys: %v", err)
 			}
 		})
+	}
+}
+
+// git takes the committer time before gpg signs: a signature dated a little later (a
+// slow agent, a passphrase prompt) used to be refused as expired.
+func TestHeadPGPSignedLater(t *testing.T) {
+	key, pub := gittest.NewPGPKey(t, "dev@example.com")
+
+	keys, err := LoadPGPKeys(gittest.PGPKeysFile(t, pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := gittest.New(t, formatcfg.SHA1)
+	hash := r.CommitSigned("signed after a prompt", gittest.PGPSigner{Entity: key, Later: 30 * time.Second}, map[string]string{"a.yaml": "a: 1\n"})
+
+	s := &Source{Repo: r.Dir, Branch: "main", PGPKeys: keys}
+	t.Cleanup(func() { s.Close() })
+
+	head, err := s.Head(context.Background(), "")
+	if err != nil || head.Hash != hash {
+		t.Fatalf("head: %+v, %v", head, err)
 	}
 }
 
