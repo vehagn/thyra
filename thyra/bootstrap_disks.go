@@ -75,7 +75,24 @@ func (b *bootstrapper) afterInstall(ctx context.Context) error {
 			continue
 		}
 
-		hw, err := readInstalledHardware(ctx, bundle, name, m.Address)
+		// Talos answers on its certificates before the reboot into what it installed
+		// too: wait until it runs from its disk.
+		var hw *machineHardware
+
+		err := poll(ctx, name+" runs from its install disk", 15*time.Minute, 10*time.Second, func(ctx context.Context) (bool, error) {
+			h, err := readInstalledHardware(ctx, bundle, name, m.Address)
+			if err != nil {
+				return false, err
+			}
+
+			if h.installedOn == "" {
+				return false, errors.New("no system disk yet")
+			}
+
+			hw = h
+
+			return true, nil
+		})
 		if err != nil {
 			warnf("couldn't read %s's hardware from its Talos API (%v): left as it is", name, err)
 

@@ -237,8 +237,9 @@ for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
 # Once installed, bootstrap read each machine's hardware over the cluster's certificates.
-grep -q "node-1's hardware" "$WALK_DIR/bootstrap.log" && ! grep -q "couldn't read .*'s hardware" "$WALK_DIR/bootstrap.log" \
-  || die "bootstrap didn't read the installed machines' hardware"
+if ! grep -q "node-1's hardware" "$WALK_DIR/bootstrap.log" || grep -q "couldn't read .*'s hardware" "$WALK_DIR/bootstrap.log"; then
+  die "bootstrap didn't read the installed machines' hardware"
+fi
 if [ "$WALK_ADDRESSES" = static ]; then
   # Static addresses: once installed, bootstrap read each lease from Talos over the
   # cluster's certificates (no guess), Thyra rolled it out before bootstrap ended,
@@ -364,7 +365,7 @@ fi
 
 if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
   step "9. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
-  last=$(cd "$repo/machineconfig/machines" && ls ./*.yaml | sort | tail -1 | xargs basename | sed 's/\.yaml$//')
+  last=$(find "$repo/machineconfig/machines" -name '*.yaml' -printf '%f\n' | sort | tail -1 | sed 's/\.yaml$//')
   run talos extensions add binfmt-misc --machine "$last" --yes
   [ "$(yq '.spec.extensions[0]' "$repo/machineconfig/machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
