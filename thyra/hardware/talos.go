@@ -16,13 +16,13 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 )
 
-// FromTalos reads a report from a Talos machine's API: what Talos in maintenance mode
-// shows without a certificate (SMBIOS, PCI devices, disks, links, Secure Boot). A
+// FromTalos reads a report from a Talos machine's API (SMBIOS, PCI devices, disks, links,
+// Secure Boot). A
 // device's driver is the one Talos's own kernel bound, so a device whose driver only an
 // extension brings has none here. What it can't read is left out, with a note.
 func FromTalos(ctx context.Context, st state.State, name string) (*Report, error) {
 	r := New(name)
-	r.Collected = Collected{At: time.Now().UTC(), OS: "Talos (maintenance mode)", Root: true}
+	r.Collected = Collected{At: time.Now().UTC(), OS: "Talos", Root: true}
 	r.System.Arch = "amd64"
 
 	if si, err := safe.StateGetByID[*talosHW.SystemInformation](ctx, st, talosHW.SystemInformationID); err == nil {

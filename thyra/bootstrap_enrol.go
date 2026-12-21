@@ -9,7 +9,6 @@ import (
 	"maps"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,7 +21,6 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
-	"go.yaml.in/yaml/v4"
 )
 
 // nodeNames are the machines to wait for, from --nodes.
@@ -403,16 +401,8 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 		}
 	}
 
-	hw, err := b.hardwareStep(ctx, names, roles, found)
-	if err != nil {
-		return err
-	}
-
-	static, err := b.staticAddresses(ctx, names, found, hw)
-	if err != nil {
-		return err
-	}
-
+	// Their hardware and network are read once they are installed, over the cluster's
+	// own certificates (afterInstall): Talos opens no API while it waits for its config.
 	section("Machines in %s/machines", b.w.Path())
 
 	var firstCP string
@@ -423,34 +413,12 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 		address := m.RemoteAddr
 
-		var (
-			patches []yaml.Node
-			exts    []string
-		)
-
-		if h := hw[n]; h != nil {
-			patches = append(patches, h.patches...)
-			exts = h.extensions
-		}
-
-		if s, ok := static[n]; ok {
-			address = s.address.Addr().String()
-
-			more, err := staticPatches(n, s)
-			if err != nil {
-				return err
-			}
-
-			patches = append(patches, more...)
-		}
-
 		if role == v1alpha1.RoleControlPlane && firstCP == "" {
 			firstCP = address
 		}
 
 		doc := v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
 			Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: address,
-			Extensions: exts, Patches: patches,
 		})
 
 		data, err := v1alpha1.Marshal(doc)
@@ -463,16 +431,7 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 			return err
 		}
 
-		what := fmt.Sprintf("%s at %s", role, address)
-		if s, ok := static[n]; ok {
-			what = fmt.Sprintf("%s at %s, static (gateway %s)", role, s.address, s.gateway)
-		}
-
-		if len(exts) > 0 {
-			what += ", its own " + strings.Join(exts, ", ")
-		}
-
-		item(filepath.Join(render.MachinesFolder, n+".yaml"), what)
+		item(filepath.Join(render.MachinesFolder, n+".yaml"), fmt.Sprintf("%s at %s", role, address))
 	}
 
 	if b.inv.Cluster.Endpoint == "" && firstCP != "" {
@@ -487,73 +446,73 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 		return err
 	}
 
-	if err := b.reload(); err != nil {
-		return err
-	}
+	b.enrolled = append(b.enrolled, names...)
 
-	// A machine with extensions of its own installs its own installer: there before it
-	// fetches its config.
-	if slices.ContainsFunc(names, func(n string) bool { return hw[n] != nil && len(hw[n].extensions) > 0 }) {
-		return b.installer(ctx)
-	}
-
-	return nil
+	return b.reload()
 }
 
-// staticAddresses asks each new machine's static address, when the cluster wants them:
-// the defaults are what DHCP gave it on the link it reached Thyra from, which Talos in
-// maintenance mode tells without a certificate.
-func (b *bootstrapper) staticAddresses(ctx context.Context, names []string, found map[string]Machine, hw map[string]*machineHardware) (map[string]staticNet, error) {
+// staticAddresses asks each newly installed machine's static address, when the cluster
+// wants them, and writes it into its Machine: the defaults are what DHCP gave it on the
+// link it reached Thyra from, read over the cluster's own certificates. Talos applies it
+// without a reboot.
+func (b *bootstrapper) staticAddresses(hw map[string]*machineHardware) error {
 	if !b.inv.Spec.Network.Static() {
-		return nil, nil
+		return nil
 	}
 
 	section("Static addresses")
-	hintf("each machine keeps the address it gets here: reserve it in your DHCP server, or pick one outside its pool")
-
-	out := map[string]staticNet{}
+	hintf("each machine keeps the address it got here: reserve it in your DHCP server, or pick one outside its pool")
 
 	var prev *staticNet
 
-	for _, n := range names {
-		m := found[n]
-
-		ip, err := netip.ParseAddr(m.RemoteAddr)
-		if err != nil {
-			return nil, fmt.Errorf("%s: address %q: %w", n, m.RemoteAddr, err)
+	for _, n := range b.enrolled {
+		m, ok := b.inv.Machine(n)
+		if !ok {
+			continue
 		}
 
-		var l lease
+		h := hw[n]
+		if h == nil || h.lease.link == "" {
+			warnf("couldn't read %s's network: give it one later with %s", n, code("thyra node address "+n))
 
-		if h := hw[n]; h != nil && h.lease.link != "" {
-			l = h.lease
-		} else if l, err = maintenanceLease(ctx, ip); err != nil {
-			warnf("couldn't read %s's network from its Talos API (%v): guessing /24 on the link with MAC %s", n, err, m.MAC)
-			l = lease{mac: m.MAC, address: netip.PrefixFrom(ip, 24)}
+			continue
 		}
 
+		l := h.lease
 		// The link's own name (common/links.yaml), else one the patches name by MAC.
-		if h := hw[n]; h != nil {
-			l.alias = h.aliases[l.link]
-		}
+		l.alias = h.aliases[l.link]
 
 		if l.mac == "" {
-			return nil, fmt.Errorf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", n)
+			warnf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", n)
+
+			continue
 		}
 
 		s, err := askStatic(b.p, n, l, prev)
 		if err != nil {
-			return nil, err
+			return err
 		}
 
-		if h := hw[n]; h != nil && s.alias == "" && slices.Contains(slices.Collect(maps.Values(h.aliases)), staticLink) {
+		if s.alias == "" && slices.Contains(slices.Collect(maps.Values(h.aliases)), staticLink) {
 			s.aliasName = "static0"
 		}
 
-		out[n], prev = s, &s
+		file := machineFile(b.w.ClusterDir(), n)
+		if err := setMachineStatic(file, n, s); err != nil {
+			return err
+		}
+
+		item(relPath(b.w, file), fmt.Sprintf("%s, static (gateway %s)", s.address, s.gateway))
+
+		if s.address.Addr().String() != m.Address && b.inv.Cluster.Endpoint != "" {
+			warnf("%s moves from %s: if cluster.yaml's endpoint (%s) names the old address, change it in the same commit",
+				n, m.Address, b.inv.Cluster.Endpoint)
+		}
+
+		prev = &s
 	}
 
-	return out, nil
+	return nil
 }
 
 // newControlPlanes is how many of the new machines become control planes. --controlplanes

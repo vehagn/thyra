@@ -114,7 +114,8 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hw := &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}}
+	// Talos took the Micron (nvme0n1): the default selector picks both NVMe drives.
+	hw := &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}, installedOn: "nvme0n1"}
 
 	// The default selector picks both NVMe drives: 9 is no disk, 3 the Kingston (after
 	// mmcblk0 and nvme0n1). Then
@@ -182,7 +183,9 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Fatalf("patches: %d, %v", len(patches), err)
 	}
 
-	if err := b.checkInstallDisk("hilbert", render.RoleControlPlane, "", hw, false); err != nil {
+	// The selector now picks the Kingston, and Talos runs from it.
+	hw.installedOn = "nvme1n1"
+	if err := b.checkInstallDisk("hilbert", render.RoleControlPlane, "", hw); err != nil {
 		t.Error(err)
 	}
 }

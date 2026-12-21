@@ -178,6 +178,11 @@ type bootstrapper struct {
 
 	inv    *render.Inventory
 	client *client
+	// enrolled are the machines this run enrolled: afterInstall reads their hardware.
+	enrolled []string
+	// synced is the commit afterInstall made, which Thyra here rolls out before the
+	// bootstrap ends; empty if it made none.
+	synced string
 }
 
 func (b *bootstrapper) run(ctx context.Context) error {
@@ -230,7 +235,15 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	if err := b.afterInstall(ctx); err != nil {
+		return err
+	}
+
 	if err := b.etcd(ctx); err != nil {
+		return err
+	}
+
+	if err := b.waitSynced(ctx); err != nil {
 		return err
 	}
 

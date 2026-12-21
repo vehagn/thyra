@@ -147,28 +147,29 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> hw[each machine's hardware, read in maintenance mode:<br/>system, CPU, memory, Secure Boot, disks, links]
-  hw --> dk{install selector picks<br/>exactly one of its disks?}
-  dk -- "none or several, on a terminal" --> dkp[/Which disk does Talos install on? a number<br/>selector by model, else bus path, into common/install.yaml/]
+  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
+  add --> install
+  install[machines fetch their configs,<br/>install and reboot; wait for Talos]
+  install --> hw["each machine this run enrolled: its hardware, read over the cluster's certificates<br/>(Talos opens no API before it has a config):<br/>system, CPU, memory, Secure Boot, disks and the one it installed on, links"]
+  hw --> dk{install selector picks exactly<br/>the disk Talos took?}
+  dk -- "no, on a terminal" --> dkp[/Which disk should Talos install on? a number, default the one it took<br/>selector by model, else bus path, into common/install.yaml;<br/>another disk: reset and re-enrol to move it/]
   dkp --> lk
-  dk -- "none or several, --yes" --> dkx[stop, listing its disks:<br/>narrow the selector, commit, run again;<br/>the machines keep waiting]
-  dk -- "one, or hardware unreadable (warning)" --> lk{common/links.yaml?}
+  dk -- "no, --yes" --> dky[selector for the disk it took] --> lk
+  dk -- "yes, or hardware unreadable (warning)" --> lk{common/links.yaml?}
   lk -- no, on a terminal --> lkn[/a name per link, lan for the one that reached Thyra<br/>LinkAliasConfig by bus path into common/links.yaml/]
   lk -- yes --> lkm[the machine's links get those names by bus path]
   lkn --> ext
   lkm --> ext{extensions the hardware wants<br/>and the schematic lacks?}
-  ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions;<br/>installers built again/]
+  ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions;<br/>installers built/]
   ext -- no --> wd
   exta --> wd{common/watchdog.yaml?}
   wd -- no, on a terminal --> wda[/Use the hardware watchdog? default yes/]
   wd -- yes --> st
   wda --> st{spec.network.addresses<br/>static?}
-  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos in maintenance mode;<br/>asked again until valid/]
-  sta --> add
-  st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above;<br/>a machine with its own extensions: its installer built]
-  add --> install
-  install[machines fetch their configs,<br/>install and reboot; wait for Talos]
-  install --> etcdq{etcd bootstrapped?}
+  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read over the certificates;<br/>asked again until valid; into its Machine/]
+  sta --> hwc
+  st -- no --> hwc[signed commit of what changed;<br/>Thyra here rolls it out once Kubernetes runs]
+  hwc --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> k8s
   etcdq -- yes --> k8s
   k8s[wait until Kubernetes answers with every node;<br/>Flux's pull secret if needed] --> boot
@@ -178,7 +179,7 @@ flowchart TD
   fluxp -- no --> fpush[/Push it now? Y/n<br/>--yes pushes; --no-push: no/]
   fpush -- yes --> ready
   fpush -- no --> fwait[Flux waits: push, then run<br/>thyra bootstrap again] --> ready
-  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig]
+  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig] --> syn[wait until Thyra here has rolled out<br/>the hardware step's commit] --> lock
   k8s --> lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```
 

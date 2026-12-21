@@ -235,10 +235,14 @@ mapfile -t addrs < <(cd "$repo/machineconfig/machines" && for f in *.yaml; do yq
 for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
+# Once installed, bootstrap read each machine's hardware over the cluster's certificates.
+grep -q "node-1's hardware" "$WALK_DIR/bootstrap.log" && ! grep -q "couldn't read .*'s hardware" "$WALK_DIR/bootstrap.log" \
+  || die "bootstrap didn't read the installed machines' hardware"
 if [ "$WALK_ADDRESSES" = static ]; then
-  # Static addresses: bootstrap read each lease from Talos in maintenance mode (no guess),
+  # Static addresses: once installed, bootstrap read each lease from Talos over the
+  # cluster's certificates (no guess), Thyra rolled it out before bootstrap ended,
   # and each Machine names its link by MAC, with the address, gateway and DNS.
-  ! grep -q "couldn't read .*'s network" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read a machine's lease in maintenance mode"
+  ! grep -q "couldn't read .*'s \(network\|hardware\)" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read an installed machine's lease"
   for f in "$repo"/machineconfig/machines/*.yaml; do
     [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
       && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \

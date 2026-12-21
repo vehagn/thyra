@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -13,12 +12,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cosi-project/runtime/pkg/safe"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // errInstallDisk stops bootstrap before a machine gets a config whose install selector
@@ -41,21 +46,38 @@ type machineHardware struct {
 	// extensions are the machine's own, on top of the cluster's.
 	extensions []string
 	patches    []yaml.Node
+	// installedOn is the disk Talos installed on (its kernel name), once installed.
+	installedOn string
 }
 
-// hardwareStep reads each new machine's hardware from Talos in maintenance mode, before
-// it gets any config, and settles what depends on it: the disk Talos installs on, names
-// for the links, and the system extensions and watchdog the hardware wants. A machine
-// whose hardware can't be read is let through with a warning.
-func (b *bootstrapper) hardwareStep(ctx context.Context, names []string, roles map[string]string, found map[string]Machine) (map[string]*machineHardware, error) {
+// afterInstall reads the hardware and network of each machine this run enrolled, once it
+// is installed and answers on the cluster's own certificates (Talos opens no API while it
+// waits for its config), and settles what depends on them: the install disk selector, names
+// for the links, the extensions and watchdog the hardware wants, and static addresses. It
+// commits what it wrote; Thyra here rolls that out (waitSynced): link names, the watchdog
+// and addresses without a reboot, extensions as a reinstall. A machine whose hardware
+// can't be read is let through with a warning.
+func (b *bootstrapper) afterInstall(ctx context.Context) error {
+	if len(b.enrolled) == 0 {
+		return nil
+	}
+
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	if err != nil {
+		return err
+	}
+
 	out := map[string]*machineHardware{}
 
-	for _, name := range names {
-		m := found[name]
+	for _, name := range b.enrolled {
+		m, ok := b.inv.Machine(name)
+		if !ok {
+			continue
+		}
 
-		hw, err := readMachineHardware(ctx, name, m.RemoteAddr)
+		hw, err := readInstalledHardware(ctx, bundle, name, m.Address)
 		if err != nil {
-			warnf("couldn't read %s's hardware from its Talos API (%v): not checking where it installs", name, err)
+			warnf("couldn't read %s's hardware from its Talos API (%v): left as it is", name, err)
 
 			continue
 		}
@@ -65,47 +87,98 @@ func (b *bootstrapper) hardwareStep(ctx context.Context, names []string, roles m
 		section("%s's hardware", name)
 		showHardware(hw)
 
-		if err := b.pickInstallDisk(name, roles[name], m.UUID, hw); err != nil {
-			return nil, err
+		if err := b.pickInstallDisk(name, m.Role, m.UUID, hw); err != nil {
+			return err
 		}
 
 		if err := b.nameLinks(name, hw); err != nil {
-			return nil, err
+			return err
 		}
 	}
 
-	// A selector picked for one machine must still pick one disk on the others.
-	for _, name := range names {
-		if hw := out[name]; hw != nil {
-			if err := b.checkInstallDisk(name, roles[name], found[name].UUID, hw, false); err != nil {
-				return nil, err
+	if len(out) == 0 {
+		return nil
+	}
+
+	before := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
+
+	if err := b.suggestExtensions(ctx, out); err != nil {
+		return err
+	}
+
+	if err := b.suggestWatchdog(out); err != nil {
+		return err
+	}
+
+	ownExtensions := false
+
+	for _, name := range sortedKeys(out) {
+		hw := out[name]
+		file := machineFile(b.w.ClusterDir(), name)
+
+		if len(hw.extensions) > 0 {
+			if err := editList(file, machineExtensionsPath, hw.extensions, nil); err != nil {
+				return err
+			}
+
+			item(relPath(b.w, file), "its own "+strings.Join(hw.extensions, ", "))
+
+			ownExtensions = true
+		}
+
+		if len(hw.patches) > 0 {
+			if err := appendPatches(file, hw.patches); err != nil {
+				return err
 			}
 		}
 	}
 
-	if err := b.suggestExtensions(ctx, out); err != nil {
-		return nil, err
+	if err := b.staticAddresses(out); err != nil {
+		return err
 	}
 
-	if err := b.suggestWatchdog(out); err != nil {
-		return nil, err
+	if err := b.reload(); err != nil {
+		return err
 	}
 
-	return out, nil
+	// New extensions are a new installer: there before Thyra reinstalls from it.
+	if ownExtensions || len(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions) != len(before) {
+		if err := b.installer(ctx); err != nil {
+			return err
+		}
+	}
+
+	head, _ := b.g.run("rev-parse", "HEAD")
+
+	if err := b.commitAndPush("thyra bootstrap: hardware of " + strings.Join(sortedKeys(out), ", ")); err != nil {
+		return err
+	}
+
+	if now, _ := b.g.run("rev-parse", "HEAD"); now != head {
+		b.synced = now
+		hintf("Thyra here rolls this out once Kubernetes runs; thyra bootstrap waits for it")
+	}
+
+	return nil
 }
 
-// readMachineHardware asks a machine in maintenance mode, which answers without a client
-// certificate (and has none of its own to check yet).
-func readMachineHardware(ctx context.Context, name, address string) (*machineHardware, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+// readInstalledHardware asks an installed machine over the cluster's own certificates.
+func readInstalledHardware(ctx context.Context, bundle *secrets.Bundle, name, address string) (*machineHardware, error) {
+	cfg, err := rollout.AdminTalosConfig(bundle, []string{address})
+	if err != nil {
+		return nil, err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	c, err := talosclient.New(ctx, talosclient.WithEndpoints(address),
-		talosclient.WithTLSConfig(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec // maintenance mode has no certificate to check yet
+	c, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(address))
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
+
+	ctx = talosclient.WithNode(ctx, address)
 
 	rep, err := hardware.FromTalos(ctx, c.COSI, name)
 	if err != nil {
@@ -113,6 +186,10 @@ func readMachineHardware(ctx context.Context, name, address string) (*machineHar
 	}
 
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
+
+	if sd, err := safe.StateGetByID[*block.SystemDisk](ctx, c.COSI, block.SystemDiskID); err == nil {
+		hw.installedOn = sd.TypedSpec().DiskID
+	}
 
 	if ip, err := netip.ParseAddr(address); err == nil {
 		if l, err := readLease(ctx, c.COSI, ip); err == nil {
@@ -230,9 +307,9 @@ func (b *bootstrapper) installDisks(name, role, uuid string, disks []hardware.Di
 	return expr, matched, nil
 }
 
-// checkInstallDisk says whether the selector picks exactly one of the machine's disks;
-// say: print the one it picks.
-func (b *bootstrapper) checkInstallDisk(name, role, uuid string, hw *machineHardware, say bool) error {
+// checkInstallDisk says what the selector picks among the machine's disks, and whether
+// that is the disk Talos installed on.
+func (b *bootstrapper) checkInstallDisk(name, role, uuid string, hw *machineHardware) error {
 	expr, matched, err := b.installDisks(name, role, uuid, hw.report.Disks)
 
 	switch {
@@ -240,60 +317,57 @@ func (b *bootstrapper) checkInstallDisk(name, role, uuid string, hw *machineHard
 		return err
 	case expr == "":
 		return nil
-	case len(matched) == 1:
-		if say {
-			okf("Talos installs on %s, and wipes it", hardware.DescribeDisk(matched[0]))
-		}
+	case len(matched) == 1 && (hw.installedOn == "" || matched[0].ID == hw.installedOn):
+		okf("Talos installed on %s", hardware.DescribeDisk(matched[0]))
 
 		return nil
+	case len(matched) == 1:
+		warnf("%s: %s picks %s, but Talos runs from %s", name, expr, matched[0].ID, hw.installedOn)
 	case len(matched) == 0:
 		warnf("%s: %s matches none of its disks", name, expr)
 	default:
-		warnf("%s: %s matches %d of its disks, and Talos would wipe the first", name, expr, len(matched))
+		warnf("%s: %s matches %d of its disks: Talos took the first by kernel name", name, expr, len(matched))
 	}
-
-	hintf("narrow it in %s/%s (by model, or bus path), commit it, and run %s again: the machines keep waiting",
-		b.w.Path(), installFile, code("thyra bootstrap"))
 
 	return errInstallDisk
 }
 
-// pickInstallDisk asks which disk Talos installs on when the selector doesn't pick
-// exactly one, and writes a selector for it by model into common/install.yaml: the same
-// on every machine with that disk, never by serial.
+// pickInstallDisk checks the install selector against the disks of a machine that has
+// installed: when it doesn't pick exactly the disk Talos took, you pick the disk (the one
+// it took, by default; with --yes, that one), and a selector for it by model goes into
+// common/install.yaml, the same on every machine with that disk, never by serial. Picking
+// another disk than the one it took says how to move it there.
 func (b *bootstrapper) pickInstallDisk(name, role, uuid string, hw *machineHardware) error {
-	expr, matched, err := b.installDisks(name, role, uuid, hw.report.Disks)
-	if err != nil {
+	if err := b.checkInstallDisk(name, role, uuid, hw); !errors.Is(err, errInstallDisk) {
 		return err
 	}
 
-	if expr == "" || len(matched) == 1 || !b.p.interactive() {
-		return b.checkInstallDisk(name, role, uuid, hw, true)
-	}
-
-	what := "none"
-	if len(matched) > 1 {
-		what = fmt.Sprintf("%d", len(matched))
-	}
-
-	hintf("%s picks %s of these", expr, what)
-
 	disks := hw.report.Disks
-	options := make([]choice, len(disks))
+	pick := hw.installedOn
 
-	for i, d := range disks {
-		options[i] = choice{d.ID, strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")}
-	}
+	if b.p.interactive() {
+		options := make([]choice, len(disks))
 
-	var pick string
+		for i, d := range disks {
+			options[i] = choice{d.ID, strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")}
+		}
 
-	for pick == "" {
-		if pick, err = b.p.choose("Which disk does Talos install on? It wipes it", options, ""); err != nil {
-			return err
+		var err error
+
+		for pick = ""; pick == ""; {
+			if pick, err = b.p.choose("Which disk should Talos install on? It wipes it", options, hw.installedOn); err != nil {
+				return err
+			}
 		}
 	}
 
 	i := slices.IndexFunc(disks, func(d hardware.Disk) bool { return d.ID == pick })
+	if i < 0 {
+		warnf("%s: narrow the selector in %s/%s by hand (by model, or bus path), before more machines install",
+			name, b.w.Path(), installFile)
+
+		return nil
+	}
 
 	sel, err := diskSelector(disks[i], disks)
 	if err != nil {
@@ -310,7 +384,13 @@ func (b *bootstrapper) pickInstallDisk(name, role, uuid string, hw *machineHardw
 		return err
 	}
 
-	return b.checkInstallDisk(name, role, uuid, hw, true)
+	if hw.installedOn != "" && pick != hw.installedOn {
+		warnf("%s runs from %s: to move it to %s, %s, remove its Machine (%s), commit, and run %s again",
+			name, hw.installedOn, pick, code("thyra node reset "+name+" --graceful=false"),
+			code("git rm "+filepath.Join(b.w.Path(), render.MachinesFolder, name+".yaml")), code("thyra bootstrap"))
+	}
+
+	return nil
 }
 
 // diskSelector is a CEL selector that picks d alone among disks, true on every machine
@@ -356,4 +436,73 @@ func setInstallSelector(file, sel string) error {
 	out := append(append(append([]byte{}, data[:loc[3]]...), sel...), data[loc[1]:]...)
 
 	return os.WriteFile(file, out, 0o644)
+}
+
+// appendPatches appends Talos documents to a Machine's spec.patches.
+func appendPatches(file string, nodes []yaml.Node) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+
+	spec := mapValue(doc.Content[0], "spec")
+	if spec == nil {
+		return fmt.Errorf("%s: no spec", file)
+	}
+
+	patches := mapValue(spec, "patches")
+	if patches == nil {
+		patches = &yaml.Node{Kind: yaml.SequenceNode}
+		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "patches"}, patches)
+	}
+
+	patches.Style = 0
+
+	for i := range nodes {
+		patches.Content = append(patches.Content, &nodes[i])
+	}
+
+	return writeYAML(file, &doc)
+}
+
+// waitSynced waits until Thyra here has rolled out the commit afterInstall made: what the
+// hardware step wrote reaches the machines before the bootstrap ends.
+func (b *bootstrapper) waitSynced(ctx context.Context) error {
+	if b.synced == "" {
+		return nil
+	}
+
+	section("Rolling out the hardware step")
+
+	dir := state.Dir(b.w.File(workspace.StateDir))
+	last := ""
+
+	return poll(ctx, "Thyra rolls out "+b.synced[:min(12, len(b.synced))], b.o.timeout, 10*time.Second, func(context.Context) (bool, error) {
+		st, err := dir.Load()
+		if err != nil {
+			return false, err
+		}
+
+		if st.Applied != nil && st.Applied.Commit == b.synced {
+			return true, nil
+		}
+
+		if r := st.Rollout; r != nil && r.Commit == b.synced {
+			if now := r.Phase + " " + r.Node + " " + r.Step; now != last {
+				last = now
+				hintf("%s", strings.TrimSpace(now))
+			}
+
+			if r.Phase == state.PhaseFailed {
+				return false, fmt.Errorf("the rollout failed: %s (thyra status says more)", r.Error)
+			}
+		}
+
+		return false, nil
+	})
 }

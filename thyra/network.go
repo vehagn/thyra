@@ -3,18 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/cosi-project/runtime/pkg/state"
-	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"go.yaml.in/yaml/v4"
@@ -43,22 +40,6 @@ type staticNet struct {
 	address   netip.Prefix
 	gateway   netip.Addr
 	dns       []netip.Addr
-}
-
-// maintenanceLease reads the lease of a machine in maintenance mode, which answers
-// without a client certificate (and has none of its own to check yet).
-func maintenanceLease(ctx context.Context, ip netip.Addr) (lease, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-
-	c, err := talosclient.New(ctx, talosclient.WithEndpoints(ip.String()),
-		talosclient.WithTLSConfig(&tls.Config{InsecureSkipVerify: true})) //nolint:gosec // maintenance mode has no certificate to check yet
-	if err != nil {
-		return lease{}, err
-	}
-	defer c.Close()
-
-	return readLease(ctx, c.COSI, ip)
 }
 
 // readLease finds the link that holds ip, its MAC, the address's prefix, the default

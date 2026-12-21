@@ -76,25 +76,29 @@ edit the documents for your hardware.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token.
-4. It reads each machine's hardware from Talos before handing it a config (maintenance
-   mode answers without a certificate) and shows it: system, CPU, memory, Secure Boot,
-   disks and links. When the install disk selector picks none or several of its disks
-   (Talos wipes the first by kernel name), you pick one by number, and bootstrap writes a
-   selector by model into `common/install.yaml`, true on every machine built the same. On
-   the first machine it asks names for the links (`lan`, `ceph`) and writes them as
-   `LinkAliasConfig`s by PCI bus path into `common/links.yaml`. It offers the system
+4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
+   sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
+5. Thyra hands each machine in git its config, and they install.
+6. Once each new machine answers on the cluster's own certificates, bootstrap reads its
+   hardware from Talos and shows it: system, CPU, memory, Secure Boot, disks (and which
+   one Talos installed on) and links. (Talos opens no API while it waits for its config,
+   so nothing can be read before.) When the install disk selector picks none or several
+   of its disks (Talos took the first by kernel name), you pick one by number, the one it
+   took by default, and bootstrap writes a selector by model into `common/install.yaml`,
+   true on every machine built the same; picking another says how to move the machine
+   there (reset, re-enrol). On the first machine it asks names for the links (`lan`,
+   `ceph`) and writes them as `LinkAliasConfig`s by PCI bus path into `common/links.yaml`. It offers the system
    extensions the hardware wants and the schematic lacks (CPU microcode, `i915` for an
    Intel GPU, NIC firmware): one every machine of a new cluster wants goes to
    `cluster.yaml`, one only some want goes to those machines alone (their `Machine`'s
    `spec.extensions`); it builds the installers again with them. And it offers the hardware
-   watchdog (`common/watchdog.yaml`). With `--yes` it asks nothing and only stops when the
-   selector doesn't pick exactly one disk.
-   It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
-   sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
-   With `--addresses static` it first asks each machine's address, gateway and DNS
-   servers (what DHCP gave it are the defaults): [Addresses](#addresses-dhcp-or-static).
-5. Thyra hands each machine in git its config, and they install.
-6. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
+   watchdog (`common/watchdog.yaml`). With `--addresses static` it asks each machine's
+   address, gateway and DNS servers (what DHCP gave it are the defaults):
+   [Addresses](#addresses-dhcp-or-static). With `--yes` it asks nothing and writes a
+   selector for the disk Talos took. It commits all that, and Thyra here rolls it out
+   once Kubernetes runs: link names, the watchdog and addresses without a reboot, new
+   extensions as a reinstall. The bootstrap waits for that before it ends.
+7. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
    Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)). Then it waits
    for every node to be Ready, and writes `.thyra/talosconfig` and
    `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
@@ -717,8 +721,9 @@ Thyra reaches a machine at the address in its Machine, and the cluster's endpoin
 the first control plane's, so a machine must keep its address. With
 `spec.network.addresses: dhcp` (the default) that is your DHCP server's job: reserve one
 per machine. With `static` (`thyra init --addresses static`), bootstrap asks each new
-machine's address, gateway and DNS servers when it enrols. It reads what DHCP gave it
-from Talos in maintenance mode, which also says which link that came in on: the link
+machine's address, gateway and DNS servers once it has installed on DHCP. It reads what
+DHCP gave it from Talos, over the cluster's own certificates, which also says which link
+that came in on: the link
 holding the address Thyra saw the machine from. Those are the defaults. Then it writes
 them into the Machine's `spec.patches`:
 
