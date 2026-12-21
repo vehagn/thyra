@@ -423,3 +423,13 @@ func (h *prettyHandler) Handle(_ context.Context, r slog.Record) error {
 
 	return nil
 }
+
+// truncate shortens s to at most n runes, marking the cut with "...".
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+
+	return string(r[:n]) + "..."
+}

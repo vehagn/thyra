@@ -372,3 +372,27 @@ func shortHash(h string) string {
 
 	return h
 }
+
+// status is the rollout view of a plan: the sync in progress if there is one, or the
+// last sync of the planned commit, otherwise what the plan says is waiting.
+func status(st *state.State, p *plan.Plan) *state.Rollout {
+	if r := st.Rollout; r != nil {
+		switch r.Phase {
+		case state.PhaseRunning, state.PhaseBlocked:
+			return r
+		case state.PhaseDone, state.PhaseFailed:
+			// The last sync of this very commit: its outcome says more than the plan,
+			// which still lists machines that were skipped because they hadn't enrolled.
+			if p.Commit != nil && r.Commit == p.Commit.Hash {
+				return r
+			}
+		}
+	}
+
+	r := &state.Rollout{Phase: p.Phase, Gates: p.Gates, Error: p.Error, Updated: p.At}
+	if p.Commit != nil {
+		r.Commit = p.Commit.Hash
+	}
+
+	return r
+}
