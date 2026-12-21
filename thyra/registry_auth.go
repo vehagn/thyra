@@ -140,7 +140,8 @@ func readRegistryAuth(file string) ([]render.Document, error) {
 }
 
 // saveRegistryLogin keeps a login for host in file (a registry-auth.yaml), replacing an
-// earlier one for the same host. Machines get it in their configs, lent with the bundle.
+// earlier one for the same host. Machines get it in their configs: thyra serve and
+// thyra sync hold it with the secrets bundle.
 func saveRegistryLogin(file, host, user, password string) error {
 	docs, err := readLogins(file)
 	if err != nil {
@@ -208,7 +209,7 @@ func askRegistryLogin(p *prompter, file, host string) error {
 		return err
 	}
 
-	item(file, "the machines' login for "+host+"; lent with the secrets bundle, never in git")
+	item(file, "the machines' login for "+host+"; kept with the secrets bundle, never in git")
 
 	return nil
 }
@@ -258,7 +259,7 @@ func cmdRegistryLogin(args []string) error {
 		return err
 	}
 
-	item(file, "the machines' login for "+host+"; lent with the secrets bundle, never in git")
+	item(file, "the machines' login for "+host+"; kept with the secrets bundle, never in git")
 
 	return nil
 }

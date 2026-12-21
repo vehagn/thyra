@@ -20,10 +20,6 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-func loadBundle(file string) (*secrets.Bundle, error) {
-	return secrets.LoadBundle(file)
-}
-
 // errStop, wrapped in a check's error, ends a poll at once: waiting longer won't help.
 var errStop = errors.New("giving up")
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"flag"
-	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -229,27 +228,27 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 }
 
 // watcher keeps the latest plan for thyra serve, refreshing it on an interval. While serve
-// holds the secrets bundle (vault), it also acts on the plan: it approves machines listed
+// holds the secrets bundle, it also acts on the plan: it approves machines listed
 // in git that are waiting to enrol, and syncs, which adopts them once they have
 // installed. It runs only as long as thyra serve or thyra bootstrap does, on this machine.
 type watcher struct {
 	planner  *plan.Planner
 	interval time.Duration
 	log      *slog.Logger
-	// opts reaches the cluster for syncs; vault and store may be nil, and then the
+	// opts reaches the cluster for syncs; secrets and store may be nil, and then the
 	// watcher only plans.
-	opts  *gitOptions
-	vault *vault
-	store *Store
+	opts    *gitOptions
+	secrets *heldSecrets
+	store   *Store
 	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
 	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
 
 	pokeCh  chan struct{}
 	syncing atomic.Bool
-	// held is the commit and lend whose rollout failed: it isn't retried until a new
-	// commit, or thyra serve starts again.
-	held string
-	// tried is the commit and lend last synced.
+	// failed is the commit whose rollout failed: it isn't retried until a new commit, or
+	// thyra serve starts again.
+	failed string
+	// tried is the commit last synced.
 	tried string
 
 	mu      sync.RWMutex
@@ -339,18 +338,18 @@ func (w *watcher) show(res *plan.Result) bool {
 	return true
 }
 
-// act approves enrolling machines and syncs, if the bundle is lent and the plan has
+// act approves enrolling machines and syncs, if the bundle is held and the plan has
 // something to do. It reports whether a sync got somewhere, so the plan is refreshed at
 // once.
 func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
-	bundle, docs, until, lends, ok := w.vault.getAll()
+	bundle, docs, until, ok := w.secrets.get()
 	if !ok || res.Inventory == nil || res.Plan.Phase != state.PhaseWaitingForSync {
 		return false
 	}
 
 	configs, err := rollout.Render(res, bundle, docs)
 	if err != nil {
-		w.log.Error("render with the lent bundle failed", "err", err)
+		w.log.Error("render with the secrets failed", "err", err)
 
 		return false
 	}
@@ -360,8 +359,8 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	// Each commit is synced once per run of serve, which adopts machines that are
 	// installed already; after that only when there is something to apply, or a machine
 	// has fetched its config. A failed rollout waits for a new commit.
-	key := fmt.Sprintf("%s@%d", res.Plan.Hash, lends)
-	if w.held == key || (w.tried == key && !w.wantSync(res)) {
+	commit := res.Plan.Hash
+	if w.failed == commit || (w.tried == commit && !w.wantSync(res)) {
 		return false
 	}
 
@@ -376,7 +375,7 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	w.syncing.Store(true)
 	defer w.syncing.Store(false)
 
-	w.tried = key
+	w.tried = commit
 
 	targets := w.targets
 	if targets == nil {
@@ -386,7 +385,7 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	runner, cleanup, err := targets(ctx, bundle, res.Inventory)
 	if err != nil {
 		w.log.Error("sync failed to reach the cluster", "err", err)
-		w.held = key
+		w.failed = commit
 
 		return false
 	}
@@ -399,7 +398,7 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 	ro, err := runner.Run(ctx, res, configs)
 	if err != nil {
-		w.held = key
+		w.failed = commit
 		w.log.Error("sync failed", "commit", res.Plan.Hash, "err", err)
 	} else {
 		w.log.Info("sync done", "commit", res.Plan.Hash, "done", ro.Done)
@@ -434,7 +433,7 @@ func (w *watcher) wantSync(res *plan.Result) bool {
 }
 
 // enrol approves each machine git lists but Thyra hasn't installed, with its real
-// config, until the lend ends. A machine that enrolled before and asks again is left
+// config, until serve drops the secrets. A machine that enrolled before and asks again is left
 // for a human: that is a reinstall, or someone else with its uuid.
 func (w *watcher) enrol(res *plan.Result, configs map[string][]byte, until time.Time) {
 	if w.store == nil {

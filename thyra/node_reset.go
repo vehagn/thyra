@@ -22,7 +22,7 @@ at the signed head of the branch, reached with a certificate minted from the sec
 bundle, and forgotten by this state folder: the next plan installs it again.
 
   · to reinstall it, keep its boot medium in and --reboot: it boots that, enrols, and gets
-    its config from Thyra again (unlocked, or thyra approve)
+    its config from Thyra again (thyra serve with the secrets, or thyra approve)
   · --system-labels-to-wipe STATE,EPHEMERAL keeps Talos installed: with --reboot it boots
     from its disk into maintenance mode, and --wait waits for that
   · --wipe-mode user-disks --user-disks-to-wipe /dev/sdb wipes only other disks

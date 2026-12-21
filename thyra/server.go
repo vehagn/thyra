@@ -28,11 +28,6 @@ type Server struct {
 	defaultTTL       time.Duration
 	maxTTL           time.Duration
 	log              *slog.Logger
-	// watch follows the checkout; nil when Thyra isn't given one.
-	watch *watcher
-	// vault holds the secrets bundle while thyra serve runs with it; nil without a
-	// repository.
-	vault *vault
 }
 
 func (s *Server) Handler() http.Handler {

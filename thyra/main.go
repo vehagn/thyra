@@ -131,23 +131,22 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 			return err
 		}
 
-		srv.vault = newVault()
-		srv.watch = &watcher{planner: planner, interval: *interval, log: log,
-			opts: gitOpts, vault: srv.vault, store: srv.store}
+		held := newHeldSecrets()
+		watch := &watcher{planner: planner, interval: *interval, log: log,
+			opts: gitOpts, secrets: held, store: srv.store}
 
 		if *secretsFile != "" {
-			bundle, docs, err := loadLend(*secretsFile, *registryAuth)
+			bundle, docs, err := loadServeSecrets(*secretsFile, *registryAuth)
 			if err != nil {
 				return err
 			}
 
-			u := srv.vault.lend(bundle, docs, *hold)
-			log.Info("holding the secrets", "until", u.Until)
+			log.Info("holding the secrets", "until", held.hold(bundle, docs, *hold))
 		} else {
 			log.Warn("no secrets bundle (THYRA_SECRETS): machines are recorded, but get no config")
 		}
 
-		go srv.watch.run(ctx)
+		go watch.run(ctx)
 	}
 
 	httpServer := &http.Server{

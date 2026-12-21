@@ -187,7 +187,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra follows (default: the checked-out one, or main)")
 	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what is checked out")
 	fs.StringVar(&o.path, "path", workspace.DefaultPath, "folder in the repository for cluster.yaml and the Talos documents")
-	fs.StringVar(&o.repoURL, "repo-url", "", "URL Thyra in the cluster and Flux fetch the repository from (default: origin's)")
+	fs.StringVar(&o.repoURL, "repo-url", "", "URL Flux fetches the repository from (default: origin's)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
 	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (a Job Talos applies installs it, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
@@ -1832,7 +1832,7 @@ func (b *bootstrapper) install(ctx context.Context) error {
 	section("Install")
 	hintf("Thyra hands out the configs while it holds the secrets: the machines fetch them, install and reboot")
 
-	bundle, err := loadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
 	if err != nil {
 		return err
 	}
@@ -1848,7 +1848,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	bundle, err := loadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
 	if err != nil {
 		return err
 	}

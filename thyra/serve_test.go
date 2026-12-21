@@ -134,15 +134,15 @@ func TestServeWithSecrets(t *testing.T) {
 	cluster := &fakeCluster{live: map[string][]byte{"192.0.2.11": []byte("old")}}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := NewStore(16)
-	v := newVault()
+	held := newHeldSecrets()
 
-	w := &watcher{planner: planner, interval: time.Hour, log: log, vault: v, store: store,
+	w := &watcher{planner: planner, interval: time.Hour, log: log, secrets: held, store: store,
 		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error) {
 			return &rollout.Runner{Machines: cluster, Gates: passGates{}}, func() {}, nil
 		}}
 
 	s := &Server{store: store, adminTokenSHA256: HashToken(testAdminToken),
-		defaultTTL: 2 * time.Hour, maxTTL: 6 * time.Hour, log: log, watch: w, vault: v}
+		defaultTTL: 2 * time.Hour, maxTTL: 6 * time.Hour, log: log}
 
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -164,14 +164,12 @@ func TestServeWithSecrets(t *testing.T) {
 		t.Fatal("acted without the secrets")
 	}
 
-	bundle, docs, err := parseLend(bundleYAML(t))
+	bundle, err := parseBundle(bundleYAML(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if u := v.lend(bundle, docs, time.Hour); !u.Unlocked {
-		t.Fatalf("lend: %+v", u)
-	}
+	held.hold(bundle, nil, time.Hour)
 
 	w.refresh(context.Background())
 
@@ -232,20 +230,20 @@ func TestServeWithSecrets(t *testing.T) {
 	}
 }
 
-func TestVaultExpires(t *testing.T) {
-	v := newVault()
+func TestHeldSecretsExpire(t *testing.T) {
+	h := newHeldSecrets()
 	now := time.Now()
-	v.now = func() time.Time { return now }
+	h.now = func() time.Time { return now }
 
-	v.lend(&secrets.Bundle{}, nil, time.Hour)
+	h.hold(&secrets.Bundle{}, nil, time.Hour)
 
-	if _, _, _, ok := v.get(); !ok {
-		t.Fatal("not lent")
+	if _, _, _, ok := h.get(); !ok {
+		t.Fatal("not held")
 	}
 
 	now = now.Add(time.Hour)
 
-	if _, _, _, ok := v.get(); ok {
+	if _, _, _, ok := h.get(); ok {
 		t.Fatal("kept past its deadline")
 	}
 }
@@ -270,38 +268,37 @@ func bundleYAML(t *testing.T) []byte {
 	return data
 }
 
-// A lend carries registry logins after the bundle; anything else after it is refused.
-func TestParseLend(t *testing.T) {
-	auth := "apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: me\npassword: s3cret\n"
+// serve holds registry logins with the bundle; any other document beside them is refused.
+func TestLoadServeSecrets(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir()) // no logins of the user's own
 
-	b, docs, err := parseLend(append(bundleYAML(t), []byte("\n---\n"+auth)...))
+	auth := "apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: me\npassword: s3cret\n"
+	dir := t.TempDir()
+	write := func(name, data string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		return p
+	}
+
+	bundleFile := write("bundle.yaml", string(bundleYAML(t)))
+
+	b, docs, err := loadServeSecrets(bundleFile, write("auth.yaml", auth))
 	if err != nil || b == nil || len(docs) != 1 || !strings.Contains(string(docs[0].Data), "s3cret") {
 		t.Fatalf("bundle %v, docs %v, err %v", b != nil, docs, err)
 	}
 
-	if _, _, err := parseLend([]byte("not: a bundle")); err == nil {
+	if b, docs, err := loadServeSecrets(bundleFile, filepath.Join(dir, "none.yaml")); err != nil || b == nil || len(docs) != 0 {
+		t.Fatalf("a missing auth file should hold the bundle alone: docs %v, err %v", docs, err)
+	}
+
+	if _, _, err := loadServeSecrets(write("not-a-bundle.yaml", "not: a bundle\n"), ""); err == nil {
 		t.Error("took something that isn't a bundle")
 	}
 
-	if _, _, err := parseLend(append(bundleYAML(t), []byte("\n---\napiVersion: v1alpha1\nkind: SysctlConfig\nparams: {a: b}\n")...)); err == nil {
-		t.Error("a SysctlConfig was lent with the bundle")
-	}
-
-	dir := t.TempDir()
-	bundleFile, authFile := filepath.Join(dir, "bundle.yaml"), filepath.Join(dir, "auth.yaml")
-	os.WriteFile(bundleFile, bundleYAML(t), 0o600)
-	os.WriteFile(authFile, []byte(auth), 0o600)
-
-	body, err := lendBody(bundleFile, authFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, docs, err := parseLend(body); err != nil || len(docs) != 1 {
-		t.Fatalf("lendBody: docs %v, err %v", docs, err)
-	}
-
-	if body, err := lendBody(bundleFile, filepath.Join(dir, "none.yaml")); err != nil || len(body) == 0 {
-		t.Fatalf("a missing auth file should lend the bundle alone: %v", err)
+	if _, _, err := loadServeSecrets(bundleFile, write("sysctl.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams: {a: b}\n")); err == nil {
+		t.Error("a SysctlConfig was held with the bundle")
 	}
 }
