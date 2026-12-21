@@ -239,7 +239,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 	steps := []string{"In another terminal, write each to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
 	for _, p := range paths {
-		steps = append(steps, "  `thyra node flash "+strings.TrimSuffix(filepath.Base(p), "-"+b.inv.Spec.Talos.Version+".iso")+" <disk>`")
+		steps = append(steps, "  `thyra node flash "+strings.TrimSuffix(filepath.Base(p), "-"+b.inv.Spec.Talos.Version+".iso")+"`")
 	}
 
 	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order.")
