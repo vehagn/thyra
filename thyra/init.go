@@ -369,7 +369,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	var err error
 
 	if !o.set["distribution"] && p.interactive() {
-		if o.distribution, err = p.choose("Which Talos", []choice{
+		if o.distribution, err = p.choose("Which distribution", []choice{
 			{distro.HeimdallOS, "HeimdallOS: the community fork, same API and machine configuration; no Image Factory, so thyra builds its installer here"},
 			{distro.Talos, "Talos Linux: from Sidero Labs, with the Image Factory"},
 		}, o.distribution); err != nil {

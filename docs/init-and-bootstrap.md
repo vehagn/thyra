@@ -43,7 +43,7 @@ flowchart TD
   scaf -- "there, but broken" --> errscaf[[error: fix it first]]
   scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
   name -- "not a-z, 0-9, -" --> name
-  name --> dist[/Which Talos? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
+  name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
   dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: a Job Talos applies installs it, no kube-proxy/]
   cni --> sb[/Secure Boot with your own keys? y/N/]
