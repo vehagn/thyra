@@ -132,7 +132,7 @@ func inMaintenance(ctx context.Context, address string) string {
 	}
 	defer c.Close()
 
-	ms, err := safe.StateGetByID[*runtimeres.MachineStatus](ctx, c.COSI, runtimeres.MachineStatusID)
+	ms, err := safe.StateGetByID[*runtimeres.MachineStatus](ctx, c.State(), runtimeres.MachineStatusID)
 	if err == nil {
 		if stage := ms.TypedSpec().Stage; stage != runtimeres.MachineStageMaintenance {
 			return "stage " + stage.String()

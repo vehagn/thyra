@@ -158,7 +158,7 @@ func (n *talosNode) KubernetesVersion(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.COSI, configres.ActiveID)
+	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.State(), configres.ActiveID)
 	if err != nil {
 		return "", fmt.Errorf("reading the live config: %w", err)
 	}
@@ -221,7 +221,7 @@ func (n *talosNode) Ready(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	ms, err := safe.StateGetByID[*runtimeres.MachineStatus](ctx, n.c.COSI, runtimeres.MachineStatusID)
+	ms, err := safe.StateGetByID[*runtimeres.MachineStatus](ctx, n.c.State(), runtimeres.MachineStatusID)
 	if err != nil {
 		return "", fmt.Errorf("reading the machine status: %w", err)
 	}
@@ -240,7 +240,7 @@ func (n *talosNode) Ready(ctx context.Context) (string, error) {
 		return "not ready (" + strings.Join(unmet, "; ") + ")", nil
 	}
 
-	pending, err := staticPodsPending(ctx, n.c.COSI)
+	pending, err := staticPodsPending(ctx, n.c.State())
 	if err != nil {
 		return "", err
 	}
