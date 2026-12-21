@@ -110,7 +110,7 @@ flowchart TD
   review -- yes --> nodes
   nodes[/How many machines, or their names<br/>--nodes; default 1/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
-  nodes --> signk{Does allowed_signers (SSH) or<br/>allowed_pgp_keys.asc (GnuPG)<br/>trust your git signing key?}
+  nodes --> signk{"Does allowed_signers (SSH) or<br/>allowed_pgp_keys.asc (GnuPG)<br/>trust your git signing key?"}
   signk -- yes --> preview
   signk -- no --> addk[/Add it to ~/.config/thyra/allowed_signers<br/>or allowed_pgp_keys.asc?/]
   addk -- no --> errk[[error: Thyra acts only on signed commits]]
