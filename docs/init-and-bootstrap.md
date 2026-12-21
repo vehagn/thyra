@@ -147,7 +147,9 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> st{spec.network.addresses<br/>static?}
+  wait --> dk{each machine's disks, read in maintenance mode:<br/>install selector picks exactly one?}
+  dk -- "none or several" --> dkx[stop, listing its disks:<br/>narrow the selector, commit, run again;<br/>the machines keep waiting]
+  dk -- "one, or disks unreadable (warning)" --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos in maintenance mode;<br/>asked again until valid/]
   sta --> add
   st -- no --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]

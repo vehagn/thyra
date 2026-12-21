@@ -664,3 +664,35 @@ func isNil(v any) bool {
 
 	return false
 }
+
+// InstallDisks are the disks a machine config's install selector picks among disks (as
+// Talos lists them), and the selector as written. No selector: "" and none.
+func InstallDisks(cfg config.Config, disks []Disk) (string, []Disk, error) {
+	var expr cel.Expression
+
+	if u := cfg.UnattendedInstallConfig(); u != nil && !isNil(u) {
+		expr = u.VolumeSelector()
+	} else if m := cfg.Machine(); m != nil && !isNil(m) {
+		e, err := m.Install().DiskMatchExpression()
+		if err != nil {
+			return "", nil, fmt.Errorf("machine.install.diskSelector: %w", err)
+		}
+
+		if e != nil {
+			expr = *e
+		}
+	}
+
+	if expr.IsZero() {
+		return "", nil, nil
+	}
+
+	c := &checker{r: &Report{Disks: disks}}
+
+	matched, err := c.matchDisks(expr, "")
+
+	return expr.String(), matched, err
+}
+
+// DescribeDisk is a disk in one line: name, model, size, transport, serial.
+func DescribeDisk(d Disk) string { return describeDisk(d) }

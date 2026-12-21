@@ -384,13 +384,6 @@ func sortByAddress(ms []Machine) {
 // addMachines writes a Machine for each, sets the endpoint to the first control plane's
 // address if there is none, and commits.
 func (b *bootstrapper) addMachines(ctx context.Context, names []string, found map[string]Machine) error {
-	static, err := b.staticAddresses(ctx, names, found)
-	if err != nil {
-		return err
-	}
-
-	section("Machines in %s/machines", b.w.Path())
-
 	cps := 0
 	for _, m := range b.inv.Machines {
 		if m.Role == render.RoleControlPlane {
@@ -400,11 +393,33 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 	add := newControlPlanes(cps, len(b.inv.Machines), len(names), b.o.controlPlanes)
 
+	roles := make(map[string]string, len(names))
+	for _, n := range names {
+		roles[n] = v1alpha1.RoleWorker
+		if add > 0 {
+			roles[n] = v1alpha1.RoleControlPlane
+			add--
+		}
+	}
+
+	section("Install disks")
+
+	if err := b.checkInstallDisks(ctx, roles, found); err != nil {
+		return err
+	}
+
+	static, err := b.staticAddresses(ctx, names, found)
+	if err != nil {
+		return err
+	}
+
+	section("Machines in %s/machines", b.w.Path())
+
 	var firstCP string
 
 	for _, n := range names {
 		m := found[n]
-		role := v1alpha1.RoleWorker
+		role := roles[n]
 
 		address := m.RemoteAddr
 
@@ -418,13 +433,8 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 			}
 		}
 
-		if add > 0 {
-			role = v1alpha1.RoleControlPlane
-			add--
-
-			if firstCP == "" {
-				firstCP = address
-			}
+		if role == v1alpha1.RoleControlPlane && firstCP == "" {
+			firstCP = address
 		}
 
 		doc := v1alpha1.NewMachine(n, v1alpha1.MachineSpec{

@@ -76,7 +76,10 @@ edit the documents for your hardware.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token.
-4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
+4. It reads each machine's disks from Talos (maintenance mode answers without a
+   certificate) and stops unless the install disk selector picks exactly one of them:
+   Talos wipes the disk it picks, the first by kernel name when several match.
+   It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
    sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
    With `--addresses static` it first asks each machine's address, gateway and DNS
    servers (what DHCP gave it are the defaults): [Addresses](#addresses-dhcp-or-static).

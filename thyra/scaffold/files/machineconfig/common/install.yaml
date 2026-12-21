@@ -4,7 +4,9 @@
 #   disk.transport == "nvme" && disk.size < 300u * GB
 # and keep the boot medium (USB stick, SD card, eMMC) and data disks out of it.
 # `thyra hardware report` on the machine lists its disks with these fields, and
-# `thyra hardware check <report>` shows which one this picks.
+# `thyra hardware check <report>` shows which one this picks. thyra bootstrap checks it
+# too, against the disks each new machine shows in maintenance mode, and stops unless it
+# picks exactly one.
 apiVersion: v1alpha1
 kind: UnattendedInstallConfig
 installer:
