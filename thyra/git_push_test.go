@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -132,5 +133,28 @@ func TestReviewSettings(t *testing.T) {
 	ok, err := reviewSettings(&prompter{yes: true}, newTestWorkspace(t, dir, "main"))
 	if err != nil || !ok {
 		t.Fatalf("reviewSettings: %v, %v", ok, err)
+	}
+}
+
+// HeimdallOS is what init writes unless told otherwise, each with its own versions.
+func TestDistributionDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		args                []string
+		dist, version, exts string
+	}{
+		{nil, distro.HeimdallOS, distro.DefaultHeimdallOSVersion, distro.DefaultHeimdallOSExtensions},
+		{[]string{"--distribution", "talos"}, distro.Talos, defaultTalosVersion(), ""},
+		{[]string{"--talos-version", "v1.15.0-heimdall.9"}, distro.HeimdallOS, "v1.15.0-heimdall.9", distro.DefaultHeimdallOSExtensions},
+	} {
+		var o bootstrapOptions
+
+		fs := bootstrapFlags("init", initUsage, &o, false)
+		if err := parseBootstrap(fs, &o, tc.args); err != nil {
+			t.Fatal(err)
+		}
+
+		if o.distribution != tc.dist || o.talosVersion != tc.version || o.extensions != tc.exts {
+			t.Errorf("%v: %s %s %s", tc.args, o.distribution, o.talosVersion, o.extensions)
+		}
 	}
 }

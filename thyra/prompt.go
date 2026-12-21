@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -137,6 +138,58 @@ func (p *prompter) askValid(question, def string, check func(string) error) (str
 		}
 
 		warnf("%v", err)
+	}
+}
+
+// choice is one answer to choose: its name, and a line on what it means.
+type choice struct{ name, about string }
+
+// choose asks for one of options, listed with numbers: its number or its name picks it,
+// an empty line def. Without a terminal, or with --yes, it is def.
+func (p *prompter) choose(question string, options []choice, def string) (string, error) {
+	if !p.interactive() {
+		return def, nil
+	}
+
+	defNumber := ""
+
+	for i, c := range options {
+		n := strconv.Itoa(i + 1)
+		if c.name == def {
+			defNumber = n
+		}
+
+		say("     %s %s  %s", ui.style(styleBold, n+"."), ui.style(styleBold, c.name), ui.style(styleDim, c.about))
+	}
+
+	for {
+		fmt.Fprint(p.out, promptLine(question, defNumber))
+
+		line, err := p.readLine()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+
+		answer := strings.ToLower(strings.TrimSpace(line))
+		if answer == "" {
+			return def, nil
+		}
+
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
+			return options[n-1].name, nil
+		}
+
+		for _, c := range options {
+			if answer == c.name {
+				return c.name, nil
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			return def, nil
+		}
+
+		warnf("%q: answer 1 to %d, or a name", answer, len(options))
 	}
 }
 

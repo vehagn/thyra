@@ -180,8 +180,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.path, "path", workspace.DefaultPath, "folder in the repository for cluster.yaml and the Talos documents")
 	fs.StringVar(&o.repoURL, "repo-url", "", "URL Thyra in the cluster and Flux fetch the repository from (default: origin's)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
-	fs.StringVar(&o.distribution, "distribution", distro.Talos, "which Talos: talos (Talos Linux) or heimdallos (HeimdallOS, a community fork with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here)")
-	fs.StringVar(&o.talosVersion, "talos-version", defaultTalosVersion(), "Talos version (with --distribution heimdallos: "+distro.DefaultHeimdallOSVersion+")")
+	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
+	fs.StringVar(&o.talosVersion, "talos-version", "", "Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
@@ -236,24 +236,34 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 		}
 	}
 
-	d, err := distro.Get(o.distribution)
-	if err != nil {
+	if _, err := distro.Get(o.distribution); err != nil {
 		return fmt.Errorf("--%w", err)
 	}
 
-	// HeimdallOS's versions are its own: the Talos library's is no HeimdallOS release, and
-	// its extensions come from the siderolabs/extensions release built for its kernel.
-	if d.Name == distro.HeimdallOS {
-		if !o.set["talos-version"] {
-			o.talosVersion = distro.DefaultHeimdallOSVersion
-		}
+	o.versionDefaults()
 
-		if !o.set["extensions-version"] {
-			o.extensions = distro.DefaultHeimdallOSExtensions
+	return nil
+}
+
+// versionDefaults fills in the versions no flag gave, for the distribution. HeimdallOS's
+// are its own: the Talos library's is no HeimdallOS release, and its extensions come from
+// the siderolabs/extensions release built for its kernel.
+func (o *bootstrapOptions) versionDefaults() {
+	heimdall := o.distribution == distro.HeimdallOS
+
+	if !o.set["talos-version"] {
+		o.talosVersion = defaultTalosVersion()
+		if heimdall {
+			o.talosVersion = distro.DefaultHeimdallOSVersion
 		}
 	}
 
-	return nil
+	if !o.set["extensions-version"] {
+		o.extensions = ""
+		if heimdall {
+			o.extensions = distro.DefaultHeimdallOSExtensions
+		}
+	}
 }
 
 // ownInstaller reports whether the cluster needs an installer of its own: for Secure
@@ -605,23 +615,19 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	var err error
 
 	if !o.set["distribution"] && p.interactive() {
-		hintf("Talos Linux comes from Sidero Labs; HeimdallOS is a community fork with the same API and")
-		hintf("machine configuration, and no Image Factory: thyra then builds its installer here")
-
-		if o.distribution, err = p.askValid("Which Talos, "+strings.Join(distro.Names(), " or "), o.distribution, checkDistribution); err != nil {
+		if o.distribution, err = p.choose("Which Talos", []choice{
+			{distro.HeimdallOS, "HeimdallOS: the community fork, same API and machine configuration; no Image Factory, so thyra builds its installer here"},
+			{distro.Talos, "Talos Linux: from Sidero Labs, with the Image Factory"},
+		}, o.distribution); err != nil {
 			return err
 		}
 
+		o.versionDefaults()
+
 		if o.distribution == distro.HeimdallOS {
-			if !o.set["talos-version"] {
-				o.talosVersion = distro.DefaultHeimdallOSVersion
-			}
-
-			if !o.set["extensions-version"] {
-				o.extensions = distro.DefaultHeimdallOSExtensions
-			}
-
 			infof("HeimdallOS %s, with the extensions of siderolabs/extensions %s", o.talosVersion, o.extensions)
+		} else {
+			infof("Talos Linux %s", o.talosVersion)
 		}
 	}
 
@@ -1850,10 +1856,4 @@ func defaultInstallerPath(o *bootstrapOptions) string {
 	}
 
 	return "/" + o.distribution + "/installer"
-}
-
-func checkDistribution(name string) error {
-	_, err := distro.Get(name)
-
-	return err
 }

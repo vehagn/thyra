@@ -82,7 +82,7 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--clone <url>`, `--branch <name>`, `--new-branch` | which repository and branch; by default the checkout you are in and its branch |
 | `--path talos` | the folder for `cluster.yaml`, e.g. `clusters/home/talos` for one per cluster |
 | `--name`, `--talos-version`, `--arch` | the Cluster's name (default the folder's), Talos version (default the one Thyra knows, `thyra version`) and `amd64` or `arm64` |
-| `--distribution talos` or `heimdallos`, `--extensions-version` | which Talos: Talos Linux, or [HeimdallOS](#talos-linux-or-heimdallos), whose installer thyra builds (to `--installer`, else `<zot>/heimdallos/installer`); `--extensions-version` is the siderolabs/extensions release its extensions come from |
+| `--distribution heimdallos` (default) or `talos`, `--extensions-version` | which Talos: [HeimdallOS](#talos-linux-or-heimdallos), whose installer thyra builds (to `--installer`, else `<zot>/heimdallos/installer`), or Talos Linux; `--extensions-version` is the siderolabs/extensions release its extensions come from |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
 | `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
@@ -499,9 +499,10 @@ it refuses anything carrying a Talos `META`, `STATE` or `EPHEMERAL` partition.
 ### Talos Linux or HeimdallOS
 
 `spec.talos.distribution` says which Talos the machines run: `talos`, Sidero Labs'
-[Talos Linux](https://www.talos.dev) (the default, left out of `cluster.yaml`), or
+[Talos Linux](https://www.talos.dev) (what a `cluster.yaml` without it means), or
 `heimdallos`, [HeimdallOS](https://github.com/HeimdallOS/heimdall), a community fork that
-keeps Talos's API and machine configuration. Thyra, `talosctl` and tuppr talk to both the
+keeps Talos's API and machine configuration. `thyra init` writes `heimdallos` unless you
+pick Talos Linux (`--distribution talos`, or `2` when it asks). Thyra, `talosctl` and tuppr talk to both the
 same way, and the Talos documents in `talos/` are the same. What differs is where the
 images come from:
 
@@ -521,7 +522,7 @@ versions together, by hand: the newest extensions are not always built for that 
 A new HeimdallOS cluster:
 
 ```sh
-thyra init --distribution heimdallos --zot here   # v1.15.0-heimdall.3, installer in zot
+thyra init --zot here   # HeimdallOS v1.15.0-heimdall.3, installer in zot
 ```
 
 With tuppr, an upgrade swaps the tag of the installer a machine was installed from, so the

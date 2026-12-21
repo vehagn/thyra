@@ -43,7 +43,7 @@ flowchart TD
   scaf -- "there, but broken" --> errscaf[[error: fix it first]]
   scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
   name -- "not a-z, 0-9, -" --> name
-  name --> dist[/Which Talos, talos or heimdallos?<br/>heimdallos: its own version and extensions release/]
+  name --> dist[/Which Talos? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
   dist --> sb[/Secure Boot with your own keys? y/N/]
   sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
