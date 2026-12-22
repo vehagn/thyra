@@ -430,13 +430,14 @@ They ask for the message of each commit, with a suggestion in brackets
 decide.
 
 **`thyra node add`** does for new machines what [bootstrap](#getting-started) did for the
-first ones. We first check that there's a cluster to join, i.e. that Kubernetes answers, and that
-etcd is healthy if one of them will be a control plane. Next, we build the boot ISOs, show the
-hardware of each machine you boot, and ask for what depends on it while the disks are still
-untouched. Lastly, we commit their Machines, and each of them installs once. It's done when the
-new machines are Ready, and any new control planes are in etcd. `--controlplanes 3` says how many
-control planes the cluster should have in total. If you leave it out, we ask when there's a
-choice.
+first ones. They get the same settings as the others, e.g. for the install disk, port names,
+networks, and partitions, so we list those and don't ask about them again. We then check that
+there's a cluster to join, i.e. that Kubernetes answers, and that etcd is healthy if one of them
+will be a control plane. Next, we build the boot ISOs, show the hardware of each machine you boot,
+and ask for the rest while the disks are still untouched. Lastly, we commit their Machines, and
+each of them installs once. It's done when the new machines are Ready, and any new control planes
+are in etcd. `--controlplanes 3` says how many control planes the cluster should have in total. If
+you leave it out, we ask when there's a choice.
 
 **`thyra node remove`** first checks that the cluster can do without the machine, and asks you to
 confirm. The only control plane has to stay, and so does the one whose own address is the

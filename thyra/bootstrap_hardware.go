@@ -68,7 +68,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 	}
 
 	section("Hardware")
-	hintf("%s for now. No disk is touched until you've picked the one to install on",
+	hintf("%s for now. No disk is touched before you say yes",
 		plural(len(machines), "The machine runs from its boot medium", "The machines run from their boot media"))
 
 	if err := b.meet(ctx, machines); err != nil {
@@ -189,7 +189,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 
 		b.p.forgetTyped()
 
-		switch answer, err := b.p.letter(plural(n, "Wipe it? (p: pick the disk again)", "Wipe them? (p: pick the disks again)"), "y/N/p"); {
+		switch answer, err := b.p.letter(plural(n, "Wipe it? (p: pick another disk)", "Wipe them? (p: pick other disks)"), "y/N/p"); {
 		case err != nil:
 			return err
 		case answer == "y":

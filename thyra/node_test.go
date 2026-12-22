@@ -178,6 +178,34 @@ func TestNodeAdd(t *testing.T) {
 	}
 }
 
+// A machine that joins isn't asked about what it gets like the others, so that is listed first.
+func TestNodeAddSaysSettings(t *testing.T) {
+	l := newCluster(t, false, 1, 1)
+	l.write("machineconfig/common/networks.yaml", "apiVersion: v1alpha1\nkind: VLANConfig\nname: iot\nvlanID: 20\nparent: lan\n---\n"+
+		"apiVersion: v1alpha1\nkind: BridgeConfig\nname: br-iot\nlinks: [iot]\n")
+
+	out := captureUI(t)
+	l.broken = "etcd" // it stops right after the list
+
+	if err := l.add([]string{"node-2"}, "3"); err == nil || !strings.Contains(err.Error(), "etcd isn't healthy") {
+		t.Fatal(err)
+	}
+
+	const want = `
+== Settings
+     New machines get the same settings as the others, so we don't ask about these again:
+     disk        the one that matches disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"
+     port names  lan, ceph
+     networks    iot (VLAN 20), br-iot (bridge)
+     partitions  none for your own data
+     extensions  none
+     watchdog    no
+`
+	if got := out.String(); !strings.Contains(got, want) {
+		t.Errorf("it says\n%s\nwant in it\n%s", got, want)
+	}
+}
+
 // Two machines become control planes three and two. The run is cut off before they get their
 // configs, and the next one goes on without a question.
 func TestNodeAddControlPlanes(t *testing.T) {
