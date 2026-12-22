@@ -13,6 +13,7 @@ import (
 
 	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/cosi-project/runtime/pkg/state"
+	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"go.yaml.in/yaml/v4"
@@ -27,6 +28,7 @@ const staticLink = "lan"
 type lease struct {
 	link    string
 	alias   string // the name a LinkAliasConfig gave the link, if any
+	kind    string // of the document that makes the link, if it is a bridge, VLAN or bond
 	mac     string
 	address netip.Prefix
 	gateway netip.Addr
@@ -35,14 +37,18 @@ type lease struct {
 
 // staticNet is a machine's static address, and the gateway and DNS servers it uses.
 type staticNet struct {
-	// alias is the link's name of your own (common/links.yaml); empty: the address's
-	// patches name it themselves, aliasName by MAC.
+	// alias is the link's name of your own (common/links.yaml), or the name of the bridge,
+	// VLAN or bond that a document of this kind makes; empty: the address's patches name it
+	// themselves, aliasName by MAC.
 	alias     string
 	aliasName string
+	kind      string
 	mac       string
 	address   netip.Prefix
 	gateway   netip.Addr
 	dns       []netip.Addr
+	// noDHCP: every machine gets a DHCPv4Config for that link, and this one goes without.
+	noDHCP bool
 }
 
 // linkName is the name its patches use for the link.
@@ -74,6 +80,11 @@ func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error
 	}
 
 	l.alias = link.TypedSpec().Alias
+
+	if l.kind = madeBy[link.TypedSpec().Kind]; l.kind != "" {
+		l.alias = l.link
+	}
+
 	l.mac = macString(link.TypedSpec().PermanentAddr)
 	if l.mac == "" {
 		l.mac = macString(link.TypedSpec().HardwareAddr)
@@ -105,6 +116,13 @@ func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error
 	return l, nil
 }
 
+// madeBy is the kind of document that makes a kind of link. The others are the machine's own.
+var madeBy = map[string]string{
+	network.LinkKindBridge: netconfig.BridgeKind,
+	network.LinkKindVLAN:   netconfig.VLANKind,
+	network.LinkKindBond:   netconfig.BondKind,
+}
+
 func macString(a nethelpers.HardwareAddr) string {
 	if len(a) == 0 || bytes.Equal(a, make([]byte, len(a))) {
 		return ""
@@ -116,7 +134,7 @@ func macString(a nethelpers.HardwareAddr) string {
 // askStatic asks a machine's static address, gateway and DNS servers: the defaults are
 // what DHCP gave it, else the answers for the machine before (prev).
 func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, error) {
-	s := staticNet{alias: l.alias, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
+	s := staticNet{alias: l.alias, kind: l.kind, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
 
 	if prev != nil {
 		if !s.gateway.IsValid() {
@@ -237,19 +255,30 @@ func checkAddrList(v string) error {
 	return nil
 }
 
+// linkPatch is what a link has on one machine alone. Its kind is that of the document which
+// makes the link, or LinkConfig.
+type linkPatch struct {
+	APIVersion   string        `yaml:"apiVersion"`
+	Kind         string        `yaml:"kind"`
+	Name         string        `yaml:"name"`
+	HardwareAddr string        `yaml:"hardwareAddr,omitempty"`
+	Addresses    []linkAddress `yaml:"addresses,omitempty"`
+	Routes       []linkRoute   `yaml:"routes,omitempty"`
+}
+
+type linkAddress struct {
+	Address string `yaml:"address"`
+}
+
+type linkRoute struct {
+	Gateway string `yaml:"gateway"`
+}
+
 // staticPatches are the Talos documents for a static address: the link named by its MAC
 // (link names differ between kernels and boards; the MAC doesn't), the address and
 // default route on it, and the DNS servers. With any LinkConfig, Talos runs DHCP only on
 // links with a DHCPv4Config.
 func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
-	type address struct {
-		Address string `yaml:"address"`
-	}
-
-	type route struct {
-		Gateway string `yaml:"gateway"`
-	}
-
 	type selector struct {
 		Match string `yaml:"match"`
 	}
@@ -261,23 +290,22 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		Selector   selector `yaml:"selector"`
 	}
 
-	type link struct {
-		APIVersion string    `yaml:"apiVersion"`
-		Kind       string    `yaml:"kind"`
-		Name       string    `yaml:"name"`
-		Addresses  []address `yaml:"addresses"`
-		Routes     []route   `yaml:"routes"`
+	type dropped struct {
+		APIVersion string `yaml:"apiVersion"`
+		Kind       string `yaml:"kind"`
+		Name       string `yaml:"name"`
+		Patch      string `yaml:"$patch"`
 	}
 
 	type resolver struct {
-		APIVersion  string    `yaml:"apiVersion"`
-		Kind        string    `yaml:"kind"`
-		Nameservers []address `yaml:"nameservers"`
+		APIVersion  string        `yaml:"apiVersion"`
+		Kind        string        `yaml:"kind"`
+		Nameservers []linkAddress `yaml:"nameservers"`
 	}
 
-	nameservers := make([]address, len(s.dns))
+	nameservers := make([]linkAddress, len(s.dns))
 	for i, a := range s.dns {
-		nameservers[i] = address{a.String()}
+		nameservers[i] = linkAddress{a.String()}
 	}
 
 	linkName := s.linkName()
@@ -285,13 +313,24 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 	var docs []any
 
 	if s.alias == "" {
-		docs = append(docs, alias{"v1alpha1", "LinkAliasConfig", linkName, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}})
+		docs = append(docs, alias{"v1alpha1", netconfig.LinkAliasKind, linkName, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}})
 	}
 
-	docs = append(docs,
-		link{"v1alpha1", "LinkConfig", linkName, []address{{s.address.String()}}, []route{{s.gateway.String()}}},
-		resolver{"v1alpha1", "ResolverConfig", nameservers},
-	)
+	link := linkPatch{
+		APIVersion: "v1alpha1", Kind: cmp.Or(s.kind, netconfig.LinkKind), Name: linkName,
+		Addresses: []linkAddress{{s.address.String()}}, Routes: []linkRoute{{s.gateway.String()}},
+	}
+	if s.kind == netconfig.BridgeKind {
+		link.HardwareAddr = s.mac
+	}
+
+	docs = append(docs, link)
+
+	if s.noDHCP {
+		docs = append(docs, dropped{"v1alpha1", netconfig.DHCPv4Kind, linkName, "delete"})
+	}
+
+	docs = append(docs, resolver{"v1alpha1", netconfig.ResolverKind, nameservers})
 
 	nodes := make([]yaml.Node, len(docs))
 
@@ -306,22 +345,22 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 	return nodes, nil
 }
 
-// netPatch is what a patch says of a link's name, its addresses or the DNS servers.
+// netPatch is what a document says of a link, or of the DNS servers.
 type netPatch struct {
-	Kind      string `yaml:"kind"`
-	Name      string `yaml:"name"`
-	Addresses []struct {
-		Address string `yaml:"address"`
-	} `yaml:"addresses"`
-	Routes []struct {
-		Gateway string `yaml:"gateway"`
-	} `yaml:"routes"`
-	Nameservers []struct {
-		Address string `yaml:"address"`
-	} `yaml:"nameservers"`
-	Selector struct {
+	linkPatch `yaml:",inline"`
+
+	Links       []string      `yaml:"links"`  // a bridge's
+	Parent      string        `yaml:"parent"` // a VLAN's
+	Nameservers []linkAddress `yaml:"nameservers"`
+	Selector    struct {
 		Match string `yaml:"match"`
 	} `yaml:"selector"`
+	Patch string `yaml:"$patch"`
+}
+
+// isLink reports whether the document is one that a link's addresses go into.
+func (d *netPatch) isLink() bool {
+	return slices.Contains([]string{netconfig.LinkKind, netconfig.BridgeKind, netconfig.VLANKind, netconfig.BondKind}, d.Kind)
 }
 
 func readNetPatch(n *yaml.Node) netPatch {
@@ -351,16 +390,18 @@ func patchNames(patches []yaml.Node) []string {
 // replaces says whether a patch makes way for this static address: an earlier address on the
 // same link, that link's name by MAC where the address brings its own, and the resolvers.
 func (s *staticNet) replaces(n *yaml.Node) bool {
-	switch d := readNetPatch(n); d.Kind {
-	case "LinkAliasConfig":
+	d := readNetPatch(n)
+
+	switch {
+	case d.Kind == netconfig.LinkAliasKind:
 		return s.alias == "" && d.Name == s.linkName() && strings.HasPrefix(d.Selector.Match, "mac(")
-	case "LinkConfig":
-		return d.Name == s.linkName() && len(d.Addresses) > 0
-	case "ResolverConfig":
-		return true
+	case d.isLink():
+		return d.Name == s.linkName() && (len(d.Addresses) > 0 || d.HardwareAddr != "")
+	case d.Kind == netconfig.DHCPv4Kind:
+		return d.Name == s.linkName() && d.Patch == "delete"
 	}
 
-	return false
+	return d.Kind == netconfig.ResolverKind
 }
 
 // isPlain reports whether a patch that a static address replaces has no more to say than
@@ -369,7 +410,7 @@ func isPlain(n *yaml.Node) bool {
 	d := readNetPatch(n)
 
 	for i := 0; i < len(n.Content); i += 2 {
-		if !slices.Contains([]string{"apiVersion", "kind", "name", "selector", "addresses", "routes", "nameservers"}, n.Content[i].Value) {
+		if !slices.Contains([]string{"apiVersion", "kind", "name", "selector", "hardwareAddr", "addresses", "routes", "nameservers", "$patch"}, n.Content[i].Value) {
 			return false
 		}
 	}
@@ -393,7 +434,7 @@ func staticOf(m *v1alpha1.Machine) *staticNet {
 		d := readNetPatch(&m.Spec.Patches[i])
 
 		for _, a := range d.Addresses {
-			if p, err := netip.ParsePrefix(a.Address); err == nil && d.Kind == "LinkConfig" && p.Addr().String() == m.Spec.Address {
+			if p, err := netip.ParsePrefix(a.Address); err == nil && d.isLink() && p.Addr().String() == m.Spec.Address {
 				s = &staticNet{aliasName: d.Name, address: p}
 			}
 		}

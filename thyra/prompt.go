@@ -27,6 +27,8 @@ type prompter struct {
 	tty bool
 	// typing is the read of a line that lineWithin didn't wait for: the next question's answer.
 	typing chan typed
+	// answers counts the lines that were typed.
+	answers int
 }
 
 // typed is a line from standard input.
@@ -69,6 +71,10 @@ func (p *prompter) lineWithin(limit <-chan time.Time) (line string, ok bool, err
 	select {
 	case a := <-p.typing:
 		p.typing = nil
+
+		if a.err == nil {
+			p.answers++
+		}
 
 		return a.line, true, a.err
 	case <-limit:

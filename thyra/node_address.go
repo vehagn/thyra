@@ -92,7 +92,12 @@ func cmdNodeAddress(args []string) error {
 	section("Static address for %s", name)
 	hintf("It has %s on %s (%s) now, with gateway %s", prefixString(l.address), l.link, l.mac, l.gateway)
 
-	s := staticNet{alias: l.alias, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
+	docs, err := readLinkDocs(w.ClusterDir(), nil)
+	if err != nil {
+		return err
+	}
+
+	s := staticNet{alias: l.alias, kind: l.kind, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns, noDHCP: docs.dhcp(l.alias)}
 	if err := s.askGateway(newPrompter(*yes)); err != nil {
 		return err
 	}

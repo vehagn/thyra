@@ -54,14 +54,15 @@ func describeLink(l hardware.Link, reached bool) string {
 	return s
 }
 
-var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,14}$`)
+// The kernel takes 15 characters: with these, bridgePrefix fits in front.
+var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,11}$`)
 
 // checkAlias accepts a short lower-case name for a link that can't be taken for a kernel's own
 // (eth0, enp1s0) or another's (lo, br0).
 func checkAlias(v string, taken []string) error {
 	switch {
 	case !aliasPattern.MatchString(v):
-		return errors.New("Use up to 15 lower-case letters, digits, -, and _, starting with a letter")
+		return errors.New("Use up to 12 lower-case letters, digits, -, and _, starting with a letter")
 	case slices.Contains(taken, v):
 		return fmt.Errorf("%s is already taken", v)
 	}

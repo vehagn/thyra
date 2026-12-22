@@ -89,7 +89,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.keyType, "key-type", "", "the key type for a new private CA, which signs Thyra's and zot's certificates, either ecdsa-p384 (default, as Talos uses) or ecdsa-p256")
 	fs.BoolVar(&o.pqc, "pqc", false, "use post-quantum certificates (ML-DSA-65) for the Talos API, though etcd and Kubernetes stay on ECDSA. It's the default from Talos 1.15, and --pqc=false gives you ECDSA P-384 instead")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and confirm every step")
-	fs.BoolVar(&o.advanced, "advanced", false, "also ask for what we otherwise fill in with defaults: the versions, architecture, NTP servers, install disk, workloads on control planes, and key type")
+	fs.BoolVar(&o.advanced, "advanced", false, "also ask for what we otherwise fill in with defaults: the versions, architecture, NTP servers, install disk, workloads on control planes, and key type. Once a machine has shown its network ports, we also ask about VLANs, bridges for VMs, a storage network, a shared address for the Kubernetes API, and the pod and service subnets")
 	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "the NTP servers for every machine, comma-separated (common/time.yaml)")
 	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). If it doesn't match exactly one disk on a machine, we ask you to pick one, or stop with --yes")
 	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "let control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint). Use =false if you'll have dedicated workers")

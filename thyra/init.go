@@ -56,6 +56,10 @@ func cmdInit(args []string) error {
 		return err
 	}
 
+	if err := askForNetworks(p, w, &o); err != nil {
+		return err
+	}
+
 	if len(written) > 0 {
 		box("Next",
 			"Take a look at "+w.Path()+"/. If your machines need an extension to be able",
@@ -110,7 +114,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	if fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)) {
 		ignoredFlags(o, w.Path()+"/cluster.yaml is already there. Edit that instead",
 			"name", "distribution", "cni", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
-			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads", "advanced")
+			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads")
 		ignoredFlags(o, "the cluster is already there. Set up zot with thyra zot config instead", "zot")
 	} else {
 		if !created {
@@ -120,6 +124,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		if written, err = writeScaffold(p, w, o); err != nil {
 			return nil, nil, err
 		}
+	}
+
+	if networksSettled(w) {
+		ignoredFlags(o, w.Path()+"/"+networksFile+" is there already. Edit it instead", "advanced")
 	}
 
 	inv, err := render.LoadInventory(w.ClusterDir())

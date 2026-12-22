@@ -2,8 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -13,18 +17,38 @@ import (
 	"github.com/vehagn/thyra/thyra/rollout"
 )
 
-// settleNetwork asks for a machine's static address, if the cluster wants one, and has it try
-// the network of its own config while its disks are untouched. If Thyra doesn't reach it
-// there, it goes back to the network it waited on by itself, and is asked about again. prev
-// is the static address of the machine before.
-func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, prev *staticNet) error {
+// settleNetwork asks for what a machine's network depends on: a static address, if the cluster
+// wants one, the networks of a new cluster with --advanced, and the machine's address on each.
+// Then the machine tries it all while its disks are untouched. If Thyra doesn't reach it, it goes
+// back to the network it waited on by itself, and is asked about again. settled are the
+// machines before it.
+func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, settled []*waitingMachine) error {
 	for again := false; ; again = true {
-		asked, err := b.staticAddress(w, prev, again)
-		if err != nil {
+		answers := b.p.answers
+
+		if err := b.staticAddress(w, settled, again); err != nil {
 			return err
 		}
 
-		if err = b.tryNetwork(ctx, w); err == nil || !asked || ctx.Err() != nil {
+		var nets *networks
+
+		if len(b.inv.Machines)+len(settled) == 0 {
+			ask, err := b.wantsNetworks()
+			if err == nil && ask {
+				nets, err = b.askNetworks(w)
+			}
+
+			if err != nil {
+				return err
+			}
+		}
+
+		if err := b.ownLinks(w, settled, nets); err != nil {
+			return err
+		}
+
+		err := b.tryNetworks(ctx, w, nets)
+		if err == nil || b.p.answers == answers || ctx.Err() != nil {
 			return err
 		}
 
@@ -36,14 +60,44 @@ func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, pre
 	}
 }
 
+// tryNetworks has a machine try its network, with the cluster's new ones, if there are any,
+// which stay in common/networks.yaml only if that works.
+func (b *bootstrapper) tryNetworks(ctx context.Context, w *waitingMachine, nets *networks) error {
+	if nets == nil {
+		return b.tryNetwork(ctx, w)
+	}
+
+	file := filepath.Join(b.w.ClusterDir(), networksFile)
+	before, _ := os.ReadFile(file)
+
+	if err := os.WriteFile(file, nets.common(), 0o644); err != nil {
+		return err
+	}
+
+	err := b.tryNetwork(ctx, w)
+
+	switch {
+	case err == nil:
+		return nets.keep(b)
+	case before != nil:
+		return errors.Join(err, os.WriteFile(file, before, 0o644))
+	default:
+		return errors.Join(err, os.Remove(file))
+	}
+}
+
 // staticAddress asks a machine's static address, when the cluster wants them. The defaults
 // are what DHCP gave it on the link it reached Thyra from. One that takes the place of a
-// machine with a static address takes that over, on that link, and is asked only again. It
-// reports whether there is something to ask.
-func (b *bootstrapper) staticAddress(w *waitingMachine, prev *staticNet, again bool) (bool, error) {
+// machine with a static address takes that over, on that link, and is asked only again.
+func (b *bootstrapper) staticAddress(w *waitingMachine, settled []*waitingMachine, again bool) error {
 	previous, err := b.previous(w.name())
 	if err != nil {
-		return false, err
+		return err
+	}
+
+	var prev *staticNet
+	for _, o := range settled {
+		prev = cmp.Or(o.hw.static, prev)
 	}
 
 	l, p, old := w.hw.lease, b.p, staticOf(previous)
@@ -52,17 +106,17 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, prev *staticNet, again b
 	case old != nil && previous.Spec.UUID == w.doc.Spec.UUID: // the same machine, on the same link
 		w.hw.address, w.hw.before = previous.Spec.Address, previous.Spec.Patches
 
-		return false, nil
+		return nil
 	case old == nil && !b.inv.Spec.Network.Static():
-		return false, nil
+		return nil
 	case l.link == "":
 		warnf("Couldn't read %s's network. You can give it a static address later with %s", w.name(), code("thyra node address "+w.name()))
 
-		return false, nil
+		return nil
 	case l.mac == "":
 		warnf("%s's network port has no MAC address to go by, so write its address into its file by hand (see machines/README.md)", w.name())
 
-		return false, nil
+		return nil
 	}
 
 	if old != nil {
@@ -76,11 +130,11 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, prev *staticNet, again b
 	}
 
 	// The link's own name (common/links.yaml), else one the patches name by MAC.
-	l.alias = w.hw.aliases[l.link]
+	l.alias = cmp.Or(w.hw.aliases[l.link], l.alias)
 
 	s, err := askStatic(p, w.name(), l, prev)
 	if err != nil {
-		return false, err
+		return err
 	}
 
 	taken := slices.Collect(maps.Values(w.hw.aliases))
@@ -99,7 +153,7 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, prev *staticNet, again b
 
 	w.hw.static, w.hw.address = &s, s.address.Addr().String()
 
-	return b.p.interactive(), nil
+	return nil
 }
 
 // tryNetwork has a machine try the network of its own config, if that says more of it than

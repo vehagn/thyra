@@ -264,6 +264,22 @@ func TestThyraDocumentInTalosFolder(t *testing.T) {
 	}
 }
 
+// A file with only comments waits to be filled in. An empty one is more likely a mistake.
+func TestOnlyComments(t *testing.T) {
+	for data, want := range map[string]bool{"# later\n\n  # more\n": true, "---\n# later\n": false, "": false, "\n": false, "# later\nkind: X\n": false} {
+		if got := OnlyComments([]byte(data)); got != want {
+			t.Errorf("%q: %v, want %v", data, got, want)
+		}
+	}
+
+	dir := t.TempDir()
+	write(t, dir, "common/networks.yaml", "# later\n")
+
+	if docs, err := newRenderer(t, dir).folderDocs("common"); err != nil || len(docs) > 0 {
+		t.Errorf("%v, %v", docs, err)
+	}
+}
+
 func write(t *testing.T, dir, name, content string) {
 	t.Helper()
 

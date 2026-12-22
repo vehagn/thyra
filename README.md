@@ -96,6 +96,8 @@ look through the documents.
      plug it back in. Press Enter to go through the list instead.
    - with `--addresses static`, each machine's address, gateway, and DNS servers, see
      [Addresses](#addresses-dhcp-or-static).
+   - with `--advanced`, on the first machine, VLANs, bridges for VMs, a storage network and
+     more: [Networks](#networks-vlans-bridges-for-vms-and-subnets).
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
@@ -144,7 +146,7 @@ later changes are a commit, `thyra plan` and `thyra sync`.
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--tuppr` | let [tuppr](https://github.com/home-operations/tuppr) upgrade Talos and Kubernetes: [Upgrades](#upgrades) |
 | `--kubernetes-version` | the Kubernetes new machines get, written into `cluster.yaml` (default the one Thyra's Talos library ships) |
-| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk (picked from each machine's own disks during the bootstrap, or by a selector you write), whether control planes run workloads, and the CA's key type |
+| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk (picked from each machine's own disks during the bootstrap, or by a selector you write), whether control planes run workloads, the CA's key type, and [the networks](#networks-vlans-bridges-for-vms-and-subnets) |
 | `--ntp <servers>` | NTP servers for every machine, comma-separated, in `common/time.yaml` (default `time.cloudflare.com`) |
 | `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with `--yes` it stops |
 | `--control-plane-workloads=false` | keep ordinary pods off control planes: `controlplane/scheduling.yaml`, which drops their NoSchedule taint, is left out |
@@ -910,6 +912,41 @@ address, gateway and DNS servers that DHCP gave it over the Talos API, asks, and
 its Machine. A commit and `thyra sync` apply it without a reboot. The address stays the one
 it has, since etcd and Cilium find the machine there: for another one, remove the machine
 and add it again.
+
+#### Networks: VLANs, bridges for VMs, and subnets
+
+By itself Talos runs DHCP on every port, and Kubernetes takes its default subnets for pods and
+services. With `--advanced`, `thyra bootstrap` asks for more, once the first machine's ports
+have names and before any disk is wiped:
+
+- whether VMs may join `lan` too, and who uses each other port: the machines, as storage
+  does, VMs, both, or nobody. Where the machines use it: their subnet there, or DHCP.
+- VLANs, by their IDs: a name for each, the port that carries it, and who uses it.
+- which network Kubernetes and etcd use, where the machines are on several.
+- an address for the Kubernetes API that the control planes share. It becomes the cluster's
+  endpoint, and answers as long as one of them runs.
+- the pods' and the services' subnets, which are hard to change later.
+
+It then asks each machine's address on every network with a subnet, with the host part of its
+address on `lan` as the default. Each machine tries all of it while its disks are untouched.
+If Thyra doesn't reach it there, Talos goes back to the network it had after a minute, and
+bootstrap asks again. (`thyra init --advanced` only asks whether you want any of this, and
+`thyra bootstrap` then asks the rest.)
+
+What comes out is plain Talos documents. To change them later, edit them, commit, and run
+`thyra sync`, which has each machine try them in the same way:
+
+| File | Holds |
+| --- | --- |
+| `common/networks.yaml` | the VLANs, a bridge `br-<name>` for each network that VMs join, where DHCP runs, the subnet of the nodes' addresses, and those of pods and services |
+| `controlplane/etcd.yaml` | the subnet that etcd uses |
+| `controlplane/vip.yaml` | the shared address |
+| `machines/<name>.yaml` | the machine's own addresses, and the MAC address that a bridge takes from its port, so the DHCP lease stays the same |
+| `bootstrap/10-cilium.yaml` | what Cilium needs to leave Multus and the VMs' VLANs alone, and to find its node's address on a bridge |
+
+VMs join a network through its bridge, by a `NetworkAttachmentDefinition` of Multus with type
+`bridge` that names it. Thyra installs neither Multus nor KubeVirt. If Flux takes Cilium over,
+its `HelmRelease` needs the same values.
 
 #### A registry cache: thyra zot
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -48,6 +47,8 @@ type machineHardware struct {
 	// it is installed, if that isn't where it waits.
 	static  *staticNet
 	address string
+	// links are what it alone has on the links that every machine gets from common/.
+	links []yaml.Node
 }
 
 // settle reads the hardware of the machines that wait, while their disks are untouched, and
@@ -69,9 +70,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		return err
 	}
 
-	var prev *staticNet
-
-	for _, w := range machines {
+	for i, w := range machines {
 		section("%s's hardware", w.name())
 		showHardware(w.hw)
 
@@ -83,11 +82,9 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 			return err
 		}
 
-		if err := b.settleNetwork(ctx, w, prev); err != nil {
+		if err := b.settleNetwork(ctx, w, machines[:i]); err != nil {
 			return err
 		}
-
-		prev = cmp.Or(w.hw.static, prev)
 	}
 
 	for _, step := range []func([]*waitingMachine) error{

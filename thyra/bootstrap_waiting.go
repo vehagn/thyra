@@ -68,6 +68,8 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
 	}
 
+	doc.Spec.Patches = append(doc.Spec.Patches, w.hw.links...)
+
 	if s := w.hw.static; s != nil {
 		patches, err := staticPatches(w.name(), *s)
 		if err != nil {
@@ -200,8 +202,15 @@ func (b *bootstrapper) newMachine(name, role string, m Machine) (*v1alpha1.Machi
 	return doc, err
 }
 
+// saveWaiting keeps a machine that waits for a later run, with the addresses that it tried
+// beside its main one: those aren't asked again.
 func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
-	data, err := v1alpha1.Marshal(w.doc)
+	doc := *w.doc
+	if w.hw != nil {
+		doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.links)
+	}
+
+	data, err := v1alpha1.Marshal(&doc)
 	if err != nil {
 		return err
 	}

@@ -18,7 +18,8 @@ was about; a second Ctrl-C during a slow step ends it at once.
 
 `--advanced` asks, too, what is otherwise written with defaults: the
 versions and architecture after the CNI, and the machines' NTP servers, install disk,
-workloads on control planes and the CA's key type after tuppr.
+workloads on control planes and the CA's key type after tuppr. `thyra bootstrap` then asks
+about networks, on the first machine.
 
 ## thyra init
 
@@ -110,7 +111,10 @@ flowchart TD
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
-  sec --> next([Next: thyra bootstrap, which asks for what depends<br/>on the hardware once it has read that])
+  sec --> adv3{thyra init --advanced?}
+  adv3 -- no --> next
+  adv3 -- yes --> netw[/Set up VLANs, bridges for VMs or a storage network? y/N<br/>yes: thyra bootstrap asks about them/] --> next
+  next([Next: thyra bootstrap, which asks for what depends<br/>on the hardware once it has read that])
 ```
 
 ## thyra bootstrap
@@ -163,7 +167,7 @@ flowchart TD
   wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
   set{Machines that wait and<br/>aren't settled yet?}
   set -- none --> own
-  set -- some --> meet["give each a config to wait with: DHCP on every link,<br/>those keys, and an install selector that matches no disk"]
+  set -- some --> meet["give each a config to wait with: DHCP on every port,<br/>those keys, and an install selector that matches no disk"]
   meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, network ports]
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
   dk -- yes --> lk
@@ -181,11 +185,16 @@ flowchart TD
   lkn --> st
   lkm --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/the machine's address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
-  st -- no --> netq
-  sta --> netq{Does its config say more of its network<br/>than DHCP on every link?}
+  st -- no --> adv4
+  sta --> adv4{--advanced, or asked for in thyra init,<br/>and the first machine of a new cluster?}
+  adv4 -- no --> subq
+  adv4 -- yes --> nets[/May VMs join lan too? Who uses each other port, with which subnet?<br/>VLANs, by ID: a name, the port that carries it, who uses it<br/>Which network do Kubernetes and etcd use? A shared address for the Kubernetes API<br/>Pod and service subnets<br/>common/networks.yaml, controlplane/etcd.yaml and vip.yaml, the endpoint, Cilium's values/]
+  nets --> subq{Networks where the machines<br/>have a subnet?}
+  subq -- yes --> ownq[/the machine's address on each;<br/>default: the host part of its address on lan; into its Machine/] --> netq
+  subq -- no --> netq{Does its config say more of its network<br/>than DHCP on every port?}
   netq -- no --> ext
   netq -- yes --> tryn[it tries that network for a minute] -- "Thyra reaches it there: it stays" --> ext
-  tryn -- "Thyra doesn't: it goes back by itself" --> sta
+  tryn -- "Thyra doesn't: it goes back by itself,<br/>and is asked again" --> st
   ext{Extensions the hardware wants<br/>and the schematic lacks?}
   ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]
   ext -- no --> wd

@@ -140,7 +140,8 @@ func ThrowawaySecrets(talosVersion string) (*secrets.Bundle, error) {
 	return secrets.NewBundle(secrets.NewClock(), contract)
 }
 
-// ReadDocuments reads each file as one Document named after its path.
+// ReadDocuments reads each file as one Document named after its path. One that says nothing but
+// comments counts as not there.
 func ReadDocuments(paths ...string) ([]Document, error) {
 	docs := make([]Document, 0, len(paths))
 
@@ -155,10 +156,20 @@ func ReadDocuments(paths ...string) ([]Document, error) {
 				p, tm.APIVersion, tm.Kind, ClusterFile, MachinesFolder)
 		}
 
-		docs = append(docs, Document{Name: p, Data: data})
+		if !OnlyComments(data) {
+			docs = append(docs, Document{Name: p, Data: data})
+		}
 	}
 
 	return docs, nil
+}
+
+var notComment = regexp.MustCompile(`(?m)^\s*[^#\s].*$`)
+
+// OnlyComments reports whether a file says nothing but comments, as one that is still to be
+// filled in does. An empty file doesn't: that is a mistake.
+func OnlyComments(data []byte) bool {
+	return len(bytes.TrimSpace(data)) > 0 && !notComment.Match(data)
 }
 
 // checkPatches refuses one of Thyra's own documents among a Machine's patches.

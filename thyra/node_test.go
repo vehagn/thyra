@@ -470,6 +470,8 @@ func TestInherit(t *testing.T) {
 - {apiVersion: v1alpha1, kind: LinkAliasConfig, name: ceph, selector: {match: link.bus_path == "0000:01:00.0"}}
 - {apiVersion: v1alpha1, kind: LinkConfig, name: ceph, addresses: [{address: 10.0.0.1/24}]}
 - {apiVersion: v1alpha1, kind: UserVolumeConfig, name: data, provisioning: {diskSelector: {match: disk.serial == "S1"}}}
+- {apiVersion: v1alpha1, kind: BridgeConfig, name: br-iot, hardwareAddr: 02:00:00:00:00:02}
+- {apiVersion: v1alpha1, kind: BridgeConfig, name: br-cctv, hardwareAddr: 02:00:00:00:00:02, addresses: [{address: 10.0.1.1/24}]}
 `})
 
 	if err := os.WriteFile(file, []byte(strings.Replace(doc, "patches:\n    \n", "patches:\n", 1)), 0o644); err != nil {
@@ -482,11 +484,15 @@ func TestInherit(t *testing.T) {
 	}
 
 	for uuid, want := range map[string]struct{ kept, left []string }{
-		uuid1: {kept: []string{"machine", "UnattendedInstallConfig", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig data"}},
-		uuid2: {[]string{"machine", "LinkAliasConfig ceph", "LinkConfig ceph"}, []string{"UnattendedInstallConfig", "LinkConfig lan", "UserVolumeConfig data"}},
+		uuid1: {kept: []string{"machine", "UnattendedInstallConfig", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig data", "BridgeConfig br-iot", "BridgeConfig br-cctv"}},
+		uuid2: {[]string{"machine", "LinkAliasConfig ceph", "LinkConfig ceph", "BridgeConfig br-cctv"}, []string{"UnattendedInstallConfig", "LinkConfig lan", "UserVolumeConfig data"}},
 	} {
 		m := v1alpha1.NewMachine("node-1", v1alpha1.MachineSpec{UUID: uuid})
 		left := patchNames(inherit(m, previous))
+
+		if d := readNetPatch(&m.Spec.Patches[len(m.Spec.Patches)-1]); len(d.Addresses) != 1 || (d.HardwareAddr != "") != (uuid == uuid1) {
+			t.Errorf("%s: br-cctv has %q and %v", uuid, d.HardwareAddr, d.Addresses)
+		}
 
 		if kept := patchNames(m.Spec.Patches); !slices.Equal(kept, want.kept) || !slices.Equal(left, want.left) {
 			t.Errorf("%s: kept %q and left %q, want %q and %q", uuid, kept, left, want.kept, want.left)

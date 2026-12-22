@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config"
+	talosconfig "github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
@@ -258,7 +259,7 @@ func (l *lab) ask() {
 	}
 }
 
-// use has a machine run with data, at the static address in it if there is one.
+// use has a machine run with data.
 func (l *lab) use(m *bootedMachine, data []byte) config.Provider {
 	cfg, err := configloader.NewFromBytes(data)
 	if err != nil {
@@ -266,14 +267,43 @@ func (l *lab) use(m *bootedMachine, data []byte) config.Provider {
 	}
 
 	m.config = data
+	_, m.address = m.lan(cfg)
 
-	for _, link := range cfg.NetworkCommonLinkConfigs() {
-		for _, a := range link.Addresses() {
-			m.address = a.Address().Addr().String()
+	return cfg
+}
+
+// lan is the link by which a machine that runs with cfg is on 192.0.2.0/24, and its address
+// there, or none: once there is a document for any link, Talos runs DHCP only where one says so.
+func (m *bootedMachine) lan(cfg config.Provider) (link, address string) {
+	link = "enp2s0"
+
+	for _, d := range cfg.NetworkLinkAliasConfigs() {
+		if by := d.LinkSelector().String(); strings.Contains(by, "0000:02:00.0") || strings.Contains(by, "00:1e:06:45:e1:44") {
+			link = d.Name()
 		}
 	}
 
-	return cfg
+	links, dhcp := cfg.NetworkCommonLinkConfigs(), cfg.NetworkDHCPv4Configs()
+
+	for _, d := range links {
+		if d, ok := d.(talosconfig.NetworkBridgeConfig); ok && slices.Contains(d.Links(), link) {
+			link = d.Name()
+
+			break
+		}
+	}
+
+	if len(links)+len(dhcp) == 0 || slices.ContainsFunc(dhcp, func(d talosconfig.NetworkDHCPv4Config) bool { return d.Name() == link }) {
+		address = m.dhcp
+	}
+
+	for _, d := range links {
+		if d.Name() == link && len(d.Addresses()) > 0 {
+			address = d.Addresses()[0].Address().Addr().String()
+		}
+	}
+
+	return link, address
 }
 
 // take has a machine that isn't installed run with data: if that picks a disk, it installs

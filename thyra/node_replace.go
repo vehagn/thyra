@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -166,6 +167,13 @@ func inherit(m, previous *v1alpha1.Machine) (left []yaml.Node) {
 	for _, p := range previous.Spec.Patches {
 		address := static != nil && static.replaces(&p)
 
+		if !same && !address {
+			var more bool
+			if p, more = withoutMAC(p); !more {
+				continue
+			}
+		}
+
 		switch {
 		case address && (same || isPlain(&p)):
 		case address || !same && ofHardware(&p, previous):
@@ -176,6 +184,19 @@ func inherit(m, previous *v1alpha1.Machine) (left []yaml.Node) {
 	}
 
 	return left
+}
+
+// withoutMAC is a patch without the MAC that a bridge takes from the machine's card, since
+// another machine's is asked for anew (ownLinks). It reports whether the patch says any more.
+func withoutMAC(p yaml.Node) (yaml.Node, bool) {
+	if d := readNetPatch(&p); d.Kind != netconfig.BridgeKind || d.HardwareAddr == "" {
+		return p, true
+	}
+
+	i := slices.IndexFunc(p.Content, func(n *yaml.Node) bool { return n.Value == "hardwareAddr" })
+	p.Content = slices.Concat(p.Content[:i], p.Content[i+2:])
+
+	return p, len(p.Content) > 6 // apiVersion, kind and name
 }
 
 // hardwareFields are what a selector (CEL) tells one disk or link from another by, on one
