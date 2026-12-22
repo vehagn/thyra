@@ -42,12 +42,11 @@ untouched. To write the documents for it first, boot a machine into any live Lin
 `thyra hardware report` there, then `thyra hardware check` here ([Hardware](#hardware)).
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
-installer (in the cache, by default) and Flux. An answer it can't use is asked again,
-and a second `thyra init` keeps what the first made and asks only for what is missing.
-When `machineconfig/cluster.yaml` and `.thyra/context.yaml` are there already, `thyra bootstrap`
-asks none of that: it shows the settings it found (cluster, endpoint, Talos and version,
-installer, Secure Boot, machines, enrolment, branch, zot) and asks whether to go on.
-Edit the files to change them.
+installer (in the cache, by default) and Flux. An answer it can't use is asked again.
+Where a cluster is set up already (`machineconfig/cluster.yaml` is there), both commands show its
+settings instead (endpoint, Talos and version, installer, Secure Boot, machines, enrolment,
+branch, zot) and ask whether to keep them, which is the default, or to
+[start over](#starting-over). To change one, edit its file.
 [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as decision trees.
 
 `thyra init` starts the repository, or adds Thyra to the one you are in (`--clone <url>`
@@ -1143,6 +1142,27 @@ Registry logins for the machines (`registry-auth.yaml`) go with the bundle and a
 in memory, like it. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
 be managed without the first, and machines trust the others.
 
+### Starting over
+
+`thyra init` and `thyra bootstrap` offer to start over where a cluster is set up already, and
+`thyra reset --scaffold` does it by itself: what they made moves to `.thyra.reset-<time>/`, and
+every question comes again. That is `.thyra/`, `machineconfig/`, `bootstrap/` and what init
+wrote for Flux; your own files stay. Nothing is deleted. The folder keeps each file's place, so
+moving them back undoes it, and git ignores it, since it holds secrets: delete it once you are
+sure. `thyra reset` alone leaves the documents in git as they are.
+
+The keys in `.thyra/` stay unless you say no when it asks (`--keep-keys=false`), and with them
+the boot media and images made with them. New ones cut you off from what knows the old ones:
+
+- the Talos secrets: a cluster that runs with the old ones is out of reach, for Thyra,
+  `talosctl` and `kubectl`. Its machines can only be wiped from their boot media.
+- the Secure Boot keys: a machine whose firmware has the old ones enrolled boots nothing signed
+  with the new ones, until you enrol those there ([docs/secure-boot.md](docs/secure-boot.md)).
+- the private CA and the machines' tokens: boot media written so far stop working.
+
+Machines aren't touched: one that runs the old cluster goes on doing so. To use it again,
+[wipe it](#resetting-a-machine) first, while Thyra still knows it.
+
 ### Commands
 
 `thyra help` lists them all, and `thyra completion bash|zsh|fish` writes shell completions. In your cluster's repository none of them needs a flag for
@@ -1151,7 +1171,7 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra reset [--scaffold] [--force]` | start the repository over: `.thyra/` moves aside to `.thyra.reset-<time>/` (secrets kept, git-ignored), zot stops; `--scaffold` removes `machineconfig/` and `bootstrap/` too. Machines are not touched, and it refuses while `machineconfig/machines/` names any, unless `--force` |
+| `thyra reset [--scaffold] [--keep-keys=false]` | start the repository over: [Starting over](#starting-over) |
 | `thyra node list [--output json]` | every machine: the Talos and Kubernetes versions it runs, its node, and what a sync would do to it |
 | `thyra node add\|replace\|remove <name>` | machines that come and go: [Adding, replacing and removing machines](#adding-replacing-and-removing-machines) |
 | `thyra node address <name>` | a static address for a machine in the cluster: [Addresses](#addresses-dhcp-or-static) |

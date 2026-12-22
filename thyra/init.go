@@ -31,8 +31,11 @@ Makes, in the folder's git checkout (git init or --clone first, when there is no
   infrastructure/tuppr/ with --tuppr and --flux-operator: tuppr, which upgrades Talos and
                         Kubernetes, and its TalosUpgrade and KubernetesUpgrade
 and the secrets: the Talos bundle, Thyra's admin token, a private CA for Thyra's
-certificate, and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed:
-look through <path>/, then run thyra bootstrap, which asks for what depends on the hardware.
+certificate, and Secure Boot keys (--secure-boot). Nothing is committed: look through
+<path>/, then run thyra bootstrap, which asks for what depends on the hardware.
+
+Where a cluster is set up already, it shows the settings and asks whether to keep them, the
+default, or to start over, and then whether the keys stay. With --yes it keeps what is there.
 `
 
 func cmdInit(args []string) error {
@@ -84,6 +87,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		return nil, nil, err
 	}
 
+	if err := keepOrRestart(p, g, o); err != nil {
+		return nil, nil, err
+	}
+
 	w, created, err := ensureContext(p, g, o)
 	if err != nil {
 		return nil, nil, err
@@ -95,29 +102,20 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	}
 
 	// The scaffold: the cluster's folder, and Flux's.
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err == nil {
-		infof("%s/cluster.yaml is there: cluster %s, Talos %s", w.Path(), inv.Cluster.Name, inv.Spec.Talos.Version)
+	var written []string
+
+	if fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)) {
 		ignoredFlags(o, w.Path()+"/cluster.yaml is there, so edit it instead",
 			"name", "distribution", "cni", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
 			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads", "advanced")
 		ignoredFlags(o, "the cluster exists, so set zot up with thyra zot config instead", "zot")
+	} else if written, err = writeScaffold(p, w, o); err != nil {
+		return nil, nil, err
 	}
 
-	var written []string
-
+	inv, err := render.LoadInventory(w.ClusterDir())
 	if err != nil {
-		if _, statErr := os.Stat(filepath.Join(w.ClusterDir(), render.ClusterFile)); statErr == nil {
-			return nil, nil, err // there, but broken: don't paper over it
-		}
-
-		if written, err = writeScaffold(p, w, o); err != nil {
-			return nil, nil, err
-		}
-
-		if inv, err = render.LoadInventory(w.ClusterDir()); err != nil {
-			return nil, nil, err
-		}
+		return nil, nil, err
 	}
 
 	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType), o.pqc); err != nil {
@@ -611,8 +609,11 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 		}
 
 		item("cluster-secrets.yaml", what)
-	} else if pqc && !keys.BundleIsPQC(w.File(workspace.SecretsBundle)) {
+	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
 		warnf("--pqc changed nothing: .thyra/cluster-secrets.yaml is there, and the machines trust its CA")
+	} else if has && !keys.PQCSupported(spec.Talos.Version) {
+		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, and Talos %s can't use those: set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys=false",
+			spec.Talos.Version, w.Path())
 	}
 
 	if _, created, err := w.EnsureToken(workspace.AdminToken); err != nil {

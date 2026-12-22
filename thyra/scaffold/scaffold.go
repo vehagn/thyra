@@ -279,6 +279,26 @@ func Write(root string, v Values) ([]string, error) {
 	return written, nil
 }
 
+// FluxFiles are the files Write makes for Flux to apply: those in the folder it syncs, and
+// tuppr's.
+func FluxFiles(syncPath string) []string {
+	var out []string
+
+	for _, tree := range [][2]string{
+		{"files/flux/clusters", syncPath}, {"files/tuppr/clusters", syncPath}, {"files/tuppr/infrastructure", TupprPath},
+	} {
+		_ = fs.WalkDir(files, tree[0], func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				out = append(out, path.Join(tree[1], strings.TrimSuffix(strings.TrimPrefix(p, tree[0]), ".tmpl")))
+			}
+
+			return err
+		})
+	}
+
+	return out
+}
+
 // The lines of common/ that hold what init asks with --advanced. The files stay plain
 // YAML, so that tests and the lab take them as they are; Write swaps these lines.
 const (

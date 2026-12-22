@@ -135,7 +135,7 @@ thyra sync`,
 	machines := leaf("machines", "List the machines the server has seen", cmdMachines)
 	machines.Aliases = []string{"ls"}
 
-	reset := leaf("reset", "Start this repository over: .thyra/ aside, the cluster forgotten", cmdReset)
+	reset := leaf("reset", "Start this repository over: what init and bootstrap left moves aside", cmdReset)
 	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
 
 	root.AddCommand(in("start", initCmd, bootstrap, reset)...)

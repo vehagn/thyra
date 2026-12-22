@@ -101,14 +101,17 @@ func (g gitRepo) remoteURL() string {
 	return u
 }
 
+// has reports whether a file or folder is in the checkout, or was when git last looked.
+func (g gitRepo) has(path string) bool {
+	known, _ := g.run("ls-files", "--", path)
+
+	return known != "" || fileExists(filepath.Join(g.dir, path))
+}
+
 // stage stages paths, and returns the files in them that a commit would change.
 func (g gitRepo) stage(paths ...string) ([]string, error) {
 	// git add refuses a path that is nowhere, such as one whose removal is staged already.
-	there := slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
-		known, _ := g.run("ls-files", "--", p)
-
-		return known == "" && !fileExists(filepath.Join(g.dir, p))
-	})
+	there := slices.DeleteFunc(slices.Clone(paths), func(p string) bool { return !g.has(p) })
 
 	if len(there) > 0 {
 		if _, err := g.run(append([]string{"add", "-A", "--"}, there...)...); err != nil {

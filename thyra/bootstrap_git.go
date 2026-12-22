@@ -2,8 +2,6 @@ package main
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/vehagn/thyra/thyra/scaffold"
@@ -18,8 +16,9 @@ func (b *bootstrapper) commitAndPush(what string, paths ...string) error {
 	if len(paths) == 0 {
 		paths = []string{b.w.Path(), ".gitignore"}
 
+		// One that is gone, too: thyra init may have started over without it.
 		for _, f := range []string{scaffold.BootstrapPath, "clusters", scaffold.TupprPath} {
-			if _, err := os.Stat(filepath.Join(b.w.Root, f)); err == nil {
+			if b.g.has(f) {
 				paths = append(paths, f)
 			}
 		}

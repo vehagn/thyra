@@ -28,8 +28,8 @@ import (
 
 const bootstrapUsage = `thyra bootstrap [folder] [flags]: bring up a cluster from nothing
 
-Runs thyra init when needed, then, each step skipped when it is done already, so it can
-be run again after an interruption:
+Runs thyra init, which keeps the settings that are there unless you start over. Then, each
+step skipped when it is done already, so it can be run again after an interruption:
   1. commits the folder and pushes it (with your git and its settings)
   2. builds the boot ISOs (the Talos imager, in podman or docker) into .thyra/iso/
   3. runs Thyra here, holding the secrets, and waits for the machines you boot
@@ -41,14 +41,9 @@ be run again after an interruption:
 Then Thyra stops: thyra node add brings more machines, and thyra sync applies changes.
 `
 
-// reviewSettings shows what a bootstrap goes by when .thyra/context.yaml and cluster.yaml
-// were there already, so it asked nothing, and asks whether to go on.
-func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		return false, err
-	}
-
+// showSettings shows what thyra goes by where .thyra/context.yaml and cluster.yaml are there
+// already.
+func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 	spec, t := inv.Spec, inv.Spec.Talos
 
 	runs := t.Version
@@ -93,7 +88,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 	}
 
 	section("Settings")
-	hintf("from %s/cluster.yaml and .thyra/context.yaml, which were there; edit them to change these", w.Path())
+	hintf("from %s/cluster.yaml and .thyra/context.yaml; edit them to change these", w.Path())
 
 	for _, row := range [][2]string{
 		{"cluster", inv.Cluster.Name},
@@ -110,17 +105,6 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 	} {
 		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-12s", row[0])), row[1])
 	}
-
-	if !p.interactive() {
-		return true, nil
-	}
-
-	ok, err := p.yesNo("Go on with these?", true)
-	if err == nil && !ok {
-		say("\nEdit %s/cluster.yaml (and .thyra/context.yaml), then run %s again.", w.Path(), code("thyra bootstrap"))
-	}
-
-	return ok, err
 }
 
 func cmdBootstrap(args []string) error {
@@ -151,12 +135,6 @@ func cmdBootstrap(args []string) error {
 				say("\nRun %s again when you are ready.", code("thyra bootstrap"))
 			}
 
-			return err
-		}
-	} else if len(written) == 0 {
-		// Nothing asked: the settings come from files there already. Show them, and on a
-		// terminal ask, so a stale cluster.yaml is caught before it is committed.
-		if ok, err := reviewSettings(p, w); err != nil || !ok {
 			return err
 		}
 	}

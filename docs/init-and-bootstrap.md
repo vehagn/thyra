@@ -5,7 +5,8 @@ end a run. Parallelograms are questions. Diamonds are choices thyra makes itself
 with double edges stop the run with an error.
 
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
-many read an environment variable too (`thyra init --help`). With `--yes`, or without
+many read an environment variable too (`thyra init --help`). Starting over, where a cluster is
+set up already, has a command instead: `thyra reset --scaffold`. With `--yes`, or without
 a terminal, nothing is asked: each question takes its default, and a flag value that
 doesn't pass its check is an error. (Secure Boot or HeimdallOS without `--installer` then
 keeps the installer thyra builds in zot here, as the wizard's default does, and Talos 1.15 or later gets a
@@ -13,8 +14,7 @@ post-quantum Talos API unless `--pqc=false`.) The disks are never guessed: `--ye
 where an install selector doesn't pick exactly one, and without a terminal and `--yes` none
 is wiped. On a terminal, an answer that doesn't pass is asked
 again. Ctrl-C at any question ends the run (exit 130), and changes nothing the question
-was about; a second Ctrl-C during a slow step ends it at once. `thyra reset` starts the
-repository over.
+was about; a second Ctrl-C during a slow step ends it at once.
 
 `--advanced` asks, too, what is otherwise written with defaults: the
 versions and architecture after the CNI, and the machines' NTP servers, install disk,
@@ -32,22 +32,37 @@ flowchart TD
   isrepo -- yes --> br
   clone --> br
   gitinit --> br{--branch?}
-  br -- "none, or the one checked out" --> ctx
-  br -- exists --> sw[git switch] --> ctx
-  br -- "missing, with --new-branch" --> swc[git switch -c] --> ctx
+  br -- "none, or the one checked out" --> scaf
+  br -- exists --> sw[git switch] --> scaf
+  br -- "missing, with --new-branch" --> swc[git switch -c] --> scaf
   br -- missing --> errbr[[error: --new-branch creates it]]
 
+  scaf{machineconfig/cluster.yaml?}
+  scaf -- no --> ctx
+  scaf -- yes --> keep[/show the settings found: 1. keep them default, 2. start over/]
+  scaf -- "there, but broken" --> broke[/say what is wrong: 1. stop default, 2. start over/]
+  broke -- stop --> errscaf[[error: mend it first]]
+  keep -- keep --> ctx
+  keep -- start over --> keysq
+  broke -- start over --> keysq
+  keysq[/Keep the keys in .thyra/? Y/n<br/>it says first what new ones mean: a cluster that runs is out of reach,<br/>firmware boots nothing signed with them until they are enrolled,<br/>boot media written so far stop working/]
+  keysq --> known{Machines in machines/?}
+  known -- none --> aside
+  known -- "yes: they may still run the cluster" --> sure[/Start over? y/N<br/>it wipes no machine; thyra node reset does,<br/>while thyra still knows it/]
+  sure -- no --> errsure[[error: everything is as it was]]
+  sure -- yes --> aside
+  aside[stop zot, and move what is here to .thyra.reset-time/:<br/>.thyra/ but for the keys, machineconfig/, bootstrap/,<br/>and what init wrote for Flux] --> ctx
+
   ctx{.thyra/context.yaml?}
-  ctx -- "yes: kept<br/>(--thyra-url, ... warned as changing nothing)" --> scaf
+  ctx -- "yes: kept<br/>(--thyra-url, ... warned as changing nothing)" --> new
   ctx -- no --> url[/Where machines reach Thyra<br/>default https://this machine:8443/]
   url -- "not https://host:port" --> url
   url --> wctx[write .thyra/context.yaml,<br/>git-ignore .thyra/]
-  wctx --> scaf
+  wctx --> new
 
-  scaf{machineconfig/cluster.yaml?}
-  scaf -- "valid: kept<br/>(--name, --zot, ... warned as changing nothing)" --> sec
-  scaf -- "there, but broken" --> errscaf[[error: fix it first]]
-  scaf -- no --> name[/The cluster's name<br/>default: the folder's/]
+  new{A new cluster?}
+  new -- "no: its settings were kept<br/>(--name, --zot, ... warned as changing nothing)" --> sec
+  new -- yes --> name[/The cluster's name<br/>default: the folder's/]
   name -- "not a-z, 0-9, -" --> name
   name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
@@ -107,9 +122,7 @@ flowchart TD
   fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit machineconfig/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])
   goon -- yes --> left
-  fresh -- "no: it was all there" --> review[/show the settings found;<br/>go on with these? on a terminal/]
-  review -- no --> edit([stop: edit cluster.yaml or context.yaml])
-  review -- yes --> left
+  fresh -- "no: you kept the settings that were there" --> left
   left{Machines an earlier run left waiting,<br/>their disks not settled?}
   left -- no --> nodes
   left -- yes --> leftq[/Go on with them? Y/n<br/>no: they ask again when switched off and on/]
@@ -201,12 +214,12 @@ flowchart TD
 
 ## A second run
 
-Both commands keep what is there and do what is missing. A second `thyra init` asks
-nothing and writes nothing new. A second `thyra bootstrap` asks how many more machines there
-are (none, unless you say so). Without any it commits nothing new, keeps the ISOs, finds every
-machine in `machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers.
-With some, by number, by name or in `--nodes`, it enrols only those. In a cluster that runs,
-`thyra node add <name>` does that without the rest.
+Both commands show the settings that are there and ask whether to keep them. Then they do
+what is missing. A second `thyra init` writes nothing new. A second `thyra bootstrap` asks how
+many more machines there are (none, unless you say so). Without any it commits nothing new,
+keeps the ISOs, finds every machine in `machines/` and etcd bootstrapped, and ends after
+checking that Kubernetes answers. With some, by number, by name or in `--nodes`, it enrols only
+those. In a cluster that runs, `thyra node add <name>` does that without the rest.
 
 After an interrupted run it goes on where that one stopped. A machine whose disk wasn't
 settled has no file in `machines/` yet: it still waits, or asks again when you switch it off

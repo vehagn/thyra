@@ -200,8 +200,8 @@ func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 	}}
 }
 
-// A bootstrap that asked nothing shows the settings it goes by; with --yes it goes on.
-func TestReviewSettings(t *testing.T) {
+// The settings say which CNI by the files that install one.
+func TestCNISummary(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "machineconfig"), 0o755); err != nil {
 		t.Fatal(err)
@@ -212,11 +212,6 @@ func TestReviewSettings(t *testing.T) {
 	}
 
 	w := newTestWorkspace(t, dir, "main")
-
-	ok, err := reviewSettings(&prompter{yes: true}, w)
-	if err != nil || !ok {
-		t.Fatalf("reviewSettings: %v, %v", ok, err)
-	}
 
 	if got := cniSummary(w); !strings.HasPrefix(got, "Flannel") {
 		t.Errorf("no Cilium files: %s", got)
