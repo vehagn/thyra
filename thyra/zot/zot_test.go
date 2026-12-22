@@ -81,6 +81,10 @@ func TestConfig(t *testing.T) {
 			UI struct {
 				Enable bool `json:"enable"`
 			} `json:"ui"`
+			Trust struct {
+				Enable bool `json:"enable"`
+				Cosign bool `json:"cosign"`
+			} `json:"trust"`
 			Sync struct {
 				CredentialsFile string `json:"credentialsFile"`
 				Registries      []struct {
@@ -117,6 +121,11 @@ func TestConfig(t *testing.T) {
 	// The UI to browse it with needs search; CVE scanning stays off.
 	if !cfg.Extensions.UI.Enable || !cfg.Extensions.Search.Enable || cfg.Extensions.Search.CVE != nil {
 		t.Errorf("ui and search, without CVE scanning: %+v", cfg.Extensions)
+	}
+
+	// zot checks thyra's signatures on the installers thyra builds.
+	if !cfg.Extensions.Trust.Enable || !cfg.Extensions.Trust.Cosign {
+		t.Errorf("trust: %+v", cfg.Extensions.Trust)
 	}
 
 	regs := cfg.Extensions.Sync.Registries

@@ -150,6 +150,11 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		case ok:
 			okf("the registry has %s", ui.style(styleBold, t.ref))
 
+			// Only one thyra built is signed without asking: this one may be anyone's.
+			if signed, err := signedHere(askCtx, w, t.ref, registryOptions(w, spec.Talos.Installer)...); err == nil && !signed {
+				hintf("it isn't signed with your key; %s signs it", code("thyra talos sign"))
+			}
+
 			return nil
 		}
 	}
@@ -182,8 +187,8 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 }
 
 // buildInstaller builds the installer for s and pushes it to <pushTo, default
-// spec.talos.installer>/<schematic id>, tagged with the Talos version. It returns the
-// reference pushed, with its digest.
+// spec.talos.installer>/<schematic id>, tagged with the Talos version, and signs it. It
+// returns the reference pushed, with its digest.
 func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, pushTo string) (string, error) {
 	base := pushTo
 	if base == "" {
@@ -233,6 +238,14 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 
 	os.RemoveAll(b.Out)
 	sp.succeed("pushed %s", ui.style(styleBold, ref+"@"+digest))
+
+	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
+	// install from it unsigned too, so this doesn't stop a bootstrap.
+	if err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
+		warnf("the installer is there, but not signed (%v): %s tries again", err, code("thyra talos sign"))
+	} else {
+		okf("signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
+	}
 
 	if spec.Talos.Installer != base {
 		warnf("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it", spec.Talos.Installer)

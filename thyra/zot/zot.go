@@ -49,6 +49,10 @@ const (
 	KeyFile  = "server.key"
 )
 
+// CosignKeysPath is where zot takes the public keys it checks signatures with (POST, the
+// admin only). It keeps them in its storage, so they stay when its config changes.
+const CosignKeysPath = "/v2/_zot/ext/cosign"
+
 // DefaultUpstreams are the registries a Kubernetes cluster on Talos pulls from.
 var DefaultUpstreams = []string{"docker.io", "ghcr.io", "registry.k8s.io", "quay.io", "factory.talos.dev"}
 
@@ -246,6 +250,9 @@ func Config(port string, upstreams []Upstream) ([]byte, error) {
 			// that downloads a vulnerability database, which a cache has no use for.
 			"search": map[string]any{"enable": true},
 			"ui":     map[string]any{"enable": true},
+			// Signatures checked against the keys it was given (CosignKeysPath): thyra's,
+			// for the installers thyra builds.
+			"trust": map[string]any{"enable": true, "cosign": true},
 			"sync": map[string]any{
 				"enable":          true,
 				"credentialsFile": ConfigDir + "/" + Credentials,

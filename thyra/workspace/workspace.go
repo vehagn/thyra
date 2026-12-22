@@ -50,15 +50,17 @@ const (
 	RegistryAuth  = "registry-auth.yaml"
 	ZotDir        = "zot"
 	SecureBootDir = "secureboot"
-	NodesDir      = "nodes"
-	WaitingDir    = "waiting"
-	TalosConfig   = "talosconfig"
-	KubeConfig    = "kubeconfig"
-	StateDir      = "state"
-	RenderDir     = "render"
-	SnapshotsDir  = "snapshots"
-	ISODir        = "iso"
-	BuildDir      = "build"
+	// ImageSigningDir holds the key that signs the installers thyra builds.
+	ImageSigningDir = "image-signing"
+	NodesDir        = "nodes"
+	WaitingDir      = "waiting"
+	TalosConfig     = "talosconfig"
+	KubeConfig      = "kubeconfig"
+	StateDir        = "state"
+	RenderDir       = "render"
+	SnapshotsDir    = "snapshots"
+	ISODir          = "iso"
+	BuildDir        = "build"
 )
 
 // Defaults for a Context's repository.
