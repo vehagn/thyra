@@ -86,6 +86,22 @@ func (p *prompter) lineWithin(limit <-chan time.Time) (line string, ok bool, err
 	}
 }
 
+// forgetTyped drops what was typed so far. A question that wipes a disk comes after a long wait,
+// and a y typed during that would answer it before anybody has read it.
+func (p *prompter) forgetTyped() {
+	if p.tty { // a test types all its answers at once
+		return
+	}
+
+	_ = dropInput(int(os.Stdin.Fd())) // fails where it isn't a terminal, and nobody types there
+
+	select {
+	case <-p.typing:
+		p.typing = nil
+	default:
+	}
+}
+
 // readSecret reads a line without echo, or ends with errInterrupted on Ctrl-C; either
 // way the terminal gets its echo back.
 func (p *prompter) readSecret(fd int) ([]byte, error) {
