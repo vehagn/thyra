@@ -1004,15 +1004,17 @@ from its boot medium.
 `thyra bootstrap` runs Thyra for as long as it needs it. Afterwards, in your cluster's
 repository, `thyra serve` runs it again with the same settings (from `.thyra/`), to enrol
 more machines. It holds the secrets bundle in memory while it runs (`--hold`, 12 hours
-at most by default), hands each machine listed in git its config, and syncs the
-head, which adopts a machine once it has installed. Stop it when the machines are in.
+at most by default), hands each machine listed in git its config, also while a sync waits
+on its gates, and syncs the head, which adopts a machine once it has installed. Stop it
+when the machines are in.
 Machines reach it at the Context's `spec.thyra.url`, so that address has to stay yours:
 your machine's IP, or a name that points at it.
 
 Adding a machine later is the same as at the start, by hand: `thyra node iso <name>`,
-`thyra node flash <name> <disk>`, boot it, `thyra machines` to see it pending with its
-uuid and the address it was seen from, then a `Machine` in `machineconfig/machines/<name>.yaml`
-with its `tokenSha256` (`thyra node token <name>`), a commit, and `thyra serve`.
+`thyra node flash <name> <disk>`, `thyra serve` in another terminal, boot it, `thyra machines`
+to see it pending with its uuid and the address it was seen from, then a `Machine` in
+`machineconfig/machines/<name>.yaml` with its `tokenSha256` (`thyra node token <name>`), and a
+commit: `thyra serve` hands it its config.
 The address Thyra sees is the machine's own when nothing sits in between. Behind a NAT or
 a proxy, take it from the machine's console or your DHCP server's leases, by the MAC.
 

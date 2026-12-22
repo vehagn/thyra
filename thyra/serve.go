@@ -10,21 +10,19 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
-	"os/signal"
 	"strings"
-	"syscall"
 	"time"
 )
 
 func serve(args []string) error {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	ctx, stop := signalContext()
 	defer stop()
 
 	return serveContext(ctx, args, os.Stdout)
 }
 
-// serveContext runs the server until ctx ends, logging JSON to logOut. thyra bootstrap
-// runs it in the background this way.
+// serveContext runs the server until ctx ends, logging JSON to logOut, and returns once a
+// sync that runs then has stopped. thyra bootstrap runs it in the background this way.
 func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 
@@ -92,7 +90,18 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 			log.Warn("no secrets bundle (THYRA_SECRETS): machines are recorded, but get no config")
 		}
 
-		go watch.run(ctx)
+		watchCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+
+		go func() {
+			defer close(done)
+			watch.run(watchCtx)
+		}()
+
+		defer func() {
+			cancel()
+			<-done
+		}()
 	}
 
 	httpServer := &http.Server{

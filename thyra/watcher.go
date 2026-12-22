@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
@@ -16,10 +15,12 @@ import (
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// watcher keeps the latest plan for thyra serve, refreshing it on an interval. While serve
+// watcher plans the head of the branch for thyra serve, on an interval. While serve
 // holds the secrets bundle, it also acts on the plan: it approves machines listed
 // in git that are waiting to enrol, and syncs, which adopts them once they have
-// installed. It runs only as long as thyra serve or thyra bootstrap does, on this machine.
+// installed. A sync can wait on its gates for a long time, so it runs beside the planning:
+// a machine committed meanwhile still gets its config. The watcher runs only as long as
+// thyra serve or thyra bootstrap does, on this machine.
 type watcher struct {
 	planner  *plan.Planner
 	interval time.Duration
@@ -32,22 +33,28 @@ type watcher struct {
 	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
 	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
 
-	pokeCh  chan struct{}
-	syncing atomic.Bool
+	// said is the phase and commit of the plan last logged.
+	said string
+
+	mu     sync.Mutex
+	pokeCh chan struct{}
+	// running is closed when the sync that runs is over; nil when none does.
+	running chan struct{}
+	// behind: the plan asked for a sync while another one ran, so it is planned again as
+	// soon as that one is over.
+	behind bool
 	// failed is the commit whose rollout failed: it isn't retried until a new commit, or
 	// thyra serve starts again.
 	failed string
 	// tried is the commit last synced.
 	tried string
-
-	mu      sync.RWMutex
-	plan    *plan.Plan
-	rollout *state.Rollout
-	err     string
 }
 
+// run plans until ctx ends, and then waits for the sync that runs to stop: it saves how far
+// it got.
 func (w *watcher) run(ctx context.Context) {
 	defer w.planner.Source.Close()
+	defer w.wait()
 
 	t := time.NewTicker(w.interval)
 	defer t.Stop()
@@ -83,53 +90,37 @@ func (w *watcher) pokes() chan struct{} {
 	return w.pokeCh
 }
 
+// wait waits for the sync that runs, if one does.
+func (w *watcher) wait() {
+	w.mu.Lock()
+	running := w.running
+	w.mu.Unlock()
+
+	if running != nil {
+		<-running
+	}
+}
+
 func (w *watcher) refresh(ctx context.Context) {
 	res, err := w.planner.Make(ctx)
 	if err != nil {
-		w.mu.Lock()
-		w.err = err.Error()
-		w.mu.Unlock()
 		w.log.Error("plan failed", "err", err)
 
 		return
 	}
 
-	defer res.Cleanup()
-
-	if !w.show(res) {
-		return
+	if now := res.Plan.Phase + " " + res.Plan.Hash; now != w.said {
+		w.said = now
+		w.log.Info("plan", "phase", res.Plan.Phase, "commit", res.Plan.Hash, "error", res.Plan.Error)
 	}
 
-	if w.act(ctx, res) {
-		w.poke()
+	if !w.act(ctx, res) {
+		res.Cleanup()
 	}
 }
 
-// show makes res the latest plan, and reports whether that worked.
-func (w *watcher) show(res *plan.Result) bool {
-	st, err := w.planner.State.Load()
-
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	if err != nil {
-		w.err = err.Error()
-
-		return false
-	}
-
-	if w.plan == nil || w.plan.Phase != res.Plan.Phase || commitOf(w.plan) != commitOf(res.Plan) {
-		w.log.Info("plan", "phase", res.Plan.Phase, "commit", commitOf(res.Plan), "error", res.Plan.Error)
-	}
-
-	w.plan, w.rollout, w.err = res.Plan, status(st, res.Plan), ""
-
-	return true
-}
-
-// act approves enrolling machines and syncs, if the bundle is held and the plan has
-// something to do. It reports whether a sync got somewhere, so the plan is refreshed at
-// once.
+// act approves enrolling machines and starts a sync, if the bundle is held and the plan
+// has something to do. It reports whether a sync took res over: that one cleans it up.
 func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 	bundle, docs, until, ok := w.secrets.get()
 	if !ok || res.Inventory == nil || res.Plan.Phase != state.PhaseWaitingForSync {
@@ -145,11 +136,7 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 	w.enrol(res, configs, until)
 
-	// Each commit is synced once per run of serve, which adopts machines that are
-	// installed already; after that only when there is something to apply, or a machine
-	// has fetched its config. A failed rollout waits for a new commit.
-	commit := res.Plan.Hash
-	if w.failed == commit || (w.tried == commit && !w.wantSync(res)) {
+	if !w.due(res) {
 		return false
 	}
 
@@ -159,12 +146,79 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 		return false
 	}
-	defer unlock()
 
-	w.syncing.Store(true)
-	defer w.syncing.Store(false)
+	over := w.begin(res.Plan.Hash)
 
-	w.tried = commit
+	go func() {
+		again := w.sync(ctx, res, bundle, docs, configs)
+
+		unlock()
+		res.Cleanup()
+		over(again)
+	}()
+
+	return true
+}
+
+// due reports whether to sync now. Each commit is synced once per run of serve, which
+// adopts machines that are installed already; after that only when there is something to
+// apply, or a machine has fetched its config. A failed rollout waits for a new commit, and
+// a commit made while another one is synced for that sync to end.
+func (w *watcher) due(res *plan.Result) bool {
+	commit, want := res.Plan.Hash, w.wantSync(res)
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	switch {
+	case w.failed == commit, w.tried == commit && !want:
+		return false
+	case w.running != nil:
+		w.behind = w.tried != commit
+
+		return false
+	}
+
+	return true
+}
+
+// begin marks a sync of commit as running. over ends it, and asks for a new plan if the
+// sync got somewhere or another commit waits.
+func (w *watcher) begin(commit string) (over func(again bool)) {
+	running := make(chan struct{})
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	w.running, w.tried, w.behind = running, commit, false
+
+	return func(again bool) {
+		w.mu.Lock()
+		again = again || w.behind
+		w.running = nil
+		w.mu.Unlock()
+
+		if again {
+			w.poke()
+		}
+
+		close(running)
+	}
+}
+
+// sync carries out the plan, and reports whether it changed or adopted a machine.
+func (w *watcher) sync(ctx context.Context, res *plan.Result, bundle *secrets.Bundle, docs []render.Document, configs map[string][]byte) bool {
+	commit := res.Plan.Hash
+
+	failed := func(msg string, err error) bool {
+		w.mu.Lock()
+		w.failed = commit
+		w.mu.Unlock()
+
+		w.log.Error(msg, "commit", commit, "err", err)
+
+		return false
+	}
 
 	targets := w.targets
 	if targets == nil {
@@ -173,33 +227,25 @@ func (w *watcher) act(ctx context.Context, res *plan.Result) bool {
 
 	runner, cleanup, err := targets(ctx, bundle, res.Inventory)
 	if err != nil {
-		w.log.Error("sync failed to reach the cluster", "err", err)
-		w.failed = commit
-
-		return false
+		return failed("sync failed to reach the cluster", err)
 	}
 	defer cleanup()
 
 	runner.Planner, runner.Log = w.planner, w.log
 	runner.Rerender = func(name, kube string) ([]byte, error) { return rollout.RenderMachine(res, bundle, docs, name, kube) }
 
-	w.log.Info("sync started", "commit", res.Plan.Hash)
+	w.log.Info("sync started", "commit", commit)
 
 	ro, err := runner.Run(ctx, res, configs)
 	if err != nil {
-		w.failed = commit
-		w.log.Error("sync failed", "commit", res.Plan.Hash, "err", err)
-	} else {
-		w.log.Info("sync done", "commit", res.Plan.Hash, "done", ro.Done)
+		return failed("sync failed", err)
 	}
 
-	w.mu.Lock()
-	w.rollout = ro
-	w.mu.Unlock()
+	w.log.Info("sync done", "commit", commit, "done", ro.Done)
 
 	// A sync that only skipped machines (they have their config, but are still
 	// installing) changed nothing: the next one waits for the interval, or this spins.
-	return err != nil || len(ro.Done) > 0
+	return len(ro.Done) > 0
 }
 
 // wantSync: something to apply or remove, or a machine that has fetched its config and
@@ -259,12 +305,4 @@ func (w *watcher) storeGet(uuid string) (Machine, bool) {
 	}
 
 	return w.store.Get(uuid)
-}
-
-func commitOf(p *plan.Plan) string {
-	if p == nil || p.Commit == nil {
-		return ""
-	}
-
-	return p.Commit.Hash
 }

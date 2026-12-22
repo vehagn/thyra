@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,18 +99,34 @@ func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 	return out
 }
 
-// TestServeWithSecrets: thyra serve holding the bundle adopts and syncs node-1, which is
-// installed; node-2, listed with a token hash, gets its config approved from git and can
-// fetch it once.
-func TestServeWithSecrets(t *testing.T) {
-	repo := gittest.New(t, formatcfg.SHA256)
+// testWatcher is a watcher on repo's main, whose syncs reach cluster behind gates.
+func testWatcher(t *testing.T, repo *gittest.Repo, cluster *fakeCluster, gates rollout.Gates) *watcher {
+	t.Helper()
 
-	token := "node-2-token"
+	opts := &gitOptions{repo: repo.Dir, branch: "main", stateDir: t.TempDir()}
+
+	planner, err := opts.planner(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { planner.Source.Close() })
+
+	return &watcher{planner: planner, interval: time.Hour, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		secrets: newHeldSecrets(), store: NewStore(16),
+		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error) {
+			return &rollout.Runner{Machines: cluster, Gates: gates, Interval: 10 * time.Millisecond}, func() {}, nil
+		}}
+}
+
+// clusterFiles are cluster.yaml, the scaffold's common documents and machines, and a rollout
+// that doesn't wait for a changed machine to stay ready.
+func clusterFiles(t *testing.T, machines ...testdocs.M) map[string]string {
+	t.Helper()
+
 	files := map[string]string{
-		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
-		testdocs.MachinesPath: testdocs.Machines(
-			testdocs.M{Name: "node-1", Role: "controlplane", UUID: uuid1, Address: "192.0.2.11"},
-			testdocs.M{Name: "node-2", Role: "worker", UUID: uuid2, Address: "192.0.2.12", TokenSHA256: HashToken(token)}),
+		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"),
+		testdocs.MachinesPath: testdocs.Machines(machines...),
+		testdocs.RolloutPath:  testdocs.Rollout("readyFor: 0s"),
 	}
 
 	common, _ := filepath.Glob("scaffold/files/machineconfig/common/*.yaml")
@@ -122,25 +139,39 @@ func TestServeWithSecrets(t *testing.T) {
 		files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
-	head := repo.Commit("initial", files)
+	return files
+}
 
-	opts := &gitOptions{repo: repo.Dir, branch: "main", stateDir: t.TempDir()}
+// refresh plans once, and waits for the sync that starts, if one does.
+func refresh(w *watcher) {
+	w.refresh(context.Background())
+	w.wait()
+}
 
-	planner, err := opts.planner(context.Background())
-	if err != nil {
-		t.Fatal(err)
+// poked reports whether the watcher asked for another plan, and takes the poke.
+func poked(w *watcher) bool {
+	select {
+	case <-w.pokes():
+		return true
+	default:
+		return false
 	}
-	t.Cleanup(func() { planner.Source.Close() })
+}
+
+// TestServeWithSecrets: thyra serve holding the bundle adopts and syncs node-1, which is
+// installed; node-2, listed with a token hash, gets its config approved from git and can
+// fetch it once.
+func TestServeWithSecrets(t *testing.T) {
+	repo := gittest.New(t, formatcfg.SHA256)
+
+	token := "node-2-token"
+	head := repo.Commit("initial", clusterFiles(t,
+		testdocs.M{Name: "node-1", Role: "controlplane", UUID: uuid1, Address: "192.0.2.11"},
+		testdocs.M{Name: "node-2", Role: "worker", UUID: uuid2, Address: "192.0.2.12", TokenSHA256: HashToken(token)}))
 
 	cluster := &fakeCluster{live: map[string][]byte{"192.0.2.11": []byte("old")}}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	store := NewStore(16)
-	held := newHeldSecrets()
-
-	w := &watcher{planner: planner, interval: time.Hour, log: log, secrets: held, store: store,
-		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error) {
-			return &rollout.Runner{Machines: cluster, Gates: passGates{}}, func() {}, nil
-		}}
+	w := testWatcher(t, repo, cluster, passGates{})
+	planner, store, held, log := w.planner, w.store, w.secrets, w.log
 
 	s := &Server{store: store, adminTokenSHA256: HashToken(testAdminToken),
 		defaultTTL: 2 * time.Hour, maxTTL: 6 * time.Hour, log: log}
@@ -159,7 +190,7 @@ func TestServeWithSecrets(t *testing.T) {
 	}
 
 	// Without the secrets: a plan, nothing else.
-	w.refresh(context.Background())
+	refresh(w)
 
 	if _, ok := store.Get(uuid2); ok || len(cluster.live) != 1 || string(cluster.live["192.0.2.11"]) != "old" {
 		t.Fatal("acted without the secrets")
@@ -172,12 +203,16 @@ func TestServeWithSecrets(t *testing.T) {
 
 	held.hold(bundle, nil, time.Hour)
 
-	w.refresh(context.Background())
+	refresh(w)
 
 	// node-1 is adopted and gets its config; node-2 doesn't answer, so it is approved for
 	// enrolment instead.
 	if string(cluster.live["192.0.2.11"]) == "old" {
 		t.Fatal("node-1 not synced")
+	}
+
+	if !poked(w) {
+		t.Fatal("a sync that changed a machine didn't ask for a new plan")
 	}
 
 	st, err := planner.State.Load()
@@ -203,20 +238,15 @@ func TestServeWithSecrets(t *testing.T) {
 
 	// node-2 has its config now, but is still installing: a sync skips it, and must not
 	// ask for the next one right away.
-	res, err := planner.Make(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
+	refresh(w)
 
-	if again := w.act(context.Background(), res); again {
+	if poked(w) {
 		t.Fatal("a sync that only skipped a machine asked for another at once")
 	}
 
-	res.Cleanup()
-
 	// Asked again after enrolling: not approved again by itself.
 	fetch(uuid2, token)
-	w.refresh(context.Background())
+	refresh(w)
 
 	if m, _ := store.Get(uuid2); m.State != StatePending || !m.Reenrol {
 		t.Fatalf("re-enrol was approved: %+v", m)
@@ -224,10 +254,121 @@ func TestServeWithSecrets(t *testing.T) {
 
 	// Forgotten, it is approved again.
 	store.Forget(uuid2)
-	w.refresh(context.Background())
+	refresh(w)
 
 	if m, _ := store.Get(uuid2); m.State != StateApproved {
 		t.Fatalf("not approved after forget: %+v", m)
+	}
+}
+
+// blockedGates fail until opened.
+type blockedGates struct{ open atomic.Bool }
+
+func (b *blockedGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
+	out := passGates{}.Check(context.Background(), gs)
+	for i := range out {
+		out[i].OK = b.open.Load()
+	}
+
+	return out
+}
+
+// TestEnrolWhileSyncing: a sync of node-1 waits on its gates, which can take half an hour. A
+// machine committed meanwhile gets its config all the same, and its commit is synced as soon
+// as the first one is.
+func TestEnrolWhileSyncing(t *testing.T) {
+	repo := gittest.New(t, formatcfg.SHA256)
+	node1 := testdocs.M{Name: "node-1", Role: "controlplane", UUID: uuid1, Address: "192.0.2.11"}
+	node2 := testdocs.M{Name: "node-2", Role: "worker", UUID: uuid2, Address: "192.0.2.12", TokenSHA256: HashToken("token")}
+
+	repo.Commit("one machine", clusterFiles(t, node1))
+
+	cluster := &fakeCluster{live: map[string][]byte{"192.0.2.11": []byte("old")}}
+	gates := &blockedGates{}
+	w := testWatcher(t, repo, cluster, gates)
+
+	bundle, err := parseBundle(bundleYAML(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w.secrets.hold(bundle, nil, time.Hour)
+	w.refresh(context.Background())
+
+	head := repo.Commit("another", map[string]string{testdocs.MachinesPath: testdocs.Machines(node1, node2)})
+	w.refresh(context.Background())
+
+	st, err := w.planner.State.Load()
+	if err != nil || st.Applied != nil {
+		t.Fatalf("the first sync is over, so this tests nothing: %+v, %v", st.Applied, err)
+	}
+
+	cfg, outcome := w.store.Fetch(Request{UUID: uuid2, Token: "token"})
+	if outcome != OutcomeServed || !bytes.Contains(cfg, []byte("hostname: node-2")) {
+		t.Fatalf("node-2 asked during the sync: %s\n%s", outcome, cfg)
+	}
+
+	gates.open.Store(true)
+	w.wait()
+
+	if !poked(w) {
+		t.Fatal("nothing asked for the commit that waited")
+	}
+
+	refresh(w)
+
+	if st, err = w.planner.State.Load(); err != nil || st.Applied == nil || st.Applied.Commit != head {
+		t.Fatalf("applied %+v, want %s (%v)", st.Applied, head, err)
+	}
+}
+
+// TestSyncStopsWithServe: when serve ends, a sync that waits on its gates stops, and says so
+// in the state folder before the watcher is gone.
+func TestSyncStopsWithServe(t *testing.T) {
+	repo := gittest.New(t, formatcfg.SHA256)
+	repo.Commit("one machine", clusterFiles(t, testdocs.M{Name: "node-1", Role: "controlplane", UUID: uuid1, Address: "192.0.2.11"}))
+
+	w := testWatcher(t, repo, &fakeCluster{live: map[string][]byte{"192.0.2.11": []byte("old")}}, &blockedGates{})
+
+	bundle, err := parseBundle(bundleYAML(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w.secrets.hold(bundle, nil, time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		w.run(ctx)
+	}()
+
+	phase := func() string {
+		st, err := w.planner.State.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if st.Rollout == nil {
+			return ""
+		}
+
+		return st.Rollout.Phase
+	}
+
+	for deadline := time.Now().Add(time.Minute); phase() != state.PhaseBlocked; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no blocked sync: %q", phase())
+		}
+	}
+
+	cancel()
+	<-done
+
+	if got := phase(); got != state.PhaseFailed {
+		t.Errorf("after serve ended the sync is %q", got)
 	}
 }
 

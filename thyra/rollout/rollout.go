@@ -606,10 +606,10 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s: gates still failing after %s: %s", step, time.Duration(res.Rollout.GateTimeout), failing(ro.Gates))
+			return fmt.Errorf("%s: gates still failing after %s: %s", step, time.Duration(res.Rollout.GateTimeout), gates.Failing(ro.Gates))
 		}
 
-		r.log().Info("waiting for gates", "machine", ro.Node, "step", step, "failing", failing(ro.Gates))
+		r.log().Info("waiting for gates", "machine", ro.Node, "step", step, "failing", gates.Failing(ro.Gates))
 
 		select {
 		case <-ctx.Done():
@@ -617,18 +617,6 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 		case <-time.After(r.interval()):
 		}
 	}
-}
-
-func failing(results []state.GateResult) string {
-	var out []string
-
-	for _, g := range results {
-		if !g.OK {
-			out = append(out, g.Name+": "+g.Detail)
-		}
-	}
-
-	return strings.Join(out, "; ")
 }
 
 // save stores the rollout in state.json, leaving the rest of the state as it is.

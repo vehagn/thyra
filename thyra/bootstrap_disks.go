@@ -19,6 +19,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -510,9 +511,14 @@ func (b *bootstrapper) waitSynced(ctx context.Context) error {
 		}
 
 		if r := st.Rollout; r != nil && r.Commit == b.synced {
-			if now := r.Phase + " " + r.Node + " " + r.Step; now != last {
+			if now := strings.TrimSpace(r.Phase + " " + r.Node + " " + r.Step); now != last {
 				last = now
-				hintf("%s", strings.TrimSpace(now))
+
+				if why := gates.Failing(r.Gates); r.Phase == state.PhaseBlocked && why != "" {
+					now += ui.style(styleDim, " (it waits for "+why+")")
+				}
+
+				hintf("%s", now)
 			}
 
 			if r.Phase == state.PhaseFailed {

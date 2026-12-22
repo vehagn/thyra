@@ -221,6 +221,19 @@ func AllOK(results []state.GateResult) bool {
 	return true
 }
 
+// Failing names the gates that don't pass, and says why.
+func Failing(results []state.GateResult) string {
+	var out []string
+
+	for _, r := range results {
+		if !r.OK {
+			out = append(out, r.Name+": "+r.Detail)
+		}
+	}
+
+	return strings.Join(out, "; ")
+}
+
 func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 	timeout := c.Timeout
 	if timeout == 0 {
