@@ -429,7 +429,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 
 	box("Next",
 		"Look it over, then commit it and roll it out:",
-		"  `git add -A && git commit -S -m \"extensions\"`",
+		"  `git add -A && git commit -m \"extensions\"`",
 		"  `thyra plan` shows each reinstall, `thyra sync` does them",
 		"A new machine installs its installer when it enrols.")
 

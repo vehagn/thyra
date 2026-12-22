@@ -163,14 +163,14 @@ reinstalls each machine at the version it runs:
 
 ```
 thyra talos extensions add lldpd   # edits cluster.yaml, builds and pushes the signed installer
-git commit -S -am "lldpd" && git push
+git commit -am "lldpd" && git push
 thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time
 ```
 
 ## What has been verified
 
 `just lab walkthrough` runs this whole document in CI on every push, on three amd64 VMs
-with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.14.7): keys made by
+with UEFI firmware in setup mode and a TPM 2.0 (Talos 1.15.0-rc.0, and HeimdallOS): keys made by
 `thyra init --secure-boot`, a signed installer with a system extension pushed to a registry of
 our own, a signed boot ISO that enrols the keys, an unattended install, and
 `SecurityState` reporting Secure Boot on every machine. It then reinstalls all three from a

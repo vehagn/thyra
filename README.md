@@ -33,15 +33,13 @@ the boot media on your machine.
 ```
 mkdir home-cluster && cd home-cluster
 thyra init                       # .thyra/, machineconfig/ and the secrets; asks for what it needs
-$EDITOR machineconfig/cluster.yaml       # the schematic: extensions your NICs and CPU need
-$EDITOR machineconfig/common/install.yaml  # which disk Talos installs onto
-thyra bootstrap --nodes 3        # commit, boot media, enrol, install, etcd, Kubernetes
+thyra bootstrap --nodes 3        # boot media, hardware and disks, install, etcd, Kubernetes
 ```
 
-Which disk to install on, which port is which and which extensions the CPU and NICs need
-are easiest to answer from the machine itself: boot it into any live Linux and run
-`thyra hardware report` there, then `thyra hardware check` here once the documents are
-written ([Hardware](#hardware)).
+You don't need to know the hardware beforehand: bootstrap shows it to you, and asks which
+disk to install on, while each machine still runs from its boot medium with its disks
+untouched. To write the documents for it first, boot a machine into any live Linux and run
+`thyra hardware report` there, then `thyra hardware check` here ([Hardware](#hardware)).
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
 installer (in the cache, by default) and Flux. An answer it can't use is asked again,
@@ -72,35 +70,40 @@ edit the documents for your hardware.
    an eMMC in an adapter (it lists the external disks to pick from), and reads it back.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
-   boot from them. Each one asks Thyra for its config, presenting its token.
-4. It adds a `Machine` for each to `machineconfig/machines/`, with the address Thyra saw it from,
-   sets the cluster's endpoint to the first control plane, and commits (and pushes, as in 1).
-5. Thyra hands each machine in git its config, and they install.
-6. Once each new machine answers on the cluster's own certificates, bootstrap reads its
-   hardware from Talos and shows it: system, CPU, memory, Secure Boot, disks (and which
-   one Talos installed on) and links. (Talos opens no API while it waits for its config,
-   so nothing can be read before.) When the install disk selector picks none or several
-   of its disks (Talos took the first by kernel name), you pick one by number, the one it
-   took by default, and bootstrap writes a selector by model into `common/install.yaml`,
-   true on every machine built the same; picking another says how to move the machine
-   there (reset, re-enrol). On the first machine it asks names for the links (`lan`,
-   `ceph`) and writes them as `LinkAliasConfig`s by PCI bus path into `common/links.yaml`. It offers the system
-   extensions the hardware wants and the schematic lacks (CPU microcode, `i915` for an
-   Intel GPU, NIC firmware): one every machine of a new cluster wants goes to
-   `cluster.yaml`, one only some want goes to those machines alone (their `Machine`'s
-   `spec.extensions`); it builds the installers again with them. And it offers the hardware
-   watchdog (`common/watchdog.yaml`). With `--addresses static` it asks each machine's
-   address, gateway and DNS servers (what DHCP gave it are the defaults):
-   [Addresses](#addresses-dhcp-or-static). With `--yes` it asks nothing and writes a
-   selector for the disk Talos took. It commits all that, and Thyra here rolls it out
-   once Kubernetes runs: link names, the watchdog and addresses without a reboot, new
-   extensions as a reinstall. The bootstrap waits for that before it ends.
-7. It starts etcd and, as soon as Kubernetes answers, applies `bootstrap/` once:
-   Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)). Then it waits
-   for every node to be Ready, and writes `.thyra/talosconfig` and
+   boot from them. Each one asks Thyra for its config, presenting its token, and gets one
+   to wait with ([Before a machine installs](#before-a-machine-installs)): it goes on
+   running from its boot medium, with its disks as they were, and answers on its Talos API.
+4. It shows each machine's hardware: system, CPU, memory, Secure Boot, the disks with what
+   is on them, and the links. Then it asks what depends on that:
+   - the disk to install on, by number, when the selector in `common/install.yaml` picks
+     none of its disks, or several. A selector for the one you pick goes into that file, by
+     model, so it holds for every machine built the same. When it doesn't hold for all of
+     them, it goes into the `Machine` of the one that differs.
+   - on the first machine, names for the links (`lan`, `ceph`): `LinkAliasConfig`s by PCI
+     bus path in `common/links.yaml`.
+   - whether to add the system extensions the hardware wants and the schematic lacks (CPU
+     microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
+     cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
+     `spec.extensions`.
+   - whether to use the hardware watchdog (`common/watchdog.yaml`).
+   - with `--addresses static`, each machine's address, gateway and DNS servers:
+     [Addresses](#addresses-dhcp-or-static).
+
+   Last it lists the disks that Talos is about to wipe, and waits for your yes. With `--yes`
+   it asks none of this, and stops when a selector doesn't pick exactly one disk.
+5. It adds a `Machine` for each to `machineconfig/machines/`, sets the cluster's endpoint to
+   the first control plane, and commits (and pushes, as in 1). With an installer of your
+   own, it builds and pushes the ones its registry lacks, now that the extensions are known.
+6. It hands each machine its real config, through the API it waits on. Each installs, once,
+   and reboots into its disk.
+7. It starts etcd when the control planes are back, and then waits for the workers, whose
+   certificates a control plane signs. As soon as Kubernetes answers, it applies
+   `bootstrap/` once: Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)).
+   Then it waits for every node to be Ready, and writes `.thyra/talosconfig` and
    `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
 
 Every step is skipped when it is done already, so after an interruption you run it again.
+It first asks whether to go on with the machines that still wait.
 `--yes` asks nothing, for scripts. When it is done, Thyra stops and drops the secrets.
 `thyra serve` runs it again (more machines), and later changes are a commit,
 `thyra plan` and `thyra sync`.
@@ -122,13 +125,13 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--kubernetes-version` | the Kubernetes new machines get, written into `cluster.yaml` (default the one Thyra's Talos library ships) |
 | `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk, whether control planes run workloads, and the CA's key type |
 | `--ntp <servers>` | NTP servers for every machine, comma-separated, in `common/time.yaml` (default `time.cloudflare.com`) |
-| `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`); `thyra hardware report` lists a machine's disks with its fields |
+| `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with `--yes` it stops |
 | `--control-plane-workloads=false` | keep ordinary pods off control planes: `controlplane/scheduling.yaml`, which drops their NoSchedule taint, is left out |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
 | `--nodes 3` or `--nodes a,b,c` | the machines to wait for; the ones in `machines/` already are left as they are. Without it, bootstrap asks how many, or in a cluster that has machines how many more |
 | `--controlplanes 3` | how many control planes the cluster should have in all, counting machines you add later; the rest are workers, and a machine keeps its role until it is reinstalled. Without it, bootstrap asks where there is a choice, before it builds anything. The default is three once there are three machines, else one, and never two: etcd with two members stops when either does |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
-| `--yes`, `--no-push`, `--timeout 1h` | ask nothing (and push); commit but don't push, and leave Flux for a run after you have pushed; how long to wait for machines |
+| `--yes`, `--no-push`, `--timeout 1h` | ask nothing (and push); commit but don't push, and leave Flux for a run after you have pushed; how long each wait for machines may take |
 | `--allow-unreachable-installer` | go on when this machine can't reach the installer's registry but the machines can; the installer must be there already |
 
 ### Your cluster's repository
@@ -143,6 +146,7 @@ Every step is skipped when it is done already, so after an interruption you run 
   registry-auth.yaml     logins the machines pull images with (thyra talos registry-login)
   zot/                   the registry cache: config, logins, certificate, data (thyra zot)
   nodes/<name>.token     enrolment tokens; iso/ the boot media that carry them
+  waiting/<name>/        a machine that waits to install: what it said, and the keys to it
   talosconfig, kubeconfig  your own access, minted for 12 hours
   state/                 Thyra's state and log when it runs here (no secrets)
   render/, snapshots/    configs from thyra render, etcd snapshots: secrets and all
@@ -175,7 +179,7 @@ spec:
   repository:
     url: https://github.com/example/home-cluster.git   # what Flux fetches
     branch: main
-    path: talos
+    path: machineconfig
   thyra:
     url: https://192.0.2.5:8443      # where machines and the CLI reach Thyra
     tls: private-ca
@@ -516,6 +520,25 @@ A few Talos 1.14.7 behaviours, read from its source, shape this:
 - Talos only fills in `uuid`, `serial`, `mac`, `hostname` and `code`. It can't report
   disks or a TPM key on this path.
 
+### Before a machine installs
+
+Talos opens no API before it has a config, and with a config it installs at once, onto the
+first disk its selector matches. So `thyra bootstrap` hands a new machine two configs. The
+first is one to wait with: the network part of the machine's own config, keys made for it
+alone, and an install selector that matches no disk. Talos then wipes nothing, says
+`pending` in its `UnattendedInstallStatus`, and answers on its API. None of the cluster's
+secrets are in that config. Bootstrap reads the hardware there, over those keys, and you
+settle what depends on it. The second is the real config, which goes to the machine
+through the same API, and with which it installs.
+
+`.thyra/waiting/<name>/` has the machine as it asked and the keys to it, until it has
+installed, so a bootstrap that was stopped can go on from there. A machine that is switched
+off and on asks for a config again, and bootstrap gives it the one it should have by then.
+
+This is `thyra bootstrap`'s doing. A machine you add by hand, with a `Machine` and
+`thyra serve`, gets its real config when it first asks: check its selector with
+`thyra hardware check` before.
+
 ### The bootstrap image on the boot medium
 
 Each machine's boot medium (a USB stick, an SD card, an eMMC) holds an ISO built for that
@@ -716,11 +739,9 @@ Thyra reaches a machine at the address in its Machine, and the cluster's endpoin
 the first control plane's, so a machine must keep its address. With
 `spec.network.addresses: dhcp` (the default) that is your DHCP server's job: reserve one
 per machine. With `static` (`thyra init --addresses static`), bootstrap asks each new
-machine's address, gateway and DNS servers once it has installed on DHCP. It reads what
-DHCP gave it from Talos, over the cluster's own certificates, which also says which link
-that came in on: the link
-holding the address Thyra saw the machine from. Those are the defaults. Then it writes
-them into the Machine's `spec.patches`:
+machine's address, gateway and DNS servers before it installs. The defaults are what DHCP
+gave it on the link it reached Thyra from. Then it writes them into the Machine's
+`spec.patches`:
 
 ```yaml
 patches:
@@ -1082,7 +1103,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
 | `thyra hardware report`, `thyra hardware check <report>…` | a machine's hardware, read from a live Linux on it, and whether the cluster's selectors fit it: [Hardware](#hardware) |
 | `thyra render <name>… \| --all` | render and validate machine configs |
-| `thyra plan [--detailed-exitcode]` | what the head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled drift check |
+| `thyra plan [--detailed-exitcode]` | what the head would change; with `--detailed-exitcode` it exits 2 when that is something, 0 when nothing, 1 on errors (as `tofu plan` does), for a scheduled check that every commit is applied |
 | `thyra status` | the rollout: state, machine, step and gates |
 | `thyra sync` | apply the head from here, in the foreground |
 | `thyra etcd bootstrap`, `thyra etcd snapshot` | start etcd, once; save a snapshot |
@@ -1189,12 +1210,14 @@ repository with a remote, runs `thyra init`, edits the schematic
 (an extension and a kernel argument) and the install disk, registers the schematic,
 pushes a signed installer to a registry it starts, and runs `thyra bootstrap --yes
 --nodes 3 --shared-iso`. When the ISO is there it powers on VMs that have UEFI firmware
-in setup mode and a TPM, and waits for bootstrap to finish. In the end every node must
+in setup mode and a TPM, and waits for bootstrap to finish. Bootstrap must have named the
+disk it wipes on each, and each must have installed once. In the end every node must
 report `secureBoot: true` and run the schematic's extension and kernel argument; a second
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
 upgrade to a second signed installer too. It needs Linux with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
-runs it next to the lab, once on Talos Linux and once on HeimdallOS
+runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP,
+and once on HeimdallOS with one control plane and two workers, Cilium and static addresses
 (`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also run
 that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
 `just lab walkthrough destroy` removes everything.
@@ -1237,7 +1260,9 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
   for it). Protect the branch until then.
 - Nothing takes etcd snapshots on a schedule, or keeps them anywhere but your machine.
 - Nothing applies a commit until you run `thyra sync` (or `thyra serve`): there is
-  no Thyra in the cluster. `thyra plan --detailed-exitcode` on a schedule shows drift.
+  no Thyra in the cluster. `thyra plan --detailed-exitcode` on a schedule shows commits
+  that aren't applied yet. It goes by what Thyra applied last, so it doesn't show what was
+  changed on a machine by other means.
 
 ## Licence
 

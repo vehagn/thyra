@@ -141,8 +141,8 @@ type EnrolmentSpec struct {
 // NetworkSpec is how machines get their addresses.
 type NetworkSpec struct {
 	// Addresses is dhcp (the default: reserve one per machine in your DHCP server) or
-	// static: thyra bootstrap asks each new machine's address when it enrols, and writes
-	// it, its gateway and DNS servers into the Machine's spec.patches.
+	// static: thyra bootstrap asks each new machine's address before it installs, and
+	// writes it, its gateway and DNS servers into the Machine's spec.patches.
 	Addresses string `yaml:"addresses,omitempty" json:"addresses,omitempty"`
 }
 

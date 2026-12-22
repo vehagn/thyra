@@ -96,7 +96,7 @@ type exitCode int
 func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
 // errChanges is thyra plan --detailed-exitcode's answer for a plan with changes, so a
-// scheduled job can tell drift from an error.
+// scheduled job can tell them from an error.
 const errChanges = exitCode(2)
 
 // cmdStatus shows the rollout: from a running Thyra with --url, worked out here from the

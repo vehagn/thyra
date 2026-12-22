@@ -9,7 +9,9 @@ many read an environment variable too (`thyra init --help`). With `--yes`, or wi
 a terminal, nothing is asked: each question takes its default, and a flag value that
 doesn't pass its check is an error. (Secure Boot or HeimdallOS without `--installer` then
 keeps the installer thyra builds in zot here, as the wizard's default does, and Talos 1.15 or later gets a
-post-quantum Talos API unless `--pqc=false`.) On a terminal, an answer that doesn't pass is asked
+post-quantum Talos API unless `--pqc=false`.) The disks are never guessed: `--yes` stops
+where an install selector doesn't pick exactly one, and without a terminal and `--yes` none
+is wiped. On a terminal, an answer that doesn't pass is asked
 again. Ctrl-C at any question ends the run (exit 130), and changes nothing the question
 was about; a second Ctrl-C during a slow step ends it at once. `thyra reset` starts the
 repository over.
@@ -49,8 +51,8 @@ flowchart TD
   name -- "not a-z, 0-9, -" --> name
   name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
-  dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: a Job Talos applies installs it, no kube-proxy/]
-  cni --> addr[/How do the machines get their addresses? 1. dhcp default, 2. static<br/>static: bootstrap asks each one as it enrols/]
+  dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: bootstrap/ installs it, no kube-proxy/]
+  cni --> addr[/How do the machines get their addresses? 1. dhcp default, 2. static<br/>static: bootstrap asks each one before it installs/]
   addr --> adv1{--advanced?}
   adv1 -- no --> sb
   adv1 -- yes --> advv[/Talos version, extensions release HeimdallOS,<br/>Kubernetes version, 1. amd64 or 2. arm64<br/>versions with or without v/]
@@ -104,18 +106,24 @@ flowchart TD
   init --> fresh{Did init just write machineconfig/,<br/>on a terminal?}
   fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit machineconfig/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])
-  goon -- yes --> nodes
+  goon -- yes --> left
   fresh -- "no: it was all there" --> review[/show the settings found;<br/>go on with these? on a terminal/]
   review -- no --> edit([stop: edit cluster.yaml or context.yaml])
-  review -- yes --> nodes
-  nodes[/How many machines, or their names; with machines<br/>in git: how many more<br/>--nodes; default 1, else none/]
+  review -- yes --> left
+  left{Machines an earlier run left waiting,<br/>their disks not settled?}
+  left -- no --> nodes
+  left -- yes --> leftq[/Go on with them? Y/n<br/>no: they ask again when switched off and on/]
+  leftq --> nodes
+  nodes[/How many machines, or their names; with machines<br/>there already: how many more<br/>--nodes; default 1, else none/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
   nodes --> rolec{New machines, fewer than 3 control<br/>planes, and more than one machine in all?}
   rolec -- "no: the lone machine is a control plane,<br/>a fourth or later one a worker" --> roles
   rolec -- yes --> roleq[/Control planes in all, counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
   roleq -- "even, or fewer than there are" --> roleq
   roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
-  roles --> preview
+  roles --> try[render a config for each new machine]
+  try -- "a mistake in the documents" --> errtry[[error: fix it]]
+  try --> preview
   preview[/show the files the commit holds;<br/>commit it? d shows the diff/]
   preview -- no --> stopc[[stop: the changes stay staged]]
   preview -- yes --> commit
@@ -124,19 +132,10 @@ flowchart TD
   pushq --> zot{zot?}
   zot -- here --> zup[start it, or keep the one running]
   zot -- elsewhere --> zchk[check that it answers; warn if not]
-  zot -- none --> own
-  zup --> own
-  zchk --> own
-  own{Your own installer?}
-  own -- "no, plain schematic" --> isos
-  own -- "no, with extensions or kernel args" --> fac[register each schematic<br/>with the Image Factory] --> isos
-  own -- yes --> there{Does its registry have each schematic's installer<br/>installer/schematic id:version?}
-  there -- yes --> isos
-  there -- no --> build[build the missing ones with the distribution's imager,<br/>signed with Secure Boot, and push them] --> isos
-  there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
-  unr -- no --> errinst[[error: the machines install from it]]
-  unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> isos
-  isos{Machines not in machines/ yet?}
+  zot -- none --> isos
+  zup --> isos
+  zchk --> isos
+  isos{Machines that haven't<br/>asked for a config yet?}
   isos -- none --> thyra
   isos -- some --> iso[boot ISO per machine, or one with --shared-iso;<br/>an ISO that is there is kept] --> thyra
   thyra{Does Thyra answer<br/>at its URL already?}
@@ -145,34 +144,50 @@ flowchart TD
   useit --> enrol
   runit --> enrol
   enrol{Any machines left to enrol?}
-  enrol -- no --> install
+  enrol -- no --> set
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> add[machines/name.yaml for each, with its role;<br/>endpoint = the first control plane;<br/>commit; push? as above]
-  add --> install
-  install[machines fetch their configs,<br/>install and reboot; wait for Talos]
-  install --> hw["each machine this run enrolled: its hardware, read over the cluster's certificates<br/>(Talos opens no API before it has a config):<br/>system, CPU, memory, Secure Boot, disks and the one it installed on, links"]
-  hw --> dk{install selector picks exactly<br/>the disk Talos took?}
-  dk -- "no, on a terminal" --> dkp[/Which disk should Talos install on? a number, default the one it took<br/>selector by model, else bus path, into common/install.yaml;<br/>another disk: reset and re-enrol to move it/]
+  wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
+  set{Machines that wait and<br/>aren't in machines/ yet?}
+  set -- none --> own
+  set -- some --> meet["give each a config to wait with: its network, those keys,<br/>and an install selector that matches no disk"]
+  meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, links]
+  hw --> dk{Does its install selector<br/>pick exactly one disk?}
+  dk -- yes --> lk
+  dk -- "no, with --yes" --> errdk[[error: every disk as it was]]
+  dk -- no --> dkp[/Which disk should Talos install on? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
   dkp --> lk
-  dk -- "no, --yes" --> dky[selector for the disk it took] --> lk
-  dk -- "yes, or hardware unreadable (warning)" --> lk{common/links.yaml?}
+  lk{common/links.yaml?}
   lk -- no, on a terminal --> lkn[/a name per link, lan for the one that reached Thyra<br/>LinkAliasConfig by bus path into common/links.yaml/]
   lk -- yes --> lkm[the machine's links get those names by bus path]
   lkn --> ext
-  lkm --> ext{extensions the hardware wants<br/>and the schematic lacks?}
-  ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions;<br/>installers built/]
+  lkm --> ext{Extensions the hardware wants<br/>and the schematic lacks?}
+  ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]
   ext -- no --> wd
   exta --> wd{common/watchdog.yaml?}
   wd -- no, on a terminal --> wda[/Use the hardware watchdog? default yes/]
   wd -- yes --> st
   wda --> st{spec.network.addresses<br/>static?}
-  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read over the certificates;<br/>asked again until valid; into its Machine/]
-  sta --> hwc
-  st -- no --> hwc[commit of what changed;<br/>Thyra here rolls it out once Kubernetes runs]
-  hwc --> etcdq{etcd bootstrapped?}
-  etcdq -- no --> eb[etcd bootstrap] --> k8s
-  etcdq -- yes --> k8s
+  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
+  sta --> wipe
+  st -- no --> wipe[/the disks Talos wipes, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
+  wipe -- p --> again[/each machine's disk again, by number/] --> wipe
+  wipe -- no --> stopw[[stop: every disk as it was;<br/>a rerun goes on with the machines]]
+  wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit; push? as above]
+  add --> own
+  own{Your own installer?}
+  own -- "no: the Image Factory's" --> fac[register each schematic<br/>with the Image Factory] --> install
+  own -- yes --> there{Does its registry have each schematic's installer<br/>installer/schematic id:version?}
+  there -- yes --> install
+  there -- no --> build[build the missing ones with the distribution's imager,<br/>signed with Secure Boot, and push them] --> install
+  there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
+  unr -- no --> errinst[[error: the machines install from it]]
+  unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> install
+  install[hand each machine that waits its real config, over its Talos API;<br/>they install and reboot; wait until the control planes run from their disks]
+  install --> etcdq{etcd bootstrapped?}
+  etcdq -- no --> eb[etcd bootstrap] --> workers
+  etcdq -- yes --> workers
+  workers[wait until the workers run from their disks:<br/>a control plane signs their certificates] --> k8s
   k8s[wait until Kubernetes answers with every node;<br/>Flux's pull secret if needed] --> boot
   boot[apply bootstrap/ once, in name order: Cilium, Flux;<br/>wait for their Jobs; skip files kube-system/thyra-bootstrap names] --> fluxp
   fluxp{Flux's file: has origin<br/>this commit?}
@@ -180,8 +195,8 @@ flowchart TD
   fluxp -- no --> fpush[/Push it now? Y/n<br/>--yes pushes; --no-push: no/]
   fpush -- yes --> ready
   fpush -- no --> fwait[Flux waits: push, then run<br/>thyra bootstrap again] --> ready
-  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig] --> syn[wait until Thyra here has rolled out<br/>the hardware step's commit] --> lock
-  k8s --> lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
+  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig] --> lock
+  lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```
 
 ## A second run
@@ -191,3 +206,8 @@ nothing and writes nothing new. A second `thyra bootstrap` asks how many more ma
 are (none, unless you say so). Without any it commits nothing new, keeps the ISOs, finds every
 machine in `machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers.
 With some, by number, by name or in `--nodes`, it enrols only those.
+
+After an interrupted run it goes on where that one stopped. A machine whose disk wasn't
+settled has no file in `machines/` yet: it still waits, or asks again when you switch it off
+and on, and its hardware is read and asked about anew. One that has a file there needs no
+more answers: it gets its real config and installs.

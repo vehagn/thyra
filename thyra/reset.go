@@ -54,7 +54,6 @@ func cmdReset(args []string) error {
 
 	section("Reset %s", w.Root)
 	infof(".thyra/ moves to %s/, secrets and all", filepath.Base(aside))
-	infof("this machine forgets the cluster (~/.config/thyra)")
 
 	if w.Context.Spec.Zot != nil {
 		infof("zot stops, if it runs here")

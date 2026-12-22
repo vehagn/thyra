@@ -71,8 +71,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.repoURL, "repo-url", "", "URL Flux fetches the repository from (default: origin's)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
-	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (a Job Talos applies installs it, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
-	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how machines get their addresses: dhcp (reserve one per machine in your DHCP server) or static (bootstrap asks each machine's address when it enrols, and writes it into its Machine)")
+	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (bootstrap/10-cilium.yaml installs it once, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
+	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how machines get their addresses: dhcp (reserve one per machine in your DHCP server) or static (bootstrap asks each machine's address before it installs, and writes it into its Machine)")
 	fs.StringVar(&o.talosVersion, "talos-version", "", "Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
 	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
@@ -89,7 +89,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
 	fs.BoolVar(&o.advanced, "advanced", false, "ask, too, what is otherwise written with defaults: Talos, extensions and Kubernetes versions, architecture, NTP servers, install disk, workloads on control planes, key type")
 	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "NTP servers for every machine, comma-separated (common/time.yaml)")
-	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk machines install onto and wipe, a Talos CEL disk selector (common/install.yaml); thyra hardware report lists a machine's disks with its fields")
+	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk machines install onto and wipe, a Talos CEL disk selector (common/install.yaml). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with --yes it stops")
 	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint); =false keeps them for dedicated workers")
 
 	if full {
@@ -98,7 +98,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 		fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 		fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
 		fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")
-		fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long to wait for machines and the cluster")
+		fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
 	}
 
 	return fs

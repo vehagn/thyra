@@ -84,7 +84,7 @@ type Values struct {
 	// Flux, when set, adds the Flux Operator and a FluxInstance.
 	Flux *Flux
 	// Cilium, when set, makes Cilium the CNI in place of Flannel and kube-proxy, installed
-	// by a Job Talos applies when the cluster starts.
+	// by a Job in BootstrapPath.
 	Cilium *Cilium
 	// NTPServers go in common/time.yaml; none is DefaultNTP.
 	NTPServers []string

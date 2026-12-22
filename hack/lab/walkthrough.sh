@@ -263,7 +263,7 @@ if [ "$WALK_ADDRESSES" = static ]; then
 fi
 export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
 if [ "$WALK_CNI" = cilium ]; then
-  # The nodes are NotReady until the Job Talos applies has installed Cilium.
+  # The nodes are NotReady until the Job in bootstrap/ has installed Cilium.
   note "waiting for the cilium-install Job and Ready nodes"
   for _ in $(seq 60); do kubectl -n kube-system get job cilium-install >/dev/null 2>&1 && break; sleep 5; done
   kubectl -n kube-system wait --for=condition=complete job/cilium-install --timeout=15m \

@@ -250,7 +250,7 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 	infof("Thyra follows branch %s of this checkout, folder %s", ui.style(styleBold, w.Branch()), ui.style(styleBold, w.Path()+"/"))
 
 	if repoURL == "" {
-		warnf("no remote yet: add one (git remote add origin <url>) before Thyra moves into the cluster")
+		warnf("no remote yet: add one (git remote add origin <url>), for Flux to pull from and to have a copy elsewhere")
 	}
 
 	return w, true, nil
@@ -405,7 +405,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 	if !o.set["cni"] && p.interactive() {
 		if o.cni, err = p.choose("Which CNI", []choice{
-			{cniCilium, "Cilium " + scaffold.CiliumVersion + ", installed once by a Job Talos applies; replaces kube-proxy"},
+			{cniCilium, "Cilium " + scaffold.CiliumVersion + ", which bootstrap installs once; replaces kube-proxy"},
 			{cniFlannel, "Flannel and kube-proxy, Talos's own"},
 		}, o.cni); err != nil {
 			return err
@@ -415,7 +415,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	if !o.set["addresses"] && p.interactive() {
 		if o.addresses, err = p.choose("How do the machines get their addresses", []choice{
 			{v1alpha1.AddressesDHCP, "DHCP: reserve one per machine in your DHCP server"},
-			{v1alpha1.AddressesStatic, "Static: bootstrap asks each machine's address when it enrols, and writes it into its config"},
+			{v1alpha1.AddressesStatic, "Static: bootstrap asks each machine's address before it installs, and writes it into its config"},
 		}, o.addresses); err != nil {
 			return err
 		}
