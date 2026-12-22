@@ -1055,8 +1055,11 @@ provisioning:
 To add a volume later, add it there, commit, and run `thyra sync`. If there's free space for it,
 Talos makes it right away, without a reboot. Note that
 
+- Talos takes a disk with an old MBR partition table for an empty one, and writes over it. We ask
+  before that during the bootstrap, though `thyra sync` can't, so make sure to check the disk.
 - how much Talos uses itself is settled when a machine is installed. To change that, you have to
-  reinstall the machine, e.g. with `thyra node replace <name>`.
+  reinstall the machine, e.g. with `thyra node replace <name>`. If it's the only control plane, you
+  have to [reset it](#resetting-a-machine) and start a new cluster there instead.
 - reinstalling a machine wipes its install disk, with the volumes on it. A volume on another disk
   keeps its data, since Talos finds it again by its name.
 - taking a volume out of the file doesn't delete it. Its partition stays until you drop it with
@@ -1331,6 +1334,9 @@ several, and before it wipes one:
 thyra node reset node-1 --graceful=false --reboot
 thyra bootstrap                               # 0 more machines
 ```
+
+With `--advanced`, it also asks about [partitions](#partitions) and
+[networks](#networks-vlans-bridges-for-vms-and-subnets), if the cluster doesn't have any yet.
 
 ## Running Thyra
 
