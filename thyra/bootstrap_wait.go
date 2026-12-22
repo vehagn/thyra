@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
@@ -14,6 +16,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
@@ -80,58 +83,26 @@ func adminKube(bundle *secrets.Bundle, inv *render.Inventory) (kubernetes.Interf
 	return kubernetes.NewForConfig(rc)
 }
 
-// waitNodes waits until Kubernetes answers and every machine is a node, Ready or not.
-func waitNodes(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, timeout time.Duration) error {
-	kube, err := adminKube(bundle, inv)
-	if err != nil {
-		return err
+// waitNodes waits until Kubernetes answers and has a node for each machine named: a Ready
+// one, if ready.
+func waitNodes(ctx context.Context, kube kubernetes.Interface, machines []string, ready bool, timeout time.Duration) error {
+	what := "in Kubernetes: "
+	if ready {
+		what = "Ready in Kubernetes: "
 	}
 
-	return poll(ctx, fmt.Sprintf("Kubernetes answers and has its %d node(s)", len(inv.Machines)), timeout, 10*time.Second,
-		func(ctx context.Context) (bool, error) {
-			nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-			if err != nil {
-				return false, err
-			}
+	return poll(ctx, what+strings.Join(machines, ", "), timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+		nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return false, err
+		}
 
-			if len(nodes.Items) < len(inv.Machines) {
-				return false, fmt.Errorf("%d of %d nodes", len(nodes.Items), len(inv.Machines))
-			}
-
-			return true, nil
+		missing := slices.DeleteFunc(slices.Clone(machines), func(name string) bool {
+			return slices.ContainsFunc(nodes.Items, func(n corev1.Node) bool { return n.Name == name && (!ready || gates.NodeReady(&n)) })
 		})
-}
 
-// waitKubernetes waits until every machine is a Ready node.
-func waitKubernetes(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, timeout time.Duration) error {
-	kube, err := adminKube(bundle, inv)
-	if err != nil {
-		return err
-	}
-
-	return poll(ctx, fmt.Sprintf("Kubernetes answers and its %d node(s) are Ready", len(inv.Machines)), timeout, 10*time.Second,
-		func(ctx context.Context) (bool, error) {
-			nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
-			if err != nil {
-				return false, err
-			}
-
-			ready := 0
-
-			for _, n := range nodes.Items {
-				for _, c := range n.Status.Conditions {
-					if c.Type == corev1.NodeReady && c.Status == corev1.ConditionTrue {
-						ready++
-					}
-				}
-			}
-
-			if ready < len(inv.Machines) {
-				return false, fmt.Errorf("%d of %d nodes Ready", ready, len(inv.Machines))
-			}
-
-			return true, nil
-		})
+		return len(missing) == 0, errors.New("not yet: " + strings.Join(missing, ", "))
+	})
 }
 
 // hasFlux reports whether the repository starts Flux: from the bootstrap folder, or from

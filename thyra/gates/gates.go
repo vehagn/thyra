@@ -333,7 +333,7 @@ func (c *Checker) nodes(ctx context.Context) (string, error) {
 	var notReady []string
 
 	for _, n := range list.Items {
-		if !nodeReady(&n) {
+		if !NodeReady(&n) {
 			notReady = append(notReady, n.Name)
 		}
 	}
@@ -345,7 +345,8 @@ func (c *Checker) nodes(ctx context.Context) (string, error) {
 	return fmt.Sprintf("%d nodes Ready", len(list.Items)), nil
 }
 
-func nodeReady(n *corev1.Node) bool {
+// NodeReady reports whether a Kubernetes node is Ready.
+func NodeReady(n *corev1.Node) bool {
 	for _, c := range n.Status.Conditions {
 		if c.Type == corev1.NodeReady {
 			return c.Status == corev1.ConditionTrue

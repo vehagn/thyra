@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -102,8 +103,17 @@ func (g gitRepo) remoteURL() string {
 
 // stage stages paths, and returns the files in them that a commit would change.
 func (g gitRepo) stage(paths ...string) ([]string, error) {
-	if _, err := g.run(append([]string{"add", "-A", "--"}, paths...)...); err != nil {
-		return nil, err
+	// git add refuses a path that is nowhere, such as one whose removal is staged already.
+	there := slices.DeleteFunc(slices.Clone(paths), func(p string) bool {
+		known, _ := g.run("ls-files", "--", p)
+
+		return known == "" && !fileExists(filepath.Join(g.dir, p))
+	})
+
+	if len(there) > 0 {
+		if _, err := g.run(append([]string{"add", "-A", "--"}, there...)...); err != nil {
+			return nil, err
+		}
 	}
 
 	out, err := g.run(append([]string{"diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "--"}, paths...)...)
@@ -135,9 +145,6 @@ func (g gitRepo) commitStaged(message string, files ...string) error {
 	return g.interactive(append([]string{"--literal-pathspecs", "commit", "-q", "-m", message, "--"}, files...)...)
 }
 
-// push pushes branch to origin, with the terminal attached for a passphrase or a touch.
-// The forge's "create a pull request" hint is left out: Thyra follows the branch itself,
-// so a branch of its own needs no pull request. Every other line of the remote is kept.
 // pushed reports whether origin's branch has the commit checked out here.
 func (g gitRepo) pushed(branch string) bool {
 	if _, err := g.run("fetch", "-q", "origin", branch); err != nil {
@@ -149,6 +156,9 @@ func (g gitRepo) pushed(branch string) bool {
 	return err == nil
 }
 
+// push pushes branch to origin, with the terminal attached for a passphrase or a touch.
+// The forge's "create a pull request" hint is left out: Thyra follows the branch itself,
+// so a branch of its own needs no pull request. Every other line of the remote is kept.
 func (g gitRepo) push(branch string) error {
 	cmd := exec.Command("git", "-C", g.dir, "push", "-q", "-u", "origin", branch)
 

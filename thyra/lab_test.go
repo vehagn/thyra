@@ -1,0 +1,604 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/config/machine"
+	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	clienttesting "k8s.io/client-go/testing"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// bootedMachine is a machine that booted from its ISO, with Talos's manners as far as
+// Thyra sees them: it asks for a config until it gets one, its Talos API opens to the keys
+// of the config it has, and it installs once, on the first disk that config picks.
+type bootedMachine struct {
+	uuid, token string
+	// dhcp is its address until a config gives it another.
+	address, dhcp string
+	disks         []hardware.Disk
+
+	config []byte
+	wiped  []string
+	// name is its hostname, once it is installed.
+	name string
+	off  bool
+	// reset is what it was last asked to wipe.
+	reset *rollout.ResetOptions
+}
+
+// lab is a cluster's repository, a Thyra, and machines that ask it for their configs. The
+// ones that install are its cluster: Kubernetes has a node for each, and etcd the control
+// planes.
+type lab struct {
+	*testEnv
+	dir      string
+	mu       sync.Mutex
+	machines []*bootedMachine
+	// next are switched on when a machine has been wiped.
+	next []*bootedMachine
+	// cut ends a run where it would hand over the configs, or look at the installs.
+	cut string
+
+	keys *secrets.Bundle
+	kube *fake.Clientset
+	etcd []string
+	// broken is a rollout gate that fails.
+	broken string
+}
+
+// h5Disks are the disks of an Odroid H5, as Talos names them.
+func h5Disks(t *testing.T) []hardware.Disk {
+	t.Helper()
+
+	rep, err := hardware.FromTalos(context.Background(), h5(t), "h5")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return rep.Disks
+}
+
+// newLab is a new cluster, and count machines that have booted: node-1 at 192.0.2.101 and
+// so on.
+func newLab(t *testing.T, static bool, count int) *lab {
+	t.Helper()
+	isolateGit(t)
+
+	// The machines ask from here, each saying what its address is.
+	from := func(h http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if a := r.Header.Get("From"); a != "" {
+				r.RemoteAddr = net.JoinHostPort(a, "1024")
+			}
+
+			h.ServeHTTP(w, r)
+		})
+	}
+
+	l := &lab{testEnv: newTestEnv(t, from), dir: t.TempDir(), kube: fake.NewClientset()}
+	l.kube.PrependReactor("delete", "nodes", l.deleteNode)
+
+	v := scaffold.Values{Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64",
+		EnrolmentURL: "https://192.0.2.5:8443", TalosPath: "machineconfig", StaticAddresses: static}
+	if _, err := scaffold.Write(l.dir, v); err != nil {
+		t.Fatal(err)
+	}
+
+	l.write(".gitignore", "/.thyra/\n")
+	l.git("init", "-q", "-b", "main")
+	l.git("config", "user.name", "Dev")
+	l.git("config", "user.email", "dev@example.com")
+
+	var err error
+	if l.keys, err = render.ThrowawaySecrets(v.TalosVersion); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := v1alpha1.Marshal(l.keys)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := newTestWorkspace(t, l.dir, "main")
+	if err := workspace.WritePrivate(w.File(workspace.SecretsBundle), data); err != nil {
+		t.Fatal(err)
+	}
+
+	for i, uuid := range []string{uuid1, uuid2, testUUID}[:count] {
+		l.machines = append(l.machines, l.machine(fmt.Sprintf("node-%d", i+1), uuid, fmt.Sprintf("192.0.2.%d", 101+i)))
+	}
+
+	l.ask()
+
+	return l
+}
+
+// newCluster is a lab in which a bootstrap has installed count machines, the first
+// controlPlanes of them as control planes: with static addresses 192.0.2.11 and so on, or
+// else where DHCP has them.
+func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
+	t.Helper()
+
+	l := newLab(t, static, count)
+	answers := []string{commitCluster, theKingston, nameCeph, nameLAN, noExtension, noWatchdog}
+
+	names := make([]string, count)
+	for i := range names {
+		names[i] = fmt.Sprintf("node-%d", i+1)
+
+		if static {
+			answers = append(answers, fmt.Sprintf("192.0.2.%d/24", 11+i), "", "")
+		}
+	}
+
+	b := l.bootstrapper("thyra bootstrap", append(answers, wipe, commitMachines)...)
+	b.o.controlPlanes = controlPlanes
+
+	if err := l.steps(b, names); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.record(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	return l
+}
+
+// machine is a machine with the boot ISO of name in it, at address. It is switched on once
+// it is among the lab's machines.
+func (l *lab) machine(name, uuid, address string) *bootedMachine {
+	l.t.Helper()
+
+	w := newTestWorkspace(l.t, l.dir, "main")
+
+	token, err := w.NodeToken(name)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+
+	if err := workspace.WritePrivate(isoPath(w, name, "v1.15.0"), nil); err != nil {
+		l.t.Fatal(err)
+	}
+
+	return &bootedMachine{uuid: uuid, token: token, address: address, dhcp: address, disks: h5Disks(l.t)}
+}
+
+func (l *lab) git(args ...string) string {
+	l.t.Helper()
+
+	out, err := exec.Command("git", append([]string{"-C", l.dir}, args...)...).CombinedOutput()
+	if err != nil {
+		l.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+
+	return string(out)
+}
+
+// write writes a file of the repository.
+func (l *lab) write(file, data string) {
+	l.t.Helper()
+
+	if err := os.WriteFile(filepath.Join(l.dir, file), []byte(data), 0o644); err != nil {
+		l.t.Fatal(err)
+	}
+}
+
+// edit replaces the one place in a file of the repository where it says old.
+func (l *lab) edit(file, old, new string) {
+	l.t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(l.dir, file))
+	if err != nil || strings.Count(string(data), old) != 1 {
+		l.t.Fatalf("%s: %v; want one %q in\n%s", file, err, old, data)
+	}
+
+	l.write(file, strings.Replace(string(data), old, new, 1))
+}
+
+// ask has each machine that runs no config ask Thyra for one.
+func (l *lab) ask() {
+	for _, m := range l.machines {
+		if m.config != nil || m.off {
+			continue
+		}
+
+		req, _ := http.NewRequest(http.MethodGet, l.srv.URL+"/v1/config?uuid="+m.uuid+"&token="+m.token, nil)
+		req.Header.Set("From", m.address)
+
+		resp, err := l.srv.Client().Do(req)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+
+		if err != nil {
+			l.t.Fatal(err)
+		}
+
+		if resp.StatusCode == http.StatusOK {
+			l.take(m, body)
+		}
+	}
+}
+
+// take makes a machine run with config: it installs if that picks a disk, and moves to the
+// static address in it. Then it joins the cluster.
+func (l *lab) take(m *bootedMachine, config []byte) {
+	m.config = config
+
+	cfg, err := configloader.NewFromBytes(config)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+
+	_, picked, err := hardware.InstallDisks(cfg, m.disks)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+
+	for _, link := range cfg.NetworkCommonLinkConfigs() {
+		for _, a := range link.Addresses() {
+			m.address = a.Address().Addr().String()
+		}
+	}
+
+	if len(picked) == 0 {
+		return
+	}
+
+	m.wiped = append(m.wiped, picked[0].ID)
+	m.name = cfg.NetworkHostnameConfig().Hostname()
+
+	controlPlane := cfg.Machine().Type() == machine.TypeControlPlane
+	if controlPlane {
+		l.etcd = append(l.etcd, m.name)
+	}
+
+	if _, err := l.kube.CoreV1().Nodes().Create(context.Background(), l.kubeNode(m.name, m.address, controlPlane), metav1.CreateOptions{}); err != nil {
+		l.t.Error(err)
+	}
+}
+
+// kubeNode is a node as Kubernetes has it once it is Ready.
+func (l *lab) kubeNode(name, address string, controlPlane bool) *corev1.Node {
+	n := &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{
+		Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}},
+		Addresses:  []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: address}},
+		NodeInfo:   corev1.NodeSystemInfo{KubeletVersion: "v1.35.2"},
+	}}
+
+	if controlPlane {
+		n.Labels = map[string]string{"node-role.kubernetes.io/control-plane": ""}
+	}
+
+	return n
+}
+
+// restart boots a machine from its ISO again, with no config: it asks Thyra for one.
+func (l *lab) restart(m *bootedMachine) {
+	m.config, m.address = nil, m.dhcp
+	l.ask()
+}
+
+// at is the machine whose Talos API answers to keys at address.
+func (l *lab) at(keys *secrets.Bundle, address string) (*bootedMachine, error) {
+	l.ask()
+
+	for _, m := range l.machines {
+		if m.address != address || m.config == nil || m.off {
+			continue
+		}
+
+		cfg, err := configloader.NewFromBytes(m.config)
+		if err != nil {
+			return nil, err
+		}
+
+		if !bytes.Equal(cfg.Machine().Security().IssuingCA().Crt, keys.Certs.OS.Crt) {
+			return nil, errors.New("x509: certificate signed by unknown authority")
+		}
+
+		return m, nil
+	}
+
+	return nil, errors.New("connection refused")
+}
+
+func (l *lab) look(_ context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	m, err := l.at(keys, address)
+	if err != nil {
+		return nil, err
+	}
+
+	rep, err := hardware.FromTalos(context.Background(), h5(l.t), name)
+	if err != nil {
+		return nil, err
+	}
+
+	rep.Disks = m.disks
+
+	return &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{
+		link: "enp2s0", mac: "00:1e:06:45:e1:44", address: netip.MustParsePrefix(address + "/24"), gateway: netip.MustParseAddr("192.0.2.1"),
+	}}, nil
+}
+
+func (l *lab) apply(_ context.Context, keys *secrets.Bundle, address string, config []byte) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.cut == "apply" {
+		return errStop
+	}
+
+	m, err := l.at(keys, address)
+	if err == nil {
+		l.take(m, config)
+	}
+
+	return err
+}
+
+func (l *lab) installed(_ context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.cut != "" {
+		return nil, errStop
+	}
+
+	m, err := l.at(keys, address)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(m.wiped) == 0 {
+		return &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhasePending}, nil
+	}
+
+	return &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhaseInstalled}, nil
+}
+
+// deleteNode is what Kubernetes makes of a node that is deleted while its machine runs: the
+// kubelet there makes it again.
+func (l *lab) deleteNode(action clienttesting.Action) (bool, runtime.Object, error) {
+	name := action.(clienttesting.DeleteAction).GetName()
+
+	if slices.ContainsFunc(l.machines, func(m *bootedMachine) bool { return m.name == name && !m.off }) {
+		l.t.Errorf("deleted the node of %s, which still runs", name)
+	}
+
+	return false, nil, nil
+}
+
+// Check passes every gate but the broken one.
+func (l *lab) Check(ctx context.Context, gs []gates.Gate) []state.GateResult {
+	out := passGates{}.Check(ctx, gs)
+
+	for i := range out {
+		if out[i].Name == l.broken {
+			out[i].OK, out[i].Detail = false, "broken"
+		}
+	}
+
+	return out
+}
+
+// Node is how a sync and the node commands reach a machine: with the cluster's keys.
+func (l *lab) Node(_ context.Context, address string) (rollout.Node, error) {
+	return &labNode{l: l, address: address}, nil
+}
+
+type labNode struct {
+	fakeNode // for what no test here needs
+
+	l       *lab
+	address string
+}
+
+func (n *labNode) machine() (*bootedMachine, error) {
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	m, err := n.l.at(n.l.keys, n.address)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", rollout.ErrNotReachable, err)
+	}
+
+	return m, err
+}
+
+func (n *labNode) Version(context.Context) (string, error) {
+	if _, err := n.machine(); err != nil {
+		return "", err
+	}
+
+	return "v1.15.0", nil
+}
+
+func (n *labNode) KubernetesVersion(context.Context) (string, error) { return "v1.35.2", nil }
+
+func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error) {
+	m, err := n.machine()
+	if err != nil {
+		return "", false, err
+	}
+
+	return "", !bytes.Equal(m.config, config), nil
+}
+
+func (n *labNode) Apply(_ context.Context, config []byte) error {
+	m, err := n.machine()
+	if err == nil {
+		m.config = config
+	}
+
+	return err
+}
+
+func (n *labNode) Reset(_ context.Context, o rollout.ResetOptions) error {
+	m, err := n.machine()
+	if err != nil {
+		return err
+	}
+
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	if o.Graceful {
+		n.l.etcd = slices.DeleteFunc(n.l.etcd, func(name string) bool { return name == m.name })
+	}
+
+	m.reset, m.wiped, m.name, m.off = &o, nil, "", !o.Reboot
+	n.l.machines, n.l.next = append(n.l.machines, n.l.next...), nil
+	n.l.restart(m)
+
+	return nil
+}
+
+func (n *labNode) RemoveEtcdMember(_ context.Context, name, _ string) (bool, error) {
+	if _, err := n.machine(); err != nil {
+		return false, err
+	}
+
+	i := slices.Index(n.l.etcd, name)
+	if i >= 0 {
+		n.l.etcd = slices.Delete(n.l.etcd, i, i+1)
+	}
+
+	return i >= 0, nil
+}
+
+// bootstrapper is a run of cmd with the answers it gets, in the lab instead of on real
+// machines.
+func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
+	w := newTestWorkspace(l.t, l.dir, "main")
+	for k, v := range workspaceEnv(w) {
+		l.t.Setenv(k, v)
+	}
+
+	// The Image Factory: away.
+	l.t.Setenv("TALOS_FACTORY_URL", "http://127.0.0.1:1")
+
+	p := &prompter{in: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), out: io.Discard, tty: true}
+
+	b := newBootstrapper(w, p, &bootstrapOptions{timeout: time.Minute, controlPlanes: 1}, cmd)
+	b.opts.reach = func(*render.Inventory) *rollout.Runner {
+		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
+	}
+	b.client = &client{base: l.srv.URL, token: testAdminToken, http: l.srv.Client()}
+	b.look, b.apply, b.installed = l.look, l.apply, l.installed
+
+	return b
+}
+
+// run is thyra bootstrap from the questions on, a new run each time.
+func (l *lab) run(names []string, answers ...string) (*bootstrapper, error) {
+	b := l.bootstrapper("thyra bootstrap", answers...)
+
+	return b, l.steps(b, names)
+}
+
+// steps are thyra bootstrap's, without etcd and what comes with it. No answer may be left
+// over.
+func (l *lab) steps(b *bootstrapper, names []string) error {
+	l.t.Helper()
+
+	ctx := context.Background()
+
+	for _, step := range []func() error{
+		b.reload, b.resume,
+		func() error { return b.settleRoles(names) },
+		b.checkConfigs,
+		func() error { return b.commitAndPush("cluster home") },
+		func() error { return b.enlist(ctx, names) },
+		func() error { return b.install(ctx, b.inv.Machines) },
+	} {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+
+	l.wantAnswered(b)
+
+	return nil
+}
+
+// wantAnswered checks that a run asked as much as it got answers for.
+func (l *lab) wantAnswered(b *bootstrapper) {
+	l.t.Helper()
+
+	if left, err := io.ReadAll(b.p.in); err != nil || strings.TrimSpace(string(left)) != "" {
+		l.t.Errorf("answers left over: %q, %v", left, err)
+	}
+}
+
+// wantInstalled checks that each machine installed once, on its Kingston, and that nothing
+// is left to do for a later run.
+func (l *lab) wantInstalled() {
+	l.t.Helper()
+
+	for _, m := range l.machines {
+		if !m.off && !slices.Equal(m.wiped, []string{"nvme1n1"}) {
+			l.t.Errorf("the machine at %s wiped %v, want nvme1n1 once", m.address, m.wiped)
+		}
+	}
+
+	if left, _ := filepath.Glob(filepath.Join(l.dir, ".thyra", workspace.WaitingDir, "*")); len(left) > 0 {
+		l.t.Errorf("still waiting: %v", left)
+	}
+
+	if s := l.git("status", "--porcelain"); s != "" {
+		l.t.Errorf("not committed:\n%s", s)
+	}
+}
+
+// Answers, in the order bootstrap asks. The scaffold's selector picks both NVMe drives of an
+// H5, so it asks for the disk on the first machine; the second then has nothing to ask.
+const (
+	commitCluster  = "y"
+	theKingston    = "3" // after mmcblk0 and nvme0n1
+	nameCeph       = "ceph"
+	nameLAN        = "" // the default for the link that reached Thyra
+	everyExtension = "y"
+	noExtension    = "n"
+	noWatchdog     = "n"
+	wipe           = "y"
+	commitMachines = "y"
+)

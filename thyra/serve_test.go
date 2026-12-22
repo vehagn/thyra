@@ -103,7 +103,9 @@ func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 func testWatcher(t *testing.T, repo *gittest.Repo, cluster *fakeCluster, gates rollout.Gates) *watcher {
 	t.Helper()
 
-	opts := &gitOptions{repo: repo.Dir, branch: "main", stateDir: t.TempDir()}
+	opts := &gitOptions{repo: repo.Dir, branch: "main", stateDir: t.TempDir(), reach: func(*render.Inventory) *rollout.Runner {
+		return &rollout.Runner{Machines: cluster, Gates: gates, Interval: 10 * time.Millisecond}
+	}}
 
 	planner, err := opts.planner(context.Background())
 	if err != nil {
@@ -112,10 +114,7 @@ func testWatcher(t *testing.T, repo *gittest.Repo, cluster *fakeCluster, gates r
 	t.Cleanup(func() { planner.Source.Close() })
 
 	return &watcher{planner: planner, interval: time.Hour, log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		secrets: newHeldSecrets(), store: NewStore(16),
-		targets: func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error) {
-			return &rollout.Runner{Machines: cluster, Gates: gates, Interval: 10 * time.Millisecond}, func() {}, nil
-		}}
+		opts: opts, secrets: newHeldSecrets(), store: NewStore(16)}
 }
 
 // clusterFiles are cluster.yaml, the scaffold's common documents and machines, and a rollout

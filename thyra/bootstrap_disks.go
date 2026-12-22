@@ -35,14 +35,9 @@ func (b *bootstrapper) installDisks(w *waitingMachine) (string, []hardware.Disk,
 		return "", nil, err
 	}
 
-	patches, err := doc.Spec.PatchDocuments()
+	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
 	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", w.name(), err)
-	}
-
-	m := render.Machine{Name: w.name(), Role: doc.Spec.Role, UUID: doc.Spec.UUID}
-	for i, p := range patches {
-		m.Patches = append(m.Patches, render.Document{Name: fmt.Sprintf("%s spec.patches[%d]", w.name(), i), Data: p})
+		return "", nil, err
 	}
 
 	res, err := r.Machine(cluster, m)
@@ -88,8 +83,8 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	}
 
 	if !b.p.interactive() {
-		return fmt.Errorf("%w: on %s, %s picks %s. Nothing is wiped: make it pick one in %s/%s, or run thyra bootstrap without --yes and pick the disk",
-			errInstallDisk, w.name(), expr, picks, b.w.Path(), installFile)
+		return fmt.Errorf("%w: on %s, %s picks %s. Nothing is wiped: make it pick one in %s/%s, or run %s without --yes and pick the disk",
+			errInstallDisk, w.name(), expr, picks, b.w.Path(), installFile, b.again())
 	}
 
 	if len(matched) != 1 {

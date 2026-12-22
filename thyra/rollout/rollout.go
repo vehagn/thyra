@@ -354,23 +354,9 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 			return err
 		}
 
-		if r.Kube == nil {
-			return errors.New("drain: no Kubernetes access")
-		}
-
-		switch err := cordon(ctx, r.Kube, m.Name, true); {
-		case errors.Is(err, errNoNode):
-			log.Info("not a Kubernetes node yet: nothing to drain")
-		case err != nil:
-			return fmt.Errorf("cordon: %w", err)
-		default:
-			drained = true
-
-			if err := drain(ctx, r.Kube, m.Name, time.Duration(res.Rollout.DrainTimeout), r.interval()); err != nil {
-				return err
-			}
-
-			log.Info("drained")
+		var err error
+		if drained, err = r.Drain(ctx, m.Name, time.Duration(res.Rollout.DrainTimeout)); err != nil {
+			return err
 		}
 	}
 

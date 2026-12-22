@@ -68,32 +68,24 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 }
 
 // startThyra runs Thyra in this process, unless one answers at the Context's URL already
-// (thyra serve in another terminal). It returns how to stop it.
-func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
-	b.client = b.localClient()
-
+// (thyra serve in another terminal). It only takes the machines' requests: this run answers
+// them, and what git has for other machines is left to thyra sync.
+func (b *bootstrapper) startThyra(ctx context.Context) error {
 	if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
 		okf("Thyra answers at %s already: using it", b.client.base)
 
-		return func() {}, nil
+		return nil
 	}
 
-	logFile := b.w.File(workspace.StateDir, "thyra.log")
-	if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
-		return nil, err
-	}
-
-	log, err := os.OpenFile(logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	log, err := b.openLog()
 	if err != nil {
-		return nil, err
+		return err
 	}
-
-	setDefault("THYRA_INTERVAL", "10s")
 
 	srvCtx, cancel := context.WithCancel(ctx)
 	errc := make(chan error, 1)
 
-	go func() { errc <- serveContext(srvCtx, nil, log) }()
+	go func() { errc <- serveContext(srvCtx, []string{"--repo="}, log) }()
 
 	stop := func() {
 		cancel()
@@ -113,31 +105,43 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 			log.Close()
 			cancel()
 
-			return nil, fmt.Errorf("Thyra stopped (its log: %s): %w", logFile, err)
+			return fmt.Errorf("Thyra stopped (its log: %s): %w", log.Name(), err)
 		case <-time.After(time.Second):
 		}
 
 		if time.Now().After(deadline) {
 			stop()
 
-			return nil, fmt.Errorf("Thyra did not answer at %s (its log: %s)", b.client.base, logFile)
+			return fmt.Errorf("Thyra did not answer at %s (its log: %s)", b.client.base, log.Name())
 		}
 	}
 
-	okf("Thyra runs here until the bootstrap ends, at %s", ui.style(styleBold, b.w.Context.Spec.Thyra.URL))
-	hintf("its log: %s", logFile)
+	b.stopThyra = stop
 
-	return stop, nil
+	okf("Thyra runs here until %s ends, at %s", b.cmd, ui.style(styleBold, b.w.Context.Spec.Thyra.URL))
+	hintf("its log: %s", log.Name())
+
+	return nil
+}
+
+// openLog opens the log of what a run does in the background.
+func (b *bootstrapper) openLog() (*os.File, error) {
+	file := b.w.File(workspace.StateDir, "thyra.log")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		return nil, err
+	}
+
+	return os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 }
 
 // localClient talks to Thyra on this machine: at 127.0.0.1 and the URL's port, checking
 // the certificate against the URL's host, so it works before the network machines reach
 // it at exists (a lab bridge).
-func (b *bootstrapper) localClient() *client {
-	u, _ := url.Parse(b.w.Context.Spec.Thyra.URL)
+func localClient(w *workspace.Workspace) *client {
+	u, _ := url.Parse(w.Context.Spec.Thyra.URL)
 	port := orDefault(u.Port(), "8443")
 
-	if l := b.w.Context.Spec.Thyra.Listen; l != "" {
+	if l := w.Context.Spec.Thyra.Listen; l != "" {
 		if _, p, err := net.SplitHostPort(l); err == nil && p != "" {
 			port = p
 		}
@@ -159,7 +163,7 @@ func (b *bootstrapper) localClient() *client {
 	}
 
 	transport.TLSClientConfig = tlsConfig
-	token, _ := b.w.ReadSecret(workspace.AdminToken)
+	token, _ := w.ReadSecret(workspace.AdminToken)
 
 	return &client{base: "https://" + net.JoinHostPort("127.0.0.1", port), token: token,
 		http: &http.Client{Timeout: 30 * time.Second, Transport: transport}}
@@ -249,7 +253,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 				}
 			case !seen[m.UUID]:
 				seen[m.UUID] = true
-				warnf("%s (seen from %s) has a token this bootstrap did not make: left alone", m.UUID, m.RemoteAddr)
+				warnf("%s (seen from %s) has another token than the machines awaited here: left alone", m.UUID, m.RemoteAddr)
 			}
 		}
 
@@ -271,7 +275,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		waiting.update("waiting for the machines to ask for a config: %d of %d %s", len(found), len(missing), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("gave up after %s: %d of %d machines showed up (thyra bootstrap again goes on waiting)", b.o.timeout, len(found), len(missing))
+			return fmt.Errorf("gave up after %s: %d of %d machines showed up (%s again goes on waiting)", b.o.timeout, len(found), len(missing), b.again())
 		}
 
 		select {
@@ -361,7 +365,7 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 			s.aliasName = "static0"
 		}
 
-		w.hw.static, prev = &s, &s
+		w.hw.static, w.hw.address, prev = &s, s.address.Addr().String(), &s
 	}
 
 	return nil

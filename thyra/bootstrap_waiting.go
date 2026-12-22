@@ -56,8 +56,8 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		return &doc, nil
 	}
 
-	doc.Spec.Extensions = w.hw.extensions
-	doc.Spec.Patches = slices.Clone(w.hw.patches)
+	doc.Spec.Extensions = slices.Concat(doc.Spec.Extensions, w.hw.extensions)
+	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.patches)
 
 	if w.hw.install != nil {
 		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
@@ -69,9 +69,10 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 			return nil, err
 		}
 
-		doc.Spec.Address = s.address.Addr().String()
 		doc.Spec.Patches = append(doc.Spec.Patches, patches...)
 	}
+
+	doc.Spec.Address = orDefault(w.hw.address, doc.Spec.Address)
 
 	return &doc, nil
 }
@@ -91,9 +92,7 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 		return err
 	}
 
-	w := &waitingMachine{keys: keys, doc: v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
-		Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
-	})}
+	w := &waitingMachine{keys: keys, doc: newMachine(name, role, m)}
 
 	data, err := v1alpha1.Marshal(keys)
 	if err != nil {
@@ -107,6 +106,14 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 	b.waiting = append(b.waiting, w)
 
 	return b.saveWaiting(w)
+}
+
+// newMachine is the Machine of a machine that asked for a config, before anything about it is
+// settled.
+func newMachine(name, role string, m Machine) *v1alpha1.Machine {
+	return v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
+		Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
+	})
 }
 
 func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
@@ -199,6 +206,17 @@ func readMachine(file string) (*v1alpha1.Machine, error) {
 	return docs[0], nil
 }
 
+// waits is the machine that waits under a name, or nil.
+func (b *bootstrapper) waits(name string) *waitingMachine {
+	for _, w := range b.waiting {
+		if w.name() == name {
+			return w
+		}
+	}
+
+	return nil
+}
+
 // unsettled are the machines that wait and aren't in machines/ yet: a Machine is written
 // only once everything about it is settled.
 func (b *bootstrapper) unsettled() []*waitingMachine {
@@ -245,15 +263,20 @@ func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.
 }
 
 // waitingConfig is the config a machine waits with.
-func (b *bootstrapper) waitingConfig(name, role string, keys *secrets.Bundle) ([]byte, error) {
+func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle) ([]byte, error) {
 	r, cluster, err := b.renderer(keys)
 	if err != nil {
 		return nil, err
 	}
 
-	res, err := r.Waiting(cluster, render.Machine{Name: name, Role: role})
+	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return nil, err
+	}
+
+	res, err := r.Waiting(cluster, m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", m.Name, err)
 	}
 
 	return res.Config, nil
@@ -268,7 +291,7 @@ func (b *bootstrapper) checkConfigs() error {
 	}
 
 	for _, name := range sortedKeys(b.roles) {
-		if _, err := b.waitingConfig(name, b.roles[name], keys); err != nil {
+		if _, err := b.waitingConfig(newMachine(name, b.roles[name], Machine{}), keys); err != nil {
 			return err
 		}
 	}
@@ -321,7 +344,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 	b.offers = map[string]offer{}
 
 	for _, w := range machines {
-		config, err := b.waitingConfig(w.name(), w.doc.Spec.Role, w.keys)
+		config, err := b.waitingConfig(w.doc, w.keys)
 		if err != nil {
 			return err
 		}
@@ -346,16 +369,16 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 		})
 		if err != nil {
 			return fmt.Errorf("%w (%s runs it again, and %s goes on waiting; switched off and on, it asks for a config again)",
-				err, code("thyra bootstrap"), w.name())
+				err, code(b.again()), w.name())
 		}
 	}
 
 	return nil
 }
 
-// install gives the machines that wait their real configs, and waits until each machine
-// with role runs from the disk it installed on.
-func (b *bootstrapper) install(ctx context.Context, role string) error {
+// install gives the machines that wait their real configs, and waits until each of machines
+// runs from the disk it installed on.
+func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) error {
 	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
 	if err != nil {
 		return err
@@ -365,20 +388,12 @@ func (b *bootstrapper) install(ctx context.Context, role string) error {
 		return err
 	}
 
-	for _, m := range b.inv.Machines {
-		if m.Role != role {
-			continue
-		}
-
+	for _, m := range machines {
 		if m.Address == "" {
 			return fmt.Errorf("%s has no address in its Machine", m.Name)
 		}
 
-		var w *waitingMachine // nil for one that an earlier run installed
-		if i := slices.IndexFunc(b.waiting, func(w *waitingMachine) bool { return w.name() == m.Name }); i >= 0 {
-			w = b.waiting[i]
-		}
-
+		w := b.waits(m.Name) // nil for one that an earlier run installed
 		failure := ""
 
 		err := poll(ctx, m.Name+" runs from its install disk", b.o.timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
@@ -421,13 +436,10 @@ func (b *bootstrapper) install(ctx context.Context, role string) error {
 	return nil
 }
 
-// offerReal puts the real configs of the machines that wait on offer, in place of the ones
-// they wait with.
+// offerReal puts real configs on offer, in place of the ones that machines wait with. Besides
+// the machines that wait, those in machines/ that were never installed get theirs, such as
+// one that was reset. An installed one that asks is left to you, as thyra serve does.
 func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
-	if len(b.waiting) == 0 {
-		return nil
-	}
-
 	r, cluster, err := b.renderer(bundle)
 	if err != nil {
 		return err
@@ -437,12 +449,16 @@ func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
 		return err
 	}
 
+	known, err := b.known()
+	if err != nil {
+		return err
+	}
+
 	b.offers = map[string]offer{}
 
-	for _, w := range b.waiting {
-		m, ok := b.inv.Machine(w.name())
-		if !ok {
-			return fmt.Errorf("%s waits, and isn't in %s/", w.name(), render.MachinesFolder)
+	for _, m := range b.inv.Machines {
+		if m.TokenSHA256 == "" || slices.Contains(known, m.Name) && b.waits(m.Name) == nil {
+			continue
 		}
 
 		res, err := r.Machine(cluster, m)

@@ -48,14 +48,14 @@ type bootstrapOptions struct {
 	ntp         string
 	installDisk string
 	cpWorkloads bool
+	keyType     string
+	pqc         bool
 
 	// bootstrap only
 	nodes         string
 	controlPlanes int
 	sharedISO     bool
 	noPush        bool
-	keyType       string
-	pqc           bool
 	// unreachableInstaller goes on when this machine can't reach the installer's registry.
 	unreachableInstaller bool
 	timeout              time.Duration
@@ -94,14 +94,23 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	if full {
 		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); the ones in machines/ already are left as they are (default: asked; with --yes 1 for a new cluster, else none)")
-		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in all, counting machines you add later (default: asked; with --yes 3 once there are three machines, else 1, never 2); the rest are workers")
-		fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
-		fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
-		fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")
-		fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
+		controlPlanesFlag(fs, o)
+		enrolFlags(fs, o)
 	}
 
 	return fs
+}
+
+// enrolFlags are the flags of a command that brings machines.
+func enrolFlags(fs *flag.FlagSet, o *bootstrapOptions) {
+	fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
+	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
+	fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")
+	fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
+}
+
+func controlPlanesFlag(fs *flag.FlagSet, o *bootstrapOptions) {
+	fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in all, counting machines you add later (default: asked; with --yes 3 once there are three machines, else 1, never 2); the rest are workers")
 }
 
 func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error {

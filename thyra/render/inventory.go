@@ -109,28 +109,12 @@ func LoadInventory(dir string) (*Inventory, error) {
 		}
 
 		for _, m := range machines {
-			patches, err := m.Spec.PatchDocuments()
+			flat, err := Flatten(&c.Spec, m, filepath.Join(MachinesFolder, filepath.Base(f)))
 			if err != nil {
-				return nil, fmt.Errorf("%s: %s: %w", f, m.Metadata.Name, err)
+				return nil, err
 			}
 
-			docs := make([]Document, len(patches))
-			for i, p := range patches {
-				docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", filepath.Join(MachinesFolder, filepath.Base(f)), m.Metadata.Name, i), Data: p}
-			}
-
-			own := c.Spec.Talos.SchematicWith(m.Spec.Extensions)
-
-			id, err := own.ID()
-			if err != nil {
-				return nil, fmt.Errorf("%s: %s: schematic: %w", f, m.Metadata.Name, err)
-			}
-
-			inv.Machines = append(inv.Machines, Machine{
-				Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
-				MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
-				Extensions: m.Spec.Extensions, SchematicID: id,
-			})
+			inv.Machines = append(inv.Machines, flat)
 		}
 	}
 
@@ -139,6 +123,33 @@ func LoadInventory(dir string) (*Inventory, error) {
 	}
 
 	return inv, inv.checkClasses(dir)
+}
+
+// Flatten is a Machine of a cluster as the renderer takes it; file is where it is, for
+// messages.
+func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (Machine, error) {
+	patches, err := m.Spec.PatchDocuments()
+	if err != nil {
+		return Machine{}, fmt.Errorf("%s: %s: %w", file, m.Metadata.Name, err)
+	}
+
+	docs := make([]Document, len(patches))
+	for i, p := range patches {
+		docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", file, m.Metadata.Name, i), Data: p}
+	}
+
+	own := cluster.Talos.SchematicWith(m.Spec.Extensions)
+
+	id, err := own.ID()
+	if err != nil {
+		return Machine{}, fmt.Errorf("%s: %s: schematic: %w", file, m.Metadata.Name, err)
+	}
+
+	return Machine{
+		Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
+		MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
+		Extensions: m.Spec.Extensions, SchematicID: id,
+	}, nil
 }
 
 // checkClasses refuses a class with no folder under classes/: a typo would otherwise

@@ -30,9 +30,6 @@ type watcher struct {
 	opts    *gitOptions
 	secrets *heldSecrets
 	store   *Store
-	// targets reaches the cluster for a sync; tests replace it. Default opts.syncTargets.
-	targets func(context.Context, *secrets.Bundle, *render.Inventory) (*rollout.Runner, func(), error)
-
 	// said is the phase and commit of the plan last logged.
 	said string
 
@@ -220,12 +217,7 @@ func (w *watcher) sync(ctx context.Context, res *plan.Result, bundle *secrets.Bu
 		return false
 	}
 
-	targets := w.targets
-	if targets == nil {
-		targets = w.opts.syncTargets
-	}
-
-	runner, cleanup, err := targets(ctx, bundle, res.Inventory)
+	runner, cleanup, err := w.opts.syncTargets(ctx, bundle, res.Inventory)
 	if err != nil {
 		return failed("sync failed to reach the cluster", err)
 	}

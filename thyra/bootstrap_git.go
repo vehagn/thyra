@@ -9,14 +9,19 @@ import (
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
-// commitAndPush commits the cluster's folders and pushes them. It shows what
-// the commit holds first and, on a terminal without --yes, asks.
-func (b *bootstrapper) commitAndPush(message string) error {
-	paths := []string{b.w.Path(), ".gitignore"}
+// commitAndPush commits what changed in paths, or else in the cluster's folders, and pushes
+// it; what says what this run did. It shows what the commit holds first and, on a terminal
+// without --yes, asks.
+func (b *bootstrapper) commitAndPush(what string, paths ...string) error {
+	message := b.cmd + ": " + what
 
-	for _, f := range []string{scaffold.BootstrapPath, "clusters", scaffold.TupprPath} {
-		if _, err := os.Stat(filepath.Join(b.w.Root, f)); err == nil {
-			paths = append(paths, f)
+	if len(paths) == 0 {
+		paths = []string{b.w.Path(), ".gitignore"}
+
+		for _, f := range []string{scaffold.BootstrapPath, "clusters", scaffold.TupprPath} {
+			if _, err := os.Stat(filepath.Join(b.w.Root, f)); err == nil {
+				paths = append(paths, f)
+			}
 		}
 	}
 
@@ -35,7 +40,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 
 		if !ok {
 			return fmt.Errorf("stopped before committing: the changes stay staged (git diff --cached; git restore --staged %s undoes that). "+
-				"Run thyra bootstrap again to commit them", strings.Join(paths, " "))
+				"%s again commits them", strings.Join(paths, " "), b.again())
 		}
 
 		if err := b.g.commitStaged(message, files...); err != nil {
@@ -58,8 +63,8 @@ func (b *bootstrapper) commitAndPush(message string) error {
 	if b.p.interactive() {
 		hintf("Thyra here reads this checkout, so the machines need no push")
 
-		if hasFlux(b.w) {
-			hintf("Flux pulls from origin: before it starts, thyra bootstrap asks again if it has to")
+		if b.cmd == bootstrapCommand && hasFlux(b.w) {
+			hintf("Flux pulls from origin: before it starts, %s asks again if it has to", b.cmd)
 		}
 
 		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin now?", false)

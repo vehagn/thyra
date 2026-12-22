@@ -2,10 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,9 +17,11 @@ import (
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -32,7 +38,7 @@ be run again after an interruption:
   5. adds a Machine for each to <path>/machines/, commits and pushes
   6. hands each its config, and the machines install
   7. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
-Then Thyra stops; thyra serve runs it again (more machines), thyra sync applies changes.
+Then Thyra stops. thyra bootstrap again brings more machines, and thyra sync applies changes.
 `
 
 // reviewSettings shows what a bootstrap goes by when .thyra/context.yaml and cluster.yaml
@@ -166,23 +172,32 @@ func cmdBootstrap(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	b := &bootstrapper{
-		o: &o, p: p, w: w, g: gitRepo{dir: w.Root},
-		look: readHardware, apply: applyConfig, installed: installStatus,
-	}
+	b := newBootstrapper(w, p, &o, bootstrapCommand)
+	defer func() { b.stopThyra() }()
 
 	return b.run(ctx)
 }
 
-// bootstrapper is one run of thyra bootstrap after init.
+const bootstrapCommand = "thyra bootstrap"
+
+// bootstrapper is one run of thyra bootstrap after init, or of another command made of the
+// same steps.
 type bootstrapper struct {
 	o *bootstrapOptions
 	p *prompter
 	w *workspace.Workspace
 	g gitRepo
+	// cmd is the command that runs, for its commits, and args its arguments: with those it
+	// goes on where a run stopped.
+	cmd, args string
+	// opts reach the repository and the cluster, with the workspace's settings.
+	opts *gitOptions
 
-	inv    *render.Inventory
-	client *client
+	inv *render.Inventory
+	// client talks to the Thyra on this machine, and stopThyra stops the one this run
+	// started, if it did.
+	client    *client
+	stopThyra func()
 	// roles are the roles settled for the machines this run adds, by name.
 	roles map[string]string
 	// waiting are the machines that have asked for a config and don't have their real one.
@@ -197,6 +212,20 @@ type bootstrapper struct {
 	apply     func(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error
 	installed func(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error)
 }
+
+// newBootstrapper is a run of cmd in a workspace whose settings are in the environment
+// (applyWorkspace).
+func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
+	return &bootstrapper{
+		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
+		opts:   addGitFlags(flag.NewFlagSet(cmd, flag.ContinueOnError)),
+		client: localClient(w), stopThyra: func() {},
+		look: readHardware, apply: applyConfig, installed: installStatus,
+	}
+}
+
+// again is the command line that goes on where this run stops.
+func (b *bootstrapper) again() string { return strings.TrimSpace(b.cmd + " " + b.args) }
 
 func (b *bootstrapper) run(ctx context.Context) error {
 	if err := b.reload(); err != nil {
@@ -222,10 +251,35 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
-	if err := b.commitAndPush("thyra bootstrap: cluster " + b.inv.Cluster.Name); err != nil {
+	if err := b.commitAndPush("cluster " + b.inv.Cluster.Name); err != nil {
 		return err
 	}
 
+	if err := b.enlist(ctx, names); err != nil {
+		return err
+	}
+
+	if err := b.install(ctx, b.withRole(render.RoleControlPlane)); err != nil {
+		return err
+	}
+
+	if err := b.etcd(ctx); err != nil {
+		return err
+	}
+
+	if err := b.record(ctx, nil); err != nil {
+		return err
+	}
+
+	b.done()
+
+	return nil
+}
+
+// enlist takes new machines to where they only have to install: with a boot ISO for each,
+// it runs Thyra, waits until they ask it for a config, settles what depends on their
+// hardware, and writes their Machines.
+func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 	if err := b.registryCache(ctx); err != nil {
 		return err
 	}
@@ -237,11 +291,9 @@ func (b *bootstrapper) run(ctx context.Context) error {
 
 	section("Thyra")
 
-	stopServer, err := b.startThyra(ctx)
-	if err != nil {
+	if err := b.startThyra(ctx); err != nil {
 		return err
 	}
-	defer stopServer()
 
 	if err := b.enrol(ctx, names, isos); err != nil {
 		return err
@@ -259,17 +311,12 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	section("Install")
 	hintf("each machine gets its config, installs from it and reboots")
 
-	if err := b.install(ctx, render.RoleControlPlane); err != nil {
-		return err
-	}
-
-	if err := b.etcd(ctx); err != nil {
-		return err
-	}
-
-	b.done()
-
 	return nil
+}
+
+// withRole are the machines in machines/ with a role.
+func (b *bootstrapper) withRole(role string) []render.Machine {
+	return slices.DeleteFunc(slices.Clone(b.inv.Machines), func(m render.Machine) bool { return m.Role != role })
 }
 
 // registryCache runs zot here when the cluster has one at this machine's address, and
@@ -356,7 +403,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 
 	// Workers answer once a control plane has signed their certificates, and they ask one
 	// at the endpoint: with a virtual IP there, that takes etcd.
-	if err := b.install(ctx, render.RoleWorker); err != nil {
+	if err := b.install(ctx, b.withRole(render.RoleWorker)); err != nil {
 		return err
 	}
 
@@ -365,7 +412,17 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	if err := waitNodes(ctx, bundle, b.inv, b.o.timeout); err != nil {
+	kube, err := adminKube(bundle, b.inv)
+	if err != nil {
+		return err
+	}
+
+	names := make([]string, len(b.inv.Machines))
+	for i, m := range b.inv.Machines {
+		names[i] = m.Name
+	}
+
+	if err := waitNodes(ctx, kube, names, false, b.o.timeout); err != nil {
 		return err
 	}
 
@@ -378,10 +435,16 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	if err := waitKubernetes(ctx, bundle, b.inv, b.o.timeout); err != nil {
+	// Without a CNI, which that folder has, no node is ever Ready.
+	if err := waitNodes(ctx, kube, names, true, b.o.timeout); err != nil {
 		return err
 	}
 
+	return b.accessFiles()
+}
+
+// accessFiles writes your own access into .thyra/: with the control planes as they are now.
+func (b *bootstrapper) accessFiles() error {
 	for _, f := range []struct {
 		cmd  func([]string) error
 		file string
@@ -395,7 +458,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 }
 
 // applyBootstrap applies the repository's bootstrap folder (Cilium, Flux) once, as soon as
-// Kubernetes answers: before the nodes are Ready, since without a CNI they never are.
+// Kubernetes answers.
 func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundle) error {
 	dir := filepath.Join(b.w.Root, scaffold.BootstrapPath)
 	if _, err := os.Stat(dir); err != nil {
@@ -425,6 +488,107 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundl
 	hintf("%s/: applied once, in name order; Flux, or you, own what they install from then on", scaffold.BootstrapPath)
 
 	return a.applyFolder(ctx, dir)
+}
+
+// known are the machines that a sync has found installed, by the state folder.
+func (b *bootstrapper) known() ([]string, error) {
+	dir, err := state.Open(b.opts.stateDir)
+	if err != nil {
+		return nil, err
+	}
+
+	st, err := dir.Load()
+	if err != nil {
+		return nil, err
+	}
+
+	return sortedKeys(st.Machines), nil
+}
+
+// record has the state folder, which thyra plan compares git with, know the machines that
+// this run brought or took away: those among names, or all of them without names. It is
+// thyra sync for these alone. What git has for the others waits for a sync of yours, and
+// so does this if it fails.
+func (b *bootstrapper) record(ctx context.Context, names []string) error {
+	mine, others, err := b.changes(ctx, names)
+	if err != nil {
+		return err
+	}
+
+	if len(mine) > 0 {
+		list := strings.Join(mine, ", ")
+		s := begin("syncing %s alone", list)
+
+		err := b.syncOnly(ctx, mine)
+
+		switch {
+		case ctx.Err() != nil:
+			s.end()
+
+			return ctx.Err()
+		case err != nil:
+			s.fail("syncing %s: %v", list, err)
+			hintf("%s does it again", code("thyra sync "+strings.Join(mine, " ")))
+		default:
+			s.succeed("thyra plan has nothing left to do for %s", list)
+		}
+	}
+
+	if len(others) > 0 {
+		infof("git has changes for %s too, which wait: %s shows them, %s applies them", strings.Join(others, ", "), code("thyra plan"), code("thyra sync"))
+	}
+
+	return nil
+}
+
+// changes are the machines for which git and the state folder differ: those that are new or
+// gone, among names if there are any, and the others.
+func (b *bootstrapper) changes(ctx context.Context, names []string) (mine, others []string, err error) {
+	planner, err := b.opts.planner(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer planner.Source.Close()
+
+	res, err := planner.Make(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer res.Cleanup()
+
+	if res.Plan.Phase == state.PhaseRefused {
+		return nil, nil, errors.New(res.Plan.Error)
+	}
+
+	for _, m := range res.Plan.Machines {
+		ours := m.Action == plan.ActionInstall || m.Action == plan.ActionRemove
+
+		switch {
+		case m.Action == plan.ActionNone:
+		case ours && (len(names) == 0 || slices.Contains(names, m.Name)):
+			mine = append(mine, m.Name)
+		default:
+			others = append(others, m.Name)
+		}
+	}
+
+	return mine, others, nil
+}
+
+// syncOnly syncs machines alone, with its log in Thyra's.
+func (b *bootstrapper) syncOnly(ctx context.Context, machines []string) error {
+	log, err := b.openLog()
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+
+	ro, err := syncHead(ctx, b.opts, env("THYRA_REGISTRY_AUTH", ""), slog.New(slog.NewJSONHandler(log, nil)), machines)
+	if err == nil && ro.Phase != state.PhaseDone {
+		err = fmt.Errorf("the rollout is %s", ro.Phase)
+	}
+
+	return err
 }
 
 func (b *bootstrapper) done() {

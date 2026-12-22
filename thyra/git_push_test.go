@@ -98,10 +98,10 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	w := newTestWorkspace(t, dir, "feature/x")
-	b := &bootstrapper{o: &bootstrapOptions{noPush: true}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
+	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{noPush: true}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
 
 	// --no-push: a commit here only, which is all Thyra on this machine reads.
-	if err := b.commitAndPush("thyra bootstrap: cluster test"); err != nil {
+	if err := b.commitAndPush("cluster test"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -149,7 +149,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := b.commitAndPush("thyra bootstrap: more"); err != nil {
+	if err := b.commitAndPush("more"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -176,7 +176,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := b.commitAndPush("thyra node remove: node-1"); err != nil {
+	if err := b.commitAndPush("without node-1"); err != nil {
 		t.Fatal(err)
 	}
 

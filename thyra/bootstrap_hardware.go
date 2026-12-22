@@ -40,7 +40,10 @@ type machineHardware struct {
 	extensions []string
 	// patches are more Talos documents that only it gets.
 	patches []yaml.Node
+	// static is the address it gets by documents of its own, and address where it is once
+	// it is installed, if that isn't where it waits.
 	static  *staticNet
+	address string
 }
 
 // settle reads the hardware of the machines that wait, while their disks are untouched, and
@@ -189,7 +192,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 		case answer == "y":
 			return nil
 		case answer == "n":
-			return errors.New("stopped, with every disk as it was. The machines go on waiting: thyra bootstrap again goes on with them")
+			return errors.New("stopped, with every disk as it was. The machines go on waiting: " + b.again() + " again goes on with them")
 		}
 
 		// None is settled now, so the first pick can go into common/install.yaml again.
@@ -247,7 +250,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		item(file, fmt.Sprintf("%s at %s", d.Spec.Role, d.Spec.Address))
 	}
 
-	if err := b.commitAndPush("thyra bootstrap: enrol " + strings.Join(names, ", ")); err != nil {
+	if err := b.commitAndPush("enrol " + strings.Join(names, ", ")); err != nil {
 		return err
 	}
 
@@ -365,8 +368,8 @@ func (b *bootstrapper) nameLinks(name string, hw *machineHardware) error {
 
 	buf.WriteString("# Names of your own for the machines' links, by where the NIC sits (its PCI bus\n")
 	buf.WriteString("# path), so every machine built the same gets the same ones: use them in place of\n")
-	buf.WriteString("# Talos's names (enp1s0) in LinkConfig, VIPs and the like. Written by thyra bootstrap\n")
-	buf.WriteString("# from " + name + "'s hardware; a machine without a link here just doesn't get it.\n")
+	buf.WriteString("# Talos's names (enp1s0) in LinkConfig, VIPs and the like. Written by Thyra from\n")
+	buf.WriteString("# " + name + "'s hardware; a machine without a link here just doesn't get it.\n")
 
 	for i, l := range common {
 		if i > 0 {
@@ -438,7 +441,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 
 	for _, w := range machines {
 		for _, h := range w.hw.report.Hints() {
-			if slices.Contains(have, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
+			if slices.Contains(have, h.Extension) || slices.Contains(w.doc.Spec.Extensions, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
 				continue
 			}
 
@@ -522,13 +525,13 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	return nil
 }
 
-// suggestWatchdog offers the hardware watchdog: Talos then pings it, and the firmware
-// resets a machine that hangs hard (kernel lockup, no more pings).
+// suggestWatchdog offers a new cluster the hardware watchdog: Talos then pings it, and the
+// firmware resets a machine that hangs hard (kernel lockup, no more pings).
 func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 	file := filepath.Join(b.w.ClusterDir(), watchdogFile)
 	x86 := func(w *waitingMachine) bool { return w.hw.report.CPU.Vendor != "" }
 
-	if fileExists(file) || !b.p.interactive() || !slices.ContainsFunc(machines, x86) {
+	if fileExists(file) || len(b.inv.Machines) > 0 || !b.p.interactive() || !slices.ContainsFunc(machines, x86) {
 		return nil
 	}
 

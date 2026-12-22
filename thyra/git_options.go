@@ -31,6 +31,8 @@ type gitOptions struct {
 	// secrets is the bundle Thyra mints its access to the cluster from, when it needs it
 	// and for no longer. talosconfig and kubeconfig, if given, take its place for the gates.
 	secrets, talosconfig, kubeconfig string
+	// reach takes the place of the cluster's own APIs in tests.
+	reach func(*render.Inventory) *rollout.Runner
 }
 
 func addGitFlags(fs *flag.FlagSet) *gitOptions {
@@ -178,6 +180,10 @@ func (o *gitOptions) kube(bundle *secrets.Bundle, endpoint string, ttl time.Dura
 // a kubeconfig is given. The caller sets Planner and Log, and calls cleanup when the sync
 // is over.
 func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
+	if o.reach != nil {
+		return o.reach(inv), func() {}, nil
+	}
+
 	cps := inv.ControlPlaneAddresses()
 	ttl := rollout.SyncTTL(len(inv.Machines))
 

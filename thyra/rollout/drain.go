@@ -19,6 +19,33 @@ import (
 // errNoNode means Kubernetes has no node by that name: nothing to drain.
 var errNoNode = errors.New("no such Kubernetes node")
 
+// Drain cordons a node and evicts its pods, for up to timeout. It reports false for a
+// machine that isn't a Kubernetes node: there is nothing to drain then.
+func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) (bool, error) {
+	log := r.log().With("machine", node)
+
+	if r.Kube == nil {
+		return false, errors.New("drain: no Kubernetes access")
+	}
+
+	switch err := cordon(ctx, r.Kube, node, true); {
+	case errors.Is(err, errNoNode):
+		log.Info("not a Kubernetes node yet: nothing to drain")
+
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("cordon: %w", err)
+	}
+
+	if err := drain(ctx, r.Kube, node, timeout, r.interval()); err != nil {
+		return true, err
+	}
+
+	log.Info("drained")
+
+	return true, nil
+}
+
 // cordon marks a node (un)schedulable.
 func cordon(ctx context.Context, kube kubernetes.Interface, node string, unschedulable bool) error {
 	patch := fmt.Appendf(nil, `{"spec":{"unschedulable":%t}}`, unschedulable)

@@ -72,22 +72,26 @@ func parseNodes(spec string, have []string) ([]string, error) {
 		return names, nil
 	}
 
-	var names []string
-
-	for n := range strings.SplitSeq(spec, ",") {
-		n = strings.TrimSpace(n)
-
-		switch {
-		case !nodeName.MatchString(n) || slices.Contains(names, n):
-			return nil, fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
-		case slices.Contains(have, n):
-			return nil, fmt.Errorf("%s is among the machines already", n)
-		}
-
-		names = append(names, n)
+	names := strings.Split(spec, ",")
+	for i, n := range names {
+		names[i] = strings.TrimSpace(n)
 	}
 
-	return names, nil
+	return names, checkNames(names, have)
+}
+
+// checkNames accepts names for new machines, when have are there already.
+func checkNames(names, have []string) error {
+	for i, n := range names {
+		switch {
+		case !nodeName.MatchString(n) || slices.Contains(names[:i], n):
+			return fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
+		case slices.Contains(have, n):
+			return fmt.Errorf("%s is among the machines already", n)
+		}
+	}
+
+	return nil
 }
 
 // settleRoles decides which of the machines that aren't in machines/ yet become control
