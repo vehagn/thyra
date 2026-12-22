@@ -27,5 +27,6 @@ spec:
 
 A machine shows up as pending in Thyra (`thyra machines`) when it boots its boot medium.
 Its config is common/, then <role>/, then its `spec.patches`, with the hostname set to
-its name (`thyra render <name>` to see it). Nothing here is secret: the token itself
-lives only on the boot medium and in your local secrets.
+its name. `thyra render <name>` writes it to `.thyra/render/`, with the cluster's keys in
+it. Nothing here is secret: the token itself lives only on the boot medium and in your
+local secrets.

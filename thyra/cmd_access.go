@@ -80,6 +80,7 @@ func (a *access) write(data []byte) error {
 	}
 
 	fmt.Fprintf(os.Stderr, "%s: valid until %s\n", a.out, time.Now().Add(a.ttl).Local().Format(time.DateTime))
+	warnTracked(a.out, "admin access to the cluster")
 
 	return nil
 }

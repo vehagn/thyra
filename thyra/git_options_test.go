@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/tls"
 	stdx509 "crypto/x509"
 	"encoding/base64"
@@ -23,9 +24,9 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
-	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -136,8 +137,8 @@ func noThyraEnv(t *testing.T) {
 	})
 }
 
-// clusterRepo is a checkout with .thyra/ and a cluster at endpoint, the bundle in place,
-// and makes it the current folder.
+// clusterRepo is a repository as thyra init leaves it, with the bundle in .thyra/ and the
+// cluster at endpoint, and makes it the current folder. It is no git checkout yet.
 func clusterRepo(t *testing.T, bundle *secrets.Bundle, endpoint string) *workspace.Workspace {
 	t.Helper()
 
@@ -151,18 +152,20 @@ func clusterRepo(t *testing.T, bundle *secrets.Bundle, endpoint string) *workspa
 		t.Fatal(err)
 	}
 
+	if _, err := scaffold.Write(dir, scaffold.Values{
+		Name: "test", TalosVersion: "v1.14.7", Arch: "amd64", Endpoint: endpoint,
+		EnrolmentURL: w.Context.Spec.Thyra.URL, TalosPath: w.Path(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	data, err := yaml.Marshal(bundle)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	for file, content := range map[string]string{
-		w.File(workspace.SecretsBundle):          string(data),
-		filepath.Join(dir, testdocs.ClusterPath): testdocs.Cluster(endpoint, "v1.14.7"),
-	} {
-		if err := workspace.WritePrivate(file, []byte(content)); err != nil {
-			t.Fatal(err)
-		}
+	if err := workspace.WritePrivate(w.File(workspace.SecretsBundle), data); err != nil {
+		t.Fatal(err)
 	}
 
 	noThyraEnv(t)
@@ -170,6 +173,21 @@ func clusterRepo(t *testing.T, bundle *secrets.Bundle, endpoint string) *workspa
 	t.Chdir(dir)
 
 	return w
+}
+
+// captureUI collects what the commands say on standard error, plain, for the test.
+func captureUI(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	saved := ui
+
+	t.Cleanup(func() { ui = saved })
+
+	var out bytes.Buffer
+
+	ui = &terminal{out: &out, fd: -1}
+
+	return &out
 }
 
 // Thyra's own access comes from the secrets bundle each time: never from .thyra/kubeconfig,

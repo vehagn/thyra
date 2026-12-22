@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -82,6 +83,15 @@ func (g gitRepo) branchExists(name string) bool {
 	_, err := g.run("rev-parse", "--verify", "-q", "refs/heads/"+name)
 
 	return err == nil
+}
+
+// tracks reports whether git would commit a file: it is in the checkout, and nothing
+// ignores it.
+func (g gitRepo) tracks(file string) bool {
+	err := exec.Command("git", "-C", g.dir, "check-ignore", "-q", "--", file).Run()
+	exit, ok := errors.AsType[*exec.ExitError](err)
+
+	return ok && exit.ExitCode() == 1 // 0: ignored; 128: no checkout
 }
 
 func (g gitRepo) remoteURL() string {

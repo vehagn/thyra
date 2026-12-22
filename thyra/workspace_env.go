@@ -5,6 +5,7 @@ import (
 	"flag"
 	"net/url"
 	"os"
+	"path/filepath"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -108,6 +109,30 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 	}
 
 	return e
+}
+
+// secretFolder is where a command writes files that hold the cluster's secrets when no flag
+// says: a folder in .thyra/, which git ignores and only you can read, or else fallback.
+func secretFolder(name, fallback string) (string, error) {
+	w, err := findWorkspace()
+	if errors.Is(err, workspace.ErrNotFound) {
+		return fallback, nil
+	}
+
+	if err != nil {
+		return "", err
+	}
+
+	return w.File(name), nil
+}
+
+// warnTracked warns about a file that holds what (the cluster's keys, say) where git would
+// commit it: in a checkout, and nothing ignores it.
+func warnTracked(file, what string) {
+	abs, err := filepath.Abs(file)
+	if err == nil && (gitRepo{dir: filepath.Dir(abs)}).tracks(abs) {
+		warnf("%s holds %s, and git doesn't ignore it: keep it out of commits", file, what)
+	}
 }
 
 // setDefault sets an environment variable unless it is set already or v is empty.

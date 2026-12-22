@@ -17,6 +17,7 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // clusterCommand is what etcd bootstrap and etcd snapshot share: the secrets bundle and the
@@ -116,7 +117,7 @@ func cmdEtcdBootstrap(args []string) error {
 func cmdEtcdSnapshot(args []string) error {
 	fs := flag.NewFlagSet("etcd snapshot", flag.ExitOnError)
 	opts := addGitFlags(fs)
-	out := fs.String("out", "", "file to write (default etcd-<cluster>-<time>.snapshot in the current folder)")
+	out := fs.String("out", "", "file to write (default: etcd-<cluster>-<time>.snapshot, in .thyra/snapshots in a cluster repository, else in the current folder)")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -134,7 +135,9 @@ func cmdEtcdSnapshot(args []string) error {
 	inv := c.res.Inventory
 
 	if *out == "" {
-		*out = fmt.Sprintf("etcd-%s-%s.snapshot", inv.Cluster.Name, time.Now().UTC().Format("20060102T150405Z"))
+		if *out, err = snapshotFile(inv.Cluster.Name, time.Now()); err != nil {
+			return err
+		}
 	}
 
 	cfg, err := rollout.TalosConfig(c.bundle, inv.ControlPlaneAddresses(), role.EtcdBackup)
@@ -154,6 +157,7 @@ func cmdEtcdSnapshot(args []string) error {
 		n, err := snapshotFrom(ctx, machines, m.Address, *out)
 		if err == nil {
 			fmt.Printf("%s: %d bytes from %s\n", *out, n, m.Name)
+			warnTracked(*out, "every Kubernetes Secret")
 
 			return nil
 		}
@@ -162,6 +166,21 @@ func cmdEtcdSnapshot(args []string) error {
 	}
 
 	return errors.Join(append([]error{errors.New("no control plane gave a snapshot")}, errs...)...)
+}
+
+// snapshotFile is where a snapshot goes when no flag says: it holds every Kubernetes
+// Secret, so in a cluster repository that is .thyra/snapshots, which it makes.
+func snapshotFile(cluster string, at time.Time) (string, error) {
+	dir, err := secretFolder(workspace.SnapshotsDir, ".")
+	if err != nil {
+		return "", err
+	}
+
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+
+	return filepath.Join(dir, fmt.Sprintf("etcd-%s-%s.snapshot", cluster, at.UTC().Format("20060102T150405Z"))), nil
 }
 
 func snapshotFrom(ctx context.Context, machines rollout.Machines, addr, out string) (int64, error) {

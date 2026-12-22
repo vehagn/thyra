@@ -144,6 +144,7 @@ Every step is skipped when it is done already, so after an interruption you run 
   nodes/<name>.token     enrolment tokens; iso/ the boot media that carry them
   talosconfig, kubeconfig  your own access, minted for 12 hours
   state/                 Thyra's state and log when it runs here (no secrets)
+  render/, snapshots/    configs from thyra render, etcd snapshots: secrets and all
 machineconfig/
   cluster.yaml           Cluster: endpoint, Talos version, schematic, installer, Secure Boot,
                          enrolment URL (versions: what new machines install; a new
@@ -446,9 +447,12 @@ one Go package that CI, your laptop and Thyra all share, so they can't disagree 
 what a machine gets.
 
 ```
-thyra render node-1 --out build      # build/node-1.yaml (--all: every machine)
+thyra render node-1                  # .thyra/render/node-1.yaml (--all: every machine)
 thyra render --all --check --throwaway-secrets   # every config, with throwaway secrets
 ```
+
+A rendered config holds the cluster's private keys, so it goes to `.thyra/render/`, which
+git ignores. `--out <folder>` puts it elsewhere, and warns when git would commit it.
 
 Run the check in your cluster repository's CI: it needs no real secret, and catches a
 broken document before Thyra ever sees it. Thyra's own CI checks what `thyra init` writes
@@ -964,12 +968,13 @@ machine that was just installed is still rebooting) and then stops, unless
 machine whose etcd data isn't empty.
 
 `thyra etcd snapshot` saves a snapshot from the first control plane that answers. It
-mints a certificate with only the `os:etcd:backup` role, which can do nothing else.
-Snapshots contain Kubernetes Secrets, and where they should go is still open.
+mints a certificate with only the `os:etcd:backup` role, which can do nothing else. A
+snapshot contains every Kubernetes Secret, so it goes to `.thyra/snapshots/`, which git
+ignores, unless `--out` names another file. Copy it off your machine yourself.
 
 ```
 thyra etcd bootstrap                # once; thyra bootstrap runs it for you
-thyra etcd snapshot --out etcd.snapshot
+thyra etcd snapshot                 # .thyra/snapshots/etcd-<cluster>-<time>.snapshot
 ```
 
 ### Resetting a machine
@@ -1227,7 +1232,7 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 - Flux applies whatever is on the branch unless its `GitRepository` verifies commit
   signatures (source-controller 1.9 and later take SSH keys; `FluxInstance` needs a patch
   for it). Protect the branch until then.
-- Where etcd snapshots go, and how often, is open.
+- Nothing takes etcd snapshots on a schedule, or keeps them anywhere but your machine.
 - Nothing applies a commit until you run `thyra sync` (or `thyra serve`): there is
   no Thyra in the cluster. `thyra plan --detailed-exitcode` on a schedule shows drift.
 

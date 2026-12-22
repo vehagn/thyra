@@ -10,6 +10,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 const renderUsage = "render [flags] <machine>... | --all"
@@ -21,7 +22,7 @@ func cmdRender(args []string) error {
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	throwaway := fs.Bool("throwaway-secrets", false, "use a fresh secrets bundle; for checks, never for real machines")
-	out := fs.String("out", "build", "folder for <target>.yaml (and talosconfig)")
+	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render in a cluster repository, else build)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
 	check := fs.Bool("check", false, "render and validate only, write nothing")
 	all := fs.Bool("all", false, "every machine in machines/")
@@ -85,6 +86,12 @@ func cmdRender(args []string) error {
 		return err
 	}
 
+	if *out == "" {
+		if *out, err = secretFolder(workspace.RenderDir, "build"); err != nil {
+			return err
+		}
+	}
+
 	for _, target := range targets {
 		res, err := renderTarget(r, inv, target)
 		if err != nil {
@@ -100,6 +107,10 @@ func cmdRender(args []string) error {
 		if err := writeResult(*out, target, *endpoint, res); err != nil {
 			return err
 		}
+	}
+
+	if !*check && !*throwaway {
+		warnTracked(filepath.Join(*out, targets[0]+".yaml"), "the cluster's private keys")
 	}
 
 	return nil

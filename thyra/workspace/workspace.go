@@ -14,6 +14,8 @@
 //	  nodes/<name>.token    enrolment tokens, one per machine
 //	  talosconfig, kubeconfig  your own access, minted for a few hours
 //	  state/                Thyra's state when it runs here (no secrets)
+//	  render/<name>.yaml    machine configs as thyra render writes them, keys and all
+//	  snapshots/            etcd snapshots, with every Kubernetes Secret in them
 //	  iso/<name>.iso        boot media; each holds its machine's token
 //	  build/                the imager's scratch space
 package workspace
@@ -50,6 +52,8 @@ const (
 	TalosConfig   = "talosconfig"
 	KubeConfig    = "kubeconfig"
 	StateDir      = "state"
+	RenderDir     = "render"
+	SnapshotsDir  = "snapshots"
 	ISODir        = "iso"
 	BuildDir      = "build"
 )
