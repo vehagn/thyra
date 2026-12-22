@@ -667,10 +667,13 @@ func (b *bootstrapper) done() {
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"After that, `thyra talosconfig` and `thyra kubeconfig` make new files.",
 		"",
-		"To change something, edit it and commit it. Then take a look at `thyra plan`,",
-		"and apply it with `thyra sync`.",
+		"Make a backup of .thyra/. It has the cluster's keys, and git ignores it. Without",
+		"them you can't manage the machines any more, only wipe them.",
 		"",
-		"To add a machine, run `thyra node add <name>`. `thyra node list` shows them all.",
+		"To change something, edit it, commit it, and run `thyra sync`, which shows what",
+		"would change and asks first. `thyra status` shows how the cluster is doing.",
+		"",
+		"To add a machine, run `thyra node add <name>`.",
 	)
 
 	if !b.inv.Spec.Network.Static() {

@@ -119,6 +119,21 @@ func TestSyncInBackground(t *testing.T) {
 	}
 }
 
+// A new version in git doesn't upgrade a machine that runs: that is said, and not left to be found out.
+func TestNewTalosVersion(t *testing.T) {
+	l := newRunningCluster(t, false, 1, 1)
+	l.edit("machineconfig/cluster.yaml", "version: v1.15.0", "version: v1.15.1")
+	l.git("commit", "-qam", "a new Talos")
+
+	_, out, err := l.askSync(false, false, "n\n")
+	if err == nil {
+		t.Fatal("it didn't ask")
+	}
+
+	l.wantHolds("the question", out, "node-1   control plane  new config  runs Talos v1.15.0, not v1.15.1, which is up to tuppr",
+		"node-1 runs another version of Talos or Kubernetes than cluster.yaml says")
+}
+
 func TestStatus(t *testing.T) {
 	l := newRunningCluster(t, false, 2, 1)
 	l.machines[1].off, l.broken = true, "nodes"

@@ -141,6 +141,19 @@ func (o *gitOptions) warnings(p *plan.Plan) {
 	if p.Rewritten != "" {
 		warnf("%s", capitalise(p.Rewritten))
 	}
+
+	var behind []string
+
+	for _, m := range p.Machines {
+		if slices.ContainsFunc(m.Reasons, func(r string) bool { return strings.HasSuffix(r, rollout.UpToTuppr) }) {
+			behind = append(behind, m.Name)
+		}
+	}
+
+	if len(behind) > 0 {
+		infof("%s %s another version of Talos or Kubernetes than cluster.yaml says, and thyra sync leaves that as it is", listed(behind, "machines"), plural(len(behind), "runs", "run"))
+		hintf("Upgrades are up to tuppr, or to talosctl if you don't use it: https://github.com/vehagn/thyra/blob/main/docs/changes.md#upgrades")
+	}
 }
 
 // What a sync does to a machine, in words.

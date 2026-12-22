@@ -18,6 +18,9 @@ import (
 // NewConfig is the reason for a config that git has changed.
 const NewConfig = "new config"
 
+// UpToTuppr ends the reason for a version that differs from git's: a sync leaves that alone.
+const UpToTuppr = "which is up to tuppr"
+
 // Inspect asks every machine in a plan for what it runs, all at once, and corrects the plan by
 // it. The state folder only knows what the last sync did: not that a machine was installed again
 // since, changed with talosctl, or never got there. A machine that doesn't answer keeps what the
@@ -107,11 +110,11 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	}
 
 	if target := res.Vars["TALOS_VERSION"]; m.Live.Talos != target {
-		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Talos %s, not %s, which is up to tuppr", m.Live.Talos, target))
+		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Talos %s, not %s, "+UpToTuppr, m.Live.Talos, target))
 	}
 
 	if kube != want {
-		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Kubernetes %s, not %s, which is up to tuppr", kube, want))
+		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Kubernetes %s, not %s, "+UpToTuppr, kube, want))
 	}
 
 	if !changed {

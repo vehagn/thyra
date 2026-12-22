@@ -29,9 +29,9 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 
 	var (
 		listen       = fs.String("listen", env("THYRA_LISTEN", ":8443"), "address to listen on")
-		tlsMode      = fs.String("tls", env("THYRA_TLS", "files"), "files (a certificate from thyra ca) or off")
-		certFile     = fs.String("cert", env("THYRA_TLS_CERT", ""), "certificate file (files)")
-		keyFile      = fs.String("key", env("THYRA_TLS_KEY", ""), "key file (files)")
+		tlsMode      = fs.String("tls", env("THYRA_TLS", "files"), "either files (a certificate from thyra ca) or off")
+		certFile     = fs.String("cert", env("THYRA_TLS_CERT", ""), "the certificate, with --tls files")
+		keyFile      = fs.String("key", env("THYRA_TLS_KEY", ""), "its key, with --tls files")
 		adminHash    = fs.String("admin-token-sha256", env("THYRA_ADMIN_TOKEN_SHA256", ""), "hex sha256 of the admin bearer token")
 		defaultTTL   = fs.Duration("ttl", envDuration("THYRA_TTL", 2*time.Hour), "how long a config approved by hand waits to be fetched")
 		maxTTL       = fs.Duration("max-ttl", envDuration("THYRA_MAX_TTL", 6*time.Hour), "longest ttl an approval by hand may ask for")
@@ -53,8 +53,8 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	*adminHash = strings.ToLower(strings.TrimSpace(*adminHash))
 	if !sha256Pattern.MatchString(*adminHash) {
 		if *adminHash == "" {
-			return errors.New("no admin token: run thyra serve in a cluster repository (thyra init makes one, with .thyra/admin-token), " +
-				"or set THYRA_ADMIN_TOKEN_SHA256 to the hex sha256 of the admin token")
+			return errors.New("this isn't a cluster repository, since there's no .thyra/ here. Go to yours, start one with thyra init, " +
+				"or set THYRA_ADMIN_TOKEN_SHA256 to the hex sha256 of an admin token")
 		}
 
 		return errors.New("THYRA_ADMIN_TOKEN_SHA256 must be the hex sha256 of the admin token")
@@ -130,7 +130,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	case "off":
 		log.Warn("TLS is off: configs travel in clear text, use only for testing")
 	default:
-		return fmt.Errorf("unknown tls mode %q: files or off", *tlsMode)
+		return fmt.Errorf("--tls has to be files or off, not %q", *tlsMode)
 	}
 
 	if err != nil {

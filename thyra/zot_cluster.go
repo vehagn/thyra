@@ -34,7 +34,7 @@ func cmdZotCluster(args []string) error {
 	}
 
 	if *address == "" {
-		return errors.New("--address: the LoadBalancer IP the machines will reach zot at in the cluster")
+		return errors.New("we need the LoadBalancer IP that the machines will reach zot at, e.g. --address 192.0.2.50")
 	}
 
 	w, err := needWorkspace()
@@ -95,22 +95,21 @@ func cmdZotCluster(args []string) error {
 	if flux {
 		item(file, "zot's chart and a HelmRelease, for Flux")
 	} else {
-		item(file, "zot's chart values: helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
+		item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
 	}
 
 	if err := applyZotSecret(w, inv); err != nil {
-		warnf("the Secret %s/%s isn't in the cluster yet: %v", zot.Namespace, zot.SecretName, err)
-		hintf("run %s again once the cluster answers", code("thyra zot cluster --address "+*address))
+		warnf("Couldn't put the Secret %s/%s in the cluster (%v)", zot.Namespace, zot.SecretName, err)
+		hintf("Run %s again once the cluster answers", code("thyra zot cluster --address "+*address))
 	} else {
-		okf("Secret %s/%s: zot's config, logins and certificate, from .thyra/zot", zot.Namespace, zot.SecretName)
+		okf("Put the Secret %s/%s in the cluster, with zot's config, logins, and certificate", zot.Namespace, zot.SecretName)
 	}
 
 	box("Next",
-		"1. Commit and push: "+file+" and "+filepath.Join(w.Path(), "common", mirrorsFile),
-		"2. Once zot answers at "+addr+" (thyra zot status), thyra sync points the machines at it;",
-		"   they fall back to the registries meanwhile",
-		"3. Your own installer: thyra talos installer pushes it there",
-		"4. thyra zot down stops the one here, once you no longer need it",
+		"1. Commit and push "+file+" and "+filepath.Join(w.Path(), "common", mirrorsFile),
+		"2. Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync`, so that the machines use it",
+		"3. If you build your own installer, run `thyra talos installer` to push it there",
+		"4. Stop the zot on this computer with `thyra zot down`, once you don't need it any more",
 	)
 
 	return nil

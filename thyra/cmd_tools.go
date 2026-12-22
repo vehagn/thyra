@@ -81,7 +81,7 @@ func cmdTalosKeys(args []string) error {
 	}
 
 	item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
-	warnf("back them up with the secrets bundle: machines that enrol them boot nothing else, and a TPM-sealed disk opens only with them")
+	warnf("Make a backup of them. A machine with these keys in its firmware boots nothing else, and only they open a disk that's sealed with its TPM")
 
 	return nil
 }
@@ -92,7 +92,7 @@ func cmdSchematic(args []string) error {
 	fs := flag.NewFlagSet("talos schematic", flag.ContinueOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	id := fs.Bool("id", false, "print the schematic's ID")
-	register := fs.Bool("register", false, "register it with the Image Factory (--factory) and check the ID it answers")
+	register := fs.Bool("register", false, "register it with the Image Factory (--factory), so that it builds the installer")
 	factory := fs.String("factory", env("TALOS_FACTORY_URL", defaultFactory), "the Image Factory (TALOS_FACTORY_URL)")
 
 	if _, err := parseArgs(fs, args); err != nil {
@@ -112,8 +112,8 @@ func cmdSchematic(args []string) error {
 	if *register {
 		// HeimdallOS has no Image Factory: one of your own still takes --factory.
 		if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
-			return fmt.Errorf("%s has no Image Factory: its machines install from spec.talos.installer, "+
-				"which thyra talos installer builds (--factory names a Factory of your own)", d.Title)
+			return fmt.Errorf("%s has no Image Factory. Its machines install from spec.talos.installer, "+
+				"which you can build with thyra talos installer. If you run a Factory yourself, name it with --factory", d.Title)
 		}
 
 		ctx, stop := signalContext()
@@ -528,7 +528,7 @@ func checkServerCert(certFile, rawURL string) error {
 // cmdCA makes this workspace's private CA (once) and a new server certificate for Thyra.
 func cmdCA(args []string) error {
 	fs := flag.NewFlagSet("ca", flag.ContinueOnError)
-	keyType := fs.String("key-type", "", "key of a new CA: ecdsa-p384 (default) or ecdsa-p256; a CA that is there keeps its own")
+	keyType := fs.String("key-type", "", "the key type for a new CA, either ecdsa-p384 (default) or ecdsa-p256 (a CA that's already there keeps its own)")
 
 	names, err := parseArgs(fs, args)
 	if err != nil {
@@ -564,11 +564,11 @@ func cmdCA(args []string) error {
 		}
 	}
 
-	item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (397 days; thyra ca again renews it)")
-	warnf("back up ca.key with the secrets bundle: boot media trust what it signs")
+	item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (valid for 397 days, run thyra ca again to renew it)")
+	warnf("Make a backup of ca.key, since the boot media trust what it signs")
 
 	if w.Context.Spec.Thyra.TLS != v1alpha1.TLSPrivateCA {
-		infof("Thyra here uses %s certificates: set spec.thyra.tls: private-ca in %s to use this one",
+		infof("Thyra uses %s certificates here. To use this one, set spec.thyra.tls to private-ca in %s",
 			w.Context.Spec.Thyra.TLS, w.File(workspace.ContextFile))
 	}
 

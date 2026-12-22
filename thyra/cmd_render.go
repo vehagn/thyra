@@ -21,10 +21,10 @@ func cmdRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
-	throwaway := fs.Bool("throwaway-secrets", false, "use a fresh secrets bundle; for checks, never for real machines")
+	throwaway := fs.Bool("throwaway-secrets", false, "use made-up secrets, for a check (never for real machines)")
 	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render in a cluster repository, else build)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
-	check := fs.Bool("check", false, "render and validate only, write nothing")
+	check := fs.Bool("check", false, "only check them, and write nothing")
 	all := fs.Bool("all", false, "every machine in machines/")
 	registryAuth := registryAuthFlag(fs)
 
@@ -136,11 +136,11 @@ func sampleMachines(classes []string) []render.Machine {
 func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bundle, error) {
 	switch {
 	case throwaway && path != "":
-		return nil, errors.New("--secrets and --throwaway-secrets exclude each other")
+		return nil, errors.New("use either --secrets or --throwaway-secrets, not both")
 	case throwaway:
 		return render.ThrowawaySecrets(talosVersion)
 	case path == "":
-		return nil, errors.New("--secrets is required (or --throwaway-secrets for a check)")
+		return nil, errors.New("we need the cluster's secrets for this. Name them with --secrets, or use --throwaway-secrets for a check")
 	default:
 		return secrets.LoadBundle(path)
 	}

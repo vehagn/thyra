@@ -551,7 +551,9 @@ where=$(address "$last")
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "lan", "up": false}'
 commit "walkthrough: a mistake that takes $last off its network"
 if run sync --yes > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
-grep "so it went back to the old one. Nothing has changed" "$WALK_DIR/mistake.log" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
+# An error is wrapped to the terminal's width, so its lines are put together first.
+unwrapped() { tr -s ' \n' ' ' < "$WALK_DIR/$1.log"; }
+unwrapped mistake | grep -o "so it went back to the old one. Nothing has changed" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
 yq -i 'del(.spec.patches[-1])' "$machines/$last.yaml"
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.33/24"}]}'
 # With a LinkConfig, Talos runs DHCP only where a document says so. The networks have one already.
@@ -764,7 +766,7 @@ sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
 if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
   die "thyra node flash --in-place wrote the system disk $sys"
 fi
-grep -qi "we won't write to $sys, since it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
+[[ "$(unwrapped flash-refused)" == *[Ww]"e won't write to $sys, since it has Talos"* ]] || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
 step "16. A machine has an old install on another disk: Thyra says that it stopped"

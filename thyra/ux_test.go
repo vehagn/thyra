@@ -6,6 +6,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/workspace"
+	"github.com/vehagn/thyra/thyra/zot"
 )
 
 // Outside a cluster repository, every command that needs one says the same.
@@ -174,5 +176,33 @@ func TestSyncProgress(t *testing.T) {
 
 	if strings.Contains(out.String(), "%!") {
 		t.Error(out.String())
+	}
+}
+
+// A folder for zot on another host is never set up for this computer's address, and git leaves its
+// logins and key alone.
+func TestZotBundle(t *testing.T) {
+	isolateGit(t)
+	captureUI(t)
+	t.Chdir(t.TempDir())
+
+	if err := dispatch(strings.Fields("init --yes --name home --distribution talos --zot here")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := cmdZotBundle([]string{"nas"}); err == nil || !strings.Contains(err.Error(), "we need the address") {
+		t.Fatalf("for this computer's address: %v", err)
+	}
+
+	if err := cmdZotBundle([]string{"nas", "--address", "nas.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join("nas", zot.KeyFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, _ := exec.Command("git", "status", "--short").Output(); strings.Contains(string(out), "nas/") {
+		t.Errorf("git would commit it:\n%s", out)
 	}
 }

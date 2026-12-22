@@ -146,6 +146,23 @@ are the same, so one update bumps them together. Running machines keep what they
 `thyra init` writes `kubernetesVersion` into `cluster.yaml` (`--kubernetes-version`,
 default the one Thyra's Talos library ships). Left out, it would follow Thyra's releases.
 
+### Without tuppr
+
+You can also upgrade by hand with `talosctl`, which `thyra talosconfig` gives access to. We only
+describe it here, and haven't tried it next to Thyra.
+
+1. Set the new `version` in `cluster.yaml`. If you build your own installer, run
+   `thyra talos installer` to make the one for that version.
+2. Commit, and run `thyra sync`. The machines' config then names the new installer, though they
+   still run the old version.
+3. Upgrade one machine at a time with `talosctl --nodes <address> upgrade --image <installer>`, and
+   wait for `thyra status` to say that the cluster is healthy before the next one.
+   `thyra talos extensions list` shows each machine's installer.
+4. For Kubernetes, run `talosctl --nodes <address> upgrade-k8s --to <version>` on one control plane,
+   and set the same `kubernetesVersion` in `cluster.yaml`.
+
+### Access
+
 Talos API access for tuppr means a standing `os:admin` grant: anyone who can run a pod in
 `system-upgrade` can do anything on every machine. Thyra itself has admin access only
 while a sync, serve or bootstrap runs on your machine. Keep that namespace to tuppr.

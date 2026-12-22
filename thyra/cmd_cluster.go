@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/dustin/go-humanize"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/role"
 
@@ -100,7 +101,7 @@ func cmdEtcdBootstrap(args []string) error {
 		return err
 	}
 
-	okf("etcd runs on %s. Other control planes join it by themselves", name)
+	okf("etcd runs on %s. The other control planes join it by themselves", name)
 
 	return nil
 }
@@ -126,6 +127,9 @@ func cmdEtcdSnapshot(args []string) error {
 	defer c.Close()
 
 	inv := c.res.Inventory
+	if len(inv.ControlPlaneAddresses()) == 0 {
+		return errors.New("there's no control plane to take a snapshot of yet. thyra bootstrap brings up the first one")
+	}
 
 	if *out == "" {
 		if *out, err = snapshotFile(inv.Cluster.Name, time.Now()); err != nil {
@@ -149,7 +153,8 @@ func cmdEtcdSnapshot(args []string) error {
 
 		n, err := snapshotFrom(ctx, machines, m.Address, *out)
 		if err == nil {
-			fmt.Printf("%s: %d bytes from %s\n", *out, n, m.Name)
+			okf("Saved a snapshot from %s to %s (%s)", m.Name, *out, humanize.Bytes(uint64(n))) //nolint:gosec // never negative
+			hintf("It has every Kubernetes Secret, so keep it to yourself. Copy it somewhere else too")
 			warnTracked(*out, "every Kubernetes Secret")
 
 			return nil
@@ -158,7 +163,7 @@ func cmdEtcdSnapshot(args []string) error {
 		errs = append(errs, fmt.Errorf("%s: %w", m.Name, err))
 	}
 
-	return errors.Join(append([]error{errors.New("no control plane gave a snapshot")}, errs...)...)
+	return errors.Join(append([]error{errors.New("we couldn't get a snapshot from any control plane")}, errs...)...)
 }
 
 // snapshotFile is where a snapshot goes when no flag says: it holds every Kubernetes
