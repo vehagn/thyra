@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -46,6 +49,34 @@ func TestFlashScriptSteps(t *testing.T) {
 
 	if !strings.Contains(imager.FlashScript, "sudo -n") {
 		t.Error("write and verify must not ask for a password: thyra asks first")
+	}
+}
+
+// The disk picked from the list is one flash.sh knows by the name it gave it: sdb is /dev/sdb.
+func TestFlashDiskNames(t *testing.T) {
+	disks, _ := filepath.Glob("/sys/class/block/*/device")
+	if len(disks) == 0 {
+		t.Skip("no disk here")
+	}
+
+	name := filepath.Base(filepath.Dir(disks[0]))
+	if _, err := os.Stat("/dev/" + name); err != nil {
+		t.Skip(err)
+	}
+
+	image := filepath.Join(t.TempDir(), "image.iso")
+	if err := os.WriteFile(image, []byte("an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	answer := func(disk string) string {
+		out, err := flashStep("check", image, disk)
+
+		return fmt.Sprint(out, err)
+	}
+
+	if got, want := answer(name), answer("/dev/"+name); got != want {
+		t.Errorf("check of %s: %s\nof /dev/%s: %s", name, got, name, want)
 	}
 }
 

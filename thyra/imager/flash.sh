@@ -13,7 +13,7 @@
 # <image> is an uncompressed local file. The medium can be anything the machine boots
 # from: an eMMC module in a USB adapter, a USB stick, an SD card. <disk> is the whole disk:
 #   macOS: disk4 or /dev/disk4 (see `diskutil list external`)
-#   Linux: /dev/sdb, /dev/mmcblk0, or a stable /dev/disk/by-id/usb-... name
+#   Linux: sdb or /dev/sdb, mmcblk0, or a stable /dev/disk/by-id/usb-... name
 #
 # check refuses a disk that is internal, mounted (on Linux), part of the running system,
 # smaller than the image, or larger than FLASH_MAX_GB (default 256). FLASH_ALLOW_INTERNAL=true
@@ -53,6 +53,7 @@ disk_info() {
       ;;
     Linux)
       local dev
+      [[ "$disk" == */* ]] || disk=/dev/$disk # a bare sdb, as list prints it
       dev=$(readlink -f "$disk")
       [ -b "$dev" ] || die "$disk isn't a disk"
       name=$(basename "$dev")
