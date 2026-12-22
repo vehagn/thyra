@@ -212,6 +212,42 @@ func TestDrainedBefore(t *testing.T) {
 	}
 }
 
+// Kubernetes only answers once the sync has got to that machine: still not somebody else's cordon.
+func TestDrainedBeforeAndAgain(t *testing.T) {
+	f := synced(t)
+	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}, Spec: corev1.NodeSpec{Unschedulable: true}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}})
+
+	away := true
+
+	kube.PrependReactor("patch", "nodes", func(k8stesting.Action) (bool, runtime.Object, error) {
+		if away {
+			away = false
+
+			return true, nil, errors.New("connection refused")
+		}
+
+		return false, nil, nil
+	})
+
+	f.runner.Kube = kube
+
+	st := f.stored(t)
+	st.Rollout.Drained = "node-1"
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	f.repo.Commit("our own installer", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer"),
+	})
+
+	if ro, _, err := f.sync(t); err != nil || ro.Drained != "" || f.cordoned(t, "node-1") {
+		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
 func TestSkipGates(t *testing.T) {
 	f := synced(t)
 	f.repo.Commit("sysctl", map[string]string{

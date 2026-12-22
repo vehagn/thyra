@@ -434,6 +434,9 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 	log := r.log().With("machine", m.Name)
 
 	if res.Rollout.Drain == nil || *res.Rollout.Drain {
+		// Kubernetes may only answer by now. A node that we left cordoned isn't somebody else's.
+		r.release(ctx, ro)
+
 		// On record before it's true: a run that is killed leaves the node cordoned.
 		ro.Step, ro.Drained = state.StepDrain, m.Name
 		if err := r.save(ro); err != nil {
