@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,9 +13,246 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 )
+
+// Files the hardware step writes into the cluster's folder, beside common/install.yaml.
+const (
+	linksFile    = "common/links.yaml"
+	watchdogFile = "common/watchdog.yaml"
+)
+
+// machineHardware is what bootstrap reads from a machine that waits, and what is settled
+// on it.
+type machineHardware struct {
+	report *hardware.Report
+	lease  lease
+
+	// disk is the one it installs on, and install the document that picks it, if
+	// common/install.yaml doesn't.
+	disk    hardware.Disk
+	install *yaml.Node
+	// aliases are the names its links get, by Talos's name for them.
+	aliases map[string]string
+	// extensions are its own, on top of the cluster's.
+	extensions []string
+	// patches are more Talos documents that only it gets.
+	patches []yaml.Node
+	static  *staticNet
+}
+
+// settle reads the hardware of the machines that wait, while their disks are untouched, and
+// asks what depends on it: the disk each installs on, names for the links, the extensions
+// and the watchdog the hardware wants, static addresses. Only with a yes to wiping those
+// disks does it write their Machines and commit. So a machine in machines/ has nothing left
+// to ask, and one of an interrupted bootstrap is asked about again.
+func (b *bootstrapper) settle(ctx context.Context) error {
+	machines := b.unsettled()
+	if len(machines) == 0 {
+		return nil
+	}
+
+	section("Hardware")
+	hintf("the machines run from their boot media, and wait with their disks untouched until you say where they install")
+
+	if err := b.meet(ctx, machines); err != nil {
+		return err
+	}
+
+	for _, w := range machines {
+		section("%s's hardware", w.name())
+		showHardware(w.hw)
+
+		if err := b.pickInstallDisk(w, false); err != nil {
+			return err
+		}
+
+		if err := b.nameLinks(w.name(), w.hw); err != nil {
+			return err
+		}
+	}
+
+	for _, step := range []func([]*waitingMachine) error{
+		b.suggestExtensions, b.suggestWatchdog, b.staticAddresses, b.confirmInstalls, b.writeMachines,
+	} {
+		if err := step(machines); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func showHardware(hw *machineHardware) {
+	r := hw.report
+
+	row := func(k, v string) {
+		if v != "" {
+			say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-11s", k)), v)
+		}
+	}
+
+	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+orDefault(prefixed(", BIOS ", r.System.BIOS.Version), "")))
+
+	cpu := r.CPU.Model
+	if r.CPU.Cores > 0 {
+		cpu += fmt.Sprintf(", %d cores, %d threads", r.CPU.Cores, r.CPU.Threads)
+	}
+
+	row("CPU", cpu)
+
+	if r.Memory.Total != "" {
+		row("memory", fmt.Sprintf("%s in %d module(s)", r.Memory.Total, len(r.Memory.Modules)))
+	}
+
+	if sb := r.Firmware.SecureBoot; sb != nil {
+		row("Secure Boot", map[bool]string{true: "on", false: "off"}[*sb])
+	}
+
+	for i, d := range r.Disks {
+		row(map[bool]string{true: "disks", false: ""}[i == 0], fmt.Sprintf("%d. %s", i+1, hardware.DescribeDisk(d)))
+	}
+
+	for i, l := range r.Links {
+		row(map[bool]string{true: "links", false: ""}[i == 0], describeLink(l, hw.lease.link == l.Name))
+	}
+
+	for _, n := range r.Notes {
+		hintf("couldn't read %s", n)
+	}
+}
+
+func prefixed(p, s string) string {
+	if s == "" {
+		return ""
+	}
+
+	return p + s
+}
+
+func describeLink(l hardware.Link, reached bool) string {
+	s := l.Name + "  " + l.PermanentAddr
+
+	if l.BusPath != "" {
+		s += ", bus " + l.BusPath
+	}
+
+	if l.Driver != "" {
+		s += ", " + l.Driver
+	}
+
+	if sp := l.Speed(); sp != "" {
+		s += ", " + sp
+	} else {
+		s += ", no cable"
+	}
+
+	if reached {
+		s += ui.style(styleDim, "  (reached Thyra)")
+	}
+
+	return s
+}
+
+// confirmInstalls lists the disks that the installs wipe, by the configs as they now stand,
+// and asks for a yes. Without one every disk stays as it is.
+func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
+	for {
+		section("Talos wipes these disks and installs on them")
+
+		for _, w := range machines {
+			expr, matched, err := b.installDisks(w)
+			if err != nil {
+				return err
+			}
+
+			if len(matched) != 1 {
+				return fmt.Errorf("%w: on %s, %s picks %d", errInstallDisk, w.name(), expr, len(matched))
+			}
+
+			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, w.doc.Spec.Role))
+		}
+
+		if b.p.yes {
+			return nil
+		}
+
+		if !b.p.interactive() {
+			return errors.New("nothing is wiped without a yes: run it on a terminal, or pass --yes")
+		}
+
+		switch answer, err := b.p.letter("Wipe them? (p: pick the disks again)", "y/N/p"); {
+		case err != nil:
+			return err
+		case answer == "y":
+			return nil
+		case answer == "n":
+			return errors.New("stopped, with every disk as it was. The machines go on waiting: thyra bootstrap again goes on with them")
+		}
+
+		// None is settled now, so the first pick can go into common/install.yaml again.
+		for _, w := range machines {
+			w.hw.disk = hardware.Disk{}
+		}
+
+		for _, w := range machines {
+			section("%s's disks", w.name())
+
+			if err := b.pickInstallDisk(w, true); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// writeMachines writes a Machine for each, with all that is settled, sets the endpoint to
+// the first control plane's address if there is none, and commits.
+func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
+	section("Machines in %s/machines", b.w.Path())
+
+	docs, names := make([]*v1alpha1.Machine, len(machines)), make([]string, len(machines))
+
+	for i, w := range machines {
+		var err error
+		if docs[i], err = w.machine(); err != nil {
+			return err
+		}
+
+		names[i] = w.name()
+	}
+
+	// The endpoint first: with machines and without one, cluster.yaml isn't valid.
+	if i := slices.IndexFunc(docs, func(d *v1alpha1.Machine) bool { return d.Spec.Role == v1alpha1.RoleControlPlane }); i >= 0 && b.inv.Cluster.Endpoint == "" {
+		endpoint := "https://" + net.JoinHostPort(docs[i].Spec.Address, "6443")
+		if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), endpoint); err != nil {
+			return err
+		}
+
+		item(render.ClusterFile, "endpoint "+endpoint+" (the first control plane; put a VIP here later)")
+	}
+
+	for i, d := range docs {
+		data, err := v1alpha1.Marshal(d)
+		if err != nil {
+			return err
+		}
+
+		file := filepath.Join(render.MachinesFolder, names[i]+".yaml")
+		if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), file), data, 0o644); err != nil {
+			return err
+		}
+
+		item(file, fmt.Sprintf("%s at %s", d.Spec.Role, d.Spec.Address))
+	}
+
+	if err := b.commitAndPush("thyra bootstrap: enrol " + strings.Join(names, ", ")); err != nil {
+		return err
+	}
+
+	return b.reload()
+}
 
 var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,14}$`)
 
@@ -144,7 +382,7 @@ func (b *bootstrapper) nameLinks(name string, hw *machineHardware) error {
 
 	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d link name(s), by bus path", len(common)))
 
-	return b.reload()
+	return nil
 }
 
 var aliasBusPath = regexp.MustCompile(`(?s)name:\s*(\S+)\s*\nselector:\s*\n\s+match:\s*link\.bus_path == "([^"]+)"`)
@@ -185,15 +423,12 @@ func aliasDoc(name, match string) (yaml.Node, error) {
 	return n, err
 }
 
-// suggestExtensions offers the system extensions the machines' hardware wants and the
-// schematic lacks: microcode, GPU drivers, NIC firmware. Taken, they go into cluster.yaml
-// and the installer is built again before any machine installs from it.
-
 // suggestExtensions offers the extensions the machines' hardware wants and the schematic
-// lacks: one that every machine of a new cluster wants goes to cluster.yaml, one that only
-// some (or a machine joining a running cluster) want goes to those machines alone, each
-// then with an installer of its own.
-func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*machineHardware) error {
+// lacks: microcode, GPU drivers, NIC firmware. One that every machine of a new cluster
+// wants goes into cluster.yaml, for the ones added later too. One that only some want, or
+// one joining installed machines, which would have to reinstall for it, goes to those
+// machines alone, each then with an installer of its own.
+func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	have := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
 
 	who := map[string][]string{} // extension → the machines that want it
@@ -201,9 +436,9 @@ func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*mac
 
 	var order []string
 
-	for _, name := range sortedKeys(hw) {
-		for _, h := range hw[name].report.Hints() {
-			if slices.Contains(have, h.Extension) || slices.Contains(who[h.Extension], name) {
+	for _, w := range machines {
+		for _, h := range w.hw.report.Hints() {
+			if slices.Contains(have, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
 				continue
 			}
 
@@ -212,29 +447,12 @@ func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*mac
 				why[h.Extension] = h.Why
 			}
 
-			who[h.Extension] = append(who[h.Extension], name)
+			who[h.Extension] = append(who[h.Extension], w.name())
 		}
 	}
 
 	if len(order) == 0 {
 		return nil
-	}
-
-	// Every machine: only for a new cluster, where nothing installed has to reinstall.
-	var every []string
-
-	own := map[string][]string{}
-
-	for _, e := range order {
-		if len(b.inv.Machines) == 0 && len(who[e]) == len(hw) {
-			every = append(every, e)
-
-			continue
-		}
-
-		for _, n := range who[e] {
-			own[n] = append(own[n], e)
-		}
 	}
 
 	section("System extensions")
@@ -250,7 +468,13 @@ func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*mac
 		return nil
 	}
 
-	changed := false
+	var every []string
+
+	for _, e := range order {
+		if len(b.inv.Machines) == 0 && len(who[e]) == len(machines) {
+			every = append(every, e)
+		}
+	}
 
 	if len(every) > 0 {
 		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for every machine (cluster.yaml)?", strings.Join(every, ", ")), true)
@@ -260,112 +484,51 @@ func (b *bootstrapper) suggestExtensions(ctx context.Context, hw map[string]*mac
 
 		if ok {
 			file := filepath.Join(b.w.ClusterDir(), render.ClusterFile)
-			if err := addExtensions(file, every); err != nil {
+			if err := editList(file, clusterExtensionsPath, every, nil); err != nil {
 				return err
 			}
 
 			item(filepath.Join(b.w.Path(), render.ClusterFile), "extensions "+strings.Join(every, ", "))
 
-			changed = true
+			if err := b.reload(); err != nil {
+				return err
+			}
 		}
 	}
 
-	for _, n := range sortedKeys(own) {
-		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s alone? It gets an installer of its own", strings.Join(own[n], ", "), n), true)
+	for _, w := range machines {
+		var own []string
+
+		for _, e := range order {
+			if !slices.Contains(every, e) && slices.Contains(who[e], w.name()) {
+				own = append(own, e)
+			}
+		}
+
+		if len(own) == 0 {
+			continue
+		}
+
+		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s alone? It gets an installer of its own", strings.Join(own, ", "), w.name()), true)
 		if err != nil {
 			return err
 		}
 
 		if ok {
-			hw[n].extensions = own[n]
+			w.hw.extensions = own
 		}
 	}
 
-	if !changed {
-		return nil
-	}
-
-	if err := b.reload(); err != nil {
-		return err
-	}
-
-	// A new schematic is a new installer: built and pushed (or registered) now.
-	return b.installer(ctx)
-}
-
-// addExtensions adds official extensions to the schematic in cluster.yaml, keeping the
-// rest of the file and its comments.
-func addExtensions(file string, exts []string) error {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
-
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-
-	if len(doc.Content) != 1 {
-		return fmt.Errorf("%s: want one Cluster", file)
-	}
-
-	node := doc.Content[0]
-	for _, key := range []string{"spec", "talos", "schematic", "customization", "systemExtensions"} {
-		next := mapValue(node, key)
-		if next == nil {
-			next = &yaml.Node{Kind: yaml.MappingNode}
-			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, next)
-		}
-
-		next.Style = 0
-		node = next
-	}
-
-	list := mapValue(node, "officialExtensions")
-	if list == nil {
-		list = &yaml.Node{Kind: yaml.SequenceNode}
-		node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "officialExtensions"}, list)
-	}
-
-	list.Style = 0
-
-	for _, e := range exts {
-		if !slices.ContainsFunc(list.Content, func(n *yaml.Node) bool { return n.Value == e }) {
-			list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: e})
-		}
-	}
-
-	var out strings.Builder
-
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-
-	if err := enc.Encode(&doc); err != nil {
-		return err
-	}
-
-	if err := enc.Close(); err != nil {
-		return err
-	}
-
-	return os.WriteFile(file, []byte(out.String()), 0o644)
+	return nil
 }
 
 // suggestWatchdog offers the hardware watchdog: Talos then pings it, and the firmware
 // resets a machine that hangs hard (kernel lockup, no more pings).
-func (b *bootstrapper) suggestWatchdog(hw map[string]*machineHardware) error {
+func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 	file := filepath.Join(b.w.ClusterDir(), watchdogFile)
-	if _, err := os.Stat(file); err == nil || len(hw) == 0 || !b.p.interactive() {
-		return nil
-	}
+	x86 := func(w *waitingMachine) bool { return w.hw.report.CPU.Vendor != "" }
 
-	x86 := false
-	for _, h := range hw {
-		x86 = x86 || h.report.CPU.Vendor != ""
-	}
-
-	if !x86 {
+	if fileExists(file) || !b.p.interactive() || !slices.ContainsFunc(machines, x86) {
 		return nil
 	}
 
@@ -402,7 +565,7 @@ timeout: 1m
 
 	item(filepath.Join(b.w.Path(), watchdogFile), "wdat_wdt, iTCO_wdt, /dev/watchdog0, 1m")
 
-	return b.reload()
+	return nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {

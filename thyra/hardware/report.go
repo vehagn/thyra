@@ -173,8 +173,10 @@ type Disk struct {
 	ID             string `yaml:"id" json:"id"`
 	block.DiskSpec `yaml:",inline" json:",inline"`
 	// RunningOS marks a disk this Linux has mounted: most likely the medium it booted from.
-	RunningOS bool   `yaml:"running_os,omitempty" json:"running_os,omitempty"`
-	SMART     *SMART `yaml:"smart,omitempty" json:"smart,omitempty"`
+	RunningOS bool `yaml:"running_os,omitempty" json:"running_os,omitempty"`
+	// Holds is what Talos finds on it: partitions by their labels, else filesystems.
+	Holds []string `yaml:"holds,omitempty" json:"holds,omitempty"`
+	SMART *SMART   `yaml:"smart,omitempty" json:"smart,omitempty"`
 }
 
 // SMART is a disk's health: what Talos's smart resources show, and more for NVMe.

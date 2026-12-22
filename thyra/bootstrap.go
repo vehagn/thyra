@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/render"
@@ -26,9 +27,11 @@ be run again after an interruption:
   1. commits the folder and pushes it (with your git and its settings)
   2. builds the boot ISOs (the Talos imager, in podman or docker) into .thyra/iso/
   3. runs Thyra here, holding the secrets, and waits for the machines you boot
-  4. adds a Machine for each to <path>/machines/, commits and pushes
-  5. Thyra hands each its config, and the machines install
-  6. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
+  4. shows each machine's hardware, while its disks are untouched, and asks which disk
+     Talos installs on and what else depends on it; wipes nothing without your yes
+  5. adds a Machine for each to <path>/machines/, commits and pushes
+  6. hands each its config, and the machines install
+  7. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
 Then Thyra stops; thyra serve runs it again (more machines), thyra sync applies changes.
 `
 
@@ -70,7 +73,7 @@ func reviewSettings(p *prompter, w *workspace.Workspace) (bool, error) {
 
 	addresses := "DHCP (reserve one per machine)"
 	if spec.Network.Static() {
-		addresses = "static, asked as each machine enrols"
+		addresses = "static, asked before each machine installs"
 	}
 
 	machines := "none yet"
@@ -131,9 +134,10 @@ func cmdBootstrap(args []string) error {
 
 	if len(written) > 0 && p.interactive() {
 		box("Before the bootstrap",
-			"Now is the time to edit "+w.Path()+"/ for your hardware:",
-			"· the schematic in cluster.yaml: extensions your NICs and CPU need",
-			"· the install disk in common/install.yaml",
+			"Now is the time to edit "+w.Path()+"/:",
+			"· the schematic in cluster.yaml: an extension the boot medium itself needs",
+			"  (firmware for a network card, say). The others are offered once each",
+			"  machine has shown its hardware, as is the disk it installs on.",
 		)
 
 		if ok, err := p.confirm("Go on with the bootstrap?"); err != nil || !ok {
@@ -158,13 +162,14 @@ func cmdBootstrap(args []string) error {
 		return err
 	}
 
+	// Each wait has its own timeout (--timeout): the time you take to answer isn't one.
 	ctx, stop := signalContext()
 	defer stop()
 
-	ctx, cancel := context.WithTimeout(ctx, o.timeout+30*time.Minute)
-	defer cancel()
-
-	b := &bootstrapper{o: &o, p: p, w: w, g: gitRepo{dir: w.Root}}
+	b := &bootstrapper{
+		o: &o, p: p, w: w, g: gitRepo{dir: w.Root},
+		look: readHardware, apply: applyConfig, installed: installStatus,
+	}
 
 	return b.run(ctx)
 }
@@ -180,11 +185,17 @@ type bootstrapper struct {
 	client *client
 	// roles are the roles settled for the machines this run adds, by name.
 	roles map[string]string
-	// enrolled are the machines this run enrolled: afterInstall reads their hardware.
-	enrolled []string
-	// synced is the commit afterInstall made, which Thyra here rolls out before the
-	// bootstrap ends; empty if it made none.
-	synced string
+	// waiting are the machines that have asked for a config and don't have their real one.
+	waiting []*waitingMachine
+	// offers are the configs to hand to machines that ask, by UUID.
+	offers map[string]offer
+
+	// look reads the hardware of the machine at an address, apply gives it a config, and
+	// installed says how far its install is. All go through its Talos API, with keys that
+	// open it; tests replace them.
+	look      func(ctx context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error)
+	apply     func(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error
+	installed func(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error)
 }
 
 func (b *bootstrapper) run(ctx context.Context) error {
@@ -194,6 +205,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 
 	// Every question before the slow steps, so nobody waits for an installer build to be
 	// asked how many machines there are.
+	if err := b.resume(); err != nil {
+		return err
+	}
+
 	names, err := b.nodeNames()
 	if err != nil {
 		return err
@@ -203,16 +218,15 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	if err := b.checkConfigs(); err != nil {
+		return err
+	}
+
 	if err := b.commitAndPush("thyra bootstrap: cluster " + b.inv.Cluster.Name); err != nil {
 		return err
 	}
 
-	// zot first: the installer may live in it.
 	if err := b.registryCache(ctx); err != nil {
-		return err
-	}
-
-	if err := b.installer(ctx); err != nil {
 		return err
 	}
 
@@ -233,19 +247,23 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
-	if err := b.install(ctx); err != nil {
+	if err := b.settle(ctx); err != nil {
 		return err
 	}
 
-	if err := b.afterInstall(ctx); err != nil {
+	// Now that the extensions are settled, and with zot up, where it may live.
+	if err := b.installer(ctx); err != nil {
+		return err
+	}
+
+	section("Install")
+	hintf("each machine gets its config, installs from it and reboots")
+
+	if err := b.install(ctx, render.RoleControlPlane); err != nil {
 		return err
 	}
 
 	if err := b.etcd(ctx); err != nil {
-		return err
-	}
-
-	if err := b.waitSynced(ctx); err != nil {
 		return err
 	}
 
@@ -328,25 +346,17 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 	return ensureInstallers(ctx, b.w, b.inv, installerOptions{unreachable: b.o.unreachableInstaller})
 }
 
-// install waits until every machine answers on the Talos API as a member of the cluster:
-// Thyra, holding the secrets, hands each machine in git its config.
-func (b *bootstrapper) install(ctx context.Context) error {
-	section("Install")
-	hintf("Thyra hands out the configs while it holds the secrets: the machines fetch them, install and reboot")
-
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
-	if err != nil {
-		return err
-	}
-
-	return waitTalos(ctx, bundle, b.inv, b.o.timeout)
-}
-
 // etcd starts etcd, waits for Kubernetes, and writes your own access.
 func (b *bootstrapper) etcd(ctx context.Context) error {
 	section("etcd and Kubernetes")
 
 	if err := cmdEtcdBootstrap([]string{"--wait", "10m"}); err != nil {
+		return err
+	}
+
+	// Workers answer once a control plane has signed their certificates, and they ask one
+	// at the endpoint: with a virtual IP there, that takes etcd.
+	if err := b.install(ctx, render.RoleWorker); err != nil {
 		return err
 	}
 

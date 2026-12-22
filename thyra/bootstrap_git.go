@@ -1,9 +1,7 @@
 package main
 
 import (
-	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,29 +138,14 @@ func (b *bootstrapper) previewCommit(message string, paths []string) (bool, erro
 		return true, nil
 	}
 
-	question := "Commit it? (d: show the diff)"
-
 	for {
-		fmt.Fprint(b.p.out, promptLine(question, "Y/n/d"))
+		answer, err := b.p.letter("Commit it? (d: show the diff)", "Y/n/d")
+		if err != nil || answer != "d" {
+			return answer == "y", err
+		}
 
-		line, err := b.p.readLine()
-		if err != nil && !errors.Is(err, io.EOF) {
+		if err := b.g.showStaged(paths...); err != nil {
 			return false, err
-		}
-
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "", "y", "yes":
-			return true, nil
-		case "n", "no":
-			return false, nil
-		case "d", "diff":
-			if err := b.g.showStaged(paths...); err != nil {
-				return false, err
-			}
-		}
-
-		if errors.Is(err, io.EOF) {
-			return false, nil
 		}
 	}
 }

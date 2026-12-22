@@ -78,20 +78,24 @@ func TestDiskSelector(t *testing.T) {
 		{ID: "nvme1n1", DiskSpec: block.DiskSpec{Transport: "nvme", Model: "KINGSTON SEDC2000BYM8240G", BusPath: "/pci0000:00/0000:00:1d.0/0000:05:00.0/nvme"}},
 		{ID: "sda", DiskSpec: block.DiskSpec{Transport: "sata", Model: "SSD", BusPath: "/pci0000:00/0000:00:17.0/ata1"}},
 		{ID: "sdb", DiskSpec: block.DiskSpec{Transport: "sata", Model: "SSD", BusPath: "/pci0000:00/0000:00:17.0/ata2"}},
-		{ID: "sdc", DiskSpec: block.DiskSpec{Transport: "usb", Model: "Stick"}},
+		{ID: "sdc", DiskSpec: block.DiskSpec{Transport: "usb", Model: "Stick", Serial: "0123"}},
 		{ID: "sdd", DiskSpec: block.DiskSpec{Transport: "usb", Model: "Stick"}},
 	}
 
-	for i, want := range []string{
-		`disk.transport == "nvme" && disk.model == "Micron_7450_MTFDKBA480TFR"`,
-		`disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`,
-		`disk.bus_path == "/pci0000:00/0000:00:17.0/ata1"`,
-		`disk.bus_path == "/pci0000:00/0000:00:17.0/ata2"`,
-		"",
+	for i, want := range []struct {
+		sel        string
+		everywhere bool
+	}{
+		{`disk.transport == "nvme" && disk.model == "Micron_7450_MTFDKBA480TFR"`, true},
+		{`disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`, true},
+		{`disk.bus_path == "/pci0000:00/0000:00:17.0/ata1"`, true},
+		{`disk.bus_path == "/pci0000:00/0000:00:17.0/ata2"`, true},
+		{`disk.serial == "0123"`, false}, // no other machine has that disk
+		{"", false},
 	} {
-		got, err := diskSelector(disks[i], disks)
-		if got != want || (want == "") != (err != nil) {
-			t.Errorf("%s: %q, %v; want %q", disks[i].ID, got, err, want)
+		sel, everywhere, err := diskSelector(disks[i], disks)
+		if sel != want.sel || everywhere != want.everywhere || (sel == "") != (err != nil) {
+			t.Errorf("%s: %q, %v, %v; want %+v", disks[i].ID, sel, everywhere, err, want)
 		}
 	}
 }

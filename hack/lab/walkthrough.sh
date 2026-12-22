@@ -17,10 +17,11 @@
 # (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
 # extension), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
-# HEIMDALLOS_EXTENSIONS, from an installer thyra builds), WALK_CNI (cilium for HeimdallOS,
-# flannel for Talos Linux, unless set: thyra init --cni), WALK_ADDRESSES (static for
-# HeimdallOS, dhcp for Talos Linux: thyra init --addresses), and the lab's LAB_MEMORY,
-# LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
+# HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
+# LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
+# tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
+# WALK_ADDRESSES (static, or dhcp: thyra init --addresses) and WALK_CONTROLPLANES (1, the
+# others being workers, or bootstrap's own choice: thyra bootstrap --controlplanes).
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
 unset THYRA_WORKSPACE
@@ -31,8 +32,11 @@ WALK_PQC=${WALK_PQC:-true}
 WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
-if [ "$WALK_DISTRIBUTION" = talos ]; then WALK_CNI=${WALK_CNI:-flannel}; else WALK_CNI=${WALK_CNI:-cilium}; fi
-if [ "$WALK_DISTRIBUTION" = talos ]; then WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp}; else WALK_ADDRESSES=${WALK_ADDRESSES:-static}; fi
+if [ "$WALK_DISTRIBUTION" = talos ]; then
+  WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-}
+else
+  WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
+fi
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
 case $WALK_DISTRIBUTION in
@@ -179,12 +183,12 @@ fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
 note "(in the background here, so that this script can power the VMs on when the ISO is ready)"
-# The installer went to 127.0.0.1 above; the machines' address for it, on the VMs' bridge,
-# exists only once step 6 makes the VMs.
+roleflags=()
+[ -z "$WALK_CONTROLPLANES" ] || roleflags=(--controlplanes "$WALK_CONTROLPLANES")
 # set -e would end this subshell on a failed bootstrap before it writes the exit code.
 (cd "$repo" || exit
  rc=0
- nohup thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 40m --allow-unreachable-installer \
+ nohup thyra bootstrap --yes --nodes "$WALK_NODES" "${roleflags[@]}" --shared-iso --timeout 40m \
    > "$WALK_DIR/bootstrap.log" 2>&1 || rc=$?
  echo "$rc" > "$WALK_DIR/bootstrap.exit") &
 echo $! > "$WALK_DIR/bootstrap.pid"
@@ -233,15 +237,23 @@ mapfile -t addrs < <(cd "$repo/machineconfig/machines" && for f in *.yaml; do yq
 for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
-# Once installed, bootstrap read each machine's hardware over the cluster's certificates.
-if ! grep -q "node-1's hardware" "$WALK_DIR/bootstrap.log" || grep -q "couldn't read .*'s hardware" "$WALK_DIR/bootstrap.log"; then
-  die "bootstrap didn't read the installed machines' hardware"
+if [ -n "$WALK_CONTROLPLANES" ]; then
+  [ "$(cat "$repo"/machineconfig/machines/*.yaml | grep -c 'role: controlplane')" = "$WALK_CONTROLPLANES" ] \
+    || die "want $WALK_CONTROLPLANES control plane(s), the others workers"
 fi
+# Bootstrap read each machine's disks before it installed. Then each installed once: it
+# asked Thyra for a config a single time, for the one it waited with.
+for n in $(seq "$WALK_NODES"); do
+  grep -q "^ *node-$n  vd.*, virtio" "$WALK_DIR/bootstrap.log" || die "bootstrap didn't say which disk it wipes on node-$n"
+done
+served=$(grep -c '"msg":"config served"' "$repo/.thyra/state/thyra.log" || true)
+[ "$served" = "$WALK_NODES" ] || die "Thyra served $served configs to $WALK_NODES machines"
+waiting=$(find "$repo/.thyra/waiting" -mindepth 1 2> /dev/null || true)
+[ -z "$waiting" ] || die "bootstrap left machines waiting: $waiting"
 if [ "$WALK_ADDRESSES" = static ]; then
-  # Static addresses: once installed, bootstrap read each lease from Talos over the
-  # cluster's certificates (no guess), Thyra rolled it out before bootstrap ended,
-  # and each Machine names its link by MAC, with the address, gateway and DNS.
-  ! grep -q "couldn't read .*'s \(network\|hardware\)" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read an installed machine's lease"
+  # Static addresses: bootstrap read each lease from Talos while the machine waited (no
+  # guess), and each Machine names its link by MAC, with the address, gateway and DNS.
+  ! grep -q "couldn't read .*'s network" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read a waiting machine's lease"
   for f in "$repo"/machineconfig/machines/*.yaml; do
     [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
       && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \

@@ -12,6 +12,8 @@
 //	  zot/                  the registry cache's config, logins, certificate and data
 //	  secureboot/           Secure Boot signing keys (back them up)
 //	  nodes/<name>.token    enrolment tokens, one per machine
+//	  waiting/<name>/       a new machine whose install disk isn't settled yet, and the
+//	                        throwaway keys to its Talos API until then
 //	  talosconfig, kubeconfig  your own access, minted for a few hours
 //	  state/                Thyra's state when it runs here (no secrets)
 //	  render/<name>.yaml    machine configs as thyra render writes them, keys and all
@@ -49,6 +51,7 @@ const (
 	ZotDir        = "zot"
 	SecureBootDir = "secureboot"
 	NodesDir      = "nodes"
+	WaitingDir    = "waiting"
 	TalosConfig   = "talosconfig"
 	KubeConfig    = "kubeconfig"
 	StateDir      = "state"

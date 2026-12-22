@@ -1,6 +1,7 @@
 package hardware
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
@@ -91,13 +92,18 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 		return nil, fmt.Errorf("reading its disks: %w", err)
 	}
 
+	holds, err := diskContents(ctx, st)
+	if err != nil {
+		addNote(r, "what is on its disks: %v", err)
+	}
+
 	for d := range disks.All() {
-		s := d.TypedSpec()
-		if s.Readonly || s.CDROM || strings.HasPrefix(d.Metadata().ID(), "loop") {
+		s, id := d.TypedSpec(), d.Metadata().ID()
+		if s.Readonly || s.CDROM || strings.HasPrefix(id, "loop") {
 			continue
 		}
 
-		r.Disks = append(r.Disks, Disk{ID: d.Metadata().ID(), DiskSpec: *s})
+		r.Disks = append(r.Disks, Disk{ID: id, DiskSpec: *s, Holds: holds[id]})
 	}
 
 	links, err := safe.StateListAll[*network.LinkStatus](ctx, st)
@@ -123,6 +129,28 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 	slices.SortFunc(r.Links, func(a, b Link) int { return strings.Compare(a.Name, b.Name) })
 
 	return r, nil
+}
+
+// diskContents is what Talos finds on each disk, by the disk's name.
+func diskContents(ctx context.Context, st state.State) (map[string][]string, error) {
+	volumes, err := safe.StateListAll[*block.DiscoveredVolume](ctx, st)
+	if err != nil {
+		return nil, err
+	}
+
+	out := map[string][]string{}
+
+	for v := range volumes.All() {
+		s := v.TypedSpec()
+
+		// The disk itself is among them, with its partition table as its name.
+		if what := cmp.Or(s.PartitionLabel, s.Name); what != "" && what != "gpt" {
+			disk := cmp.Or(s.Parent, v.Metadata().ID())
+			out[disk] = append(out[disk], what)
+		}
+	}
+
+	return out, nil
 }
 
 // cpuVendor is the CPUID vendor string for what SMBIOS says.

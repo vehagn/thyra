@@ -17,8 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -29,13 +27,7 @@ const sharedToken = "shared"
 // machines/ yet, or one shared. An ISO that exists is used as it is: delete it to have it
 // built again (after a change to the schematic, say).
 func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]string, error) {
-	var missing []string
-
-	for _, n := range names {
-		if _, enrolled := b.inv.Machine(n); !enrolled {
-			missing = append(missing, n)
-		}
-	}
+	missing := b.missing(names)
 
 	isos := map[string]string{}
 	if len(missing) == 0 {
@@ -97,7 +89,6 @@ func (b *bootstrapper) startThyra(ctx context.Context) (func(), error) {
 	}
 
 	setDefault("THYRA_INTERVAL", "10s")
-	setDefault("THYRA_HOLD", (b.o.timeout + 30*time.Minute).String())
 
 	srvCtx, cancel := context.WithCancel(ctx)
 	errc := make(chan error, 1)
@@ -174,19 +165,12 @@ func (b *bootstrapper) localClient() *client {
 		http: &http.Client{Timeout: 30 * time.Second, Transport: transport}}
 }
 
-// enrol waits for the machines that are not in machines/ yet, adds a Machine for each,
-// and commits.
+// enrol waits until each machine that isn't there yet asks for a config, and makes it one
+// that waits.
 func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[string]string) error {
-	var missing []string
-
-	for _, n := range names {
-		if _, ok := b.inv.Machine(n); !ok {
-			missing = append(missing, n)
-		}
-	}
-
+	missing := b.missing(names)
 	if len(missing) == 0 {
-		okf("every machine is in %s/machines already", b.w.Path())
+		okf("no new machine to wait for")
 
 		return nil
 	}
@@ -205,7 +189,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		steps = append(steps, "  `thyra node flash "+strings.TrimSuffix(filepath.Base(p), "-"+b.inv.Spec.Talos.Version+".iso")+"`")
 	}
 
-	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order.")
+	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order. No disk is touched until you say", "which one Talos installs on.")
 	box("Your turn", steps...)
 
 	waiting := begin("waiting for %s to ask for a config %s", strings.Join(missing, ", "), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
@@ -234,7 +218,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	}
 
 	known := map[string]bool{}
-	for _, m := range b.inv.Machines {
+	for _, m := range b.machines() {
 		known[m.UUID] = true
 	}
 
@@ -297,7 +281,13 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		}
 	}
 
-	return b.addMachines(ctx, missing, found)
+	for _, n := range missing {
+		if err := b.hold(n, b.roles[n], found[n]); err != nil {
+			return err
+		}
+	}
+
+	return nil
 }
 
 func (b *bootstrapper) pending() ([]Machine, error) {
@@ -333,63 +323,9 @@ func sortByAddress(ms []Machine) {
 	})
 }
 
-// addMachines writes a Machine for each, with the role settled for it, sets the endpoint to
-// the first control plane's address if there is none, and commits.
-func (b *bootstrapper) addMachines(ctx context.Context, names []string, found map[string]Machine) error {
-	// Their hardware and network are read once they are installed, over the cluster's
-	// own certificates (afterInstall): Talos opens no API while it waits for its config.
-	section("Machines in %s/machines", b.w.Path())
-
-	var firstCP string
-
-	for _, n := range names {
-		m := found[n]
-		role := b.roles[n]
-		address := m.RemoteAddr
-
-		if role == v1alpha1.RoleControlPlane && firstCP == "" {
-			firstCP = address
-		}
-
-		doc := v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
-			Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: address,
-		})
-
-		data, err := v1alpha1.Marshal(doc)
-		if err != nil {
-			return err
-		}
-
-		file := filepath.Join(b.w.ClusterDir(), render.MachinesFolder, n+".yaml")
-		if err := os.WriteFile(file, data, 0o644); err != nil {
-			return err
-		}
-
-		item(filepath.Join(render.MachinesFolder, n+".yaml"), fmt.Sprintf("%s at %s", role, address))
-	}
-
-	if b.inv.Cluster.Endpoint == "" && firstCP != "" {
-		if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), "https://"+net.JoinHostPort(firstCP, "6443")); err != nil {
-			return err
-		}
-
-		item("cluster.yaml", fmt.Sprintf("endpoint https://%s (the first control plane; put a VIP here later)", net.JoinHostPort(firstCP, "6443")))
-	}
-
-	if err := b.commitAndPush("thyra bootstrap: enrol " + strings.Join(names, ", ")); err != nil {
-		return err
-	}
-
-	b.enrolled = append(b.enrolled, names...)
-
-	return b.reload()
-}
-
-// staticAddresses asks each newly installed machine's static address, when the cluster
-// wants them, and writes it into its Machine: the defaults are what DHCP gave it on the
-// link it reached Thyra from, read over the cluster's own certificates. Talos applies it
-// without a reboot.
-func (b *bootstrapper) staticAddresses(hw map[string]*machineHardware) error {
+// staticAddresses asks each machine's static address, when the cluster wants them. The
+// defaults are what DHCP gave it on the link it reached Thyra from.
+func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 	if !b.inv.Spec.Network.Static() {
 		return nil
 	}
@@ -399,51 +335,33 @@ func (b *bootstrapper) staticAddresses(hw map[string]*machineHardware) error {
 
 	var prev *staticNet
 
-	for _, n := range b.enrolled {
-		m, ok := b.inv.Machine(n)
-		if !ok {
+	for _, w := range machines {
+		l := w.hw.lease
+
+		switch {
+		case l.link == "":
+			warnf("couldn't read %s's network: give it one later with %s", w.name(), code("thyra node address "+w.name()))
+
+			continue
+		case l.mac == "":
+			warnf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", w.name())
+
 			continue
 		}
 
-		h := hw[n]
-		if h == nil || h.lease.link == "" {
-			warnf("couldn't read %s's network: give it one later with %s", n, code("thyra node address "+n))
-
-			continue
-		}
-
-		l := h.lease
 		// The link's own name (common/links.yaml), else one the patches name by MAC.
-		l.alias = h.aliases[l.link]
+		l.alias = w.hw.aliases[l.link]
 
-		if l.mac == "" {
-			warnf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", n)
-
-			continue
-		}
-
-		s, err := askStatic(b.p, n, l, prev)
+		s, err := askStatic(b.p, w.name(), l, prev)
 		if err != nil {
 			return err
 		}
 
-		if s.alias == "" && slices.Contains(slices.Collect(maps.Values(h.aliases)), staticLink) {
+		if s.alias == "" && slices.Contains(slices.Collect(maps.Values(w.hw.aliases)), staticLink) {
 			s.aliasName = "static0"
 		}
 
-		file := machineFile(b.w.ClusterDir(), n)
-		if err := setMachineStatic(file, n, s); err != nil {
-			return err
-		}
-
-		item(relPath(b.w, file), fmt.Sprintf("%s, static (gateway %s)", s.address, s.gateway))
-
-		if s.address.Addr().String() != m.Address && b.inv.Cluster.Endpoint != "" {
-			warnf("%s moves from %s: if cluster.yaml's endpoint (%s) names the old address, change it in the same commit",
-				n, m.Address, b.inv.Cluster.Endpoint)
-		}
-
-		prev = &s
+		w.hw.static, prev = &s, &s
 	}
 
 	return nil

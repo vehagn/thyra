@@ -19,8 +19,10 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 		return parseNodes(b.o.nodes, nil)
 	}
 
-	have := make([]string, len(b.inv.Machines))
-	for i, m := range b.inv.Machines {
+	machines := b.machines()
+
+	have := make([]string, len(machines))
+	for i, m := range machines {
 		have[i] = m.Name
 	}
 
@@ -93,21 +95,14 @@ func parseNodes(spec string, have []string) ([]string, error) {
 // reinstalled. Where there is something to choose, it asks how many control planes the
 // cluster should have in the end, so machines that come one at a time can become them too.
 func (b *bootstrapper) settleRoles(names []string) error {
-	var added []string
-
-	for _, n := range names {
-		if _, ok := b.inv.Machine(n); !ok {
-			added = append(added, n)
-		}
-	}
-
+	added := b.missing(names)
 	if len(added) == 0 {
 		return nil
 	}
 
-	have, machines := 0, len(b.inv.Machines)
+	have, machines := 0, len(b.machines())
 
-	for _, m := range b.inv.Machines {
+	for _, m := range b.machines() {
 		if m.Role == render.RoleControlPlane {
 			have++
 		}

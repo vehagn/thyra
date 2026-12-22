@@ -244,6 +244,10 @@ func describeDisk(d Disk) string {
 		s += ", serial " + d.Serial
 	}
 
+	if len(d.Holds) > 0 {
+		s += ", holds " + strings.Join(d.Holds, ", ")
+	}
+
 	if d.RunningOS {
 		s += "  (this Linux runs from it)"
 	}

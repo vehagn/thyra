@@ -1,0 +1,556 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
+	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
+	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// waitingMachine is a new machine before it installs. When it first asks for a config it
+// gets one to wait with (render.Waiting): it goes on running from its boot medium, touches
+// no disk, and answers on its Talos API to keys made for it alone. There bootstrap reads its
+// hardware and you settle its install disk. Then it gets its real config, through that
+// API, and installs once.
+type waitingMachine struct {
+	// doc is its Machine as it goes into machines/, before anything is settled. Its
+	// address is where it answers while it waits.
+	doc *v1alpha1.Machine
+	// keys open its Talos API while it waits: a secrets bundle that nothing else uses.
+	keys *secrets.Bundle
+	// hw is what was read from it there, and what you settled on that.
+	hw *machineHardware
+
+	// given says that it has its real config; notGiven is why it couldn't be handed over.
+	given    bool
+	notGiven error
+}
+
+func (w *waitingMachine) name() string { return w.doc.Metadata.Name }
+
+// machine is its Machine with what is settled so far.
+func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
+	doc := *w.doc
+	if w.hw == nil {
+		return &doc, nil
+	}
+
+	doc.Spec.Extensions = w.hw.extensions
+	doc.Spec.Patches = slices.Clone(w.hw.patches)
+
+	if w.hw.install != nil {
+		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
+	}
+
+	if s := w.hw.static; s != nil {
+		patches, err := staticPatches(w.name(), *s)
+		if err != nil {
+			return nil, err
+		}
+
+		doc.Spec.Address = s.address.Addr().String()
+		doc.Spec.Patches = append(doc.Spec.Patches, patches...)
+	}
+
+	return &doc, nil
+}
+
+// Files of a waiting machine, in .thyra/waiting/<name>/.
+const (
+	waitingMachineFile = "machine.yaml"
+	waitingKeysFile    = "keys.yaml"
+)
+
+// hold makes a machine that asked for a config one that waits. It is kept in .thyra/
+// before it gets the config it waits with, since it asks for no other one after that: a
+// bootstrap that is interrupted finds it there again (resume).
+func (b *bootstrapper) hold(name, role string, m Machine) error {
+	keys, err := render.ThrowawaySecrets(b.inv.Spec.Talos.Version)
+	if err != nil {
+		return err
+	}
+
+	w := &waitingMachine{keys: keys, doc: v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
+		Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
+	})}
+
+	data, err := v1alpha1.Marshal(keys)
+	if err != nil {
+		return err
+	}
+
+	if err := workspace.WritePrivate(b.w.File(workspace.WaitingDir, name, waitingKeysFile), data); err != nil {
+		return err
+	}
+
+	b.waiting = append(b.waiting, w)
+
+	return b.saveWaiting(w)
+}
+
+func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
+	data, err := v1alpha1.Marshal(w.doc)
+	if err != nil {
+		return err
+	}
+
+	return workspace.WritePrivate(b.w.File(workspace.WaitingDir, w.name(), waitingMachineFile), data)
+}
+
+// forget drops a machine from those that wait; nil is none.
+func (b *bootstrapper) forget(w *waitingMachine) error {
+	if w == nil {
+		return nil
+	}
+
+	b.waiting = slices.DeleteFunc(b.waiting, func(x *waitingMachine) bool { return x == w })
+
+	return os.RemoveAll(b.w.File(workspace.WaitingDir, w.name()))
+}
+
+// resume finds the machines that an earlier run left waiting, and asks whether to go on
+// with the ones whose install disk isn't settled: those aren't in machines/ yet.
+func (b *bootstrapper) resume() error {
+	files, err := filepath.Glob(b.w.File(workspace.WaitingDir, "*", waitingMachineFile))
+	if err != nil {
+		return err
+	}
+
+	for _, f := range files {
+		docs, err := v1alpha1.DecodeFile(f, v1alpha1.KindMachine, func() *v1alpha1.Machine { return &v1alpha1.Machine{} })
+		if err != nil {
+			return err
+		}
+
+		keys, err := secrets.LoadBundle(filepath.Join(filepath.Dir(f), waitingKeysFile))
+		if err != nil {
+			return err
+		}
+
+		w := &waitingMachine{doc: docs[0], keys: keys}
+		b.waiting = append(b.waiting, w)
+
+		// Another machine has its name by now: this one is no longer awaited.
+		if m, ok := b.inv.Machine(w.name()); ok && m.UUID != w.doc.Spec.UUID {
+			if err := b.forget(w); err != nil {
+				return err
+			}
+		}
+	}
+
+	open := b.unsettled()
+	if len(open) == 0 {
+		return nil
+	}
+
+	names := make([]string, len(open))
+	for i, w := range open {
+		names[i] = w.name()
+	}
+
+	ok, err := b.p.yesNo(fmt.Sprintf("From an earlier run, waiting for their install disk to be settled: %s. Go on with them?", strings.Join(names, ", ")), true)
+	if err != nil || ok {
+		return err
+	}
+
+	hintf("switch them off and on, and they ask for a config again")
+
+	for _, w := range open {
+		if err := b.forget(w); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// unsettled are the machines that wait and aren't in machines/ yet: a Machine is written
+// only once everything about it is settled.
+func (b *bootstrapper) unsettled() []*waitingMachine {
+	var out []*waitingMachine
+
+	for _, w := range b.waiting {
+		if _, settled := b.inv.Machine(w.name()); !settled {
+			out = append(out, w)
+		}
+	}
+
+	return out
+}
+
+// machines are the machines in machines/, and the ones that wait to get there.
+func (b *bootstrapper) machines() []render.Machine {
+	out := slices.Clone(b.inv.Machines)
+	for _, w := range b.unsettled() {
+		out = append(out, render.Machine{Name: w.name(), Role: w.doc.Spec.Role, UUID: w.doc.Spec.UUID})
+	}
+
+	return out
+}
+
+// missing are the names among names of machines that haven't asked for a config yet.
+func (b *bootstrapper) missing(names []string) []string {
+	have := b.machines()
+
+	return slices.DeleteFunc(slices.Clone(names), func(n string) bool {
+		return slices.ContainsFunc(have, func(m render.Machine) bool { return m.Name == n })
+	})
+}
+
+// renderer renders configs from the cluster's folder as it stands, with keys for secrets.
+func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.Cluster, error) {
+	vars, err := b.inv.Vars()
+
+	cluster := b.inv.Cluster
+	if cluster.Endpoint == "" { // until the first control plane is settled
+		cluster.Endpoint = "https://192.0.2.10:6443"
+	}
+
+	return &render.Renderer{Dir: b.w.ClusterDir(), TalosVersion: b.inv.Spec.Talos.Version, Vars: vars, Secrets: keys}, cluster, err
+}
+
+// waitingConfig is the config a machine waits with.
+func (b *bootstrapper) waitingConfig(name, role string, keys *secrets.Bundle) ([]byte, error) {
+	r, cluster, err := b.renderer(keys)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := r.Waiting(cluster, render.Machine{Name: name, Role: role})
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+
+	return res.Config, nil
+}
+
+// checkConfigs renders a config for each machine to come, so a mistake in the documents
+// shows before anything is built and booted.
+func (b *bootstrapper) checkConfigs() error {
+	keys, err := render.ThrowawaySecrets(b.inv.Spec.Talos.Version)
+	if err != nil {
+		return err
+	}
+
+	for _, name := range sortedKeys(b.roles) {
+		if _, err := b.waitingConfig(name, b.roles[name], keys); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// offer is a config for the machine that asks with a UUID and this token.
+type offer struct {
+	tokenSHA256 string
+	config      []byte
+}
+
+// answer hands each machine that asks for a config the one on offer for it. A machine that
+// waits, or installs, asks again when it is switched off and on.
+func (b *bootstrapper) answer() error {
+	pending, err := b.pending()
+	if err != nil {
+		return err
+	}
+
+	for _, m := range pending {
+		o, ok := b.offers[m.UUID]
+		if !ok || m.TokenSHA256 != o.tokenSHA256 {
+			continue
+		}
+
+		if _, err := b.client.do(http.MethodPut, "/v1/machines/"+m.UUID+"/config?tokenSha256="+o.tokenSHA256, bytes.NewReader(o.config)); err != nil {
+			return err
+		}
+
+		// It may have come back at another address.
+		for _, w := range b.waiting {
+			if w.doc.Spec.UUID == m.UUID && m.RemoteAddr != "" && w.doc.Spec.Address != m.RemoteAddr {
+				w.doc.Spec.Address = m.RemoteAddr
+
+				if err := b.saveWaiting(w); err != nil {
+					return err
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// meet hands each machine the config it waits with, and reads its hardware once it
+// answers.
+func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) error {
+	b.offers = map[string]offer{}
+
+	for _, w := range machines {
+		config, err := b.waitingConfig(w.name(), w.doc.Spec.Role, w.keys)
+		if err != nil {
+			return err
+		}
+
+		b.offers[w.doc.Spec.UUID] = offer{w.doc.Spec.TokenSHA256, config}
+	}
+
+	for _, w := range machines {
+		err := poll(ctx, w.name()+" answers from its boot medium", b.o.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+			if err := b.answer(); err != nil {
+				return false, err
+			}
+
+			hw, err := b.look(ctx, w.keys, w.name(), w.doc.Spec.Address)
+			if err != nil {
+				return false, err
+			}
+
+			w.hw = hw
+
+			return true, nil
+		})
+		if err != nil {
+			return fmt.Errorf("%w (%s runs it again, and %s goes on waiting; switched off and on, it asks for a config again)",
+				err, code("thyra bootstrap"), w.name())
+		}
+	}
+
+	return nil
+}
+
+// install gives the machines that wait their real configs, and waits until each machine
+// with role runs from the disk it installed on.
+func (b *bootstrapper) install(ctx context.Context, role string) error {
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	if err != nil {
+		return err
+	}
+
+	if err := b.offerReal(bundle); err != nil {
+		return err
+	}
+
+	for _, m := range b.inv.Machines {
+		if m.Role != role {
+			continue
+		}
+
+		if m.Address == "" {
+			return fmt.Errorf("%s has no address in its Machine", m.Name)
+		}
+
+		var w *waitingMachine // nil for one that an earlier run installed
+		if i := slices.IndexFunc(b.waiting, func(w *waitingMachine) bool { return w.name() == m.Name }); i >= 0 {
+			w = b.waiting[i]
+		}
+
+		failure := ""
+
+		err := poll(ctx, m.Name+" runs from its install disk", b.o.timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+			if err := b.answer(); err != nil {
+				return false, err
+			}
+
+			b.handOver(ctx)
+
+			st, err := b.installed(ctx, bundle, m.Address)
+			if err != nil {
+				if w != nil && !w.given {
+					err = w.notGiven
+				}
+
+				return false, err
+			}
+
+			if w != nil { // it takes the cluster's keys: it has its config, also if the answer to that got lost
+				w.given = true
+			}
+
+			if st.Phase == runtimeres.UnattendedInstallPhaseFailed && st.Error != failure {
+				failure = st.Error
+				warnf("%s couldn't install: %s", m.Name, failure)
+				hintf("Talos goes on trying if it hasn't touched the disk yet. Otherwise switch the machine off and on")
+			}
+
+			return st.Phase == runtimeres.UnattendedInstallPhaseInstalled, errors.New(st.Phase.String() + prefixed(": ", st.Error))
+		})
+		if err != nil {
+			return err
+		}
+
+		if err := b.forget(w); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// offerReal puts the real configs of the machines that wait on offer, in place of the ones
+// they wait with.
+func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
+	if len(b.waiting) == 0 {
+		return nil
+	}
+
+	r, cluster, err := b.renderer(bundle)
+	if err != nil {
+		return err
+	}
+
+	if r.SecretDocs, err = readRegistryAuth(env("THYRA_REGISTRY_AUTH", "")); err != nil {
+		return err
+	}
+
+	b.offers = map[string]offer{}
+
+	for _, w := range b.waiting {
+		m, ok := b.inv.Machine(w.name())
+		if !ok {
+			return fmt.Errorf("%s waits, and isn't in %s/", w.name(), render.MachinesFolder)
+		}
+
+		res, err := r.Machine(cluster, m)
+		if err != nil {
+			return fmt.Errorf("%s: %w", m.Name, err)
+		}
+
+		b.offers[m.UUID] = offer{m.TokenSHA256, res.Config}
+	}
+
+	return nil
+}
+
+// handOver gives each machine that waits its real config, through the API it waits on. All
+// at once: one that is switched off holds up no other.
+func (b *bootstrapper) handOver(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	var wg sync.WaitGroup
+
+	for _, w := range b.waiting {
+		if w.given {
+			continue
+		}
+
+		m, _ := b.inv.Machine(w.name())
+		config := b.offers[m.UUID].config
+
+		wg.Go(func() {
+			if w.notGiven = b.apply(ctx, w.keys, w.doc.Spec.Address, config); w.notGiven == nil {
+				w.given = true
+
+				okf("%s has its config, and installs", w.name())
+			}
+		})
+	}
+
+	wg.Wait()
+}
+
+// talosAt is a client for the Talos API of the machine at address, with keys.
+func talosAt(ctx context.Context, keys *secrets.Bundle, address string) (*talosclient.Client, context.Context, error) {
+	cfg, err := rollout.AdminTalosConfig(keys, []string{address})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	c, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(address))
+
+	return c, talosclient.WithNode(ctx, address), err
+}
+
+// readHardware asks a machine for its hardware, and for what DHCP gave it.
+func readHardware(ctx context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error) {
+	c, ctx, err := talosAt(ctx, keys, address)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+
+	rep, err := hardware.FromTalos(ctx, c.COSI, name)
+	if err != nil {
+		return nil, err
+	}
+
+	if len(rep.Disks) == 0 {
+		return nil, errors.New("it shows no disk yet")
+	}
+
+	hw := &machineHardware{report: rep, aliases: map[string]string{}}
+
+	if ip, err := netip.ParseAddr(address); err == nil {
+		if l, err := readLease(ctx, c.COSI, ip); err == nil {
+			hw.lease = l
+		}
+	}
+
+	return hw, nil
+}
+
+// applyConfig gives a machine a config, which it takes on without a reboot.
+func applyConfig(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error {
+	cfg, err := rollout.AdminTalosConfig(keys, []string{address})
+	if err != nil {
+		return err
+	}
+
+	node, err := (&rollout.TalosMachines{Config: cfg}).Node(ctx, address)
+	if err != nil {
+		return err
+	}
+	defer node.Close()
+
+	return node.Apply(ctx, config)
+}
+
+// installStatus asks a machine how far its install is. It answers to the keys of its config
+// before that is over: while it installs, and until it reboots into the disk.
+func installStatus(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error) {
+	c, ctx, err := talosAt(ctx, keys, address)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+
+	st, err := safe.StateGetByID[*runtimeres.UnattendedInstallStatus](ctx, c.COSI, runtimeres.UnattendedInstallStatusID)
+	if err == nil {
+		return st.TypedSpec(), nil
+	}
+
+	if !state.IsNotFoundError(err) {
+		return nil, err
+	}
+
+	// An install the old way (machine.install) has no status: go by the disk it runs from.
+	spec := &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhaseInstalled}
+
+	_, err = safe.StateGetByID[*block.SystemDisk](ctx, c.COSI, block.SystemDiskID)
+	if state.IsNotFoundError(err) {
+		spec.Phase, err = runtimeres.UnattendedInstallPhaseInstalling, nil
+	}
+
+	return spec, err
+}

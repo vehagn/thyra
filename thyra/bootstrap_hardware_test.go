@@ -3,27 +3,33 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	talosHW "github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
-// h5 is an Odroid H5 in maintenance mode, as Talos shows it: two NVMe drives, the eMMC,
-// two Realtek NICs (r8169 bound), an Intel GPU with no driver (i915 is an extension).
+// h5 is an Odroid H5 as Talos shows it: two NVMe drives, one of them Ceph's, the eMMC it
+// booted from, two Realtek NICs (r8169 bound), an Intel GPU with no driver (i915 is an
+// extension).
 func h5(t *testing.T) state.State {
 	t.Helper()
 
@@ -56,6 +62,18 @@ func h5(t *testing.T) state.State {
 		must(st.Create(ctx, d))
 	}
 
+	for id, spec := range map[string]block.DiscoveredVolumeSpec{
+		"nvme0n1":   {Name: "bluestore"},
+		"nvme1n1":   {Name: "gpt"},
+		"nvme1n1p1": {Parent: "nvme1n1", Name: "vfat", PartitionLabel: "EFI"},
+		"nvme1n1p2": {Parent: "nvme1n1", Name: "ext4"},
+		"mmcblk0":   {Name: "iso9660"},
+	} {
+		v := block.NewDiscoveredVolume(block.NamespaceName, id)
+		*v.TypedSpec() = spec
+		must(st.Create(ctx, v))
+	}
+
 	for _, l := range []struct{ name, mac, bus string }{{"enp1s0", "00:1e:06:45:e4:93", "0000:01:00.0"}, {"enp2s0", "00:1e:06:45:e1:44", "0000:02:00.0"}} {
 		r := network.NewLinkStatus(network.NamespaceName, l.name)
 		hw, _ := net.ParseMAC(l.mac)
@@ -86,6 +104,13 @@ func TestFromTalosHints(t *testing.T) {
 		t.Fatalf("report: cpu %+v, %d disks, links %+v", rep.CPU, len(rep.Disks), rep.Links)
 	}
 
+	for i, want := range []string{"mmcblk0  (no model), 58 GB, mmc, holds iso9660", "nvme0n1  Micron_7450_MTFDKBA480TFR, 480 GB, nvme, holds bluestore",
+		"nvme1n1  KINGSTON SEDC2000BYM8240G, 240 GB, nvme, holds EFI, ext4"} {
+		if got := hardware.DescribeDisk(rep.Disks[i]); got != want {
+			t.Errorf("disk %d: %q, want %q", i+1, got, want)
+		}
+	}
+
 	var got []string
 	for _, h := range rep.Hints() {
 		got = append(got, h.Extension)
@@ -98,9 +123,13 @@ func TestFromTalosHints(t *testing.T) {
 	}
 }
 
-// The first machine: pick the Kingston by number, name the links, take the extensions
-// and the watchdog. The files it writes make a config that installs on the Kingston alone.
-func TestHardwareStepAsks(t *testing.T) {
+// throwaway are keys for the tests that render configs and don't care whose they are.
+var throwaway = sync.OnceValues(func() (*secrets.Bundle, error) { return render.ThrowawaySecrets("v1.15.0") })
+
+// testHome is a new cluster's repository, and a bootstrap in it that gets answers.
+func testHome(t *testing.T, answers string) *bootstrapper {
+	t.Helper()
+
 	dir := t.TempDir()
 
 	v := scaffold.Values{Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64",
@@ -109,69 +138,88 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rep, err := hardware.FromTalos(context.Background(), h5(t), "hilbert")
+	b := &bootstrapper{w: newTestWorkspace(t, dir, "main"),
+		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}}
+
+	if err := b.reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	return b
+}
+
+// waitingH5 is an H5 that waits, with its hardware read.
+func (b *bootstrapper) waitingH5(t *testing.T, name, role string) *waitingMachine {
+	t.Helper()
+
+	rep, err := hardware.FromTalos(context.Background(), h5(t), name)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Talos took the Micron (nvme0n1): the default selector picks both NVMe drives.
-	hw := &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}, installedOn: "nvme0n1"}
-
-	// The default selector picks both NVMe drives: 9 is no disk, 3 the Kingston (after
-	// mmcblk0 and nvme0n1). Then
-	// enp1s0 "ceph", enp2s0 the default (lan, since it reached Thyra).
-	in := "9\n3\nceph\n\n"
-	b := &bootstrapper{p: &prompter{in: bufio.NewReader(strings.NewReader(in)), out: io.Discard, tty: true}, w: newTestWorkspace(t, dir, "main")}
-
-	if err := b.reload(); err != nil {
+	keys, err := throwaway()
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := b.pickInstallDisk("hilbert", render.RoleControlPlane, "", hw); err != nil {
+	w := &waitingMachine{keys: keys, doc: v1alpha1.NewMachine(name, v1alpha1.MachineSpec{Role: role, UUID: name}),
+		hw: &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}}}
+	b.waiting = append(b.waiting, w)
+
+	return w
+}
+
+func (b *bootstrapper) read(t *testing.T, file string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(b.w.ClusterDir(), file))
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if err := b.nameLinks("hilbert", hw); err != nil {
+	return string(data)
+}
+
+// The first machine: pick the Kingston by number and name the links. What it writes makes a
+// config that installs on the Kingston alone, on every machine built the same.
+func TestHardwareStepAsks(t *testing.T) {
+	// The default selector picks both NVMe drives: 9 is no disk and Enter none, 3 the
+	// Kingston (after mmcblk0 and nvme0n1). Then enp1s0 "ceph", enp2s0 the default (lan,
+	// since it reached Thyra).
+	b := testHome(t, "9\n\n3\nceph\n\n")
+
+	w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
+	if err := b.pickInstallDisk(w, false); err != nil {
 		t.Fatal(err)
 	}
 
-	install, _ := os.ReadFile(filepath.Join(dir, "machineconfig", installFile))
-	if !strings.Contains(string(install), `match: disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`) {
-		t.Errorf("install.yaml:\n%s", install)
+	if err := b.nameLinks("hilbert", w.hw); err != nil {
+		t.Fatal(err)
 	}
 
-	if hw.aliases["enp1s0"] != "ceph" || hw.aliases["enp2s0"] != "lan" {
-		t.Errorf("aliases = %v", hw.aliases)
+	if got := b.read(t, installFile); !strings.Contains(got, `match: disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`) {
+		t.Errorf("install.yaml:\n%s", got)
 	}
 
-	known, err := readLinkAliases(filepath.Join(dir, "machineconfig", linksFile))
+	if w.hw.disk.ID != "nvme1n1" || w.hw.aliases["enp1s0"] != "ceph" || w.hw.aliases["enp2s0"] != "lan" {
+		t.Errorf("disk %s, aliases %v", w.hw.disk.ID, w.hw.aliases)
+	}
+
+	known, err := readLinkAliases(filepath.Join(b.w.ClusterDir(), linksFile))
 	if err != nil || known["ceph"] != "0000:01:00.0" || known["lan"] != "0000:02:00.0" {
 		t.Errorf("links.yaml read back: %v, %v", known, err)
 	}
 
-	// The next machine asks nothing: its links get the same names by bus path.
-	next := &machineHardware{report: rep, aliases: map[string]string{}}
-	b.p = &prompter{yes: true}
+	// The next machine asks nothing: the selector picks its Kingston, and its links get
+	// the same names by bus path.
+	next := b.waitingH5(t, "germain", render.RoleWorker)
 
-	if err := b.nameLinks("germain", next); err != nil || next.aliases["enp2s0"] != "lan" {
-		t.Errorf("germain: %v, %v", next.aliases, err)
+	if err := b.pickInstallDisk(next, false); err != nil || next.hw.disk.ID != "nvme1n1" {
+		t.Errorf("germain: %+v, %v", next.hw.disk, err)
 	}
 
-	if err := addExtensions(filepath.Join(dir, "machineconfig", render.ClusterFile), []string{"siderolabs/intel-ucode", "siderolabs/i915"}); err != nil {
-		t.Fatal(err)
-	}
-
-	cluster, _ := os.ReadFile(filepath.Join(dir, "machineconfig", render.ClusterFile))
-	if !strings.Contains(string(cluster), "# The Kubernetes API endpoint") {
-		t.Error("cluster.yaml lost its comments")
-	}
-
-	if err := b.reload(); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions; strings.Join(got, ",") != "siderolabs/intel-ucode,siderolabs/i915" {
-		t.Errorf("extensions = %v", got)
+	if err := b.nameLinks("germain", next.hw); err != nil || next.hw.aliases["enp2s0"] != "lan" {
+		t.Errorf("germain: %v, %v", next.hw.aliases, err)
 	}
 
 	// Static addresses on the named link: no alias of their own.
@@ -182,11 +230,149 @@ func TestHardwareStepAsks(t *testing.T) {
 	if err != nil || len(patches) != 2 || !isStaticPatch(&patches[0]) {
 		t.Fatalf("patches: %d, %v", len(patches), err)
 	}
+}
 
-	// The selector now picks the Kingston, and Talos runs from it.
-	hw.installedOn = "nvme1n1"
-	if err := b.checkInstallDisk("hilbert", render.RoleControlPlane, "", hw); err != nil {
-		t.Error(err)
+// With --yes nothing is guessed: a selector that picks two disks stops it, with the disks as
+// they were.
+func TestPickInstallDiskYes(t *testing.T) {
+	b := testHome(t, "")
+	b.p = &prompter{yes: true}
+
+	if err := b.pickInstallDisk(b.waitingH5(t, "node-1", render.RoleControlPlane), false); !errors.Is(err, errInstallDisk) {
+		t.Errorf("err %v", err)
+	}
+}
+
+// The selector for the disk you pick goes into common/install.yaml, unless a machine would
+// then install elsewhere than settled, or machines are installed by it already: then it goes
+// into the one Machine.
+func TestSelectDiskWhere(t *testing.T) {
+	const kingston = `disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`
+
+	for name, c := range map[string]struct {
+		change func(t *testing.T, b *bootstrapper, second *waitingMachine)
+		own    bool // the second machine gets its own selector
+	}{
+		"built the same": {func(*testing.T, *bootstrapper, *waitingMachine) {}, false},
+		"another drive": {func(_ *testing.T, _ *bootstrapper, w *waitingMachine) {
+			w.hw.report.Disks[2].Model = "Samsung"
+		}, true},
+		"a role's selector goes before the common one": {func(t *testing.T, b *bootstrapper, _ *waitingMachine) {
+			doc := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.transport == \"nvme\"\n"
+			if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), "worker/install.yaml"), []byte(doc), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, true},
+		"machines installed already": {func(_ *testing.T, b *bootstrapper, w *waitingMachine) {
+			b.inv.Machines = []render.Machine{{Name: "node-1", Role: render.RoleControlPlane}}
+			w.hw.report.Disks[2].Model = "Samsung"
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := testHome(t, "3\n3\n")
+			first, second := b.waitingH5(t, "node-1", render.RoleControlPlane), b.waitingH5(t, "node-2", render.RoleWorker)
+
+			if err := b.pickInstallDisk(first, false); err != nil {
+				t.Fatal(err)
+			}
+
+			c.change(t, b, second)
+
+			if err := b.pickInstallDisk(second, false); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := b.read(t, installFile); !strings.Contains(got, "match: "+kingston+"\n") {
+				t.Errorf("install.yaml:\n%s", got)
+			}
+
+			if own := second.hw.install != nil; own != c.own {
+				t.Errorf("a selector of its own: %v, want %v", own, c.own)
+			}
+
+			for _, w := range []*waitingMachine{first, second} {
+				if expr, picked, err := b.installDisks(w); err != nil || len(picked) != 1 || picked[0].ID != "nvme1n1" {
+					t.Errorf("%s: %s picks %v, %v", w.name(), expr, picked, err)
+				}
+			}
+		})
+	}
+}
+
+// The wipe question: p picks the disks again, and only a yes goes on.
+func TestConfirmInstalls(t *testing.T) {
+	b := testHome(t, "3\np\n2\ny\n")
+
+	w := b.waitingH5(t, "node-1", render.RoleControlPlane)
+	if err := b.pickInstallDisk(w, false); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.confirmInstalls(b.waiting); err != nil {
+		t.Fatal(err)
+	}
+
+	if w.hw.disk.ID != "nvme0n1" || !strings.Contains(b.read(t, installFile), "Micron") {
+		t.Errorf("disk %s, install.yaml:\n%s", w.hw.disk.ID, b.read(t, installFile))
+	}
+
+	for answer, p := range map[string]*prompter{
+		"Enter":       {in: bufio.NewReader(strings.NewReader("\n")), out: io.Discard, tty: true},
+		"no terminal": {in: bufio.NewReader(strings.NewReader("")), out: io.Discard},
+	} {
+		if b.p = p; b.confirmInstalls(b.waiting) == nil {
+			t.Errorf("%s wipes a disk", answer)
+		}
+	}
+
+	if b.p = (&prompter{yes: true}); b.confirmInstalls(b.waiting) != nil {
+		t.Error("--yes doesn't go on")
+	}
+}
+
+// What every machine of a new cluster wants goes into cluster.yaml, where the machines added
+// later get it too. The rest goes to the machines that want it.
+func TestSuggestExtensions(t *testing.T) {
+	const ucode, i915, nic = "siderolabs/intel-ucode", "siderolabs/i915", "siderolabs/realtek-firmware"
+
+	for name, c := range map[string]struct {
+		installed []render.Machine
+		answers   string
+		cluster   []string
+		own       [2][]string
+	}{
+		"a new cluster":     {nil, "y\ny\n", []string{ucode, i915}, [2][]string{nil, {nic}}},
+		"no, and no":        {nil, "n\nn\n", nil, [2][]string{}},
+		"a running cluster": {[]render.Machine{{Name: "old"}}, "y\ny\n", nil, [2][]string{{ucode, i915}, {ucode, i915, nic}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := testHome(t, c.answers)
+			b.inv.Machines = c.installed
+			first := b.waitingH5(t, "node-1", render.RoleControlPlane)
+			second := b.waitingH5(t, "node-2", render.RoleWorker)
+
+			for i := range first.hw.report.Links { // no Realtek NICs in this one
+				first.hw.report.Links[i].Driver = "igc"
+			}
+
+			if err := b.suggestExtensions(b.waiting); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := b.reload(); err != nil {
+				t.Fatal(err)
+			}
+
+			if got := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, c.cluster) {
+				t.Errorf("cluster.yaml: %v, want %v", got, c.cluster)
+			}
+
+			for i, w := range []*waitingMachine{first, second} {
+				if !slices.Equal(w.hw.extensions, c.own[i]) {
+					t.Errorf("%s: %v, want %v", w.name(), w.hw.extensions, c.own[i])
+				}
+			}
+		})
 	}
 }
 

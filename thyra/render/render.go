@@ -129,7 +129,8 @@ func ParseContract(talosVersion string) (*config.VersionContract, error) {
 	return contract, nil
 }
 
-// ThrowawaySecrets is a fresh secrets bundle, for checks; never for real machines.
+// ThrowawaySecrets is a fresh secrets bundle, for checks, and for a machine to wait with
+// (Waiting); never for a cluster.
 func ThrowawaySecrets(talosVersion string) (*secrets.Bundle, error) {
 	contract, err := ParseContract(talosVersion)
 	if err != nil {

@@ -68,42 +68,6 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 	}
 }
 
-// waitTalos waits until every machine answers on the Talos API with the cluster's own
-// certificates: it has fetched its config, installed and rebooted.
-func waitTalos(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, timeout time.Duration) error {
-	cfg, err := rollout.AdminTalosConfig(bundle, inv.ControlPlaneAddresses())
-	if err != nil {
-		return err
-	}
-
-	machines := &rollout.TalosMachines{Config: cfg}
-
-	for _, m := range inv.Machines {
-		if m.Address == "" {
-			return fmt.Errorf("%s has no address in its Machine", m.Name)
-		}
-
-		addr := m.Address
-
-		err := poll(ctx, m.Name+" installed and answers on the Talos API", timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
-			node, err := machines.Node(ctx, addr)
-			if err != nil {
-				return false, err
-			}
-			defer node.Close()
-
-			_, err = node.Version(ctx)
-
-			return err == nil, err
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	return nil
-}
-
 // adminKube is a cluster-admin client minted from the bundle for an hour.
 func adminKube(bundle *secrets.Bundle, inv *render.Inventory) (kubernetes.Interface, error) {
 	rc, err := rollout.AdminKubeConfigFor(bundle, inv.Cluster.Endpoint, time.Hour)

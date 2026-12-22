@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -147,7 +148,8 @@ func (p *prompter) askValid(question, def string, check func(string) error) (str
 type choice struct{ name, about string }
 
 // choose asks for one of options, listed with numbers: its number or its name picks it,
-// an empty line def. Without a terminal, or with --yes, it is def.
+// an empty line def. Without a def it asks until one is picked. Without a terminal, or with
+// --yes, it is def.
 func (p *prompter) choose(question string, options []choice, def string) (string, error) {
 	if !p.interactive() {
 		return def, nil
@@ -173,7 +175,7 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 		}
 
 		answer := strings.ToLower(strings.TrimSpace(line))
-		if answer == "" {
+		if answer == "" && def != "" {
 			return def, nil
 		}
 
@@ -187,11 +189,14 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 			}
 		}
 
-		if errors.Is(err, io.EOF) {
+		switch {
+		case !errors.Is(err, io.EOF):
+			warnf("answer 1 to %d, or a name", len(options))
+		case def != "":
 			return def, nil
+		default:
+			return "", errors.New("no answer")
 		}
-
-		warnf("%q: answer 1 to %d, or a name", answer, len(options))
 	}
 }
 
@@ -255,6 +260,36 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 		}
 
 		warnf("y or n, please")
+	}
+}
+
+// letter asks a question with a few one-letter answers, "Y/n/d" say: the one in upper case
+// is the answer to an empty line.
+func (p *prompter) letter(question, letters string) (string, error) {
+	all := strings.Split(letters, "/")
+	def := all[slices.IndexFunc(all, func(l string) bool { return l == strings.ToUpper(l) })]
+
+	for {
+		fmt.Fprint(p.out, promptLine(question, letters))
+
+		line, err := p.readLine()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", err
+		}
+
+		answer := orDefault(strings.TrimSpace(line), def)
+
+		for _, l := range all {
+			if strings.EqualFold(answer[:1], l) {
+				return strings.ToLower(l), nil
+			}
+		}
+
+		if errors.Is(err, io.EOF) {
+			return strings.ToLower(def), nil
+		}
+
+		warnf("%s, please", strings.Join(all, ", "))
 	}
 }
 

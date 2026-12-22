@@ -25,7 +25,8 @@ type testEnv struct {
 	now   time.Time
 }
 
-func newTestEnv(t *testing.T) *testEnv {
+// newTestEnv is a Thyra on this machine, with its handler inside those of wrap.
+func newTestEnv(t *testing.T, wrap ...func(http.Handler) http.Handler) *testEnv {
 	t.Helper()
 
 	e := &testEnv{t: t, now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
@@ -41,7 +42,12 @@ func newTestEnv(t *testing.T) *testEnv {
 		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
-	e.srv = httptest.NewServer(s.Handler())
+	h := s.Handler()
+	for _, w := range wrap {
+		h = w(h)
+	}
+
+	e.srv = httptest.NewServer(h)
 	t.Cleanup(e.srv.Close)
 
 	return e
