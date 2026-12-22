@@ -138,7 +138,7 @@ func cmdFlash(args []string) error {
 	s.succeed("%s holds the image, sha256 %s", d.name, sum)
 
 	if _, err := flashStep("finish", disk); err != nil {
-		warnf("%v", err)
+		warnf("%s", capitalise(err.Error()))
 	}
 
 	okf("You can unplug %s now", d.name)

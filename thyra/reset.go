@@ -98,7 +98,7 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 	case !p.interactive():
 		return broken
 	default:
-		warnf("%v", broken)
+		warnf("%s", capitalise(broken.Error()))
 		question, keep = "Stop here, or start over?", choice{"stop", "so that you can fix that first"}
 	}
 

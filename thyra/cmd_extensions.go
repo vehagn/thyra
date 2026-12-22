@@ -72,7 +72,7 @@ func cmdExtensionsList(args []string) error {
 			what = "the cluster's, and " + strings.Join(t.extensions, ", ")
 		}
 
-		item(t.label(), what)
+		item(t.whose(), what)
 		hintf("installer %s%s", t.ref, installerState(ctx, w, inv, t.ref, *offline))
 
 		for _, name := range t.machines {

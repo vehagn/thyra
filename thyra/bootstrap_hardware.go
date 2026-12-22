@@ -172,7 +172,8 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 		case answer == "y":
 			return nil
 		case answer == "n":
-			return errors.New("stopped. No disk has been touched, and the machines keep waiting. Run " + b.again() + " again to continue")
+			return fmt.Errorf("stopped. No disk has been touched, and %s waiting. Run %s again to continue",
+				plural(len(machines), "the machine keeps", "the machines keep"), b.again())
 		}
 
 		// None is settled now, so the first pick can go into common/install.yaml again.

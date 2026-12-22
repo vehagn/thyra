@@ -356,7 +356,7 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 	if out, err := exec.CommandContext(ctx, engine, run...).CombinedOutput(); err != nil {
 		s.fail("zot didn't start")
 
-		return fmt.Errorf("%s run: %w\n%s", engine, err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("%s couldn't start zot (%w)\n%s", engine, err, strings.TrimSpace(string(out)))
 	}
 
 	machinePw, err := w.ReadSecret(filepath.Join(workspace.ZotDir, "machine-password"))

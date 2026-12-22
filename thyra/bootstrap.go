@@ -380,7 +380,8 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 
 		for _, t := range targets {
 			if err := registerTarget(ctx, env("TALOS_FACTORY_URL", defaultFactory), b.inv, t); err != nil {
-				warnf("%v. Run thyra talos schematic --register before the machines install", err)
+				warnf("%s", capitalise(err.Error()))
+				hintf("Make sure to run %s before the machines install", code("thyra talos schematic --register"))
 			}
 		}
 
@@ -526,6 +527,8 @@ func (b *bootstrapper) record(ctx context.Context, names []string) error {
 		case err != nil:
 			s.fail("Couldn't sync %s: %v", list, err)
 			hintf("Try again with %s", code("thyra sync "+strings.Join(mine, " ")))
+		case !slices.ContainsFunc(mine, func(n string) bool { _, ok := b.inv.Machine(n); return ok }):
+			s.succeed("Thyra no longer keeps track of %s", list)
 		default:
 			s.succeed("%s %s in sync", list, plural(len(mine), "is", "are"))
 		}

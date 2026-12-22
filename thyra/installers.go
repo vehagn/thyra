@@ -34,13 +34,13 @@ type installerTarget struct {
 	ref string
 }
 
-// label names the target for people: the cluster's, or the machines that have it.
-func (t installerTarget) label() string {
+// whose names the target for people: the cluster's, or the machines' that have it.
+func (t installerTarget) whose() string {
 	if len(t.extensions) == 0 {
 		return "the cluster's"
 	}
 
-	return strings.Join(t.machines, ", ") + "'s (+" + strings.Join(t.extensions, ", +") + ")"
+	return strings.Join(t.machines, ", ") + "'s"
 }
 
 // installerTargets are the installers the Cluster's machines install from, the Cluster's
@@ -126,7 +126,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 	if len(t.extensions) == 0 {
 		section("Installer")
 	} else {
-		section("Installer: %s", t.label())
+		section("Installer for %s, with %s", strings.Join(t.machines, ", "), strings.Join(t.extensions, ", "))
 	}
 
 	if !o.rebuild {
@@ -176,14 +176,14 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 
 	got, err := registerSchematic(ctx, factory, &t.schematic)
 	if err != nil {
-		return fmt.Errorf("couldn't register %s schematic with the Image Factory: %w", t.label(), err)
+		return fmt.Errorf("couldn't register %s installer with the Image Factory (%w)", t.whose(), err)
 	}
 
 	if got != t.id {
-		return fmt.Errorf("the Image Factory says %s schematic is %s, though we worked out %s", t.label(), got, t.id)
+		return fmt.Errorf("the Image Factory says %s schematic is %s, though we worked out %s", t.whose(), got, t.id)
 	}
 
-	okf("The Image Factory builds %s installer: %s", t.label(), ui.style(styleBold, t.ref))
+	okf("The Image Factory builds %s installer, %s", t.whose(), ui.style(styleBold, t.ref))
 
 	return nil
 }
