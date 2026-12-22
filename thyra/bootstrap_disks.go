@@ -96,7 +96,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 		options[i] = choice{d.ID, strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")}
 	}
 
-	pick, err := b.p.choose("Which disk should Talos install on? It wipes it", options, likelyDisk(matched, disks))
+	pick, err := b.p.choose("Install on which disk? (Disk will be wiped)", options, likelyDisk(matched, disks))
 	if err != nil {
 		return err
 	}

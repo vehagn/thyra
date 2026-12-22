@@ -168,7 +168,7 @@ flowchart TD
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
   dk -- yes --> lk
   dk -- "no, with --yes" --> errdk[[error: every disk as it was]]
-  dk -- no --> dkp[/Which disk should Talos install on? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
+  dk -- no --> dkp[/Install on which disk? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
   dkp --> lk
   lk{common/links.yaml?}
   lk -- no, on a terminal --> cab{More than one link<br/>not asked about yet?}

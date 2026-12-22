@@ -97,7 +97,7 @@ reply() {
   question=$(tail -n 1 "$new")
   case $question in
     # The VMs have none of the NVMe drives that thyra init's selector asks for.
-    "Which disk should Talos install on?"*) answer=vda ;;
+    "Install on which disk?"*) answer=vda ;;
     # Asked twice where that is the cable the machine reaches Thyra by: then it goes back in.
     "Pull a cable out"*)
       if [ "$cable" = in ]; then cable=out; else cable=in; fi
