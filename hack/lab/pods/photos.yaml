@@ -1,4 +1,4 @@
-# A pod on every machine that uses its volume photos, the way the README has it. The walkthrough
+# A pod on every machine that uses its volume photos, the way docs/networks-and-disks.md has it. The walkthrough
 # checks with it that what is on the volume is still there once a machine was installed again.
 apiVersion: apps/v1
 kind: DaemonSet

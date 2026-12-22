@@ -234,7 +234,7 @@ fi
 
 [ "$(uname -s)" = Linux ] || die "the walkthrough needs Linux with KVM"
 [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable"
-for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do require_tool "$t" "see README.md, Test lab"; done
+for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do require_tool "$t" "see docs/developing.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 require_container_cli

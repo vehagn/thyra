@@ -389,7 +389,7 @@ func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, 
 		return node, err
 	case change.Issuer != "":
 		return node, fmt.Errorf("the cluster's pods have tokens from %s, and with this config, the API server would turn those down for up to an hour. "+
-			"To keep them valid, name it as the issuer in controlplane/issuer.yaml (see Moving the endpoint in the README), commit that, and run thyra sync again", change.Issuer)
+			"To keep them valid, name it as the issuer in controlplane/issuer.yaml (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit that, and run thyra sync again", change.Issuer)
 	case !change.Network:
 		return node, node.Apply(ctx, config)
 	}

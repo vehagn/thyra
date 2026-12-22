@@ -155,7 +155,7 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 
 		// Everything that talks to Kubernetes would lose it, this command first.
 		if u, err := url.Parse(b.inv.Cluster.Endpoint); err == nil && m.Address != "" && u.Hostname() == m.Address {
-			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s/%s to a virtual IP, or to the address of another control plane (see Moving the endpoint in the README), commit it, and run thyra sync if %s still runs. Then try again",
+			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s/%s to a virtual IP, or to the address of another control plane (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit it, and run thyra sync if %s still runs. Then try again",
 				name, m.Address, b.w.Path(), render.ClusterFile, name)
 		}
 	}
@@ -300,10 +300,13 @@ func (b *bootstrapper) leave(ctx context.Context, l *leaver) error {
 func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	name := l.m.Name
 
+	drained := false
+
 	if limit := time.Duration(l.policy.DrainTimeout); *l.policy.Drain {
 		s := begin("Draining %s. Its pods move to other machines %s", name, ui.style(styleDim, "(up to "+shortly(limit)+")"))
 
-		_, err := l.runner.Drain(ctx, name, limit)
+		var err error
+		drained, err = l.runner.Drain(ctx, name, limit)
 
 		switch {
 		case ctx.Err() != nil:
@@ -317,7 +320,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 
 			ok, askErr := b.p.yesNo("Wipe "+name+" anyway? (The pods still running there stop at once)", false)
 			if askErr != nil || !ok {
-				return errors.Join(askErr, fmt.Errorf("%s isn't drained, so it stays in the cluster. To let pods run there again, run kubectl uncordon %s", name, name))
+				return errors.Join(askErr, fmt.Errorf("%s isn't drained, so it stays in the cluster", name))
 			}
 		}
 	}
@@ -328,6 +331,12 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	}
 
 	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: b.o.reboot}); err != nil {
+		if drained { // it stays, so its pods may too
+			if still := l.runner.Uncordon(ctx, name); still != nil {
+				hintf("No new pods run on %s until you run %s", name, code("kubectl uncordon "+name))
+			}
+		}
+
 		return fmt.Errorf("couldn't reset %s: %w", name, err)
 	}
 

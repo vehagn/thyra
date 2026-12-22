@@ -43,7 +43,7 @@ flowchart TD
   scaf -- yes --> keep[/show the settings found: 1. keep them default, 2. start over/]
   scaf -- "there, but broken" --> broke[/say what is wrong: 1. stop default, 2. start over/]
   broke -- stop --> errscaf[[error: fix it first]]
-  keep -- keep --> ctx
+  keep -- keep --> haskeys
   keep -- start over --> keysq
   broke -- start over --> keysq
   keysq[/Keep the keys in .thyra/? Y/n<br/>it says first what new ones mean: a cluster that runs is out of reach,<br/>firmware boots nothing signed with them until they are enrolled,<br/>boot media written so far stop working/]
@@ -53,6 +53,12 @@ flowchart TD
   sure -- no --> errsure[[stopped, and nothing has changed]]
   sure -- yes --> aside
   aside[stop zot, and move what is here to .thyra.reset-time/:<br/>.thyra/ but for the keys, machineconfig/, bootstrap/,<br/>and what init wrote for Flux] --> ctx
+
+  haskeys{No keys in .thyra/ for the<br/>machines in git? e.g. a clone}
+  haskeys -- "they are here" --> ctx
+  haskeys -- "none" --> newk[/Make new keys? y/N<br/>we could not reach those machines with them/]
+  newk -- no --> errkeys[[stopped: copy .thyra/ here from the<br/>other computer, or from a backup]]
+  newk -- yes --> ctx
 
   ctx{.thyra/context.yaml?}
   ctx -- "yes: kept<br/>(--thyra-url, ... warned as changing nothing)" --> new
@@ -121,7 +127,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  b0([thyra bootstrap]) --> init[the thyra init tree above]
+  b0([thyra bootstrap]) --> can{podman or Docker answers,<br/>and git can commit?}
+  can -- no --> errcan[[error: what is missing, before any question]]
+  can -- yes --> init[the thyra init tree above]
   init --> fresh{Did init just write machineconfig/,<br/>on a terminal?}
   fresh -- yes --> goon[/Start the bootstrap? Y/n<br/>or edit machineconfig/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])

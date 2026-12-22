@@ -10,7 +10,7 @@ lab_remote lab up "$@"
 
 require_tool talosctl "install talosctl $TALOS_VERSION"
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
-for t in curl jq yq go openssl zstd; do require_tool "$t" "see README.md, Test lab"; done
+for t in curl jq yq go openssl zstd; do require_tool "$t" "see docs/developing.md, Test lab"; done
 if [ "$(uname -s)" = Linux ]; then
   [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable: the lab needs KVM, without nesting"
 fi

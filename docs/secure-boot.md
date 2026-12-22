@@ -47,7 +47,7 @@ installer when its registry doesn't have it yet. By hand, in your cluster's repo
 2. In `machineconfig/cluster.yaml`, set `secureBoot: true` and set `installer` (both under
    `spec.talos`) to a repository the machines can pull from, in any OCI registry: e.g.
    `ghcr.io/<you>/talos-installer`, Harbor, Docker Hub, or the registry cache thyra runs
-   (`<zot>/talos/installer`, see the README's "A registry cache"). For a private one, keep
+   (`<zot>/talos/installer`, see [A registry cache](images.md#a-registry-cache-thyra-zot)). For a private one, keep
    a login for the machines with `thyra talos registry-login <host>`. The installer
    holds no secrets: only the public certificate. A `host:port` registry is taken to
    speak plain HTTP: see [A registry of your own](#a-registry-of-your-own).
@@ -149,7 +149,7 @@ the documents in `common/` apply to all of them.
 
 ## Upgrades
 
-A new Talos version is tuppr's (README, Upgrades): it upgrades each machine to
+A new Talos version is tuppr's ([Upgrades](changes.md#upgrades)): it upgrades each machine to
 `<installer>/<schematic id>:<new version>`, the image in its config with the tag swapped. With Secure
 Boot that image is ours, so it must exist before the version changes. When Renovate (or
 you) bumps the version, run `thyra talos installer` with the new version first, then merge
@@ -164,7 +164,7 @@ reinstalls each machine at the version it runs:
 ```
 thyra talos extensions add lldpd   # edits cluster.yaml, builds and pushes the signed installer
 git commit -am "feat: add lldpd" && git push
-thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time
+thyra sync             # a reinstall of every machine, one at a time
 ```
 
 ## What has been verified
