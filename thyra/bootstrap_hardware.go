@@ -187,6 +187,8 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			return errors.New("we need your OK before we wipe anything. Run it on a terminal, or pass --yes")
 		}
 
+		b.p.forgetTyped()
+
 		switch answer, err := b.p.letter(plural(n, "Wipe it? (p: pick the disk again)", "Wipe them? (p: pick the disks again)"), "y/N/p"); {
 		case err != nil:
 			return err
