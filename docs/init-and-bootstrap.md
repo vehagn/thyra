@@ -163,7 +163,7 @@ flowchart TD
   wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
   set{Machines that wait and<br/>aren't settled yet?}
   set -- none --> own
-  set -- some --> meet["give each a config to wait with: its network, those keys,<br/>and an install selector that matches no disk"]
+  set -- some --> meet["give each a config to wait with: DHCP on every link,<br/>those keys, and an install selector that matches no disk"]
   meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, network ports]
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
   dk -- yes --> lk
@@ -178,17 +178,21 @@ flowchart TD
   pull -- "the machine stops answering:<br/>that was the cable it reaches Thyra through" --> replug[wait until it is plugged back in] --> nm
   pull -- Enter --> lkn
   cab -- "no" --> lkn[/What should enp2s0 be called? for each that is left; Enter: lan for the one<br/>that reached Thyra, else Talos's name; LinkAliasConfig by bus path into common/links.yaml/]
-  lkn --> ext
-  lkm --> ext{Extensions the hardware wants<br/>and the schematic lacks?}
+  lkn --> st
+  lkm --> st{spec.network.addresses<br/>static?}
+  st -- yes --> sta[/the machine's address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
+  st -- no --> netq
+  sta --> netq{Does its config say more of its network<br/>than DHCP on every link?}
+  netq -- no --> ext
+  netq -- yes --> tryn[it tries that network for a minute] -- "Thyra reaches it there: it stays" --> ext
+  tryn -- "Thyra doesn't: it goes back by itself" --> sta
+  ext{Extensions the hardware wants<br/>and the schematic lacks?}
   ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]
   ext -- no --> wd
   exta --> wd{A new cluster without common/watchdog.yaml,<br/>and a machine with a hardware watchdog?}
   wd -- yes, on a terminal --> wda[/Use the hardware watchdog? default yes/]
-  wd -- "no; it says where it found none" --> st
-  wda --> st{spec.network.addresses<br/>static?}
-  st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
-  sta --> wipe
-  st -- no --> wipe[/the disks that will be wiped, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
+  wd -- "no; it says where it found none" --> wipe
+  wda --> wipe[/the disks that will be wiped, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
   wipe -- p --> again[/each machine's disk again, by number/] --> wipe
   wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun continues with the machines]]
   wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit message? push? as above]

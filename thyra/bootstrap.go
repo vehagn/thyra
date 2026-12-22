@@ -198,11 +198,12 @@ type bootstrapper struct {
 	// offers are the configs to hand to machines that ask, by UUID.
 	offers map[string]offer
 
-	// look reads the hardware of the machine at an address, apply gives it a config, and
-	// installed says how far its install is. All go through its Talos API, with keys that
-	// open it; tests replace them.
+	// look reads the hardware of the machine at an address, apply gives it a config, try one
+	// with another network, and installed says how far its install is. All go through its
+	// Talos API, with keys that open it; tests replace them.
 	look      func(ctx context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error)
 	apply     func(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error
+	try       func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error
 	installed func(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error)
 }
 
@@ -213,7 +214,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts:   addGitFlags(flag.NewFlagSet(cmd, flag.ContinueOnError)),
 		client: localClient(w), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
-		look: readHardware, apply: applyConfig, installed: installStatus,
+		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus,
 	}
 }
 

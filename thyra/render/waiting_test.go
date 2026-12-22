@@ -15,8 +15,8 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 )
 
-// Documents of a machine's own: the network that a waiting machine keeps, and what it may
-// not have before its disk is settled.
+// Documents of a machine's own: the network that a waiting machine tries, and what it may not
+// have before its disk is settled.
 const (
 	networkDocs = `- apiVersion: v1alpha1
   kind: LinkAliasConfig
@@ -68,8 +68,9 @@ const (
 `
 )
 
-// TestWaiting: a machine that waits keeps its network, and has nothing that touches a disk
-// or opens the cluster. It signs its own API certificate, worker or not.
+// TestWaiting: a machine that waits has nothing that touches a disk or opens the cluster, and
+// the network part of its own config only to try it. It signs its own API certificate, worker
+// or not.
 func TestWaiting(t *testing.T) {
 	for role, patches := range map[string]string{
 		RoleControlPlane: networkDocs + diskDocs + vipDoc,
@@ -118,7 +119,12 @@ func TestWaiting(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			res, err := waiting.Waiting(inv.Cluster, m)
+			bare, err := waiting.Waiting(inv.Cluster, m, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			res, err := waiting.Waiting(inv.Cluster, m, true)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,12 +134,12 @@ func TestWaiting(t *testing.T) {
 					t.Fatalf("the machine's own config has no %s", what)
 				}
 
-				if strings.Contains(string(res.Config), text) {
+				if strings.Contains(string(res.Config), text) || strings.Contains(string(bare.Config), text) {
 					t.Errorf("a waiting machine has %s", what)
 				}
 			}
 
-			cfg := load(t, res.Config)
+			cfg := load(t, bare.Config)
 
 			if got := cfg.Machine().Type(); got != machine.TypeControlPlane {
 				t.Errorf("type %s: only a control plane signs its own API certificate", got)
@@ -151,9 +157,13 @@ func TestWaiting(t *testing.T) {
 				t.Errorf("time servers %v", got)
 			}
 
-			for _, want := range []string{"kind: LinkAliasConfig", "kind: LinkConfig", "192.0.2.21/24", "kind: ResolverConfig"} {
-				if !strings.Contains(string(res.Config), want) {
-					t.Errorf("a waiting machine lost its network's %q", want)
+			if !cfg.RunDefaultDHCPOperators() {
+				t.Error("it doesn't run DHCP on every link")
+			}
+
+			for want, always := range map[string]bool{"kind: LinkAliasConfig": true, "kind: ResolverConfig": true, "kind: LinkConfig": false, "192.0.2.21/24": false} {
+				if !strings.Contains(string(res.Config), want) || strings.Contains(string(bare.Config), want) != always {
+					t.Errorf("%q: want it in the network to try, and before that: %t", want, always)
 				}
 			}
 		})
@@ -207,14 +217,19 @@ func TestWaitingOldWays(t *testing.T) {
 	r := newRenderer(t, dir)
 	cluster, m := Cluster{Name: "test", Endpoint: "https://192.0.2.10:6443"}, Machine{Name: "node-1", Role: RoleControlPlane, UUID: "u1"}
 
-	res, err := r.Waiting(cluster, m)
+	bare, err := r.Waiting(cluster, m, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := r.Waiting(cluster, m, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	for _, want := range []string{"192.0.2.21/24", "198.51.100.21/24"} {
-		if !strings.Contains(string(res.Config), want) {
-			t.Errorf("a waiting machine lost its address %s", want)
+		if !strings.Contains(string(res.Config), want) || strings.Contains(string(bare.Config), want) {
+			t.Errorf("address %s: want it only in the network to try", want)
 		}
 	}
 
@@ -228,7 +243,7 @@ func TestWaitingOldWays(t *testing.T) {
 
 	write(t, dir, "common/install.yaml", "machine:\n  install:\n    disk: /dev/sda\n    image: factory.talos.dev/metal-installer/x:v1.14.7\n")
 
-	if _, err := r.Waiting(cluster, m); !errors.Is(err, ErrNoUnattendedInstall) {
+	if _, err := r.Waiting(cluster, m, false); !errors.Is(err, ErrNoUnattendedInstall) {
 		t.Errorf("err %v", err)
 	}
 }

@@ -154,7 +154,7 @@ func (b *bootstrapper) previous(name string) (*v1alpha1.Machine, error) {
 }
 
 // inherit gives a machine what the one before it had, but for a static address: it waits
-// where DHCP has it, and staticAddresses sees to that. Another machine doesn't get the
+// where DHCP has it, and staticAddress sees to that. Another machine doesn't get the
 // patches that go by the old hardware; it returns those, and what the documents of the
 // static address say beside it.
 func inherit(m, previous *v1alpha1.Machine) (left []yaml.Node) {

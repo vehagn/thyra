@@ -94,17 +94,22 @@ look through the documents.
      one in to find out which port is which, and bootstrap asks for its name. Leave the one
      that reached Thyra alone. If you do pull that one, the machine stops answering until you
      plug it back in. Press Enter to go through the list instead.
+   - with `--addresses static`, each machine's address, gateway, and DNS servers, see
+     [Addresses](#addresses-dhcp-or-static).
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
      `spec.extensions`.
    - whether to use the hardware watchdog, where a machine has one:
      [A hardware watchdog](#a-hardware-watchdog).
-   - with `--addresses static`, each machine's address, gateway and DNS servers:
-     [Addresses](#addresses-dhcp-or-static).
+
+   A machine with a network of its own, such as a static address or a bond in
+   `common/`, tries it right away. If Thyra doesn't reach it there within a minute, it goes
+   back to DHCP by itself, and bootstrap asks again.
 
    Last it lists the disks that Talos is about to wipe, and waits for your yes. With `--yes`
-   it asks none of this, and stops when a selector doesn't pick exactly one disk.
+   it asks none of this, and stops when a selector doesn't pick exactly one disk, or when a
+   machine doesn't answer on its network.
 5. It adds a `Machine` for each to `machineconfig/machines/`, sets the cluster's endpoint to
    the first control plane, and commits (asking for the message, and pushing, as in 1).
    With an installer of your own, it builds and pushes the ones its registry lacks, now that
@@ -615,12 +620,14 @@ A few Talos 1.14.7 behaviours, read from its source, shape this:
 
 Talos opens no API before it has a config, and with a config it installs at once, onto the
 first disk its selector matches. So `thyra bootstrap` hands a new machine two configs. The
-first is one to wait with: the network part of the machine's own config, keys made for it
-alone, and an install selector that matches no disk. Talos then wipes nothing, says
-`pending` in its `UnattendedInstallStatus`, and answers on its API. None of the cluster's
-secrets are in that config. Bootstrap reads the hardware there, over those keys, and you
-settle what depends on it. The second is the real config, which goes to the machine
-through the same API, and with which it installs.
+first is one to wait with: DHCP on every link, keys made for it alone, and an install
+selector that matches no disk. Talos then wipes nothing, says `pending` in its
+`UnattendedInstallStatus`, and answers on its API. None of the cluster's secrets are in that
+config. Bootstrap reads the hardware there, over those keys, and you settle what depends on
+it. If the machine's own config has more to say of its network than DHCP on every link, the
+machine tries that part next. So a mistake there shows while its disks are untouched. The
+second is the real config, which goes to the machine through the same API, and with which it
+installs.
 
 `.thyra/waiting/<name>/` has the machine as it asked and the keys to it, until it has
 installed, so a bootstrap that was interrupted can continue from there. A machine that's turned

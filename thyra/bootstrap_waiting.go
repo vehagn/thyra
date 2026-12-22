@@ -32,8 +32,8 @@ import (
 // waitingMachine is a new machine before it installs. When it first asks for a config it
 // gets one to wait with (render.Waiting): it goes on running from its boot medium, touches
 // no disk, and answers on its Talos API to keys made for it alone. There bootstrap reads its
-// hardware and you settle its install disk. Then it gets its real config, through that
-// API, and installs once.
+// hardware, you settle its install disk, and it tries its network. Then it gets its real
+// config, through that API, and installs once.
 type waitingMachine struct {
 	// doc is its Machine as it goes into machines/, before anything is settled. Its
 	// address is where it answers while it waits.
@@ -383,8 +383,8 @@ func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.
 	return &render.Renderer{Dir: b.w.ClusterDir(), TalosVersion: b.inv.Spec.Talos.Version, Vars: vars, Secrets: keys}, cluster, err
 }
 
-// waitingConfig is the config a machine waits with.
-func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle) ([]byte, error) {
+// waitingConfig is the config a machine waits with, or with network the one it then tries.
+func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle, network bool) ([]byte, error) {
 	r, cluster, err := b.renderer(keys)
 	if err != nil {
 		return nil, err
@@ -395,7 +395,7 @@ func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle
 		return nil, err
 	}
 
-	res, err := r.Waiting(cluster, m)
+	res, err := r.Waiting(cluster, m, network)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", m.Name, err)
 	}
@@ -417,7 +417,7 @@ func (b *bootstrapper) checkConfigs() error {
 			return err
 		}
 
-		if _, err := b.waitingConfig(doc, keys); err != nil {
+		if _, err := b.waitingConfig(doc, keys, true); err != nil {
 			return err
 		}
 	}
@@ -470,7 +470,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 	b.offers = map[string]offer{}
 
 	for _, w := range machines {
-		config, err := b.waitingConfig(w.doc, w.keys)
+		config, err := b.waitingConfig(w.doc, w.keys, false)
 		if err != nil {
 			return err
 		}
@@ -479,26 +479,31 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 	}
 
 	for _, w := range machines {
-		err := poll(ctx, w.name()+" answers", b.o.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
-			if err := b.answer(); err != nil {
-				return false, err
-			}
-
-			hw, err := b.look(ctx, w.keys, w.name(), w.doc.Spec.Address)
-			if err != nil {
-				return false, err
-			}
-
-			w.hw = hw
-
-			return true, nil
-		})
-		if err != nil {
-			return fmt.Errorf("%w. Run %s again to continue with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
+		var err error
+		if w.hw, err = b.answers(ctx, w); err != nil {
+			return err
 		}
 	}
 
 	return nil
+}
+
+// answers waits until a machine that waits answers, and reads its hardware.
+func (b *bootstrapper) answers(ctx context.Context, w *waitingMachine) (hw *machineHardware, err error) {
+	err = poll(ctx, w.name()+" answers", b.o.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+		if err := b.answer(); err != nil {
+			return false, err
+		}
+
+		hw, err = b.look(ctx, w.keys, w.name(), w.doc.Spec.Address)
+
+		return err == nil, err
+	})
+	if err != nil {
+		err = fmt.Errorf("%w. Run %s again to continue with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
+	}
+
+	return hw, err
 }
 
 // install gives the machines that wait their real configs, and waits until each of machines

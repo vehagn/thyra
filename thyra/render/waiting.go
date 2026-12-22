@@ -31,14 +31,17 @@ provisioning:
 var ErrNoUnattendedInstall = errors.New("its config has no UnattendedInstallConfig (common/install.yaml)")
 
 // Waiting renders the config a new machine runs with, from its boot medium, until the disk
-// it installs on is settled. It has the network part of the machine's own config, so that
-// it is reached now as it will be later, and nothing else of the cluster: r.Secrets is a
-// throwaway bundle, made for this machine, that opens its Talos API to whoever holds it.
-// It is a control plane's config, whatever the machine becomes, since a worker's Talos API
-// stays closed until a control plane has signed its certificate. And nothing in it touches a
-// disk: the documents for volumes, RAID and the like are left out, some of which Talos acts
-// on before it installs.
-func (r *Renderer) Waiting(cluster Cluster, m Machine) (*Result, error) {
+// it installs on is settled. It has its name, DNS and time servers, and nothing else of the
+// cluster: r.Secrets is a throwaway bundle, made for this machine, that opens its Talos API
+// to whoever holds it. It is a control plane's config, whatever the machine becomes, since a
+// worker's Talos API stays closed until a control plane has signed its certificate. And
+// nothing in it touches a disk: the documents for volumes, RAID and the like are left out,
+// some of which Talos acts on before it installs.
+//
+// Without network the machine runs DHCP on every link, as it did when it asked for a config.
+// With network it has all of its own config's network part. That may cut it off, so it is
+// tried before the machine installs with it.
+func (r *Renderer) Waiting(cluster Cluster, m Machine, network bool) (*Result, error) {
 	contract, err := ParseContract(r.TalosVersion)
 	if err != nil {
 		return nil, err
@@ -70,7 +73,7 @@ func (r *Renderer) Waiting(cluster Cluster, m Machine) (*Result, error) {
 		return nil, err
 	}
 
-	docs := []config.Document{withNetwork(base.RawV1Alpha1(), own.RawV1Alpha1())}
+	docs := []config.Document{withNetwork(base.RawV1Alpha1(), own.RawV1Alpha1(), network)}
 
 	for _, d := range base.Documents() {
 		if _, ok := d.(*v1alpha1.Config); !ok && !inNetwork(d) {
@@ -79,7 +82,7 @@ func (r *Renderer) Waiting(cluster Cluster, m Machine) (*Result, error) {
 	}
 
 	for _, d := range own.Documents() {
-		if inNetwork(d) && !ofCluster(d) {
+		if inNetwork(d) && !ofCluster(d) && (network || !cutsOff(d)) {
 			docs = append(docs, d)
 		}
 	}
@@ -120,7 +123,7 @@ func networkPart(data []byte) ([]string, error) {
 		return nil, err
 	}
 
-	docs := []config.Document{withNetwork(&v1alpha1.Config{MachineConfig: &v1alpha1.MachineConfig{}}, cfg.RawV1Alpha1())}
+	docs := []config.Document{withNetwork(&v1alpha1.Config{MachineConfig: &v1alpha1.MachineConfig{}}, cfg.RawV1Alpha1(), true)}
 
 	for _, d := range cfg.Documents() {
 		if inNetwork(d) {
@@ -144,9 +147,9 @@ func networkPart(data []byte) ([]string, error) {
 	return parts, nil
 }
 
-// withNetwork is base with the network and time settings of own's v1alpha1 document, for
-// those who write them there, the old way.
-func withNetwork(base, own *v1alpha1.Config) *v1alpha1.Config {
+// withNetwork is base with the time settings of own's v1alpha1 document, and with network
+// those too, for those who write them there, the old way.
+func withNetwork(base, own *v1alpha1.Config, network bool) *v1alpha1.Config {
 	base = base.DeepCopy()
 
 	if own == nil || own.MachineConfig == nil {
@@ -154,8 +157,13 @@ func withNetwork(base, own *v1alpha1.Config) *v1alpha1.Config {
 	}
 
 	own = own.DeepCopy()
+	base.MachineConfig.MachineTime = own.MachineConfig.MachineTime //nolint:staticcheck // still valid
+
+	if !network {
+		return base
+	}
+
 	base.MachineConfig.MachineNetwork = own.MachineConfig.MachineNetwork //nolint:staticcheck // still valid
-	base.MachineConfig.MachineTime = own.MachineConfig.MachineTime       //nolint:staticcheck // still valid
 
 	if n := base.MachineConfig.MachineNetwork; n != nil { //nolint:staticcheck // still valid
 		n.NetworkKubeSpan = nil
@@ -179,6 +187,18 @@ func inNetwork(d config.Document) bool {
 	t := reflect.TypeOf(d)
 
 	return t.Kind() == reflect.Pointer && t.Elem().PkgPath() == reflect.TypeFor[network.LinkConfigV1Alpha1]().PkgPath()
+}
+
+// cutsOff reports whether a network document has a say in how a machine is reached, as those
+// for links, addresses, DHCP and the firewall do.
+func cutsOff(d config.Document) bool {
+	switch d.(type) {
+	case *network.HostnameConfigV1Alpha1, *network.StaticHostConfigV1Alpha1, *network.ResolverConfigV1Alpha1,
+		*network.TimeSyncConfigV1Alpha1, *network.LinkAliasConfigV1Alpha1:
+		return false
+	}
+
+	return true
 }
 
 // ofCluster reports whether a network document only means something in the cluster: its

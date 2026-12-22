@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,8 +51,8 @@ type machineHardware struct {
 }
 
 // settle reads the hardware of the machines that wait, while their disks are untouched, and
-// asks what depends on it: the disk each installs on, names for the links, the extensions
-// and the watchdog the hardware wants, static addresses. Only with a yes to wiping those
+// asks what depends on it: the disk each installs on, names for the links, static addresses,
+// the extensions and the watchdog the hardware wants. Only with a yes to wiping those
 // disks does it write their Machines and commit. So a machine in machines/ has nothing left
 // to ask, and one of an interrupted bootstrap is asked about again.
 func (b *bootstrapper) settle(ctx context.Context) error {
@@ -68,6 +69,8 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		return err
 	}
 
+	var prev *staticNet
+
 	for _, w := range machines {
 		section("%s's hardware", w.name())
 		showHardware(w.hw)
@@ -79,10 +82,16 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		if err := b.nameLinks(ctx, w); err != nil {
 			return err
 		}
+
+		if err := b.settleNetwork(ctx, w, prev); err != nil {
+			return err
+		}
+
+		prev = cmp.Or(w.hw.static, prev)
 	}
 
 	for _, step := range []func([]*waitingMachine) error{
-		b.suggestExtensions, b.suggestWatchdog, b.staticAddresses, b.confirmInstalls, b.writeMachines,
+		b.suggestExtensions, b.suggestWatchdog, b.confirmInstalls, b.writeMachines,
 	} {
 		if err := step(machines); err != nil {
 			return err

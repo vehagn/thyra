@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
@@ -49,7 +50,9 @@ type bootedMachine struct {
 	disks         []hardware.Disk
 
 	config []byte
-	wiped  []string
+	// reverts takes back a config that it tries.
+	reverts *time.Timer
+	wiped   []string
 	// name is its hostname, once it is installed.
 	name string
 	off  bool
@@ -151,7 +154,7 @@ func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
 	t.Helper()
 
 	l := newLab(t, static, count)
-	answers := []string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph, noExtension, noWatchdog}
+	answers := []string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}
 
 	names := make([]string, count)
 	for i := range names {
@@ -162,7 +165,7 @@ func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
 		}
 	}
 
-	b := l.bootstrapper("thyra bootstrap", append(answers, wipe, commitMachines)...)
+	b := l.bootstrapper("thyra bootstrap", append(answers, noExtension, noWatchdog, wipe, commitMachines)...)
 	b.o.controlPlanes = controlPlanes
 
 	if err := l.steps(b, names); err != nil {
@@ -255,25 +258,32 @@ func (l *lab) ask() {
 	}
 }
 
-// take makes a machine run with config: it installs if that picks a disk, and moves to the
-// static address in it. Then it joins the cluster.
-func (l *lab) take(m *bootedMachine, config []byte) {
-	m.config = config
-
-	cfg, err := configloader.NewFromBytes(config)
+// use has a machine run with data, at the static address in it if there is one.
+func (l *lab) use(m *bootedMachine, data []byte) config.Provider {
+	cfg, err := configloader.NewFromBytes(data)
 	if err != nil {
 		l.t.Fatal(err)
 	}
 
-	_, picked, err := hardware.InstallDisks(cfg, m.disks)
-	if err != nil {
-		l.t.Fatal(err)
-	}
+	m.config = data
 
 	for _, link := range cfg.NetworkCommonLinkConfigs() {
 		for _, a := range link.Addresses() {
 			m.address = a.Address().Addr().String()
 		}
+	}
+
+	return cfg
+}
+
+// take has a machine that isn't installed run with data: if that picks a disk, it installs
+// and joins the cluster.
+func (l *lab) take(m *bootedMachine, data []byte) {
+	cfg := l.use(m, data)
+
+	_, picked, err := hardware.InstallDisks(cfg, m.disks)
+	if err != nil {
+		l.t.Fatal(err)
 	}
 
 	if len(picked) == 0 {
@@ -314,9 +324,13 @@ func (l *lab) restart(m *bootedMachine) {
 	l.ask()
 }
 
-// at is the machine whose Talos API answers to keys at address.
+// at is the machine whose Talos API answers to keys at address. Only 192.0.2.0/24 is in reach.
 func (l *lab) at(keys *secrets.Bundle, address string) (*bootedMachine, error) {
 	l.ask()
+
+	if !strings.HasPrefix(address, "192.0.2.") {
+		return nil, errors.New("no route to host")
+	}
 
 	for _, m := range l.machines {
 		if m.address != address || m.config == nil || m.off {
@@ -421,14 +435,24 @@ func (l *lab) Check(ctx context.Context, gs []gates.Gate) []state.GateResult {
 }
 
 // Node is how a sync and the node commands reach a machine: with the cluster's keys.
-func (l *lab) Node(_ context.Context, address string) (rollout.Node, error) {
-	return &labNode{l: l, address: address}, nil
+func (l *lab) Node(ctx context.Context, address string) (rollout.Node, error) {
+	return labMachines{l, l.keys}.Node(ctx, address)
+}
+
+// labMachines are the lab's machines as they answer to keys.
+type labMachines struct {
+	l    *lab
+	keys *secrets.Bundle
+}
+
+func (ms labMachines) Node(_ context.Context, address string) (rollout.Node, error) {
+	return &labNode{labMachines: ms, address: address}, nil
 }
 
 type labNode struct {
 	fakeNode // for what no test here needs
+	labMachines
 
-	l       *lab
 	address string
 }
 
@@ -436,7 +460,7 @@ func (n *labNode) machine() (*bootedMachine, error) {
 	n.l.mu.Lock()
 	defer n.l.mu.Unlock()
 
-	m, err := n.l.at(n.l.keys, n.address)
+	m, err := n.l.at(n.keys, n.address)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", rollout.ErrNotReachable, err)
 	}
@@ -472,13 +496,53 @@ func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error)
 	return "", !bytes.Equal(m.config, config), nil
 }
 
-func (n *labNode) Apply(_ context.Context, config []byte) error {
+func (n *labNode) NetworkChanges(_ context.Context, config []byte) (bool, error) {
 	m, err := n.machine()
-	if err == nil {
-		m.config = config
+	if err != nil {
+		return false, err
 	}
 
-	return err
+	return render.NetworkChanges(m.config, config)
+}
+
+func (n *labNode) Apply(_ context.Context, config []byte) error {
+	m, err := n.machine()
+	if err != nil {
+		return err
+	}
+
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	if m.reverts != nil {
+		m.reverts.Stop()
+	}
+
+	n.l.use(m, config)
+
+	return nil
+}
+
+func (n *labNode) Try(_ context.Context, config []byte, revert time.Duration) error {
+	m, err := n.machine()
+	if err != nil {
+		return err
+	}
+
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	old, was := m.config, m.address
+	n.l.use(m, config)
+
+	m.reverts = time.AfterFunc(revert, func() {
+		n.l.mu.Lock()
+		defer n.l.mu.Unlock()
+
+		m.config, m.address = old, was
+	})
+
+	return nil
 }
 
 func (n *labNode) Reset(_ context.Context, o rollout.ResetOptions) error {
@@ -533,6 +597,9 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	}
 	b.client = &client{base: l.srv.URL, token: testAdminToken, http: l.srv.Client()}
 	b.look, b.apply, b.installed = l.look, l.apply, l.installed
+	b.try = func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
+		return tryOn(ctx, labMachines{l, keys}, address, m, config, 10*time.Millisecond)
+	}
 
 	return b
 }

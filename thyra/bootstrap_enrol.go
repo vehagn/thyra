@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -431,89 +430,6 @@ func sortByAddress(ms []Machine) {
 
 		return slices.Compare(ia.To16(), ib.To16())
 	})
-}
-
-// staticAddresses asks each machine's static address, when the cluster wants them. The
-// defaults are what DHCP gave the machine on the link it reached Thyra from. One that takes
-// the place of a machine with a static address takes that over, on that link.
-func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
-	var (
-		prev *staticNet
-		said bool
-	)
-
-	for _, w := range machines {
-		l, p := w.hw.lease, b.p
-
-		previous, err := b.previous(w.name())
-		if err != nil {
-			return err
-		}
-
-		old := staticOf(previous)
-
-		switch {
-		case old != nil && previous.Spec.UUID == w.doc.Spec.UUID: // the same machine, on the same link
-			w.hw.address, w.hw.before = previous.Spec.Address, previous.Spec.Patches
-
-			continue
-		case old == nil && !b.inv.Spec.Network.Static():
-			continue
-		}
-
-		if !said {
-			section("%s", plural(len(machines), "Static address", "Static addresses"))
-
-			if old == nil {
-				hintf("%s", plural(len(machines), "Pick an address that your DHCP server doesn't hand out, or reserve it there",
-					"Pick addresses that your DHCP server doesn't hand out, or reserve them there"))
-			}
-
-			said = true
-		}
-
-		switch {
-		case l.link == "":
-			warnf("Couldn't read %s's network. You can give it a static address later with %s", w.name(), code("thyra node address "+w.name()))
-
-			continue
-		case l.mac == "":
-			warnf("%s's network port has no MAC address to go by, so write its address into its file by hand (see machines/README.md)", w.name())
-
-			continue
-		}
-
-		if old != nil {
-			l.address, l.gateway, l.dns = old.address, old.gateway, old.dns
-			p = newPrompter(true) // nothing to ask
-		}
-
-		// The link's own name (common/links.yaml), else one the patches name by MAC.
-		l.alias = w.hw.aliases[l.link]
-
-		s, err := askStatic(p, w.name(), l, prev)
-		if err != nil {
-			return err
-		}
-
-		taken := slices.Collect(maps.Values(w.hw.aliases))
-
-		switch {
-		case s.alias != "":
-		case old != nil && checkAlias(old.aliasName, taken) == nil: // other patches may use that name
-			s.aliasName = old.aliasName
-		case slices.Contains(taken, staticLink):
-			s.aliasName = "static0"
-		}
-
-		if old != nil {
-			okf("%s takes over %s on %s", w.name(), s.address, l.link)
-		}
-
-		w.hw.static, w.hw.address, prev = &s, s.address.Addr().String(), &s
-	}
-
-	return nil
 }
 
 var endpointLine = regexp.MustCompile(`(?m)^(\s*endpoint:)\s*.*$`)

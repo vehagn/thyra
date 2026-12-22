@@ -25,9 +25,9 @@ func TestBootstrapNewMachines(t *testing.T) {
 	l := newLab(t, true, 2)
 
 	b, err := l.run([]string{"node-1", "node-2"}, commitCluster,
-		theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog,
-		"192.0.2.11/24", "", "", "192.0.2.12/24", "", "",
-		wipe, commitMachines)
+		theKingston, fromTheList, nameLAN, nameCeph, "192.0.2.11/24", "", "",
+		"192.0.2.12/24", "", "",
+		everyExtension, noWatchdog, wipe, commitMachines)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func (l *lab) reset(m *bootedMachine) {
 
 	l.kube, l.etcd = fake.NewClientset(), nil
 
-	if err := (&labNode{l: l, address: m.address}).Reset(context.Background(), rollout.ResetOptions{WipeMode: "all", Reboot: true}); err != nil {
+	if err := (&labNode{labMachines: labMachines{l, l.keys}, address: m.address}).Reset(context.Background(), rollout.ResetOptions{WipeMode: "all", Reboot: true}); err != nil {
 		l.t.Fatal(err)
 	}
 }
