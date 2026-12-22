@@ -35,7 +35,7 @@ func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, set
 		if len(b.inv.Machines)+len(settled) == 0 {
 			ask, err := b.wantsNetworks()
 			if err == nil && ask {
-				nets, err = b.askNetworks(w)
+				nets, err = b.askNetworks([]*waitingMachine{w})
 			}
 
 			if err != nil {

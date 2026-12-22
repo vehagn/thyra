@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,6 +50,15 @@ type machineHardware struct {
 	address string
 	// links are what it alone has on the links that every machine gets from common/.
 	links []yaml.Node
+}
+
+// main is the address that Thyra reaches the machine at once it has its own network.
+func (hw *machineHardware) main() netip.Prefix {
+	if hw.static != nil {
+		return hw.static.address
+	}
+
+	return hw.lease.address
 }
 
 // settle reads the hardware of the machines that wait, while their disks are untouched, and

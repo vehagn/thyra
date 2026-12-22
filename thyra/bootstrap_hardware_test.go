@@ -258,7 +258,7 @@ func TestHardwareStepAsks(t *testing.T) {
 	s.address, s.gateway = mustPrefix("192.168.1.203/24"), mustAddr("192.168.1.1")
 
 	patches, err := staticPatches("hilbert", s)
-	if err != nil || len(patches) != 2 || !s.replaces(&patches[0]) {
+	if err != nil || len(patches) != 1 || !s.replaces(&patches[0]) {
 		t.Fatalf("patches: %d, %v", len(patches), err)
 	}
 }

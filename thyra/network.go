@@ -330,7 +330,9 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		docs = append(docs, dropped{"v1alpha1", netconfig.DHCPv4Kind, linkName, "delete"})
 	}
 
-	docs = append(docs, resolver{"v1alpha1", netconfig.ResolverKind, nameservers})
+	if len(s.dns) > 0 {
+		docs = append(docs, resolver{"v1alpha1", netconfig.ResolverKind, nameservers})
+	}
 
 	nodes := make([]yaml.Node, len(docs))
 
@@ -462,9 +464,26 @@ func staticOf(m *v1alpha1.Machine) *staticNet {
 }
 
 // setMachineStatic writes a static address into a Machine file: its patches (in place of
-// earlier ones for the same link) and spec.address. The rest of the file, comments
-// included, stays as it is.
+// earlier ones for the same link) and spec.address.
 func setMachineStatic(file, name string, s staticNet) error {
+	patches, err := staticPatches(name, s)
+	if err != nil {
+		return err
+	}
+
+	return editMachine(file, func(spec, list *yaml.Node) {
+		setScalar(spec, "address", s.address.Addr().String())
+
+		list.Content = slices.DeleteFunc(list.Content, s.replaces)
+		for i := range patches {
+			list.Content = append(list.Content, &patches[i])
+		}
+	})
+}
+
+// editMachine changes the spec in a Machine file, and the list of patches there. The rest of
+// the file, comments included, stays as it is.
+func editMachine(file string, edit func(spec, patches *yaml.Node)) error {
 	data, err := os.ReadFile(file)
 	if err != nil {
 		return err
@@ -484,23 +503,13 @@ func setMachineStatic(file, name string, s staticNet) error {
 		return fmt.Errorf("%s: no spec", file)
 	}
 
-	patches, err := staticPatches(name, s)
-	if err != nil {
-		return err
-	}
-
-	setScalar(spec, "address", s.address.Addr().String())
-
 	list := mapValue(spec, "patches")
 	if list == nil {
 		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "patches"}, &yaml.Node{Kind: yaml.SequenceNode})
 		list = spec.Content[len(spec.Content)-1]
 	}
 
-	list.Content = slices.DeleteFunc(list.Content, s.replaces)
-	for i := range patches {
-		list.Content = append(list.Content, &patches[i])
-	}
+	edit(spec, list)
 
 	var out bytes.Buffer
 

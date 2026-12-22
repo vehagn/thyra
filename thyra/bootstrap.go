@@ -245,6 +245,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
+	if done, err := b.addNetworks(ctx); err != nil || done && len(names) == 0 {
+		return err
+	}
+
 	if err := b.checkConfigs(); err != nil {
 		return err
 	}

@@ -948,6 +948,21 @@ VMs join a network through its bridge, by a `NetworkAttachmentDefinition` of Mul
 `bridge` that names it. Thyra installs neither Multus nor KubeVirt. If Flux takes Cilium over,
 its `HelmRelease` needs the same values.
 
+On a cluster that runs already, `thyra bootstrap --advanced` asks the same, except for what
+can't move any more: the pods' and the services' subnets, and the network that Kubernetes and
+etcd use. Every machine has to answer, since it reads their ports. It commits what comes out,
+changes nothing on the machines, and says what is left to do:
+
+1. Give Cilium the new values, in its `HelmRelease` or with `cilium upgrade`, and restart it.
+   This comes first where VMs join `lan`. With `forceDeviceDetection`, Cilium follows a
+   machine's address to the bridge by itself. Without it, that machine's pods can't reach
+   anything outside the cluster from then on.
+2. Run `thyra sync`. No machine reboots. With Flannel, restart it afterwards where VMs join
+   `lan`: it stays with the port that had the address when it started.
+3. If the control planes share an address now, set it as `endpoint` in `cluster.yaml`, commit,
+   and run `thyra sync` again. Thyra reaches Kubernetes at the endpoint, so a control plane has
+   to have the address by then.
+
 #### A registry cache: thyra zot
 
 Every image the machines pull can come through a [zot](https://zotregistry.dev) that

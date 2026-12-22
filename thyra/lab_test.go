@@ -24,6 +24,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
+	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -396,11 +397,23 @@ func (l *lab) look(_ context.Context, keys *secrets.Bundle, name, address string
 		return nil, err
 	}
 
-	rep.Disks, rep.Watchdogs = m.disks, []hardware.Watchdog{{Device: "/dev/watchdog0", Identity: "wdat_wdt"}}
+	rep.System.UUID, rep.Disks, rep.Watchdogs = m.uuid, m.disks, []hardware.Watchdog{{Device: "/dev/watchdog0", Identity: "wdat_wdt"}}
 
-	return &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{
-		link: "enp2s0", mac: "00:1e:06:45:e1:44", address: netip.MustParsePrefix(address + "/24"), gateway: netip.MustParseAddr("192.0.2.1"),
-	}}, nil
+	cfg, err := configloader.NewFromBytes(m.config)
+	if err != nil {
+		return nil, err
+	}
+
+	on := lease{link: "enp2s0", mac: "00:1e:06:45:e1:44", address: netip.MustParsePrefix(address + "/24"), gateway: netip.MustParseAddr("192.0.2.1")}
+
+	switch link, _ := m.lan(cfg); {
+	case strings.HasPrefix(link, bridgePrefix):
+		on.link, on.alias, on.kind = link, link, netconfig.BridgeKind
+	case link != on.link:
+		on.alias = link
+	}
+
+	return &machineHardware{report: rep, aliases: map[string]string{}, lease: on}, nil
 }
 
 func (l *lab) apply(_ context.Context, keys *secrets.Bundle, address string, config []byte) error {
@@ -652,6 +665,7 @@ func (l *lab) steps(b *bootstrapper, names []string) error {
 		b.reload, b.resume,
 		func() error { return b.settleRoles(names) },
 		func() (err error) { names, err = b.comeBack(ctx, names, true); return err },
+		func() error { _, err := b.addNetworks(ctx); return err },
 		b.checkConfigs,
 		b.commitCluster,
 		func() error { return b.enlist(ctx, names) },

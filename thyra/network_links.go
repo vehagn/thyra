@@ -293,14 +293,9 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 // askOwnAddress asks a machine's address on a link, with the host part of its main one as the
 // default.
 func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) (netip.Addr, error) {
-	main := w.hw.lease.address.Addr()
-	if w.hw.static != nil {
-		main = w.hw.static.address.Addr()
-	}
-
 	check := func(v string) error { return checkHost(v, o.subnet, o.names) }
 
-	def := hostIn(o.subnet, main).String()
+	def := hostIn(o.subnet, w.hw.main().Addr()).String()
 	if check(def) != nil {
 		def = ""
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"go.yaml.in/yaml/v4"
 
@@ -26,29 +27,9 @@ const installFile = "common/install.yaml"
 // installDisks evaluates a machine's install selector, in its config as it stands, against
 // its disks. It returns the selector and the disks it picks.
 func (b *bootstrapper) installDisks(w *waitingMachine) (string, []hardware.Disk, error) {
-	r, cluster, err := b.renderer(w.keys)
+	cfg, err := b.config(w)
 	if err != nil {
 		return "", nil, err
-	}
-
-	doc, err := w.machine()
-	if err != nil {
-		return "", nil, err
-	}
-
-	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
-	if err != nil {
-		return "", nil, err
-	}
-
-	res, err := r.Machine(cluster, m)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: rendering its config: %w", w.name(), err)
-	}
-
-	cfg, err := configloader.NewFromBytes(res.Config)
-	if err != nil {
-		return "", nil, fmt.Errorf("%s: %w", w.name(), err)
 	}
 
 	expr, matched, err := hardware.InstallDisks(cfg, w.hw.report.Disks)
@@ -57,6 +38,36 @@ func (b *bootstrapper) installDisks(w *waitingMachine) (string, []hardware.Disk,
 	}
 
 	return expr, matched, nil
+}
+
+// config is a machine's config as things stand.
+func (b *bootstrapper) config(w *waitingMachine) (config.Provider, error) {
+	r, cluster, err := b.renderer(w.keys)
+	if err != nil {
+		return nil, err
+	}
+
+	doc, err := w.machine()
+	if err != nil {
+		return nil, err
+	}
+
+	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
+	if err != nil {
+		return nil, err
+	}
+
+	res, err := r.Machine(cluster, m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: rendering its config: %w", w.name(), err)
+	}
+
+	cfg, err := configloader.NewFromBytes(res.Config)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", w.name(), err)
+	}
+
+	return cfg, nil
 }
 
 // pickInstallDisk settles the disk a machine installs on, before Talos touches any. If its

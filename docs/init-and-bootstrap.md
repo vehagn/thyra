@@ -138,7 +138,18 @@ flowchart TD
   rolec -- yes --> roleq[/How many control planes in total? counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
   roleq -- "even, or fewer than there are" --> roleq
   roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
-  roles --> try[render a config for each new machine]
+  roles --> runq{--advanced, or asked for in thyra init, and machines<br/>that run already, without networks in common/?}
+  runq -- no --> try
+  runq -- yes --> runa[/Set up VLANs, bridges for VMs or a storage network? Y/n/]
+  runa -- no --> try
+  runa -- yes --> runl[read each machine's ports and addresses over its Talos API;<br/>common/links.yaml? as below]
+  runl -- "one doesn't answer, or is another machine" --> errrun[[error: nothing has changed]]
+  runl --> runn[/The questions about networks below, but for the pod and service subnets<br/>and the network of Kubernetes and etcd; each machine's address on each/]
+  runn --> runc[the same files, but for the endpoint; each machine's own part into its Machine;<br/>commit message? push? as below. Say what is left to do: Cilium's values,<br/>thyra sync, then the shared address as the endpoint]
+  runc --> runm{New machines?}
+  runm -- yes --> try
+  runm -- no --> runend([stop: the machines change with thyra sync])
+  try[render a config for each new machine]
   try -- "a mistake in the documents" --> errtry[[error: fix it]]
   try --> preview
   preview[/"show the files the commit holds; Commit message?<br/>default feat(cluster): add the cluster's config,<br/>or chore(cluster): update … later; d shows the diff"/]

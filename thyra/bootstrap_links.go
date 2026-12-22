@@ -184,6 +184,13 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	ask := func(l hardware.Link) error {
 		asked[l.Name] = true
 
+		if l.Name == hw.lease.link && hw.lease.alias != "" { // its own Machine names it
+			hw.aliases[l.Name] = hw.lease.alias
+			okf("%s is called %s", l.Name, hw.lease.alias)
+
+			return nil
+		}
+
 		taken, def := slices.Collect(maps.Values(hw.aliases)), l.Name
 		if l.Name == hw.lease.link && !slices.Contains(taken, "lan") {
 			def = "lan"
