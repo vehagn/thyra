@@ -452,6 +452,15 @@ func (n *labNode) Version(context.Context) (string, error) {
 	return "v1.15.0", nil
 }
 
+func (n *labNode) UUID(context.Context) (string, error) {
+	m, err := n.machine()
+	if err != nil {
+		return "", err
+	}
+
+	return m.uuid, nil
+}
+
 func (n *labNode) KubernetesVersion(context.Context) (string, error) { return "v1.35.2", nil }
 
 func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error) {

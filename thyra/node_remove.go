@@ -184,25 +184,14 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 }
 
 // dial connects to the machine itself, and asks its Talos version.
-func (l *leaver) dial(ctx context.Context) error {
+func (l *leaver) dial(ctx context.Context) (err error) {
 	if l.m.Address == "" {
 		return errors.New("its Machine has no address")
 	}
 
-	node, err := l.runner.Machines.Node(ctx, l.m.Address)
-	if err != nil {
-		return err
-	}
+	l.node, l.version, err = rollout.Reach(ctx, l.runner.Machines, l.m)
 
-	if l.version, err = node.Version(ctx); err != nil {
-		node.Close()
-
-		return err
-	}
-
-	l.node = node
-
-	return nil
+	return err
 }
 
 // wiped is what a machine does once it is wiped.
@@ -224,7 +213,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 	if l.silent != nil {
 		doubt = "it doesn't answer"
 		warnf("%s doesn't answer at %s: %v", name, orDefault(l.m.Address, "any address"), l.silent)
-		infof("it can't be drained or wiped so: if it still works, switch it on first, and run this again")
+		infof("it can't be drained or wiped so: if it still works, switch it on, or commit the address it has now (spec.address in %s), and run this again", b.machinePath(name))
 		infof("once it is out, don't start it from the system disk it has: Reset system disk, in its ISO's boot menu, wipes that")
 	} else {
 		okf("%s answers, with Talos %s", name, l.version)

@@ -171,7 +171,7 @@ func runningExtensions(ctx context.Context, w *workspace.Workspace, inv *render.
 			ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 			defer cancel()
 
-			node, err := machines.Node(ctx, m.Address)
+			node, _, err := rollout.Reach(ctx, machines, m)
 			if err != nil {
 				return
 			}

@@ -250,11 +250,24 @@ func TestNodeRemove(t *testing.T) {
 
 	l.broken = ""
 
+	// DHCP has given node-3's address to node-2.
+	node2, node3 := l.machines[1], l.machines[2]
+	node2.address, node3.address = node3.address, node2.address
+
+	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 stays as it is, since it doesn't answer") {
+		t.Errorf("with node-2 at its address: %v", err)
+	}
+
+	if node2.reset != nil || node3.reset != nil {
+		t.Errorf("node-2 was reset with %+v, node-3 with %+v", node2.reset, node3.reset)
+	}
+
+	node2.address, node3.address = node3.address, node2.address
+
 	l.wantNodes(all, all)
 	l.wantInstalled()
 
 	// node-3, which runs. The commit waits for the next run.
-	node3 := l.machines[2]
 	refused("node-3", "stopped before committing", "y", "n")
 
 	if want := (&rollout.ResetOptions{WipeMode: "all", Graceful: true}); !reflect.DeepEqual(node3.reset, want) {
@@ -270,7 +283,7 @@ func TestNodeRemove(t *testing.T) {
 	l.wantPlan(map[string]string{"node-1": plan.ActionNone, "node-2": plan.ActionNone})
 
 	// node-2, which is off for good.
-	l.machines[1].off = true
+	node2.off = true
 
 	if err := byItself("node-2"); err == nil || !strings.Contains(err.Error(), "node-2 stays as it is, since it doesn't answer") {
 		t.Errorf("a machine that is off, with --yes: %v", err)

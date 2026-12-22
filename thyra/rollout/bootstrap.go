@@ -130,7 +130,7 @@ func (b *Bootstrapper) survey(ctx context.Context, inv *render.Inventory) (first
 			continue
 		}
 
-		members, err := b.members(ctx, m.Address)
+		members, err := b.members(ctx, m)
 
 		switch {
 		case err == nil && len(members) > 0:
@@ -170,16 +170,12 @@ func (b *Bootstrapper) wait(ctx context.Context, node Node, deadline time.Time) 
 	}
 }
 
-func (b *Bootstrapper) members(ctx context.Context, addr string) ([]string, error) {
-	node, err := b.Machines.Node(ctx, addr)
+func (b *Bootstrapper) members(ctx context.Context, m render.Machine) ([]string, error) {
+	node, _, err := Reach(ctx, b.Machines, m)
 	if err != nil {
 		return nil, err
 	}
 	defer node.Close()
-
-	if _, err := node.Version(ctx); err != nil {
-		return nil, err
-	}
 
 	return node.EtcdMembers(ctx)
 }

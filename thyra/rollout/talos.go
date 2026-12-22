@@ -10,12 +10,14 @@ import (
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/safe"
+	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/siderolabs/crypto/x509"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	configres "github.com/siderolabs/talos/pkg/machinery/resources/config"
+	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/role"
 	"k8s.io/client-go/rest"
@@ -129,6 +131,22 @@ func (n *talosNode) Version(ctx context.Context) (string, error) {
 	}
 
 	return "", fmt.Errorf("%w: empty version answer", ErrNotReachable)
+}
+
+func (n *talosNode) UUID(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	si, err := safe.StateGetByID[*hardware.SystemInformation](ctx, n.c.COSI, hardware.SystemInformationID)
+
+	switch {
+	case state.IsNotFoundError(err):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("%w: reading its UUID: %w", ErrNotReachable, err)
+	}
+
+	return si.TypedSpec().UUID, nil
 }
 
 func (n *talosNode) DryRun(ctx context.Context, config []byte) (string, bool, error) {

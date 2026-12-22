@@ -58,6 +58,8 @@ type fakeMachines struct {
 	powercycles []bool
 	// extensions are, per address, the extensions the machine runs.
 	extensions map[string][]string
+	// uuids are, per address, the UUID of the machine there; empty as for one without.
+	uuids map[string]string
 }
 
 func (f *fakeMachines) Node(_ context.Context, addr string) (Node, error) {
@@ -82,6 +84,13 @@ func (n *fakeNode) Version(context.Context) (string, error) {
 	}
 
 	return "v1.14.7", nil
+}
+
+func (n *fakeNode) UUID(context.Context) (string, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	return n.f.uuids[n.addr], nil
 }
 
 func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
@@ -718,6 +727,33 @@ func TestOnly(t *testing.T) {
 
 	if st := f.stored(t); st.Applied.Commit != head || len(st.Machines) != 1 || st.Machines["node-2"].UUID == "" {
 		t.Fatalf("after the sync for node-1: %+v", st)
+	}
+}
+
+// A machine at another one's address (DHCP gave it that lease) is left alone: it isn't
+// adopted as that one, nor given its config.
+func TestOtherMachine(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
+	f.machines.uuids = map[string]string{"192.0.2.11": strings.ToUpper(testdocs.Node1.UUID), "192.0.2.12": testdocs.Node1.UUID}
+
+	if ro, _, err := f.sync(t); err != nil || !slices.Equal(ro.Done, []string{"node-1"}) {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	f.machines.uuids["192.0.2.12"] = testdocs.Node2.UUID
+
+	if ro, _, err := f.sync(t); err != nil || !slices.Equal(ro.Done, []string{"node-2"}) {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	f.repo.Commit("sysctl", map[string]string{"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"})
+	f.machines.uuids["192.0.2.12"] = testdocs.Node1.UUID
+	f.machines.applies = nil
+
+	if ro, _, err := f.sync(t); err == nil || !strings.Contains(ro.Error, "node-2: not reachable: another machine has its address") || !slices.Equal(f.machines.applies, []string{"192.0.2.11"}) {
+		t.Fatalf("applied to %v, rollout %+v: %v", f.machines.applies, ro, err)
 	}
 }
 

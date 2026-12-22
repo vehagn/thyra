@@ -129,15 +129,11 @@ func cmdNodeReset(args []string) error {
 		return err
 	}
 
-	node, err := (&rollout.TalosMachines{Config: cfg}).Node(ctx, m.Address)
+	node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
 	if err != nil {
-		return err
+		return fmt.Errorf("%s doesn't answer to the cluster's certificate: %w (is it off, already reset or in maintenance mode?)", name, err)
 	}
 	defer node.Close()
-
-	if _, err := node.Version(ctx); err != nil {
-		return fmt.Errorf("%s doesn't answer with the cluster's certificate: is it off, already reset or in maintenance mode? (%w)", name, err)
-	}
 
 	r, ok := node.(rollout.Resetter)
 	if !ok {

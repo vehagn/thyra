@@ -137,7 +137,7 @@ func listNodes(ctx context.Context, opts *gitOptions) ([]listedNode, error) {
 		return nil, err
 	}
 
-	askTalos(ctx, machines, nodes)
+	askTalos(ctx, machines, res.Inventory, nodes)
 
 	if kube == nil { // before the first control plane there is no endpoint
 		return nodes, nil
@@ -166,22 +166,25 @@ func (o *gitOptions) readers(bundle *secrets.Bundle, inv *render.Inventory) (rol
 
 // askTalos asks every machine for its version, all at once: one that is off costs no more
 // than the wait for itself.
-func askTalos(ctx context.Context, machines rollout.Machines, nodes []listedNode) {
+func askTalos(ctx context.Context, machines rollout.Machines, inv *render.Inventory, nodes []listedNode) {
 	var wg sync.WaitGroup
 
 	for i := range nodes {
-		if nodes[i].Address == "" {
+		m, _ := inv.Machine(nodes[i].Name)
+		if m.Address == "" {
 			continue
 		}
 
 		wg.Go(func() {
-			node, err := machines.Node(ctx, nodes[i].Address)
-			if err != nil {
-				return
-			}
-			defer node.Close()
+			node, version, err := rollout.Reach(ctx, machines, m)
 
-			nodes[i].Talos, _ = node.Version(ctx)
+			switch {
+			case err == nil:
+				nodes[i].Talos = version
+				node.Close()
+			case errors.Is(err, rollout.ErrOtherMachine):
+				warnf("%s: %v", m.Name, err)
+			}
 		})
 	}
 

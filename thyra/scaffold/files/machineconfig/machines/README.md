@@ -10,7 +10,7 @@ metadata:
   name: node-1             # any DNS label: lower case, digits and hyphens
 spec:
   role: controlplane       # or worker
-  uuid: 03000200-0400-0500-0006-000700080009
+  uuid: 03000200-0400-0500-0006-000700080009   # its firmware's: Thyra knows it by this
   serial: ""
   mac: "02:00:00:00:00:01"
   tokenSha256: ""          # sha256 of the token on its boot medium

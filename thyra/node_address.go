@@ -9,11 +9,9 @@ import (
 	"path/filepath"
 	"time"
 
-	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -62,7 +60,7 @@ func cmdNodeAddress(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	l, err := installedLease(ctx, w, ip)
+	l, err := installedLease(ctx, w, m, ip)
 	if err != nil {
 		return fmt.Errorf("reading %s's network over the Talos API: %w", name, err)
 	}
@@ -122,13 +120,8 @@ func cmdNodeAddress(args []string) error {
 
 // installedLease reads the lease of an installed machine, with the cluster's own
 // certificates.
-func installedLease(ctx context.Context, w *workspace.Workspace, ip netip.Addr) (lease, error) {
+func installedLease(ctx context.Context, w *workspace.Workspace, m render.Machine, ip netip.Addr) (lease, error) {
 	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
-	if err != nil {
-		return lease{}, err
-	}
-
-	cfg, err := rollout.AdminTalosConfig(bundle, []string{ip.String()})
 	if err != nil {
 		return lease{}, err
 	}
@@ -136,11 +129,11 @@ func installedLease(ctx context.Context, w *workspace.Workspace, ip netip.Addr) 
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	c, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(ip.String()))
+	c, ctx, err := talosOf(ctx, bundle, m)
 	if err != nil {
 		return lease{}, err
 	}
 	defer c.Close()
 
-	return readLease(talosclient.WithNode(ctx, ip.String()), c.COSI, ip)
+	return readLease(ctx, c.COSI, ip)
 }

@@ -18,7 +18,6 @@ import (
 
 	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/cosi-project/runtime/pkg/state"
-	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	corev1 "k8s.io/api/core/v1"
@@ -291,7 +290,7 @@ func cmdFlashInPlace(name, want, confirm string) error {
 		return err
 	}
 
-	media, err := machineMedia(ctx, bundle, ip, st.Size())
+	media, err := machineMedia(ctx, bundle, m, st.Size())
 	if err != nil {
 		return fmt.Errorf("reading %s's disks over the Talos API: %w", name, err)
 	}
@@ -351,22 +350,17 @@ func cmdFlashInPlace(name, want, confirm string) error {
 }
 
 // machineMedia reads a running machine's disks with the cluster's own certificates.
-func machineMedia(ctx context.Context, bundle *secrets.Bundle, ip netip.Addr, isoBytes int64) ([]medium, error) {
-	cfg, err := rollout.AdminTalosConfig(bundle, []string{ip.String()})
-	if err != nil {
-		return nil, err
-	}
-
+func machineMedia(ctx context.Context, bundle *secrets.Bundle, m render.Machine, isoBytes int64) ([]medium, error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	c, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(ip.String()))
+	c, ctx, err := talosOf(ctx, bundle, m)
 	if err != nil {
 		return nil, err
 	}
 	defer c.Close()
 
-	return readMedia(talosclient.WithNode(ctx, ip.String()), c.COSI, isoBytes)
+	return readMedia(ctx, c.COSI, isoBytes)
 }
 
 // kubeNodeFor is the Kubernetes node of a machine: the one with its address, else the one

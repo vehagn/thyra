@@ -787,7 +787,8 @@ schematic changed reinstalls, one at a time and drained, as in
 #### Addresses: DHCP or static
 
 Thyra reaches a machine at the address in its Machine, and the cluster's endpoint is
-the first control plane's, so a machine must keep its address. With
+the first control plane's, so a machine must keep its address. (If another machine
+answers there, Thyra tells by its `uuid`, and leaves it alone.) With
 `spec.network.addresses: dhcp` (the default) that is your DHCP server's job: reserve one
 per machine. With `static` (`thyra init --addresses static`), bootstrap asks each new
 machine's address, gateway and DNS servers before it installs. The defaults are what DHCP

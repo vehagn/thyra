@@ -40,9 +40,42 @@ import (
 // certificate: it is off, or still waiting to enrol.
 var ErrNotReachable = errors.New("not reachable")
 
+// ErrOtherMachine means that another machine of the cluster answers at a machine's address:
+// DHCP has given it to that one since, say.
+var ErrOtherMachine = fmt.Errorf("%w: another machine has its address", ErrNotReachable)
+
 // Machines opens a connection to one machine's Talos API.
 type Machines interface {
 	Node(ctx context.Context, address string) (Node, error)
+}
+
+// Reach connects to a machine, and returns the Talos version it runs. Every machine of the
+// cluster answers to the same certificate, so Reach goes by the UUID to tell that this is the
+// one: what comes next may change or wipe it.
+func Reach(ctx context.Context, machines Machines, m render.Machine) (Node, string, error) {
+	node, err := machines.Node(ctx, m.Address)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var uuid string
+
+	version, err := node.Version(ctx)
+	if err == nil {
+		uuid, err = node.UUID(ctx)
+	}
+
+	if err == nil && uuid != "" && !strings.EqualFold(uuid, m.UUID) {
+		err = fmt.Errorf("%w (UUID %s, not %s)", ErrOtherMachine, uuid, m.UUID)
+	}
+
+	if err != nil {
+		node.Close()
+
+		return nil, "", err
+	}
+
+	return node, version, nil
 }
 
 // Node is what a rollout does to one machine.
@@ -50,6 +83,9 @@ type Node interface {
 	// Version is the Talos version the machine runs; it fails with ErrNotReachable if
 	// the machine doesn't answer.
 	Version(ctx context.Context) (string, error)
+	// UUID is the one its firmware gives the machine, and that it enrolled with; empty if it
+	// has none (a container).
+	UUID(ctx context.Context) (string, error)
 	// DryRun reports Talos's diff of config against the live one, and whether they differ.
 	DryRun(ctx context.Context, config []byte) (diff string, changed bool, err error)
 	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
@@ -215,13 +251,8 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return errors.New("no address in its Machine")
 	}
 
-	node, err := r.Machines.Node(ctx, m.Address)
-	if err != nil {
-		return err
-	}
-	defer node.Close()
-
-	version, err := node.Version(ctx)
+	listed, _ := res.Inventory.Machine(m.Name)
+	node, version, err := Reach(ctx, r.Machines, listed)
 
 	switch {
 	case errors.Is(err, ErrNotReachable) && m.Action == plan.ActionInstall:
@@ -233,6 +264,7 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	case err != nil:
 		return err
 	}
+	defer node.Close()
 
 	// Talos and Kubernetes versions are tuppr's to move. Thyra reinstalls only for a new
 	// schematic or installer, at the version the machine runs, so the two agree first.

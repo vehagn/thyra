@@ -53,6 +53,8 @@ func (n *fakeNode) Version(context.Context) (string, error) {
 	return "v1.14.7", nil
 }
 
+func (n *fakeNode) UUID(context.Context) (string, error) { return "", nil }
+
 func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
 	return "", !bytes.Equal(n.f.live[n.addr], cfg), nil
 }

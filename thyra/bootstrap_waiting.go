@@ -548,6 +548,24 @@ func talosAt(ctx context.Context, keys *secrets.Bundle, address string) (*talosc
 	return c, talosclient.WithNode(ctx, address), err
 }
 
+// talosOf is a client for the Talos API of a machine in the cluster, once it has shown that it
+// is that machine.
+func talosOf(ctx context.Context, keys *secrets.Bundle, m render.Machine) (*talosclient.Client, context.Context, error) {
+	cfg, err := rollout.AdminTalosConfig(keys, []string{m.Address})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	node.Close()
+
+	return talosAt(ctx, keys, m.Address)
+}
+
 // readHardware asks a machine for its hardware, and for what DHCP gave it.
 func readHardware(ctx context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error) {
 	c, ctx, err := talosAt(ctx, keys, address)

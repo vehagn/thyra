@@ -1,12 +1,18 @@
 package rollout
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/cosi-project/runtime/pkg/state"
+	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
+	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
+	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -75,5 +81,27 @@ func TestAdminCredentials(t *testing.T) {
 
 	if k.Subject.CommonName != "thyra" || !slices.Equal(k.Subject.Organization, []string{"system:masters"}) {
 		t.Errorf("kube subject %v", k.Subject)
+	}
+}
+
+// A machine that its firmware gives no UUID has none to go by, which is no failure.
+func TestUUID(t *testing.T) {
+	ctx := context.Background()
+	st := state.WrapCore(inmem.NewState())
+	node := &talosNode{c: &talosclient.Client{COSI: st}, timeout: time.Second}
+
+	if uuid, err := node.UUID(ctx); uuid != "" || err != nil {
+		t.Errorf("without one: %q, %v", uuid, err)
+	}
+
+	si := hardware.NewSystemInformation(hardware.SystemInformationID)
+	si.TypedSpec().UUID = "03000200-0400-0500-0006-000700080001"
+
+	if err := st.Create(ctx, si); err != nil {
+		t.Fatal(err)
+	}
+
+	if uuid, err := node.UUID(ctx); uuid != si.TypedSpec().UUID || err != nil {
+		t.Errorf("got %q, %v", uuid, err)
 	}
 }
