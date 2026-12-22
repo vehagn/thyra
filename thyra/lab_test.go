@@ -603,13 +603,13 @@ func (n *labNode) UUID(context.Context) (string, error) {
 
 func (n *labNode) KubernetesVersion(context.Context) (string, error) { return "v1.35.2", nil }
 
-func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error) {
+func (n *labNode) DryRun(_ context.Context, config []byte) (bool, error) {
 	m, err := n.machine()
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 
-	return "", !bytes.Equal(m.config, config), nil
+	return !bytes.Equal(m.config, config), nil
 }
 
 func (n *labNode) Config(context.Context) ([]byte, error) {

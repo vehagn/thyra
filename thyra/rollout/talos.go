@@ -150,14 +150,14 @@ func (n *talosNode) UUID(ctx context.Context) (string, error) {
 	return si.TypedSpec().UUID, nil
 }
 
-func (n *talosNode) DryRun(ctx context.Context, config []byte) (string, bool, error) {
+func (n *talosNode) DryRun(ctx context.Context, config []byte) (bool, error) {
 	resp, err := n.c.ApplyConfiguration(ctx, &machineapi.ApplyConfigurationRequest{
 		Data:   config,
 		Mode:   machineapi.ApplyConfigurationRequest_AUTO,
 		DryRun: true,
 	})
 	if err != nil {
-		return "", false, err
+		return false, err
 	}
 
 	var details []string
@@ -165,10 +165,9 @@ func (n *talosNode) DryRun(ctx context.Context, config []byte) (string, bool, er
 		details = append(details, m.GetModeDetails())
 	}
 
-	text := strings.Join(details, "\n")
-
-	// Talos says "No changes." in place of the diff when the documents are the same.
-	return text, !strings.Contains(text, "\nNo changes."), nil
+	// Talos says "No changes." in place of the diff when the documents are the same. The diff
+	// itself goes nowhere: it has the lines around a change, and those may be the cluster's keys.
+	return !strings.Contains(strings.Join(details, "\n"), "\nNo changes."), nil
 }
 
 // KubernetesVersion reads the live machine config (os:admin: it is sensitive) for the

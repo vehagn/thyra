@@ -96,15 +96,11 @@ func (n *fakeNode) UUID(context.Context) (string, error) {
 	return n.f.uuids[n.addr], nil
 }
 
-func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
+func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (bool, error) {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
 
-	if string(n.f.live[n.addr]) == string(cfg) {
-		return "Config diff:\n\nNo changes.", false, nil
-	}
-
-	return "Config diff:\n\n(something)", true, nil
+	return string(n.f.live[n.addr]) != string(cfg), nil
 }
 
 func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {

@@ -2,7 +2,9 @@ package rollout
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -245,6 +247,32 @@ func TestDrainedBeforeAndAgain(t *testing.T) {
 
 	if ro, _, err := f.sync(t); err != nil || ro.Drained != "" || f.cordoned(t, "node-1") {
 		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
+// What a sync logs may end up in a CI job's public log.
+func TestLogHasNoSecrets(t *testing.T) {
+	f := synced(t)
+	f.repo.Commit("another name for the machines", map[string]string{
+		"machineconfig/controlplane/zz.yaml": "machine:\n  certSANs: [talos.example.com]\n",
+	})
+
+	var log strings.Builder
+
+	f.runner.Log = slog.New(slog.NewTextHandler(&log, nil))
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(log.String(), "talos.example.com") {
+		t.Fatalf("no diff:\n%s", log.String())
+	}
+
+	for _, secret := range []string{f.bundle.TrustdInfo.Token, f.bundle.Cluster.Secret, base64.StdEncoding.EncodeToString(f.bundle.Certs.OS.Key)} {
+		if strings.Contains(log.String(), secret) {
+			t.Errorf("it has a secret:\n%s", log.String())
+		}
 	}
 }
 

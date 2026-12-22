@@ -55,8 +55,8 @@ func (n *fakeNode) Version(context.Context) (string, error) {
 
 func (n *fakeNode) UUID(context.Context) (string, error) { return "", nil }
 
-func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (string, bool, error) {
-	return "", !bytes.Equal(n.f.live[n.addr], cfg), nil
+func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (bool, error) {
+	return !bytes.Equal(n.f.live[n.addr], cfg), nil
 }
 
 func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {

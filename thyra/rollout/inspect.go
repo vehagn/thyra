@@ -90,7 +90,7 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 		return fmt.Errorf("its extensions: %w", err)
 	}
 
-	_, changed, err := node.DryRun(ctx, config)
+	changed, err := node.DryRun(ctx, config)
 	if err != nil {
 		return fmt.Errorf("it doesn't take the config that git has for it: %w", err)
 	}

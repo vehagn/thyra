@@ -87,8 +87,8 @@ type Node interface {
 	// UUID is the one its firmware gives the machine, and that it enrolled with; empty if it
 	// has none (a container).
 	UUID(ctx context.Context) (string, error)
-	// DryRun reports Talos's diff of config against the live one, and whether they differ.
-	DryRun(ctx context.Context, config []byte) (diff string, changed bool, err error)
+	// DryRun has Talos check config, and reports whether it differs from the live one.
+	DryRun(ctx context.Context, config []byte) (bool, error)
 	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
 	// fails half way through a Kubernetes upgrade.
 	KubernetesVersion(ctx context.Context) (string, error)
@@ -332,13 +332,16 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 		return err
 	}
 
-	diff, changed, err := node.DryRun(ctx, config)
+	changed, err := node.DryRun(ctx, config)
 	if err != nil {
 		return fmt.Errorf("dry run: %w", err)
 	}
 
 	if changed {
-		log.Info("config differs", "diff", diff)
+		// Not Talos's own diff: the lines around a change may be the cluster's keys.
+		if live, err := node.Config(ctx); err == nil {
+			log.Info("config differs", "diff", configDiff(m.Name, live, config))
+		}
 
 		if !upgrade {
 			if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {

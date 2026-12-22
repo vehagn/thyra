@@ -73,7 +73,7 @@ func onTrial(ctx context.Context, machines Machines, m render.Machine, config []
 		return nil, err
 	}
 
-	_, differs, err := node.DryRun(ctx, config)
+	differs, err := node.DryRun(ctx, config)
 	if err == nil && differs {
 		err = errors.New("it answers, though with another config")
 	}
