@@ -22,7 +22,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 func checkThyraURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
-		return fmt.Errorf("%q: want https://<address or name>:<port>, e.g. https://192.0.2.2:8443", s)
+		return errors.New("Type it as https://<address or name>:<port>, e.g. https://192.0.2.2:8443")
 	}
 
 	return nil
@@ -30,7 +30,7 @@ func checkThyraURL(s string) error {
 
 func checkClusterName(s string) error {
 	if !namePattern.MatchString(s) {
-		return fmt.Errorf("%q: a name is lower case letters, digits and -, up to 63, e.g. home", s)
+		return fmt.Errorf("%q can't be the name. Use lower-case letters, digits and -, up to 63 of them", s)
 	}
 
 	return nil
@@ -42,7 +42,7 @@ func checkZotAddress(s string) error {
 	}
 
 	if _, err := zot.Address(s); err != nil {
-		return fmt.Errorf("%q: want here, or host[:port], e.g. nas.example.com:5000 (%v)", s, err)
+		return fmt.Errorf(`Type "here", or host[:port], e.g. nas.example.com:5000 (%w)`, err)
 	}
 
 	return nil
@@ -50,19 +50,19 @@ func checkZotAddress(s string) error {
 
 func checkRepository(s string) error {
 	if s == "" {
-		return errors.New("a repository is needed for the signed installer, e.g. ghcr.io/<you>/talos-installer")
+		return errors.New("Thyra needs a repository to push the installer to, e.g. ghcr.io/<you>/talos-installer")
 	}
 
-	if strings.Contains(s, "://") {
-		return fmt.Errorf("%q: without a scheme, e.g. ghcr.io/<you>/talos-installer", s)
+	if scheme, _, ok := strings.Cut(s, "://"); ok {
+		return fmt.Errorf("Leave out %s://, e.g. ghcr.io/<you>/talos-installer", scheme)
 	}
 
 	if strings.ContainsAny(s, "@") || strings.Contains(s[strings.LastIndex(s, "/")+1:], ":") {
-		return fmt.Errorf("%q: without a tag or digest: the Talos version is the tag", s)
+		return errors.New("Leave out the tag or digest. The Talos version becomes the tag")
 	}
 
 	if _, err := name.NewRepository(s, name.StrictValidation); err != nil {
-		return fmt.Errorf("%q: not a repository (%v)", s, err)
+		return fmt.Errorf("%q isn't a repository (%w)", s, err)
 	}
 
 	return nil
@@ -76,12 +76,12 @@ var (
 func checkNTP(s string) error {
 	servers := splitList(s)
 	if len(servers) == 0 {
-		return errors.New("name at least one NTP server, e.g. time.cloudflare.com or 192.0.2.1")
+		return errors.New("Name at least one NTP server, e.g. time.cloudflare.com or 192.0.2.1")
 	}
 
 	for _, server := range servers {
 		if net.ParseIP(server) == nil && !hostPattern.MatchString(server) {
-			return fmt.Errorf("%q: want a host name or an IP address, e.g. ntp.example.com", server)
+			return fmt.Errorf("%q is neither a host name nor an IP address", server)
 		}
 	}
 
@@ -90,11 +90,11 @@ func checkNTP(s string) error {
 
 func checkDiskSelector(s string) error {
 	if strings.TrimSpace(s) == "" {
-		return errors.New(`a selector is needed, e.g. disk.transport == "nvme"`)
+		return errors.New(`Type a selector, e.g. disk.transport == "nvme"`)
 	}
 
 	if _, err := cel.ParseBooleanExpression(s, celenv.DiskLocator()); err != nil {
-		return fmt.Errorf("%q: not a disk selector Talos takes (%s); its fields: disk.transport, disk.size, disk.model, disk.serial, disk.rotational, ...", s, celError(err))
+		return fmt.Errorf("Talos doesn't take %q (%s). It knows disk.transport, disk.size, disk.model, disk.serial, disk.rotational and more", s, celError(err))
 	}
 
 	return nil
@@ -107,7 +107,7 @@ func withV(s string) string {
 
 func checkVersion(s string) error {
 	if !versionPattern.MatchString(s) {
-		return fmt.Errorf("%q: want a release, e.g. v1.15.0 or v1.15.0-rc.0", s)
+		return fmt.Errorf("%q isn't a release, such as v1.15.0 or v1.15.0-rc.0", s)
 	}
 
 	return nil

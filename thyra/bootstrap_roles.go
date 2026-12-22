@@ -58,7 +58,7 @@ var nodeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 func parseNodes(spec string, have []string) ([]string, error) {
 	if n, err := strconv.Atoi(spec); err == nil {
 		if n < 1 || n > 64 {
-			return nil, fmt.Errorf("%d machines: 1 to 64, please", n)
+			return nil, errors.New("Type a number from 1 to 64, or names")
 		}
 
 		names := make([]string, 0, n)
@@ -84,10 +84,12 @@ func parseNodes(spec string, have []string) ([]string, error) {
 func checkNames(names, have []string) error {
 	for i, n := range names {
 		switch {
-		case !nodeName.MatchString(n) || slices.Contains(names[:i], n):
-			return fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
+		case !nodeName.MatchString(n):
+			return fmt.Errorf("%q can't be a machine's name. Use lower-case letters, digits and -", n)
+		case slices.Contains(names[:i], n):
+			return fmt.Errorf("%s is there twice", n)
 		case slices.Contains(have, n):
-			return fmt.Errorf("%s is among the machines already", n)
+			return fmt.Errorf("%s is one of the cluster's machines already", n)
 		}
 	}
 
@@ -171,13 +173,13 @@ func checkControlPlanes(s string, have int) error {
 
 	switch {
 	case err != nil || n < 1:
-		return errors.New("want a number: 1, 3 or 5")
+		return errors.New("Type a number: 1, 3 or 5")
 	case n < have:
-		return fmt.Errorf("there are %d already, and a control plane only becomes a worker when it is reinstalled", have)
+		return fmt.Errorf("There are %d already. A control plane only becomes a worker when it is reinstalled", have)
 	case n == 2:
-		return errors.New("with 2 control planes, the cluster stops when one of them does: choose 1 or 3")
+		return errors.New("With 2 control planes, the cluster stops when one of them does. Choose 1 or 3")
 	case n%2 == 0:
-		return fmt.Errorf("with %d control planes you can lose %d, the same as with %d: choose %d or %d", n, (n-1)/2, n-1, n-1, n+1)
+		return fmt.Errorf("With %d control planes you can lose %d, the same as with %d. Choose %d or %d", n, (n-1)/2, n-1, n-1, n+1)
 	}
 
 	return nil

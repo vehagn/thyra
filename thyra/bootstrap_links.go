@@ -61,14 +61,14 @@ var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,14}$`)
 func checkAlias(v string, taken []string) error {
 	switch {
 	case !aliasPattern.MatchString(v):
-		return errors.New("lower case letters, digits, - and _, up to 15, starting with a letter")
+		return errors.New("Use up to 15 lower-case letters, digits, - and _, starting with a letter")
 	case slices.Contains(taken, v):
-		return fmt.Errorf("%s is taken", v)
+		return fmt.Errorf("%s is taken already", v)
 	}
 
 	for _, p := range []string{"eth", "en", "wl", "ww", "lo", "bond", "br", "veth", "cilium", "lxc", "vxlan", "flannel", "kube", "dummy", "tun", "tap"} {
 		if strings.HasPrefix(v, p) {
-			return fmt.Errorf("%s… is how the kernel or a CNI names links: pick another", p)
+			return fmt.Errorf("Pick a name that doesn't start with %s. The kernel or the CNI uses those", p)
 		}
 	}
 

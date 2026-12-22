@@ -208,7 +208,7 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 
 		switch {
 		case !errors.Is(err, io.EOF):
-			warnf("answer 1 to %d, or a name", len(options))
+			warnf("Type a number from 1 to %d, or a name", len(options))
 		case def != "":
 			return def, nil
 		default:
@@ -276,7 +276,7 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 			return def, nil
 		}
 
-		warnf("y or n, please")
+		warnf("Type y or n")
 	}
 }
 
@@ -306,7 +306,7 @@ func (p *prompter) letter(question, letters string) (string, error) {
 			return strings.ToLower(def), nil
 		}
 
-		warnf("%s, please", strings.Join(all, ", "))
+		warnf("Type one of %s", strings.ToLower(strings.Join(all, ", ")))
 	}
 }
 

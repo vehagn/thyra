@@ -153,11 +153,11 @@ func SplitAddress(address string) (host, port string, err error) {
 	}
 
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
-		return "", "", fmt.Errorf("zot's address %q: the port is a number, 1 to 65535", address)
+		return "", "", fmt.Errorf("%q needs a port from 1 to 65535", address)
 	}
 
 	if host == "" || strings.ContainsAny(host, "/ ") {
-		return "", "", fmt.Errorf("zot's address %q: want host or host:port", address)
+		return "", "", fmt.Errorf("%q is neither a host nor host:port", address)
 	}
 
 	return host, port, nil

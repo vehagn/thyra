@@ -193,13 +193,13 @@ func checkHostPrefix(v string) error {
 
 	switch {
 	case err != nil:
-		return errors.New("want an address with its prefix length, e.g. 192.168.1.20/24")
+		return errors.New("Type the address with its prefix length, e.g. 192.168.1.20/24")
 	case !p.Addr().Is4():
-		return errors.New("want an IPv4 address")
+		return errors.New("Type an IPv4 address")
 	case p.Bits() < 8 || p.Bits() > 30:
-		return errors.New("want a prefix length from /8 to /30")
+		return errors.New("The prefix length has to be from /8 to /30")
 	case p.Addr() == p.Masked().Addr():
-		return fmt.Errorf("%s is the network's own address: give a host's", p.Addr())
+		return fmt.Errorf("%s is the network's own address. Type the machine's", p.Addr())
 	}
 
 	return nil
@@ -210,11 +210,11 @@ func checkGateway(v string, address netip.Prefix) error {
 
 	switch {
 	case err != nil:
-		return errors.New("want an IPv4 address, e.g. 192.168.1.1")
+		return errors.New("Type an IPv4 address, e.g. 192.168.1.1")
 	case !address.Masked().Contains(a):
 		return fmt.Errorf("%s is outside %s", a, address.Masked())
 	case a == address.Addr():
-		return errors.New("that is the machine's own address")
+		return errors.New("That is the machine's own address")
 	}
 
 	return nil
@@ -223,12 +223,12 @@ func checkGateway(v string, address netip.Prefix) error {
 func checkAddrList(v string) error {
 	list := splitList(v)
 	if len(list) == 0 {
-		return errors.New("want at least one address")
+		return errors.New("Type at least one address")
 	}
 
 	for _, s := range list {
 		if _, err := netip.ParseAddr(s); err != nil {
-			return fmt.Errorf("%q is not an IP address", s)
+			return fmt.Errorf("%q isn't an IP address", s)
 		}
 	}
 
