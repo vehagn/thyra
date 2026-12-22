@@ -195,6 +195,27 @@ func TestStaticAddressAmongOthers(t *testing.T) {
 	wantNetworks(t, l.machines[1], "ceph, 10.10.10.102/24", "lan, 192.0.2.102/24")
 }
 
+// DHCP moves to the bridge as well. A machine with an address on another port has a document of
+// its own for it, which would have Talos go on asking for an address on lan.
+func TestOwnDHCPOfARunningCluster(t *testing.T) {
+	l := newRunningCluster(t, false, 2, 1)
+	l.edit("machineconfig/machines/node-2.yaml", "spec:\n", `spec:
+  patches:
+    - {apiVersion: v1alpha1, kind: LinkConfig, name: ceph, addresses: [{address: 10.10.10.33/24}]}
+    - {apiVersion: v1alpha1, kind: DHCPv4Config, name: lan}
+`)
+	l.git("commit", "-qam", "an address on ceph")
+	l.sync()
+
+	if _, err := l.askNetworks("", "y", "", "10.10.10.0/24", "", "", "", commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	l.sync()
+	wantNetworks(t, l.machines[0], "DHCP on br-lan", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44", "ceph, 10.10.10.101/24")
+	wantNetworks(t, l.machines[1], "DHCP on br-lan", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44", "ceph, 10.10.10.33/24")
+}
+
 // An address that the control planes share already isn't asked for, and has to move with lan.
 func TestSharedAddressOfARunningCluster(t *testing.T) {
 	l := newRunningCluster(t, false, 1, 1)
@@ -226,7 +247,7 @@ func TestNetworksOfARunningClusterRefused(t *testing.T) {
 		{"its document for lan has an MTU too", true, []string{"", "y", "nobody", "", ""}, func(l *lab) {
 			l.edit("machineconfig/machines/node-1.yaml", "      addresses:\n        - address: 192.0.2.11/24\n", "      mtu: 9000\n      addresses:\n        - address: 192.0.2.11/24\n")
 			l.git("commit", "-qam", "jumbo frames")
-		}, "says more than its address and gateway"},
+		}, "with more in it than we know how to move"},
 		{"no", false, []string{"n"}, func(*lab) {}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {

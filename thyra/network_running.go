@@ -52,7 +52,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 	}
 
 	for i, w := range machines {
-		if err := w.moveStatic(nets.list[0]); err != nil {
+		if err := w.moveLan(nets.list[0]); err != nil {
 			return false, err
 		}
 
@@ -149,23 +149,30 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 	return machines, nil
 }
 
-// moveStatic has the documents for a machine's static address written anew where the network
-// that it is on needs that: on its bridge, or without the DHCP that other machines use there.
-func (w *waitingMachine) moveStatic(lan *clusterNetwork) error {
+// moveLan has what a machine's own documents say of the network it is on written anew where the
+// networks need that. A static address goes to the bridge, or without the DHCP that other
+// machines use there. DHCP goes to the bridge with the document that every machine gets.
+func (w *waitingMachine) moveLan(lan *clusterNetwork) error {
 	s := staticOf(w.doc)
-	if s == nil || !lan.vms && !lan.dhcp {
+	if !lan.vms && (s == nil || !lan.dhcp) {
 		return nil
 	}
 
-	s.alias, s.mac, s.dns = lan.name, w.hw.lease.mac, nil // its DNS servers stay as they are
+	if s != nil {
+		s.alias, s.mac, s.dns = lan.name, w.hw.lease.mac, nil // its DNS servers stay as they are
+	}
+
 	rest := []yaml.Node{}
 
 	for _, p := range w.doc.Spec.Patches {
-		switch d := readNetPatch(&p); {
-		case !s.replaces(&p) || d.Kind == netconfig.ResolverKind:
+		d := readNetPatch(&p)
+		moves := d.Kind == netconfig.DHCPv4Kind && d.Name == lan.name || s != nil && s.replaces(&p) && d.Kind != netconfig.ResolverKind
+
+		switch {
+		case !moves:
 			rest = append(rest, p)
 		case !isPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.address.String():
-			return fmt.Errorf("%s has a %s for %s that says more than its address and gateway. Set up the networks by hand (see Networks in the README)", w.name(), d.Kind, d.Name)
+			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see Networks in the README)", w.name(), d.Kind, d.Name)
 		}
 	}
 
