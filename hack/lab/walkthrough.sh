@@ -103,22 +103,24 @@ until_it() {
 }
 # finish <name>: wait until it is over, and stop here if it failed.
 finish() {
-  local crashed
+  local crashed died='process exited with error signal.*|QEMU failed to start: [^,]*$'
   until is_over "$1"; do
     sleep 10
     show "$1"
     # A VM whose QEMU died never asks: stop now rather than wait for as long as thyra does.
-    crashed=$(lab_sudo grep -rl --include='*.log' "process exited with error signal" "$WALK_STATE" 2>/dev/null | head -1 || true)
-    [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -o 'process exited with error signal.*' "$crashed" | head -1)); not Thyra, run it again"
+    crashed=$(lab_sudo grep -rlE --include='*.log' "$died" "$WALK_STATE" 2>/dev/null | head -1 || true)
+    [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -oE "$died" "$crashed" | head -1)); not Thyra, run it again"
   done
   show "$1"
   [ "$(cat "$WALK_DIR/$1.exit")" = 0 ] || die "thyra $1 failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
 }
 # vm <address> <poweron|poweroff>: the power button of a VM, which its launcher has.
 vm() {
-  local port
-  port=$(lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM)) | .apiport')
-  curl -fsS --retry 10 --retry-connrefused -X POST "http://$LAB_GATEWAY:$port/$2"
+  local node
+  node=$(lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM))')
+  curl -fsS --retry 10 --retry-connrefused -X POST "http://$LAB_GATEWAY:$(yq .apiport <<< "$node")/$2"
+  # The launcher leaves the VM's TPM running, with its state locked for the one after it.
+  [ "$2" != poweroff ] || lab_sudo pkill -F "$(yq .tpmstatedir <<< "$node")/swtpm.pid" 2> /dev/null || true
   note "$1: $2"
 }
 # address <machine>: where its Machine says it is.
