@@ -1,0 +1,207 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/render"
+)
+
+// nodeNames are the machines to wait for: --nodes, else the answer to a question. With
+// machines in git already it asks how many more there are, none by default.
+func (b *bootstrapper) nodeNames() ([]string, error) {
+	if b.o.nodes != "" {
+		return parseNodes(b.o.nodes, nil)
+	}
+
+	have := make([]string, len(b.inv.Machines))
+	for i, m := range b.inv.Machines {
+		have[i] = m.Name
+	}
+
+	question, def := "How many machines, or their names (comma-separated)", "1"
+	if len(have) > 0 {
+		question, def = "How many more machines, or their names (comma-separated)", "0"
+	}
+
+	read := func(s string) ([]string, error) {
+		if s == "0" && len(have) > 0 {
+			return nil, nil
+		}
+
+		return parseNodes(s, have)
+	}
+
+	spec, err := b.p.askValid(question, def, func(s string) error {
+		_, err := read(s)
+
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	return read(spec)
+}
+
+var nodeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
+
+// parseNodes reads a count of machines, or their names. A count is node-1, node-2 and so
+// on, past the names in have.
+func parseNodes(spec string, have []string) ([]string, error) {
+	if n, err := strconv.Atoi(spec); err == nil {
+		if n < 1 || n > 64 {
+			return nil, fmt.Errorf("%d machines: 1 to 64, please", n)
+		}
+
+		names := make([]string, 0, n)
+
+		for i := 1; len(names) < n; i++ {
+			if name := fmt.Sprintf("node-%d", i); !slices.Contains(have, name) {
+				names = append(names, name)
+			}
+		}
+
+		return names, nil
+	}
+
+	var names []string
+
+	for n := range strings.SplitSeq(spec, ",") {
+		n = strings.TrimSpace(n)
+
+		switch {
+		case !nodeName.MatchString(n) || slices.Contains(names, n):
+			return nil, fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
+		case slices.Contains(have, n):
+			return nil, fmt.Errorf("%s is among the machines already", n)
+		}
+
+		names = append(names, n)
+	}
+
+	return names, nil
+}
+
+// settleRoles decides which of the machines that aren't in machines/ yet become control
+// planes, and says so before anything is built: a machine keeps its role until it is
+// reinstalled. Where there is something to choose, it asks how many control planes the
+// cluster should have in the end, so machines that come one at a time can become them too.
+func (b *bootstrapper) settleRoles(names []string) error {
+	var added []string
+
+	for _, n := range names {
+		if _, ok := b.inv.Machine(n); !ok {
+			added = append(added, n)
+		}
+	}
+
+	if len(added) == 0 {
+		return nil
+	}
+
+	have, machines := 0, len(b.inv.Machines)
+
+	for _, m := range b.inv.Machines {
+		if m.Role == render.RoleControlPlane {
+			have++
+		}
+	}
+
+	section("Roles")
+
+	// A lone machine is a control plane, and three are enough: between those is a choice.
+	if b.o.controlPlanes == 0 && have < 3 && machines+len(added) > 1 {
+		hintf("control planes run etcd, which goes on while most of them do: 3 survive losing one, 1 none.")
+		hintf("A machine keeps its role until it is reinstalled; the ones that aren't control planes are workers.")
+
+		def := have + newControlPlanes(have, machines, len(added), 0)
+
+		answer, err := b.p.askValid("Control planes in all, counting machines you add later", strconv.Itoa(def), func(s string) error {
+			return checkControlPlanes(s, have)
+		})
+		if err != nil {
+			return err
+		}
+
+		b.o.controlPlanes, _ = strconv.Atoi(answer)
+	}
+
+	add := newControlPlanes(have, machines, len(added), b.o.controlPlanes)
+	b.roles = make(map[string]string, len(added))
+
+	for i, n := range added {
+		b.roles[n] = v1alpha1.RoleWorker
+		if i < add {
+			b.roles[n] = v1alpha1.RoleControlPlane
+		}
+	}
+
+	sayRole(added[:add], "a control plane", "control planes")
+	sayRole(added[add:], "a worker", "workers")
+
+	switch total := have + add; {
+	case total == 2:
+		warnf("2 control planes stop when either does, which is worse than 1: add a third soon")
+	case total%2 == 0:
+		warnf("%d control planes survive losing %d, as %d do: an odd number is better", total, (total-1)/2, total-1)
+	}
+
+	return nil
+}
+
+func sayRole(names []string, one, many string) {
+	switch len(names) {
+	case 0:
+	case 1:
+		okf("%s is %s", ui.style(styleBold, names[0]), one)
+	default:
+		okf("%s are %s", ui.style(styleBold, strings.Join(names, ", ")), many)
+	}
+}
+
+// checkControlPlanes accepts how many control planes the cluster should have, when have are
+// there already.
+func checkControlPlanes(s string, have int) error {
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+
+	switch {
+	case err != nil || n < 1:
+		return errors.New("want a number: 1, 3 or 5")
+	case n < have:
+		return fmt.Errorf("there are %d already, and a control plane becomes a worker only by a reinstall", have)
+	case n == 2:
+		return errors.New("2 control planes stop when either does, which is worse than 1: 1 or 3")
+	case n%2 == 0:
+		return fmt.Errorf("%d control planes survive losing %d, as %d do: %d or %d", n, (n-1)/2, n-1, n-1, n+1)
+	}
+
+	return nil
+}
+
+// newControlPlanes is how many of the new machines become control planes, when the cluster
+// should have want in all. Without a want it is three once there are three machines, else
+// one, and never an even number: etcd with two members stops when either does, which is
+// worse than one.
+func newControlPlanes(have, machines, adding, want int) int {
+	if want > 0 {
+		return max(0, min(want-have, adding))
+	}
+
+	want = 1
+	if machines+adding >= 3 {
+		want = 3
+	}
+
+	add := max(0, min(want-have, adding))
+	if (have+add)%2 == 0 && add > 0 {
+		add--
+	}
+
+	return add
+}

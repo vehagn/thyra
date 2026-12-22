@@ -125,7 +125,8 @@ Every step is skipped when it is done already, so after an interruption you run 
 | `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`); `thyra hardware report` lists a machine's disks with its fields |
 | `--control-plane-workloads=false` | keep ordinary pods off control planes: `controlplane/scheduling.yaml`, which drops their NoSchedule taint, is left out |
 | `--zot here` or `--zot <host[:port]>` | a registry cache the machines pull through: [A registry cache](#a-registry-cache-thyra-zot) |
-| `--nodes 3` or `--nodes a,b,c`, `--controlplanes` | the machines to wait for; three control planes once there are three machines, else one (never two: etcd with two members stops when either does), the rest workers |
+| `--nodes 3` or `--nodes a,b,c` | the machines to wait for; the ones in `machines/` already are left as they are. Without it, bootstrap asks how many, or in a cluster that has machines how many more |
+| `--controlplanes 3` | how many control planes the cluster should have in all, counting machines you add later; the rest are workers, and a machine keeps its role until it is reinstalled. Without it, bootstrap asks where there is a choice, before it builds anything. The default is three once there are three machines, else one, and never two: etcd with two members stops when either does |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
 | `--yes`, `--no-push`, `--timeout 1h` | ask nothing (and push); commit but don't push, and leave Flux for a run after you have pushed; how long to wait for machines |
 | `--allow-unreachable-installer` | go on when this machine can't reach the installer's registry but the machines can; the installer must be there already |

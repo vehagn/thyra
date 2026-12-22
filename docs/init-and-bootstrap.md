@@ -108,9 +108,14 @@ flowchart TD
   fresh -- "no: it was all there" --> review[/show the settings found;<br/>go on with these? on a terminal/]
   review -- no --> edit([stop: edit cluster.yaml or context.yaml])
   review -- yes --> nodes
-  nodes[/How many machines, or their names<br/>--nodes; default 1/]
+  nodes[/How many machines, or their names; with machines<br/>in git: how many more<br/>--nodes; default 1, else none/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
-  nodes --> preview
+  nodes --> rolec{New machines, fewer than 3 control<br/>planes, and more than one machine in all?}
+  rolec -- "no: the lone machine is a control plane,<br/>a fourth or later one a worker" --> roles
+  rolec -- yes --> roleq[/Control planes in all, counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
+  roleq -- "even, or fewer than there are" --> roleq
+  roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
+  roles --> preview
   preview[/show the files the commit holds;<br/>commit it? d shows the diff/]
   preview -- no --> stopc[[stop: the changes stay staged]]
   preview -- yes --> commit
@@ -143,7 +148,7 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>commit; push? as above]
+  wait --> add[machines/name.yaml for each, with its role;<br/>endpoint = the first control plane;<br/>commit; push? as above]
   add --> install
   install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> hw["each machine this run enrolled: its hardware, read over the cluster's certificates<br/>(Talos opens no API before it has a config):<br/>system, CPU, memory, Secure Boot, disks and the one it installed on, links"]
@@ -182,6 +187,7 @@ flowchart TD
 ## A second run
 
 Both commands keep what is there and do what is missing. A second `thyra init` asks
-nothing and writes nothing new. A second `thyra bootstrap` commits nothing new, keeps the ISOs, finds every machine in
-`machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers. Run
-with more names in `--nodes`, it enrols only the new machines.
+nothing and writes nothing new. A second `thyra bootstrap` asks how many more machines there
+are (none, unless you say so). Without any it commits nothing new, keeps the ISOs, finds every
+machine in `machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers.
+With some, by number, by name or in `--nodes`, it enrols only those.

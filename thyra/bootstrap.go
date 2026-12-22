@@ -178,6 +178,8 @@ type bootstrapper struct {
 
 	inv    *render.Inventory
 	client *client
+	// roles are the roles settled for the machines this run adds, by name.
+	roles map[string]string
 	// enrolled are the machines this run enrolled: afterInstall reads their hardware.
 	enrolled []string
 	// synced is the commit afterInstall made, which Thyra here rolls out before the
@@ -194,6 +196,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	// asked how many machines there are.
 	names, err := b.nodeNames()
 	if err != nil {
+		return err
+	}
+
+	if err := b.settleRoles(names); err != nil {
 		return err
 	}
 
@@ -419,7 +425,7 @@ func (b *bootstrapper) done() {
 		"Your access, for 12 hours (thyra talosconfig|kubeconfig mints more):",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"Later changes: commit, push, `thyra plan`, then `thyra sync`",
-		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
+		"More machines: `thyra bootstrap` again asks for them, and enrols only those",
 	)
 
 	if !b.inv.Spec.Network.Static() {

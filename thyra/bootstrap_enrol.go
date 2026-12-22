@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -22,52 +21,6 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
-
-// nodeNames are the machines to wait for, from --nodes.
-func (b *bootstrapper) nodeNames() ([]string, error) {
-	spec := b.o.nodes
-	if spec == "" {
-		var err error
-		if spec, err = b.p.askValid("How many machines, or their names (comma-separated)", "1", func(s string) error {
-			_, err := parseNodes(s)
-
-			return err
-		}); err != nil {
-			return nil, err
-		}
-	}
-
-	return parseNodes(spec)
-}
-
-// parseNodes reads --nodes: a count, or names.
-func parseNodes(spec string) ([]string, error) {
-	if n, err := strconv.Atoi(spec); err == nil {
-		if n < 1 || n > 64 {
-			return nil, fmt.Errorf("%d machines: 1 to 64, please", n)
-		}
-
-		names := make([]string, n)
-		for i := range names {
-			names[i] = fmt.Sprintf("node-%d", i+1)
-		}
-
-		return names, nil
-	}
-
-	var names []string
-
-	for n := range strings.SplitSeq(spec, ",") {
-		n = strings.TrimSpace(n)
-		if !regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`).MatchString(n) || slices.Contains(names, n) {
-			return nil, fmt.Errorf("%q is not a machine name (lower case, digits and -), or is there twice", n)
-		}
-
-		names = append(names, n)
-	}
-
-	return names, nil
-}
 
 // sharedToken names the token of a --shared-iso.
 const sharedToken = "shared"
@@ -380,27 +333,9 @@ func sortByAddress(ms []Machine) {
 	})
 }
 
-// addMachines writes a Machine for each, sets the endpoint to the first control plane's
-// address if there is none, and commits.
+// addMachines writes a Machine for each, with the role settled for it, sets the endpoint to
+// the first control plane's address if there is none, and commits.
 func (b *bootstrapper) addMachines(ctx context.Context, names []string, found map[string]Machine) error {
-	cps := 0
-	for _, m := range b.inv.Machines {
-		if m.Role == render.RoleControlPlane {
-			cps++
-		}
-	}
-
-	add := newControlPlanes(cps, len(b.inv.Machines), len(names), b.o.controlPlanes)
-
-	roles := make(map[string]string, len(names))
-	for _, n := range names {
-		roles[n] = v1alpha1.RoleWorker
-		if add > 0 {
-			roles[n] = v1alpha1.RoleControlPlane
-			add--
-		}
-	}
-
 	// Their hardware and network are read once they are installed, over the cluster's
 	// own certificates (afterInstall): Talos opens no API while it waits for its config.
 	section("Machines in %s/machines", b.w.Path())
@@ -409,8 +344,7 @@ func (b *bootstrapper) addMachines(ctx context.Context, names []string, found ma
 
 	for _, n := range names {
 		m := found[n]
-		role := roles[n]
-
+		role := b.roles[n]
 		address := m.RemoteAddr
 
 		if role == v1alpha1.RoleControlPlane && firstCP == "" {
@@ -513,28 +447,6 @@ func (b *bootstrapper) staticAddresses(hw map[string]*machineHardware) error {
 	}
 
 	return nil
-}
-
-// newControlPlanes is how many of the new machines become control planes. --controlplanes
-// says how many there should be in all; by default three once there are three machines,
-// else one, and never an even number: etcd with two members stops when either does,
-// which is worse than one.
-func newControlPlanes(have, machines, adding, want int) int {
-	if want > 0 {
-		return max(0, min(want-have, adding))
-	}
-
-	want = 1
-	if machines+adding >= 3 {
-		want = 3
-	}
-
-	add := max(0, min(want-have, adding))
-	if (have+add)%2 == 0 && add > 0 {
-		add--
-	}
-
-	return add
 }
 
 var endpointLine = regexp.MustCompile(`(?m)^(\s*endpoint:)\s*.*$`)

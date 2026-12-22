@@ -93,8 +93,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint); =false keeps them for dedicated workers")
 
 	if full {
-		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); default 1")
-		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes there should be (default: 3 once there are three machines, else 1, never 2; the rest are workers)")
+		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); the ones in machines/ already are left as they are (default: asked; with --yes 1 for a new cluster, else none)")
+		fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in all, counting machines you add later (default: asked; with --yes 3 once there are three machines, else 1, never 2); the rest are workers")
 		fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 		fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
 		fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")

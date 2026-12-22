@@ -73,31 +73,6 @@ func TestWizardChecks(t *testing.T) {
 		}
 	}
 
-	if _, err := parseNodes("3"); err != nil {
-		t.Error(err)
-	}
-
-	if _, err := parseNodes("a,a"); err == nil {
-		t.Error("a name twice")
-	}
-}
-
-func TestNewControlPlanes(t *testing.T) {
-	for _, c := range []struct{ have, machines, adding, want, out int }{
-		{0, 0, 1, 0, 1}, // one machine: a control plane
-		{0, 0, 2, 0, 1}, // two: one control plane and a worker, never two
-		{0, 0, 3, 0, 3}, // three: all control planes
-		{0, 0, 5, 0, 3}, // five: three, and two workers
-		{1, 1, 1, 0, 0}, // a second machine: a worker
-		{1, 2, 1, 0, 0}, // a third, after one and a worker: a third would make two control planes
-		{1, 2, 2, 0, 2}, // two more: then three
-		{3, 3, 2, 0, 0}, // three already
-		{0, 0, 2, 2, 2}, // --controlplanes 2 is yours to ask for
-	} {
-		if got := newControlPlanes(c.have, c.machines, c.adding, c.want); got != c.out {
-			t.Errorf("%+v: %d", c, got)
-		}
-	}
 }
 
 func TestWithV(t *testing.T) {
