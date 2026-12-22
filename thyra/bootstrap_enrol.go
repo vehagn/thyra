@@ -245,7 +245,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 	found := map[string]Machine{} // name → machine
 	seen := map[string]bool{}
-	deadline := time.Now().Add(b.o.timeout)
+	start, explained := time.Now(), false
 
 	for len(found) < len(missing) {
 		pending, err := b.pending()
@@ -297,8 +297,12 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 		waiting.update("waiting for the machines to ask for a config: %d of %d %s", len(found), len(missing), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
 
-		if time.Now().After(deadline) {
+		if silent := time.Since(start); silent > b.o.timeout {
 			return fmt.Errorf("gave up after %s: %d of %d machines showed up (%s again goes on waiting)", b.o.timeout, len(found), len(missing), b.again())
+		} else if silent > 2*time.Minute && !explained {
+			explained = true
+
+			b.explainSilence(unnamed)
 		}
 
 		select {
@@ -315,6 +319,16 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	}
 
 	return nil
+}
+
+// explainSilence says why a machine that is on may not have asked. Thyra can't know: one that
+// an old install stops does nothing on the network, and only its screen says so.
+func (b *bootstrapper) explainSilence(names []string) {
+	warnf("nothing from %s yet. If it is on, its own screen says why:", strings.Join(names, ", "))
+	hintf("\"already installed to disk\": an old install stops it. Restart it, and choose Reset system disk in")
+	hintf("the boot menu, which waits 10 seconds: that wipes the disk with the old install. If it stops again,")
+	hintf("another disk has one too")
+	hintf("\"failed to download config\": it doesn't reach %s. Check its cable, and the firewall here", b.w.Context.Spec.Thyra.URL)
 }
 
 func (b *bootstrapper) pending() ([]Machine, error) {

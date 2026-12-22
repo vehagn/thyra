@@ -158,7 +158,7 @@ flowchart TD
   runit --> enrol
   enrol{Any machines left to enrol?}
   enrol -- no --> set
-  enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
+  enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout;<br/>after 2 minutes: say why one may be silent]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
   wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
   set{Machines that wait and<br/>aren't settled yet?}

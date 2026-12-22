@@ -72,6 +72,10 @@ look through the documents.
    boot from them. Each one asks Thyra for its config, presenting its token, and gets one
    to wait with ([Before a machine installs](#before-a-machine-installs)): it goes on
    running from its boot medium, with its disks as they were, and answers on its Talos API.
+   One with an old Talos on a disk stops before it asks, and says so on its own screen only:
+   after two minutes without a machine, bootstrap explains that. Restart it and choose
+   *Reset system disk* in the ISO's boot menu (*Reset Talos installation* on a machine
+   without UEFI), which wipes the disk with the old install.
 4. It shows each machine's hardware: system, CPU, memory, Secure Boot, the disks with what
    is on them, and the network ports. Then it asks what depends on that:
    - the disk to install on, by number, when the selector in `common/install.yaml` picks
