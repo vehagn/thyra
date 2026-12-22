@@ -39,7 +39,7 @@ func freePort(port string) string {
 func freePortSaid(port, what string) string {
 	free := freePort(port)
 	if free != port {
-		infof("Another program on this machine uses port %s, so %s gets %s", port, what, free)
+		infof("Another program on this machine uses port %s, so %s gets %s instead", port, what, free)
 	}
 
 	return free

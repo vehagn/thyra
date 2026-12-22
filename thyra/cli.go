@@ -29,11 +29,11 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 
 	return func() (*client, error) {
 		if *u == "" {
-			return nil, errors.New("set THYRA_URL or --url (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+			return nil, errors.New("we need Thyra's address for this. Run it in your cluster repository, or set --url (THYRA_URL)")
 		}
 
 		if *t == "" {
-			return nil, errors.New("set THYRA_ADMIN_TOKEN or --token (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+			return nil, errors.New("we need Thyra's admin token for this. Run it in your cluster repository, or set --token (THYRA_ADMIN_TOKEN)")
 		}
 
 		transport, err := clientTransport(*ca)
@@ -183,7 +183,7 @@ func cmdMachines(args []string) error {
 	printMachines(os.Stdout, list.Machines, time.Now())
 
 	for _, addr := range sortedKeys(list.Stopped) {
-		fmt.Printf("The machine at %s stopped %s: there is an old install on one of its disks\n", addr, ago(time.Now(), list.Stopped[addr]))
+		fmt.Printf("The machine at %s stopped %s, since there's an old install on one of its disks\n", addr, ago(time.Now(), list.Stopped[addr]))
 	}
 
 	return nil

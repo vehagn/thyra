@@ -152,7 +152,11 @@ func (g gitRepo) showStaged(paths ...string) error {
 // commitStaged commits files as they are staged, and leaves whatever else is staged where it
 // is. Whether the commit is signed is up to git's own settings.
 func (g gitRepo) commitStaged(message string, files ...string) error {
-	return g.interactive(append([]string{"--literal-pathspecs", "commit", "-q", "-m", message, "--"}, files...)...)
+	if err := g.interactive(append([]string{"--literal-pathspecs", "commit", "-q", "-m", message, "--"}, files...)...); err != nil {
+		return errors.New("git couldn't commit this, and says why above")
+	}
+
+	return nil
 }
 
 // pushed reports whether origin's branch has the commit checked out here.
@@ -179,7 +183,7 @@ func (g gitRepo) push(branch string) error {
 	f.flush()
 
 	if err != nil {
-		return fmt.Errorf("git push origin %s: %w", branch, err)
+		return fmt.Errorf("git couldn't push %s to origin, and says why above", branch)
 	}
 
 	return nil

@@ -30,7 +30,7 @@ type clusterCommand struct {
 
 func openCluster(ctx context.Context, opts *gitOptions) (*clusterCommand, error) {
 	if opts.secrets == "" {
-		return nil, errors.New("set --secrets (THYRA_SECRETS) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+		return nil, errors.New("we need the cluster's secrets for this. Run it in your cluster repository, or set --secrets (THYRA_SECRETS)")
 	}
 
 	bundle, err := secrets.LoadBundle(opts.secrets)

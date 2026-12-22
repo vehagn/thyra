@@ -53,7 +53,7 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 // planner builds the planner. Close the returned source when done.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
-		return nil, errors.New("set --repo (THYRA_REPO) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+		return nil, errors.New("we need to know which repository to follow. Run this in your cluster repository, or set --repo (THYRA_REPO)")
 	}
 
 	src := &source.Source{

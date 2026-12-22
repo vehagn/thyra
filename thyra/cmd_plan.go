@@ -416,11 +416,11 @@ func printInstallers(ctx context.Context, p *plan.Plan) {
 	for _, c := range checkPlanInstallers(ctx, p, false) {
 		switch {
 		case c.err != nil:
-			warnf("can't ask whether installer %s is there: %v", c.ref, c.err)
+			warnf("Can't check if the installer %s is there: %v", c.ref, c.err)
 		case !c.ok && c.reinstall:
-			warnf("%s reinstall from %s, which isn't there: thyra sync stops; %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
+			warnf("%s would install from %s, which isn't there, so thyra sync won't start. %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
 		case !c.ok:
-			warnf("installer %s (%s) isn't there: new machines and a TalosUpgrade need it; %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
+			warnf("The installer %s (%s) isn't there, though new machines and upgrades need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
 		}
 	}
 }

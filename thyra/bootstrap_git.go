@@ -64,12 +64,12 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		}
 
 		if message == "" {
-			return fmt.Errorf("stopped, and nothing is committed. The changes are staged (git restore --staged %s undoes that): run %s again to commit them",
+			return fmt.Errorf("stopped, and nothing is committed. The changes are still staged (you can undo that with git restore --staged %s). Run %s again to commit them",
 				strings.Join(paths, " "), b.again())
 		}
 
 		if err := b.g.commitStaged(message, files...); err != nil {
-			return err
+			return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 		}
 
 		okf("Committed: %s", ui.style(styleBold, message))
@@ -86,10 +86,10 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 	// Thyra here reads this checkout, so the machines need no push. Flux pulls from
 	// origin: before it starts, fluxCanPull asks again if the commit isn't there yet.
 	if b.p.interactive() {
-		hintf("Thyra reads this checkout, so nothing has to be pushed for the machines")
+		hintf("Thyra reads this checkout, so you don't need to push for the machines")
 
 		if b.cmd == bootstrapCommand && hasFlux(b.w) {
-			hintf("Flux pulls from origin. If it needs the push, you are asked again before it starts")
+			hintf("Flux pulls from origin, though we'll ask again before it starts")
 		}
 
 		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin?", false)
@@ -106,7 +106,7 @@ func (b *bootstrapper) pushBranch() error {
 	infof("git push origin %s", b.w.Branch())
 
 	if err := b.g.push(b.w.Branch()); err != nil {
-		return err
+		return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 	}
 
 	okf("Pushed %s", ui.style(styleBold, b.w.Branch()))
@@ -121,7 +121,7 @@ func (b *bootstrapper) fluxCanPull() (bool, error) {
 	branch := b.w.Branch()
 
 	if b.g.remoteURL() == "" {
-		warnf("Flux isn't started: it pulls this repository from a remote, and there is none yet.")
+		warnf("Flux isn't started yet, since it pulls this repository from a remote, and there's none.")
 		warnf("Add origin, push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
@@ -135,13 +135,13 @@ func (b *bootstrapper) fluxCanPull() (bool, error) {
 
 	if push && b.p.interactive() {
 		var err error
-		if push, err = b.p.yesNo("Flux needs this commit on origin. Push "+branch+" now?", true); err != nil {
+		if push, err = b.p.yesNo("Push "+branch+" to origin now? (Flux needs the commit there)", true); err != nil {
 			return false, err
 		}
 	}
 
 	if !push {
-		warnf("Flux isn't started. Push %s, then run thyra bootstrap again", branch)
+		warnf("Flux isn't started yet. Push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
 	}
@@ -166,7 +166,7 @@ func (b *bootstrapper) previewCommit(def string, files []string) (string, error)
 	}
 
 	if b.p.interactive() {
-		hintf("Enter takes the message in brackets. Or type your own")
+		hintf("Press Enter to use the message in brackets, or type your own")
 	}
 
 	for {

@@ -44,7 +44,7 @@ func TestNameLinksByCable(t *testing.T) {
 		"the one that Thyra talks over, then the list": {
 			looks: []look{{}, {}, {silent: true}, {silent: true}, {typed: "\n"}, {typed: "\nceph\n\n"}},
 			want:  map[string]string{"enp1s0": "ceph", "enp2s0": "lan"},
-			says:  "hilbert answers again. It reaches Thyra by enp2s0",
+			says:  "hilbert answers again. It reaches Thyra through enp2s0",
 		},
 		"a look that fails, and a link that took its time": {
 			looks: []look{{cables: map[string]bool{"enp3s0": true}}, {silent: true}, {typed: "\n\n\n\n"}},

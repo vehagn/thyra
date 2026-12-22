@@ -19,11 +19,17 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-const flashUsage = "usage: thyra node flash <name or image file> [disk]\n" +
-	"       thyra node flash <name> --in-place [--disk <disk on the machine>] [--confirm <disk>]\n" +
-	"  disk: disk4 on macOS (diskutil list external), /dev/sdb or /dev/disk/by-id/usb-... on Linux;\n" +
-	"  without it, thyra lists the external disks to pick from\n" +
-	"  --in-place: rewrite the boot medium of a machine in the cluster, through Kubernetes"
+const flashUsage = `usage: thyra node flash <name or image file> [disk]
+       thyra node flash <name> --in-place [--disk <disk>] [--confirm <disk>]
+
+Write a machine's boot ISO, or any other image, to a USB stick, an SD card, or an eMMC in an
+adapter, and read it back to make sure it's all there.
+
+  · If you don't name a disk, we list the external ones for you to pick from. You can also name
+    it yourself, e.g. disk4 on macOS (diskutil list external), or /dev/sdb or
+    /dev/disk/by-id/usb-... on Linux
+  · --in-place writes to the boot medium inside a machine in the running cluster, through a
+    privileged pod on its node. --disk is then a disk on that machine`
 
 // cmdFlash writes a machine's ISO (or any image file) to a boot medium and reads it back,
 // refusing internal, mounted and oversized disks and asking before it erases. Without a
@@ -31,9 +37,9 @@ const flashUsage = "usage: thyra node flash <name or image file> [disk]\n" +
 // With --in-place the medium stays in the machine (cmdFlashInPlace).
 func cmdFlash(args []string) error {
 	fs := flag.NewFlagSet("node flash", flag.ContinueOnError)
-	inPlace := fs.Bool("in-place", false, "write the boot medium inside a machine that runs in the cluster, through a privileged pod on its node")
-	onDisk := fs.String("disk", "", "with --in-place: the disk on the machine (mmcblk0, /dev/sda or a /dev/disk/by-id name); default the one disk holding a boot ISO")
-	confirm := fs.String("confirm", "", "with --in-place: the name of the disk it will erase, instead of typing it (for scripts)")
+	inPlace := fs.Bool("in-place", false, "write to the boot medium inside a machine in the running cluster, through a privileged pod on its node")
+	onDisk := fs.String("disk", "", "with --in-place, the disk on the machine, e.g. mmcblk0, /dev/sda, or a /dev/disk/by-id name (default: the one that holds a boot ISO)")
+	confirm := fs.String("confirm", "", "with --in-place, the name of the disk to erase, so that you don't have to type it (for scripts)")
 
 	args, err := parseArgs(fs, args)
 	if err != nil {
@@ -49,7 +55,7 @@ func cmdFlash(args []string) error {
 	}
 
 	if *onDisk != "" || *confirm != "" {
-		return errors.New("--disk and --confirm go with --in-place; for a disk on this machine, name it after the image")
+		return errors.New("--disk and --confirm only work with --in-place. For a disk on this machine, name it after the image")
 	}
 
 	if len(args) < 1 || len(args) > 2 {
@@ -90,16 +96,16 @@ func cmdFlash(args []string) error {
 	say("     %s  %s, %s", ui.style(styleDim, "disk"), d.name, d.label+", "+humanSize(d.bytes))
 
 	if !p.interactive() {
-		return errors.New("thyra node flash erases a disk: run it on a terminal, to confirm")
+		return fmt.Errorf("we need your OK to erase %s. Run it on a terminal", d.name)
 	}
 
-	answer, err := p.ask("Erase "+d.name+" and write the image to it? Type the disk's name to confirm", "")
+	answer, err := p.ask("Write the image to "+d.name+"? (Disk will be erased. Type its name to confirm)", "")
 	if err != nil {
 		return err
 	}
 
 	if strings.TrimPrefix(strings.TrimSpace(answer), "/dev/") != d.name {
-		hintf("nothing written")
+		infof("Stopped, and nothing was written")
 
 		return nil
 	}
@@ -108,18 +114,18 @@ func cmdFlash(args []string) error {
 		return err
 	}
 
-	s := begin("writing %s to %s", filepath.Base(image), d.name)
+	s := begin("Writing %s to %s", filepath.Base(image), d.name)
 	if _, err := flashStep("write", image, disk); err != nil {
-		s.fail("writing to %s", d.name)
+		s.fail("Couldn't write to %s", d.name)
 
 		return err
 	}
 
-	s.succeed("wrote %s to %s", filepath.Base(image), d.name)
+	s.succeed("Wrote %s to %s", filepath.Base(image), d.name)
 
-	s = begin("reading it back")
+	s = begin("Reading it back")
 	if _, err := flashStep("verify", image, disk); err != nil {
-		s.fail("%s doesn't hold what was written", d.name)
+		s.fail("What we read back from %s isn't what we wrote", d.name)
 
 		return err
 	}
@@ -135,7 +141,7 @@ func cmdFlash(args []string) error {
 		warnf("%v", err)
 	}
 
-	okf("%s can be removed", d.name)
+	okf("You can unplug %s now", d.name)
 
 	return nil
 }
@@ -149,12 +155,12 @@ func flashImage(arg string) (string, error) {
 
 	w, err := needWorkspace()
 	if err != nil {
-		return "", fmt.Errorf("%s: no such file, and %w", arg, err)
+		return "", fmt.Errorf("there's no file %s, and %w", arg, err)
 	}
 
 	matches, _ := filepath.Glob(w.File(workspace.ISODir, arg+"-v*.iso"))
 	if len(matches) == 0 {
-		return "", fmt.Errorf("no ISO for %s in %s: thyra node iso %s", arg, w.File(workspace.ISODir), arg)
+		return "", fmt.Errorf("there's no ISO for %s in %s. Build one with thyra node iso %s", arg, w.File(workspace.ISODir), arg)
 	}
 
 	slices.Sort(matches)
@@ -198,15 +204,14 @@ func pickDisk(p *prompter) (string, error) {
 	}
 
 	if len(options) == 0 {
-		return "", errors.New("no external disk here: plug in the USB stick, SD card or eMMC adapter, " +
-			"and run it again (or name the disk: " + strings.TrimPrefix(flashUsage, "usage: ") + ")")
+		return "", errors.New("found no external disk. Plug in the USB stick, SD card, or eMMC adapter, and run it again")
 	}
 
 	if !p.interactive() {
-		return "", errors.New("name the disk: " + strings.TrimPrefix(flashUsage, "usage: "))
+		return "", errors.New("name the disk to write to, as in thyra node flash <name or image file> <disk>")
 	}
 
-	return p.choose("Which disk? It is erased", options, options[0].name)
+	return p.choose("Write to which disk? (Disk will be erased)", options, options[0].name)
 }
 
 // sudoFirst asks for sudo's password before the spinners start, saying what it is for.
@@ -219,7 +224,7 @@ func sudoFirst() error {
 		return nil // sudo remembers you
 	}
 
-	hintf("writing to a disk needs root: sudo asks for your password (your login's, on this machine)")
+	hintf("Writing to a disk needs root, so sudo asks for your password on this machine")
 
 	cmd := exec.Command("sudo", "-v", "-p", "   "+ui.style(styleBold, "Password for sudo")+": ")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr

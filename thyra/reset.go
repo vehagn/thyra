@@ -23,21 +23,21 @@ import (
 
 const resetUsage = `usage: thyra reset [--scaffold] [--keep-keys=false] [--yes]
 
-Start this repository over, so that thyra init and thyra bootstrap begin from nothing
-again. What they left here moves to .thyra.reset-<time>/, which git ignores. Nothing is
-deleted: do that yourself once you are sure. Machines are not touched.
+Start over in this repository, so that thyra init and thyra bootstrap begin from scratch. What
+they left here is moved to .thyra.reset-<time>/, which git ignores. Nothing is deleted, so you can
+do that yourself once you don't need it any more. The machines aren't touched.
 
-  · the keys in .thyra/ stay, with the boot media and images made with them, unless you
-    say no when it asks, or give --keep-keys=false. It says first what new keys mean for
-    machines that know the old ones
-  · zot stops, when thyra runs it here
-  · with --scaffold, the Talos documents (machineconfig/), bootstrap/ and what init wrote
-    for Flux go too. thyra init and thyra bootstrap offer the same where they find those`
+  · The keys in .thyra/ are kept, as well as the boot media and images made with them, unless you
+    say no when we ask, or use --keep-keys=false. We first tell you what new keys mean for
+    machines that have the old ones
+  · zot is stopped if it runs on this machine
+  · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
+    Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
 
 func cmdReset(args []string) error {
 	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
-	documents := fs.Bool("scaffold", false, "the Talos documents (machineconfig/), bootstrap/ and what init wrote for Flux go too")
-	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (default: asked; with --yes they stay)")
+	documents := fs.Bool("scaffold", false, "also move the Talos documents (machineconfig/), bootstrap/, and what init wrote for Flux")
+	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (we ask if you leave this out, and with --yes they're kept)")
 	yes := fs.Bool("yes", false, "don't ask")
 
 	if _, err := parseArgs(fs, args); err != nil {
@@ -51,7 +51,7 @@ func cmdReset(args []string) error {
 
 	p := newPrompter(*yes)
 	if !p.yes && !p.interactive() {
-		return errors.New("reset: run it on a terminal, or pass --yes")
+		return errors.New("we need your OK to start over. Run it on a terminal, or pass --yes")
 	}
 
 	r := restart{documents: *documents, ask: true}
@@ -88,7 +88,7 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		return err
 	}
 
-	question, keep := "Keep these settings, or start over?", choice{"keep", "go on with these settings (to change one, press Ctrl-C and edit its file)"}
+	question, keep := "Keep these settings, or start over?", choice{"keep", "continue with these settings (to change one, press Ctrl-C and edit its file)"}
 
 	inv, broken := render.LoadInventory(w.ClusterDir())
 
@@ -99,7 +99,7 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		return broken
 	default:
 		warnf("%v", broken)
-		question, keep = "Stop here, or start over?", choice{"stop", "to fix that first"}
+		question, keep = "Stop here, or start over?", choice{"stop", "so that you can fix that first"}
 	}
 
 	pick, err := p.choose(question, []choice{
@@ -179,7 +179,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 				name = machines[0]
 			}
 
-			hintf("To use a machine again, wipe it first, while Thyra still knows it: %s", code("thyra node reset "+name+" --graceful=false --reboot"))
+			hintf("To use a machine again, first wipe it while Thyra still knows it, with %s", code("thyra node reset "+name+" --graceful=false --reboot"))
 		}
 	}
 
@@ -214,7 +214,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 			names[i] = d.Name()
 		}
 
-		hintf("Booted, but not installed yet: %s. Turn them off and on, and Thyra finds them again", strings.Join(names, ", "))
+		hintf("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), plural(len(names), "is", "are"), plural(len(names), "it", "them"))
 	}
 
 	return nil
@@ -231,7 +231,7 @@ func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
 	for _, k := range [][2]string{
 		{workspace.SecretsBundle, "The cluster's keys: you can't reach a cluster that has the old ones any more, only wipe it from the boot media"},
 		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there"},
-		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working. Thyra builds new ISOs for you to write"},
+		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working, so we build new ISOs for you to write"},
 	} {
 		if w.Has(k[0]) {
 			lost = append(lost, k[1])

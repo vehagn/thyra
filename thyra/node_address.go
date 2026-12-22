@@ -15,7 +15,11 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-const nodeAddressUsage = "usage: thyra node address <name> [<address>/<prefix length>] [--gateway <ip>] [--dns <ip,...>]"
+const nodeAddressUsage = `usage: thyra node address <name> [<address>/<prefix length>] [--gateway <ip>] [--dns <ip,...>]
+
+Give a machine in the cluster a static address. We suggest what it has from DHCP, and write what
+you choose into its file. Next, commit that and run thyra sync, which changes the network
+without a reboot.`
 
 // cmdNodeAddress gives a machine already in the cluster a static address: it reads what
 // DHCP gave it over the Talos API, asks, and writes the Talos documents into its Machine,
@@ -24,7 +28,7 @@ func cmdNodeAddress(args []string) error {
 	fs := flag.NewFlagSet("node address", flag.ContinueOnError)
 	gateway := fs.String("gateway", "", "its gateway (default: the one DHCP gave it)")
 	dns := fs.String("dns", "", "its DNS servers, comma-separated (default: the ones DHCP gave it)")
-	yes := fs.Bool("yes", false, "don't ask: take the arguments, else what DHCP gave it")
+	yes := fs.Bool("yes", false, "don't ask, and take the arguments, or else what DHCP gave it")
 
 	pos, err := parseArgs(fs, args)
 	if err != nil {
@@ -49,12 +53,12 @@ func cmdNodeAddress(args []string) error {
 
 	m, ok := inv.Machine(name)
 	if !ok {
-		return fmt.Errorf("no machine %s in %s/machines", name, w.Path())
+		return fmt.Errorf("there's no machine %s in %s/machines", name, w.Path())
 	}
 
 	ip, err := netip.ParseAddr(m.Address)
 	if err != nil {
-		return fmt.Errorf("%s has no address Thyra can reach it at (spec.address %q)", name, m.Address)
+		return fmt.Errorf("we need an IP address to reach %s at, and spec.address is %q", name, m.Address)
 	}
 
 	ctx, stop := signalContext()
@@ -62,7 +66,7 @@ func cmdNodeAddress(args []string) error {
 
 	l, err := installedLease(ctx, w, m, ip)
 	if err != nil {
-		return fmt.Errorf("reading %s's network over the Talos API: %w", name, err)
+		return fmt.Errorf("couldn't read %s's network over the Talos API: %w", name, err)
 	}
 
 	if len(pos) == 2 {
@@ -91,7 +95,7 @@ func cmdNodeAddress(args []string) error {
 	}
 
 	section("Static address for %s", name)
-	hintf("now %s on %s (%s), gateway %s", prefixString(l.address), l.link, l.mac, l.gateway)
+	hintf("It has %s on %s (%s) now, with gateway %s", prefixString(l.address), l.link, l.mac, l.gateway)
 
 	s, err := askStatic(newPrompter(*yes), name, l, nil)
 	if err != nil {
@@ -106,14 +110,14 @@ func cmdNodeAddress(args []string) error {
 	item(filepath.Join(w.Path(), render.MachinesFolder, name+".yaml"), fmt.Sprintf("%s on the link with MAC %s, gateway %s", s.address, s.mac, s.gateway))
 
 	if s.address.Addr() != ip && inv.Cluster.Endpoint != "" {
-		warnf("%s moves from %s: if cluster.yaml's endpoint (%s) names the old address, change it in the same commit", name, ip, inv.Cluster.Endpoint)
+		warnf("%s moves away from %s. If the endpoint in cluster.yaml (%s) uses that address, change it in the same commit", name, ip, inv.Cluster.Endpoint)
 	}
 
 	box("Next",
-		"Look it over, then commit it and apply it:",
+		"Take a look at it, then commit and apply it with",
 		"  `git commit -am \""+commitMessage(inv, "chore", "give "+name+" a static address")+"\"`",
 		"  `thyra sync`",
-		"Talos applies a network change without a reboot.")
+		"The machine changes its network without a reboot.")
 
 	return nil
 }

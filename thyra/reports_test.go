@@ -213,8 +213,8 @@ func TestSayStopped(t *testing.T) {
 	out := captureUI(t)
 
 	const (
-		old   = "The machine at 192.0.2.109 stopped: there is an old install on one of its disks"
-		order = "node-1 started from its boot medium, not from the disk it is installed on"
+		old   = "The machine at 192.0.2.109 stopped, since there's an old install on one of its disks"
+		order = "node-1 started from its boot medium instead of the disk it's installed on"
 	)
 
 	l.store.MarkStopped("192.0.2.109")
@@ -240,7 +240,7 @@ func TestSayStopped(t *testing.T) {
 		}
 
 		// It could be one of the cluster's at an address that Thyra doesn't know it by.
-		if n := strings.Count(out.String(), "If it is one of the cluster's machines, take the medium out"); n != step.old {
+		if n := strings.Count(out.String(), "If it's one of the cluster's machines, take the medium out"); n != step.old {
 			t.Errorf("step %d: said %d times not to wipe one of the cluster's, want %d:\n%s", i, n, step.old, out)
 		}
 	}

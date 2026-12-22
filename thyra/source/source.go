@@ -212,7 +212,7 @@ func (s *Source) open(ctx context.Context) error {
 	if err != nil {
 		os.RemoveAll(dir)
 
-		return fmt.Errorf("clone %s: %w", s.Repo, err)
+		return fmt.Errorf("couldn't clone %s: %w", s.Repo, err)
 	}
 
 	s.repo = r

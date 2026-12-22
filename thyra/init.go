@@ -24,18 +24,21 @@ import (
 
 const initUsage = `thyra init [folder] [flags]: start a cluster repository, or add Thyra to one
 
-Makes, in the folder's git checkout (git init or --clone first, when there is none):
-  .thyra/               this workstation's Context and the cluster's secrets, git-ignored
-  <path>/cluster.yaml   the Cluster, and Talos documents in common/, controlplane/, worker/
-  <flux path>/          with --flux-operator: the folder Flux syncs
-  infrastructure/tuppr/ with --tuppr and --flux-operator: tuppr, which upgrades Talos and
-                        Kubernetes, and its TalosUpgrade and KubernetesUpgrade
-and the secrets: the Talos bundle, Thyra's admin token, a private CA for Thyra's
-certificate, and Secure Boot keys (--secure-boot). Nothing is committed: look through
-<path>/, then run thyra bootstrap, which asks for what depends on the hardware.
+We set up the following in the folder's git checkout. If it isn't one yet, we run git init, or
+clone the repository you give with --clone.
 
-Where a cluster is set up already, it shows the settings and asks whether to keep them, the
-default, or to start over, and then whether the keys stay. With --yes it keeps what is there.
+  .thyra/               the settings for this machine and the cluster's secrets. Git ignores it
+  <path>/cluster.yaml   the cluster, with Talos documents in common/, controlplane/, and worker/
+  <flux path>/          the folder Flux syncs (with --flux-operator)
+  infrastructure/tuppr/ tuppr, which upgrades Talos and Kubernetes (with --tuppr and
+                        --flux-operator)
+
+The secrets are the Talos bundle, Thyra's admin token, a private CA for Thyra's certificate, and
+the Secure Boot keys (with --secure-boot). Nothing is committed yet. Take a look at <path>/
+before you run thyra bootstrap, which asks for what depends on the hardware.
+
+If there's already a cluster here, we show its settings, and ask if you want to keep them or start
+over. If you start over, we also ask if you want to keep the keys. With --yes, everything is kept.
 `
 
 func cmdInit(args []string) error {
@@ -55,10 +58,11 @@ func cmdInit(args []string) error {
 
 	if len(written) > 0 {
 		box("Next",
-			"1. Look through "+w.Path()+"/. If your machines need an extension to boot at all",
-			"   (firmware for a network card, say), add it to cluster.yaml now",
-			"2. Run `thyra bootstrap`. It commits, builds the boot ISOs, and asks about each",
-			"   machine once it has booted",
+			"Take a look at "+w.Path()+"/. If your machines need an extension to be able",
+			"to boot, e.g. firmware for a network card, add it to cluster.yaml now.",
+			"",
+			"Next, run `thyra bootstrap`. We then commit it, build the boot ISOs, and",
+			"go through each machine once it has booted.",
 		)
 	} else {
 		box("Next", "Run `thyra bootstrap`")
@@ -97,17 +101,17 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	}
 
 	if !created {
-		ignoredFlags(o, ".thyra/context.yaml is there already. Edit it instead", "thyra-url", "repo-url")
+		ignoredFlags(o, ".thyra/context.yaml is already there. Edit that instead", "thyra-url", "repo-url")
 	}
 
 	// The scaffold: the cluster's folder, and Flux's.
 	var written []string
 
 	if fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)) {
-		ignoredFlags(o, w.Path()+"/cluster.yaml is there already. Edit it instead",
+		ignoredFlags(o, w.Path()+"/cluster.yaml is already there. Edit that instead",
 			"name", "distribution", "cni", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
 			"installer", "flux-operator", "flux-path", "tuppr", "ntp", "install-disk", "control-plane-workloads", "advanced")
-		ignoredFlags(o, "the cluster is there already. Set up zot with thyra zot config instead", "zot")
+		ignoredFlags(o, "the cluster is already there. Set up zot with thyra zot config instead", "zot")
 	} else {
 		if !created {
 			infof("Using the existing .thyra/context.yaml (edit it to change its settings)")
@@ -141,7 +145,7 @@ func ignoredFlags(o *bootstrapOptions, how string, flags ...string) {
 	}
 
 	if len(given) > 0 {
-		warnf("Ignored %s: %s", strings.Join(given, ", "), how)
+		warnf("Ignored %s, since %s", strings.Join(given, ", "), how)
 	}
 }
 
@@ -150,7 +154,7 @@ func ignoredFlags(o *bootstrapOptions, how string, flags ...string) {
 func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 	if !g.isCheckout() {
 		if entries, err := os.ReadDir(g.dir); err == nil && len(entries) > 0 && o.clone != "" {
-			return fmt.Errorf("%s is not empty: clone into a new folder", g.dir)
+			return fmt.Errorf("%s isn't empty. Clone into a new folder instead", g.dir)
 		}
 
 		if err := os.MkdirAll(g.dir, 0o755); err != nil {
@@ -196,7 +200,7 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 			return err
 		}
 	default:
-		return fmt.Errorf("there is no branch %s: --new-branch creates it", o.branch)
+		return fmt.Errorf("there's no branch %s. Add --new-branch to create it", o.branch)
 	}
 
 	return nil
@@ -253,7 +257,7 @@ func ensureContext(p *prompter, g gitRepo, o *bootstrapOptions) (*workspace.Work
 	infof("Thyra uses branch %s of this checkout, and its folder %s", ui.style(styleBold, w.Branch()), ui.style(styleBold, w.Path()+"/"))
 
 	if repoURL == "" {
-		warnf("This repository has no remote yet. Add one, as a backup and for Flux to pull from: git remote add origin <url>")
+		warnf("This repository has no remote yet. Add one as a backup, and for Flux to pull from, with git remote add origin <url>")
 	}
 
 	return w, true, nil
@@ -305,7 +309,7 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 
 		if zotAddress(w, o) == "" {
 			o.zot = "here"
-			infof("%s, so Thyra builds the installer and keeps it in a registry cache (zot) on this machine. --installer picks another registry", why)
+			infof("%s, so we build the installer and keep it in a registry cache (zot) on this machine. Use --installer to pick another registry", why)
 		}
 
 		o.installer = zotAddress(w, o) + defaultInstallerPath(o)
@@ -328,19 +332,19 @@ func writeScaffold(p *prompter, w *workspace.Workspace, o *bootstrapOptions) ([]
 		v.Tuppr = &scaffold.Tuppr{}
 
 		if !o.flux {
-			infof("tuppr gets access to the Talos API. Without Flux you install tuppr yourself: tuppr.home-operations.com/quickstart")
+			infof("tuppr gets access to the Talos API. Without Flux, you need to install tuppr yourself (see tuppr.home-operations.com/quickstart)")
 		}
 	}
 
 	if o.flux {
 		repoURL := w.Context.Spec.Repository.URL
 		if repoURL == "" {
-			return nil, errors.New("--flux-operator needs the URL Flux fetches the repository from: add a remote (origin), or set --repo-url")
+			return nil, errors.New("--flux-operator needs to know where Flux can pull the repository from. Add a remote (origin), or set --repo-url")
 		}
 
 		syncURL := fluxURL(repoURL)
 		if syncURL != repoURL {
-			infof("Flux will pull from %s, not from %s. A private repository needs a token for that", syncURL, repoURL)
+			infof("Flux will pull from %s instead of %s. If the repository is private, Flux needs a token for that", syncURL, repoURL)
 		}
 
 		v.Flux = &scaffold.Flux{URL: syncURL, Branch: w.Branch(), Path: orDefault(o.fluxPath, "clusters/"+name)}
@@ -391,7 +395,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 	if !o.set["distribution"] && p.interactive() {
 		if o.distribution, err = p.choose("Which distribution?", []choice{
-			{distro.HeimdallOS, "HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so Thyra builds the installer here"},
+			{distro.HeimdallOS, "HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer here"},
 			{distro.Talos, "Talos Linux from Sidero Labs, with its Image Factory"},
 		}, o.distribution); err != nil {
 			return err
@@ -418,7 +422,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	if !o.set["addresses"] && p.interactive() {
 		if o.addresses, err = p.choose("How should the machines get their addresses?", []choice{
 			{v1alpha1.AddressesDHCP, "from your DHCP server, where you reserve one for each machine"},
-			{v1alpha1.AddressesStatic, "you give each machine its address during bootstrap, before it installs"},
+			{v1alpha1.AddressesStatic, "you give each machine its address during the bootstrap, before it installs"},
 		}, o.addresses); err != nil {
 			return err
 		}
@@ -429,13 +433,13 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	}
 
 	if !o.set["secure-boot"] {
-		if o.secureBoot, err = p.yesNo("Use Secure Boot with your own keys? (The machines then only boot what you have signed)", false); err != nil {
+		if o.secureBoot, err = p.yesNo("Use Secure Boot with your own keys? (The machines then only boot what you've signed)", false); err != nil {
 			return err
 		}
 	}
 
 	if !o.set["pqc"] && !w.Has(workspace.SecretsBundle) && keys.PQCSupported(o.talosVersion) {
-		hintf("Post-quantum certificates (ML-DSA-65) need talosctl 1.15 or later. etcd and Kubernetes stay on ECDSA")
+		hintf("Post-quantum certificates (ML-DSA-65) need talosctl 1.15 or later (etcd and Kubernetes stay on ECDSA)")
 
 		if o.pqc, err = p.yesNo("Use post-quantum certificates for the Talos API?", true); err != nil {
 			return err
@@ -443,11 +447,11 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 	}
 
 	if !o.set["zot"] && w.Context.Spec.Zot == nil && p.interactive() {
-		hintf("A registry cache (zot) keeps a copy of every image, so the machines download each one only once.")
-		hintf("If it is down, they pull straight from the registries")
+		hintf("A registry cache (zot) keeps a copy of every image, so the machines only download each one once.")
+		hintf("If it's down, they pull straight from the registries")
 
 		if o.ownInstaller() {
-			hintf("It can also hold the installer that Thyra builds. Then you don't need an account at a registry")
+			hintf("It can also hold the installer we build, so that you don't need an account at a registry")
 		}
 
 		cache, err := p.yesNo("Run a registry cache (zot) for the machines?", o.ownInstaller())
@@ -456,8 +460,8 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 
 		if cache {
-			hintf("Enter runs it on this machine, with podman or docker. For a NAS or another host, type its")
-			hintf("address: %s then writes a folder that runs it there", code("thyra zot bundle"))
+			hintf("Press Enter to run it on this machine, with podman or docker. For another host, e.g. a NAS, type its")
+			hintf("address instead. %s then makes a folder with all it needs there", code("thyra zot bundle"))
 
 			if o.zot, err = p.askValid("Where should it run? (here, or host[:port])", "here", checkZotAddress); err != nil {
 				return err
@@ -473,8 +477,8 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 			with += ", signed with your keys"
 		}
 
-		hintf("The installer is the image that machines install and upgrade Talos from. Thyra builds it")
-		hintf("%s, and pushes it to a registry of yours", with)
+		hintf("The installer is the image that machines install and upgrade Talos from. We build it")
+		hintf("%s, and push it to a registry of yours", with)
 
 		def := ""
 		if cache != "" {
@@ -493,7 +497,7 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 
 		switch {
 		case host == cache:
-			okf("Thyra keeps the installer in zot, and the machines pull it from there")
+			okf("We keep the installer in zot, and the machines pull it from there")
 		default:
 			if p.interactive() && !hasRegistryLogin(w, host) {
 				private, err := p.yesNo("Is that repository private? (The machines then need a login)", host == "ghcr.io")
@@ -575,7 +579,7 @@ func checkInstallerRepo(repo string, login bool) {
 		host, _, _ := strings.Cut(repo, "/")
 		s.fail("You can't push to %s yet", repo)
 		hintf("%s", truncate(err.Error(), 160))
-		warnf("Log in before you run thyra bootstrap, which pushes the installer there: docker login %s (or podman login %s)", host, host)
+		warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
 	} else {
 		s.succeed("You can push to %s", repo)
 	}
@@ -584,8 +588,8 @@ func checkInstallerRepo(repo string, login bool) {
 	case login:
 		okf("The machines pull it with the login in .thyra/%s", workspace.RegistryAuth)
 	case strings.HasPrefix(repo, "ghcr.io/"):
-		warnf("A new package on ghcr.io is private. Make it public in its settings once Thyra has pushed it,")
-		warnf("or give the machines a login: thyra talos registry-login ghcr.io")
+		warnf("New packages on ghcr.io are private. Make this one public in its settings once we've pushed it,")
+		warnf("or give the machines a login with thyra talos registry-login ghcr.io")
 	}
 }
 
@@ -600,7 +604,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			said = true
 
 			section("Secrets in .thyra/")
-			hintf("Back these up. Git ignores them")
+			hintf("Make sure to back these up, since git ignores them")
 		}
 
 		item(file, what)
@@ -623,9 +627,9 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 		made("cluster-secrets.yaml", what)
 	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
-		warnf("Ignored --pqc: .thyra/cluster-secrets.yaml is there already, and the machines trust its CA")
+		warnf("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
 	} else if has && !keys.PQCSupported(spec.Talos.Version) {
-		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, and Talos %s can't use those: set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys=false",
+		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys=false",
 			spec.Talos.Version, w.Path())
 	}
 
@@ -648,13 +652,13 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 	thyra := w.Context.Spec.Thyra
 	if thyra.TLS != "" && thyra.TLS != v1alpha1.TLSPrivateCA {
-		return fmt.Errorf("spec.thyra.tls is %q in %s, but Thyra's certificate only comes from a private CA now. Set it to %s",
+		return fmt.Errorf("spec.thyra.tls is %q in %s, though Thyra only takes a certificate from a private CA now. Set it to %s",
 			thyra.TLS, w.File(workspace.ContextFile), v1alpha1.TLSPrivateCA)
 	}
 
 	{
 		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
-			warnf("Ignored --key-type: the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
+			warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
 		}
 
 		host := ""
@@ -676,7 +680,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			return err
 		}
 
-		made("secureboot/", "Secure Boot signing keys. Machines that enrol them only boot what they have signed")
+		made("secureboot/", "Secure Boot signing keys. Machines that enrol them only boot what they've signed")
 	}
 
 	return nil

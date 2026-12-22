@@ -241,13 +241,13 @@ func TestNodeRemove(t *testing.T) {
 
 	refused("node-9", "no machine node-9")
 	refused("node-1", "the cluster's endpoint is node-1's own address, 192.0.2.11")
-	refused("node-3", "stopped: node-3 stays as it is", "n")
+	refused("node-3", "stopped. node-3 is left as it is", "n")
 
 	l.broken = "etcd"
 	refused("node-3", "etcd isn't healthy without node-3")
 
 	l.broken = "nodes"
-	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 stays as it is, since not every rollout gate passes") {
+	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 is left as it is, since not every rollout gate passes") {
 		t.Errorf("with a broken gate: %v", err)
 	}
 
@@ -257,7 +257,7 @@ func TestNodeRemove(t *testing.T) {
 	node2, node3 := l.machines[1], l.machines[2]
 	node2.address, node3.address = node3.address, node2.address
 
-	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 stays as it is, since it doesn't answer") {
+	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 is left as it is, since it doesn't answer") {
 		t.Errorf("with node-2 at its address: %v", err)
 	}
 
@@ -288,7 +288,7 @@ func TestNodeRemove(t *testing.T) {
 	// node-2, which is off for good.
 	node2.off = true
 
-	if err := byItself("node-2"); err == nil || !strings.Contains(err.Error(), "node-2 stays as it is, since it doesn't answer") {
+	if err := byItself("node-2"); err == nil || !strings.Contains(err.Error(), "node-2 is left as it is, since it doesn't answer") {
 		t.Errorf("a machine that is off, with --yes: %v", err)
 	}
 

@@ -56,7 +56,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		}
 
 		if _, err := os.Stat(path); err == nil {
-			infof("%s was built with other settings, so it is built again. Write the new one to the boot medium", filepath.Base(path))
+			infof("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
 		}
 
 		if _, err := buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path); err != nil {
@@ -72,7 +72,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 // them, and what git has for other machines is left to thyra sync.
 func (b *bootstrapper) startThyra(ctx context.Context) error {
 	if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
-		okf("Using the Thyra that runs at %s already", b.client.base)
+		okf("Using the Thyra that's already running at %s", b.client.base)
 
 		return nil
 	}
@@ -105,21 +105,21 @@ func (b *bootstrapper) startThyra(ctx context.Context) error {
 			log.Close()
 			cancel()
 
-			return fmt.Errorf("Thyra stopped (its log: %s): %w", log.Name(), err)
+			return fmt.Errorf("Thyra stopped: %w. Its log is in %s", err, log.Name())
 		case <-time.After(time.Second):
 		}
 
 		if time.Now().After(deadline) {
 			stop()
 
-			return fmt.Errorf("Thyra did not answer at %s (its log: %s)", b.client.base, log.Name())
+			return fmt.Errorf("Thyra didn't answer at %s. Its log is in %s", b.client.base, log.Name())
 		}
 	}
 
 	b.stopThyra = stop
 
-	okf("Thyra runs at %s until %s ends", ui.style(styleBold, b.w.Context.Spec.Thyra.URL), b.cmd)
-	hintf("Its log: %s", log.Name())
+	okf("Thyra is running at %s until %s is done", ui.style(styleBold, b.w.Context.Spec.Thyra.URL), b.cmd)
+	hintf("Its log is in %s", log.Name())
 
 	return nil
 }
@@ -178,25 +178,25 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 
 	// The machine that node replace has just wiped, or those that come back.
 	if b.o.reboot || !slices.ContainsFunc(names, func(n string) bool { return b.back[n] == nil }) {
-		infof("Boot %s from the same boot medium as before. No disk is touched until you have picked one", strings.Join(names, ", "))
-		hintf("If a machine doesn't start from it, the firmware may still try the wiped disk first: pick the medium")
-		hintf("in its boot menu. To write a new one: %s", code(strings.Join(flash, ", ")))
+		infof("Boot %s from the same boot medium as before. No disk is touched until you've picked one", strings.Join(names, ", "))
+		hintf("If a machine doesn't start from it, the firmware may still be trying the wiped disk. Pick the medium")
+		hintf("in its boot menu instead. To write a new one, use %s", code(strings.Join(flash, ", ")))
 
 		return
 	}
 
-	steps := []string{"In another terminal, write each ISO to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
-	if b.o.sharedISO {
-		steps[0] = "In another terminal, write the ISO to a boot medium (a USB stick,"
+	steps := []string{
+		"In another terminal, write " + plural(len(flash), "the ISO to a", "each ISO to its") + " boot medium (e.g. a USB stick,",
+		"an SD card, or an eMMC in an adapter) by running",
 	}
 
 	for _, f := range flash {
 		steps = append(steps, "  `"+f+"`")
 	}
 
-	steps = append(steps, "Then boot each machine from it. In the firmware's boot order, put the",
-		"disk you want to install on first: as long as that is empty, the machine",
-		"starts from the boot medium. No disk is touched until you have picked one.")
+	steps = append(steps, "Next, boot "+plural(len(names), "the", "each")+" machine from it. Put the disk you want to install on first",
+		"in the firmware's boot order. As long as that disk is empty, the machine",
+		"starts from the boot medium. No disk is touched until you've picked one.")
 	box("Your turn", steps...)
 }
 
@@ -283,7 +283,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 				}
 			case !seen[m.UUID]:
 				seen[m.UUID] = true
-				warnf("Ignored a machine at %s (UUID %s): its boot medium isn't for one of these machines", m.RemoteAddr, m.UUID)
+				warnf("Ignored a machine at %s (UUID %s), since its boot medium isn't for any of these", m.RemoteAddr, m.UUID)
 			}
 		}
 
@@ -304,7 +304,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		waiting.update("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit)
 
 		if silent := time.Since(start); silent > b.o.timeout {
-			return fmt.Errorf("gave up after %s: no sign of %s. Run %s again to go on waiting", shortly(b.o.timeout), strings.Join(unnamed, ", "), b.again())
+			return fmt.Errorf("gave up after %s with no sign of %s. Run %s again to keep waiting", shortly(b.o.timeout), strings.Join(unnamed, ", "), b.again())
 		} else if silent > 2*time.Minute && !explained && len(b.stopped) < len(unnamed) {
 			explained = true
 
@@ -330,11 +330,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 // explainSilence says why a machine that is on may not have asked, as far as Thyra can't know:
 // it can't be reached, or an ISO from an older Thyra keeps it from saying that it stopped.
 func (b *bootstrapper) explainSilence(names []string) {
-	warnf("Nothing from %s yet. If it is turned on, look at its screen. If that says:", strings.Join(names, ", "))
-	hintf("\"already installed to disk\": there is an old install on one of its disks, which stops it. Restart it,")
-	hintf("and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk with the old")
-	hintf("install. If it stops again, another disk has one too")
-	hintf("\"failed to download config\": it can't reach %s. Check its cable, and the firewall here", b.w.Context.Spec.Thyra.URL)
+	warnf("Nothing from %s yet. If it's turned on, take a look at its screen. If that says", strings.Join(names, ", "))
+	hintf("\"already installed to disk\", there's an old install on one of its disks. Restart it, and pick Reset")
+	hintf("system disk in the boot menu (it waits 10 seconds), which wipes the disk with the old install. If it")
+	hintf("stops again, another disk has one as well")
+	hintf("\"failed to download config\", it can't reach %s. Check its cable, and the firewall on this machine", b.w.Context.Spec.Thyra.URL)
 }
 
 // sayStopped says once of each machine that it stopped, why, and how to get it going.
@@ -345,18 +345,18 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 		}
 
 		if name := b.installedAt(addr); name != "" {
-			warnf("%s started from its boot medium, not from the disk it is installed on, and stopped there", name)
-			hintf("Take the medium out, or put the disk first in the firmware's boot order. Then restart it")
+			warnf("%s started from its boot medium instead of the disk it's installed on, and stopped there", name)
+			hintf("Take the medium out, or put the disk first in the firmware's boot order, before you restart it")
 
 			continue
 		}
 
-		warnf("The machine at %s stopped: there is an old install on one of its disks", addr)
-		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk")
-		hintf("with the old install. If it stops again, another disk has one too")
+		warnf("The machine at %s stopped, since there's an old install on one of its disks", addr)
+		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes the disk")
+		hintf("with the old install. If it stops again, another disk has one as well")
 
 		if len(b.inv.Machines) > 0 { // one of those may have another address on its boot medium
-			hintf("If it is one of the cluster's machines, take the medium out instead, and restart it")
+			hintf("If it's one of the cluster's machines, take the medium out instead, and restart it")
 		}
 	}
 
@@ -470,11 +470,11 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 
 		switch {
 		case l.link == "":
-			warnf("Couldn't read %s's network. Give it a static address later, with %s", w.name(), code("thyra node address "+w.name()))
+			warnf("Couldn't read %s's network. You can give it a static address later with %s", w.name(), code("thyra node address "+w.name()))
 
 			continue
 		case l.mac == "":
-			warnf("%s's network port has no MAC address to go by. Write its address into its file by hand (machines/README.md)", w.name())
+			warnf("%s's network port has no MAC address to go by, so write its address into its file by hand (see machines/README.md)", w.name())
 
 			continue
 		}
@@ -522,7 +522,7 @@ func setEndpoint(file, endpoint string) error {
 	}
 
 	if !endpointLine.Match(data) {
-		return fmt.Errorf("%s: no endpoint line to fill in: set spec.endpoint to %s", file, endpoint)
+		return fmt.Errorf("%s has no endpoint line for us to fill in. Set spec.endpoint to %s", file, endpoint)
 	}
 
 	data = endpointLine.ReplaceAll(data, []byte("${1} "+endpoint))

@@ -28,19 +28,22 @@ import (
 	"github.com/vehagn/thyra/thyra/zot"
 )
 
-const bootstrapUsage = `thyra bootstrap [folder] [flags]: bring up a cluster from nothing
+const bootstrapUsage = `thyra bootstrap [folder] [flags]: bring up a cluster from scratch
 
-Runs thyra init, which keeps the settings that are there unless you start over. Then, each
-step skipped when it is done already, so it can be run again after an interruption:
-  1. commits the folder and pushes it (with your git and its settings)
-  2. builds the boot ISOs (the Talos imager, in podman or docker) into .thyra/iso/
-  3. runs Thyra here, holding the secrets, and waits for the machines you boot
-  4. shows each machine's hardware, and asks which disk to install on and what else depends
-     on it. No disk is touched before you say yes
-  5. adds a Machine for each to <path>/machines/, commits and pushes
-  6. gives each machine its config, and they install
-  7. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
-Then Thyra stops: thyra node add brings more machines, and thyra sync applies changes.
+We start with thyra init, which keeps the settings that are already here unless you want to
+start over. Next, we
+
+  1. commit the folder, and push it if you want to (with your own git and its settings)
+  2. build the boot ISOs into .thyra/iso/ (with the Talos imager, in podman or docker)
+  3. run Thyra on this machine, and wait for the machines you boot
+  4. show the hardware of each machine, and ask which disk to install on, as well as what else
+     depends on the hardware. No disk is touched before you say yes
+  5. add a file for each machine to <path>/machines/, and commit it
+  6. hand each machine its config, so that it installs Talos
+  7. start etcd, wait for Kubernetes, and write .thyra/talosconfig and .thyra/kubeconfig
+
+If it's interrupted, you can run it again to continue. Steps that are already done are skipped.
+Once the cluster is up, use thyra node add for more machines, and thyra sync to apply changes.
 `
 
 // showSettings shows what thyra goes by where .thyra/context.yaml and cluster.yaml are there
@@ -74,9 +77,9 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 
 	cni := cniSummary(w)
 
-	addresses := "DHCP (reserve one per machine)"
+	addresses := "DHCP (reserve one for each machine)"
 	if spec.Network.Static() {
-		addresses = "static (asked for each machine)"
+		addresses = "static (we ask for each machine)"
 	}
 
 	machines := "none yet"
@@ -131,15 +134,15 @@ func cmdBootstrap(args []string) error {
 
 	if len(written) > 0 && p.interactive() {
 		box("Before the bootstrap",
-			"You can edit "+w.Path()+"/ now. If your machines need an extension",
-			"to boot at all (firmware for a network card, say), add it to",
-			"cluster.yaml. Bootstrap suggests the others, and asks for the",
-			"install disk, once it has seen each machine's hardware.",
+			"You can edit "+w.Path()+"/ before we start. If your machines need an",
+			"extension to be able to boot, e.g. firmware for a network card, add",
+			"it to cluster.yaml now. We suggest the other extensions, and ask for",
+			"the install disk, once we've seen the hardware of each machine.",
 		)
 
 		if ok, err := p.confirm("Start the bootstrap?"); err != nil || !ok {
 			if err == nil {
-				say("\nRun %s when you are ready.", code("thyra bootstrap"))
+				say("\nRun %s when you're ready.", code("thyra bootstrap"))
 			}
 
 			return err
@@ -303,7 +306,7 @@ func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 	}
 
 	section("Install")
-	hintf("Each machine gets its config, installs Talos and reboots")
+	hintf("%s machine gets its config, installs Talos, and reboots", plural(len(names), "The", "Each"))
 
 	return nil
 }
@@ -340,7 +343,7 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 
 	if status, err := zotGet(ctx, b.w, spec.Address, "/v2/", zot.MachineUser, pw, nil); err != nil || status != http.StatusOK {
 		warnf("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
-		hintf("%s writes a folder that runs it there", code("thyra zot bundle <folder>"))
+		hintf("To run it there, make a folder with all it needs with %s", code("thyra zot bundle <folder>"))
 
 		return nil
 	}
@@ -368,7 +371,7 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 	spec := &b.inv.Spec
 	if spec.Talos.Installer == "" {
 		section("Image Factory")
-		hintf("Telling it which extensions the machines need, so that it builds their installers")
+		hintf("We tell it which extensions the machines need, so that it can build their installers")
 
 		targets, err := installerTargets(b.inv)
 		if err != nil {
@@ -479,7 +482,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundl
 		return b.fluxCanPull()
 	}
 
-	hintf("The files in %s/ are applied once, in order of name. After that, what they installed is up to Flux or you", scaffold.BootstrapPath)
+	hintf("We apply the files in %s/ once, in order of name. After that, what they install is up to Flux or you", scaffold.BootstrapPath)
 
 	return a.applyFolder(ctx, dir)
 }
@@ -521,15 +524,15 @@ func (b *bootstrapper) record(ctx context.Context, names []string) error {
 
 			return ctx.Err()
 		case err != nil:
-			s.fail("Syncing %s: %v", list, err)
-			hintf("Try it again with %s", code("thyra sync "+strings.Join(mine, " ")))
+			s.fail("Couldn't sync %s: %v", list, err)
+			hintf("Try again with %s", code("thyra sync "+strings.Join(mine, " ")))
 		default:
-			s.succeed("%s in sync", list)
+			s.succeed("%s %s in sync", list, plural(len(mine), "is", "are"))
 		}
 	}
 
 	if len(others) > 0 {
-		infof("Git has changes for %s too. %s shows them, and %s applies them", strings.Join(others, ", "), code("thyra plan"), code("thyra sync"))
+		infof("Git also has changes for %s. Take a look at them with %s, and apply them with %s", strings.Join(others, ", "), code("thyra plan"), code("thyra sync"))
 	}
 
 	return nil
@@ -590,17 +593,20 @@ func (b *bootstrapper) done() {
 	okf("Cluster %s is up", ui.style(styleBold, b.inv.Cluster.Name))
 
 	box("Next",
-		"To use talosctl and kubectl for the next 12 hours (`thyra talosconfig` and",
-		"`thyra kubeconfig` make new files after that):",
+		"You can use talosctl and kubectl for the next 12 hours by running",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
-		"To change something: edit it, commit, `thyra plan`, then `thyra sync`",
-		"To add a machine: `thyra node add <name>`. `thyra node list` shows them all",
+		"After that, `thyra talosconfig` and `thyra kubeconfig` make new files.",
+		"",
+		"To change something, edit it and commit it. Then take a look at `thyra plan`,",
+		"and apply it with `thyra sync`.",
+		"",
+		"To add a machine, run `thyra node add <name>`. `thyra node list` shows them all.",
 	)
 
 	if !b.inv.Spec.Network.Static() {
 		box("Addresses",
-			"The machines got their addresses from DHCP, and have to keep them.",
-			"Reserve each one in your DHCP server, or make it static with",
+			"The machines got their addresses from DHCP, and need to keep them. Make",
+			"sure to reserve each one in your DHCP server, or make it static with",
 			"`thyra node address <name>`.",
 		)
 	}
@@ -608,23 +614,25 @@ func (b *bootstrapper) done() {
 	if z := b.w.Context.Spec.Zot; z != nil {
 		lines := []string{
 			"The machines pull their images through zot at " + z.Address + ".",
-			"If it is down they pull straight from the registries, which is slower,",
-			"but nothing stops.",
+			"If it's down, they pull straight from the registries instead, which is",
+			"slower, though nothing stops.",
 		}
 
 		if inZot(b.w, b.inv.Spec.Talos.Installer) {
 			lines = append(lines,
 				"",
 				"The installer is only in zot ("+b.inv.Spec.Talos.Installer+"),",
-				"so new machines and upgrades need it running: `thyra zot up`.",
+				"so make sure zot is running (`thyra zot up`) for new machines and upgrades.",
 			)
 		}
 
 		lines = append(lines,
 			"",
-			"To run zot elsewhere: `thyra zot bundle <folder> --address <host>` (a NAS,",
-			"say) or `thyra zot cluster --address <IP>` (in the cluster). Then push the",
-			"installer there with `thyra talos installer`, commit, and run `thyra sync`.",
+			"You can also run zot somewhere else, with",
+			"  `thyra zot bundle <folder> --address <host>` on another host, e.g. a NAS",
+			"  `thyra zot cluster --address <IP>` in the cluster",
+			"Next, push the installer there with `thyra talos installer`, commit, and run",
+			"`thyra sync`.",
 		)
 
 		box("Registry cache (zot)", lines...)
@@ -645,5 +653,5 @@ func cniSummary(w *workspace.Workspace) string {
 		}
 	}
 
-	return "Flannel and kube-proxy (Talos's own)"
+	return "Flannel with kube-proxy (the Talos default)"
 }

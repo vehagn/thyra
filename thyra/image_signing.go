@@ -29,12 +29,12 @@ func signImage(ctx context.Context, w *workspace.Workspace, ref string) error {
 	}
 
 	if made {
-		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key that signs your installers, and "+keys.ImageSigningPub+", which checks them. Back it up")
+		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key that signs your installers, and "+keys.ImageSigningPub+", which checks them. Make sure to back it up")
 	}
 
 	if inZot(w, ref) {
 		if err := trustInZot(ctx, w, &key.PublicKey); err != nil {
-			warnf("zot's web UI can't say whose signature it is yet: %v", err)
+			warnf("zot's web UI can't tell whose signature it is yet: %v", err)
 		}
 	}
 
@@ -121,8 +121,8 @@ func cmdSign(args []string) error {
 	}
 
 	if base == "" {
-		return errors.New("the machines install from the Image Factory, which signs its own installers: " +
-			"thyra signs the ones it builds, in spec.talos.installer")
+		return errors.New("the machines install from the Image Factory, which signs its own installers. " +
+			"We only sign the ones we build, which are in spec.talos.installer")
 	}
 
 	targets, err := installerTargets(inv)
@@ -148,13 +148,13 @@ func cmdSign(args []string) error {
 		if !ok {
 			missing++
 
-			warnf("%s isn't there: %s", ref, installerFix(ref))
+			warnf("%s isn't there. %s", ref, installerFix(ref))
 
 			continue
 		}
 
 		if err := signImage(ctx, w, ref); err != nil {
-			return fmt.Errorf("sign %s: %w", ref, err)
+			return fmt.Errorf("couldn't sign %s: %w", ref, err)
 		}
 
 		okf("Signed %s", ui.style(styleBold, ref))

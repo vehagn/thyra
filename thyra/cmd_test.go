@@ -18,6 +18,9 @@ func TestCapitalise(t *testing.T) {
 		"Already":                               "Already",
 		"is this the folder?.":                  "Is this the folder?",
 		"done it..":                             "Done it.",
+		"there's no machine node-9":             "There's no machine node-9",
+		"stopped. Nothing has changed":          "Stopped. Nothing has changed",
+		"cluster.yaml has no endpoint":          "cluster.yaml has no endpoint",
 	} {
 		if got := capitalise(in); got != want {
 			t.Errorf("capitalise(%q) = %q, want %q", in, got, want)

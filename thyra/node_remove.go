@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
@@ -24,23 +25,25 @@ import (
 
 const nodeRemoveUsage = `usage: thyra node remove <name> [flags]
 
-Take a machine out of the cluster for good. It checks that the cluster can do without it,
-and asks. Then the machine is drained, leaves etcd, is wiped and switches itself off, and
-its Kubernetes node and its Machine in git go. The other machines stay as they are.
+Take a machine out of the cluster for good. We first check that the cluster can do without it,
+and ask you to confirm. The machine is then drained, leaves etcd, wipes its system disk, and
+turns itself off. Lastly, we remove its Kubernetes node and its file in git. The other machines
+are left alone.
 
-  · a machine that doesn't answer can't be drained or wiped. The rest happens all the same,
-    so don't switch it on again with the system disk it has
-  · only its system disk is wiped: its other disks keep what is on them
-  · its token and boot ISO stay in .thyra/, and thyra node add uses them again
-  · run it again to go on after an interruption`
+  · A machine that doesn't answer can't be drained or wiped. We take it out anyway if you say
+    so, but make sure you don't start it from its old system disk again
+  · Only the system disk is wiped, so data on its other disks is kept
+  · Its token and boot ISO are kept in .thyra/, in case you want to add it back with
+    thyra node add
+  · If it's interrupted, you can run it again to continue`
 
 func cmdNodeRemove(args []string) error {
 	var o bootstrapOptions
 
 	fs := flag.NewFlagSet("node remove", flag.ContinueOnError)
-	fs.BoolVar(&o.yes, "yes", false, "don't ask; where only you can decide, stop")
+	fs.BoolVar(&o.yes, "yes", false, "don't ask, and stop where only you can decide")
 	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
-	fs.DurationVar(&o.timeout, "timeout", 30*time.Minute, "how long the machine may take to leave etcd, wipe its disk and switch itself off")
+	fs.DurationVar(&o.timeout, "timeout", 30*time.Minute, "how long the machine may take to leave etcd, wipe its disk, and turn itself off")
 
 	names, err := parseArgs(fs, args)
 	if err != nil {
@@ -80,7 +83,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 			return err
 		}
 	case !listed && fileExists(waiting):
-		okf("%s hadn't joined the cluster: it is no longer awaited", name)
+		okf("%s hadn't joined the cluster yet, and we no longer wait for it", name)
 
 		return os.RemoveAll(waiting)
 	default:
@@ -95,7 +98,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 	}
 
 	okf("%s is out of the cluster", ui.style(styleBold, name))
-	hintf("its token and boot ISO stay in .thyra/: %s uses them again", code("thyra node add "+name))
+	hintf("Its token and boot ISO are still in .thyra/. To add it back, run %s", code("thyra node add "+name))
 
 	return nil
 }
@@ -135,7 +138,7 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func(), error) {
 	m, ok := b.inv.Machine(name)
 	if !ok {
-		return nil, nil, fmt.Errorf("no machine %s in %s/%s (if Kubernetes still shows it: kubectl delete node %s)", name, b.w.Path(), render.MachinesFolder, name)
+		return nil, nil, fmt.Errorf("there's no machine %s in %s/%s. If Kubernetes still shows it, run kubectl delete node %s", name, b.w.Path(), render.MachinesFolder, name)
 	}
 
 	doc, err := b.ownFile(name)
@@ -147,12 +150,12 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 
 	if isControlPlane(m) {
 		if len(l.rest.ControlPlaneAddresses()) == 0 {
-			return nil, nil, fmt.Errorf("%s is the only control plane: without it there is no cluster (thyra node reset %s --graceful=false --reboot wipes it, and thyra bootstrap then starts a new cluster on it)", name, name)
+			return nil, nil, fmt.Errorf("%s is the only control plane, so there's no cluster without it. To start over, wipe it with thyra node reset %s --graceful=false --reboot, and then run thyra bootstrap", name, name)
 		}
 
 		// Everything that talks to Kubernetes would lose it, this command first.
 		if u, err := url.Parse(b.inv.Cluster.Endpoint); err == nil && m.Address != "" && u.Hostname() == m.Address {
-			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Set spec.endpoint in %s/%s to a virtual IP, or to another control plane's address, commit, and run thyra sync if %s still runs. Then try again",
+			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s/%s to a virtual IP, or to the address of another control plane, commit it, and run thyra sync if %s still runs. Then try again",
 				name, m.Address, b.w.Path(), render.ClusterFile, name)
 		}
 	}
@@ -186,7 +189,7 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 // dial connects to the machine itself, and asks its Talos version.
 func (l *leaver) dial(ctx context.Context) (err error) {
 	if l.m.Address == "" {
-		return errors.New("its Machine has no address")
+		return errors.New("there's no address for it in git")
 	}
 
 	l.node, l.version, err = rollout.Reach(ctx, l.runner.Machines, l.m)
@@ -194,9 +197,9 @@ func (l *leaver) dial(ctx context.Context) (err error) {
 	return err
 }
 
-// wiped is what a machine does once it is wiped.
-func (b *bootstrapper) wiped() string {
-	return map[bool]string{true: "reboots", false: "switches itself off"}[b.o.reboot]
+// silence is why a machine doesn't answer, for a message that says already that it doesn't.
+func silence(err error) string {
+	return strings.TrimPrefix(err.Error(), rollout.ErrNotReachable.Error()+": ")
 }
 
 // confirmLeave says what is about to happen to a machine and asks. Where the cluster isn't
@@ -206,45 +209,51 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 
 	if isControlPlane(l.m) {
 		if err := etcdHealthy(ctx, l.runner.Gates); err != nil {
-			return fmt.Errorf("etcd isn't healthy without %s, so it can't let %s go: %w", name, name, err)
+			return fmt.Errorf("etcd isn't healthy without %s, so %s has to stay: %w", name, name, err)
 		}
 	}
 
 	if l.silent != nil {
 		doubt = "it doesn't answer"
-		warnf("%s doesn't answer at %s: %v", name, orDefault(l.m.Address, "any address"), l.silent)
-		infof("it can't be drained or wiped so: if it still works, switch it on, or commit the address it has now (spec.address in %s), and run this again", b.machinePath(name))
-		infof("once it is out, don't start it from the system disk it has: Reset system disk, in its ISO's boot menu, wipes that")
+		warnf("%s doesn't answer%s: %s", name, prefixed(" at ", l.m.Address), silence(l.silent))
+		infof("It can't be drained or wiped like this. If it still works, turn it on, and run this again")
+		infof("If it has a new address, change spec.address in %s first, and commit it", b.machinePath(name))
+		infof("Once it's out, don't start it from its old system disk. To wipe that, boot its ISO, and pick Reset system disk")
 	} else {
-		okf("%s answers, with Talos %s", name, l.version)
+		okf("%s answers, and runs Talos %s", name, l.version)
 
 		if results := l.runner.Gates.Check(ctx, l.policy.Gates); !gates.AllOK(results) {
 			doubt = "not every rollout gate passes"
-			warnf("%s: %s", doubt, gates.Failing(results))
+			warnf("Not every rollout gate passes: %s", gates.Failing(results))
 		}
 
-		infof("it is drained, its system disk is wiped, and it %s", b.wiped())
-		infof("its other disks keep what is on them")
+		infof("We'll drain it and wipe its system disk, before it %s", map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
+		infof("Data on its other disks is kept")
 	}
 
 	if n := len(l.rest.ControlPlaneAddresses()); isControlPlane(l.m) {
-		infof("it leaves etcd, which goes on with %d member(s)%s", n, map[bool]string{true: ", and stops when either does"}[n == 2])
+		infof("It leaves etcd, which continues with %d %s%s", n, plural(n, "member", "members"), map[bool]string{true: " (and stops if either of them does)"}[n == 2])
 	}
 
-	infof("its Kubernetes node and its Machine in git go")
+	infof("Its Kubernetes node and its file in git will be removed")
 
 	switch {
 	case b.o.yes && doubt == "":
 		return nil
 	case b.o.yes:
-		return fmt.Errorf("%s stays as it is, since %s: without --yes you can say that it goes all the same", name, doubt)
+		return fmt.Errorf("%s is left as it is, since %s. Run it without --yes to take it out anyway", name, doubt)
 	case !b.p.interactive():
-		return fmt.Errorf("%s stays as it is without a yes: run it on a terminal, or pass --yes", name)
+		return fmt.Errorf("we need your OK to take %s out of the cluster. Run it on a terminal, or pass --yes", name)
 	}
 
-	ok, err := b.p.yesNo("Take "+name+" out of the cluster?", false)
+	question := "Take " + name + " out of the cluster? (Its system disk will be wiped)"
+	if l.silent != nil {
+		question = "Take " + name + " out of the cluster anyway?"
+	}
+
+	ok, err := b.p.yesNo(question, false)
 	if err == nil && !ok {
-		err = fmt.Errorf("stopped: %s stays as it is", name)
+		err = fmt.Errorf("stopped. %s is left as it is", name)
 	}
 
 	return err
@@ -292,7 +301,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	name := l.m.Name
 
 	if limit := time.Duration(l.policy.DrainTimeout); *l.policy.Drain {
-		s := begin("draining %s: its pods move to other machines %s", name, ui.style(styleDim, "(up to "+limit.String()+")"))
+		s := begin("Draining %s. Its pods move to other machines %s", name, ui.style(styleDim, "(up to "+shortly(limit)+")"))
 
 		_, err := l.runner.Drain(ctx, name, limit)
 
@@ -304,11 +313,11 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 		case err == nil:
 			s.succeed("%s is drained", name)
 		default:
-			s.fail("%v", err)
+			s.fail("%s", capitalise(err.Error()))
 
-			ok, askErr := b.p.yesNo("Wipe "+name+" all the same? What runs there stops at once", false)
+			ok, askErr := b.p.yesNo("Wipe "+name+" anyway? (The pods still running there stop at once)", false)
 			if askErr != nil || !ok {
-				return errors.Join(askErr, fmt.Errorf("%s isn't drained, and stays: kubectl uncordon %s lets pods run there again", name, name))
+				return errors.Join(askErr, fmt.Errorf("%s isn't drained, so it stays in the cluster. To let pods run there again, run kubectl uncordon %s", name, name))
 			}
 		}
 	}
@@ -319,12 +328,13 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	}
 
 	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: b.o.reboot}); err != nil {
-		return fmt.Errorf("reset %s: %w", name, err)
+		return fmt.Errorf("couldn't reset %s: %w", name, err)
 	}
 
-	err := stops(ctx, l.node, name+" stops, wipes its disk and "+b.wiped(), b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second))
+	err := stops(ctx, l.node, name+" is wiped and "+map[bool]string{true: "restarting", false: "turned off"}[b.o.reboot],
+		b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second))
 	if err != nil {
-		return fmt.Errorf("%w (its console says why, and so does talosctl dmesg; thyra node reset %s --graceful=false wipes it as it is)", err, name)
+		return fmt.Errorf("%w. Its screen and talosctl dmesg should say why. To wipe it as it is, run thyra node reset %s --graceful=false", err, name)
 	}
 
 	return nil
@@ -381,7 +391,7 @@ func (l *leaver) leaveEtcd(ctx context.Context) error {
 func (b *bootstrapper) ownFile(name string) (*v1alpha1.Machine, error) {
 	doc, err := readMachine(machineFile(b.w.ClusterDir(), name))
 	if err != nil || doc.Metadata.Name != name {
-		return nil, fmt.Errorf("%s has to be in a file of its own, %s: %w", name, b.machinePath(name), cmp.Or(err, errors.New("another machine is in that")))
+		return nil, fmt.Errorf("%s needs a file of its own, %s: %w", name, b.machinePath(name), cmp.Or(err, errors.New("there's another machine in it")))
 	}
 
 	return doc, nil

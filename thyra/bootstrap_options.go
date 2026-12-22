@@ -68,34 +68,34 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra follows (default: the checked-out one, or main)")
-	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what is checked out")
-	fs.StringVar(&o.path, "path", workspace.DefaultPath, "folder in the repository for cluster.yaml and the Talos documents")
-	fs.StringVar(&o.repoURL, "repo-url", "", "URL Flux fetches the repository from (default: origin's)")
+	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what's checked out")
+	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents")
+	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
-	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos: heimdallos (HeimdallOS, a community fork of Talos Linux with the same API; it has no Image Factory, so thyra builds its installer and keeps it in --installer, else in zot here) or talos (Talos Linux, from Sidero Labs)")
-	fs.StringVar(&o.cni, "cni", "cilium", "the cluster's CNI: cilium (bootstrap/10-cilium.yaml installs it once, and it replaces kube-proxy) or flannel (Talos's own, with kube-proxy)")
-	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how machines get their addresses: dhcp (reserve one per machine in your DHCP server) or static (bootstrap asks each machine's address before it installs, and writes it into its Machine)")
-	fs.StringVar(&o.talosVersion, "talos-version", "", "Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
-	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release the schematic's official extensions come from (default: the Talos version; with --distribution heimdallos: "+distro.DefaultHeimdallOSExtensions+")")
-	fs.StringVar(&o.arch, "arch", "amd64", "amd64 or arm64")
-	fs.StringVar(&o.thyraURL, "thyra-url", "", "where machines reach Thyra (default https://<this machine's address>:8443)")
-	fs.BoolVar(&o.secureBoot, "secure-boot", false, "Secure Boot with signing keys of your own: thyra makes the keys and signs the boot ISOs and the installer with them (the installer goes to --installer, else to zot here)")
-	fs.StringVar(&o.installer, "installer", "", "registry repository for your own Talos installer, the image machines install and upgrade Talos from, in any OCI registry, e.g. ghcr.io/you/talos-installer (no tag: the Talos version is the tag). With --secure-boot the installer is signed with your keys and needs a repository: with --zot it defaults to <zot>/talos/installer. Without it, machines use the Image Factory's")
+	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")
+	fs.StringVar(&o.cni, "cni", "cilium", "the network between pods, either cilium (which bootstrap/10-cilium.yaml installs once, and also replaces kube-proxy) or flannel (with kube-proxy, as Talos does by default)")
+	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how the machines get their addresses, either dhcp (reserve one for each machine in your DHCP server) or static (we ask for each machine's address before it installs)")
+	fs.StringVar(&o.talosVersion, "talos-version", "", "the Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
+	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the Talos version for Talos Linux)")
+	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, amd64 or arm64")
+	fs.StringVar(&o.thyraURL, "thyra-url", "", "where the machines can reach Thyra (default: https://<this machine's address>:8443)")
+	fs.BoolVar(&o.secureBoot, "secure-boot", false, "use Secure Boot with your own keys. We make the keys, and sign the boot ISOs and the installer with them (the installer goes to --installer, or else to zot on this machine)")
+	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the Talos version becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
 	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
-	fs.StringVar(&o.fluxPath, "flux-path", "", "folder Flux syncs (default clusters/<name>)")
-	fs.BoolVar(&o.tuppr, "tuppr", false, "let tuppr (github.com/home-operations/tuppr) upgrade Talos and Kubernetes: grant it the Talos API, and with --flux-operator install it with a TalosUpgrade and a KubernetesUpgrade")
-	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "Kubernetes version new machines get, written into cluster.yaml")
-	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) the machines pull every image through: here (this machine; thyra bootstrap runs it), or host[:port] of the host that will run it (thyra zot bundle). Without it, the machines pull straight from the registries")
-	fs.StringVar(&o.keyType, "key-type", "", "key of a new private CA and of the certificates it signs (Thyra's, zot's): ecdsa-p384 (default, as Talos makes its own CAs) or ecdsa-p256")
-	fs.BoolVar(&o.pqc, "pqc", false, "post-quantum Talos API: its CA, and every certificate it signs, ML-DSA-65 (Talos 1.15 and later; etcd and Kubernetes stay ECDSA). The default from Talos 1.15 on; --pqc=false for the classic P-384 CA")
-	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default and confirm every step")
-	fs.BoolVar(&o.advanced, "advanced", false, "ask, too, what is otherwise written with defaults: Talos, extensions and Kubernetes versions, architecture, NTP servers, install disk, workloads on control planes, key type")
-	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "NTP servers for every machine, comma-separated (common/time.yaml)")
-	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk machines install onto and wipe, a Talos CEL disk selector (common/install.yaml). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with --yes it stops")
-	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint); =false keeps them for dedicated workers")
+	fs.StringVar(&o.fluxPath, "flux-path", "", "the folder Flux syncs (default: clusters/<name>)")
+	fs.BoolVar(&o.tuppr, "tuppr", false, "let tuppr (github.com/home-operations/tuppr) upgrade Talos and Kubernetes. It gets access to the Talos API, and Flux installs it if you use --flux-operator")
+	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "the Kubernetes version that new machines get")
+	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) that the machines pull every image through, either here (thyra bootstrap runs it on this machine) or the host[:port] that will run it (see thyra zot bundle). Without it, the machines pull straight from the registries")
+	fs.StringVar(&o.keyType, "key-type", "", "the key type for a new private CA, which signs Thyra's and zot's certificates, either ecdsa-p384 (default, as Talos uses) or ecdsa-p256")
+	fs.BoolVar(&o.pqc, "pqc", false, "use post-quantum certificates (ML-DSA-65) for the Talos API, though etcd and Kubernetes stay on ECDSA. It's the default from Talos 1.15, and --pqc=false gives you ECDSA P-384 instead")
+	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and confirm every step")
+	fs.BoolVar(&o.advanced, "advanced", false, "also ask for what we otherwise fill in with defaults: the versions, architecture, NTP servers, install disk, workloads on control planes, and key type")
+	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "the NTP servers for every machine, comma-separated (common/time.yaml)")
+	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). If it doesn't match exactly one disk on a machine, we ask you to pick one, or stop with --yes")
+	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "let control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint). Use =false if you'll have dedicated workers")
 
 	if full {
-		fs.StringVar(&o.nodes, "nodes", "", "machine names, comma-separated, or how many (node-1, node-2, ...); the ones in machines/ already are left as they are (default: asked; with --yes 1 for a new cluster, else none)")
+		fs.StringVar(&o.nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
 		controlPlanesFlag(fs, o)
 		enrolFlags(fs, o)
 	}
@@ -106,14 +106,14 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 // enrolFlags are the flags of every command that brings machines: thyra bootstrap, node add
 // and node replace.
 func enrolFlags(fs *flag.FlagSet, o *bootstrapOptions) {
-	fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
+	fs.BoolVar(&o.sharedISO, "shared-iso", false, "use one ISO, with one token, for every machine. They're named in the order of their addresses")
 	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
-	fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "go on when this machine can't reach the installer's registry but the machines can (the installer must be there already)")
+	fs.BoolVar(&o.unreachableInstaller, "allow-unreachable-installer", false, "continue even if this machine can't reach the installer's registry, as long as the machines can (the installer has to be there already)")
 	fs.DurationVar(&o.timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
 }
 
 func controlPlanesFlag(fs *flag.FlagSet, o *bootstrapOptions) {
-	fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in all, counting machines you add later (default: asked; with --yes 3 once there are three machines, else 1, never 2); the rest are workers")
+	fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in total, counting the machines you'll add later. The rest become workers (we ask if you leave this out, and with --yes it's 3 once there are three machines, or else 1)")
 }
 
 func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error {
@@ -128,7 +128,7 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 	case 1:
 		o.folder = pos[0]
 	default:
-		return errors.New("name one folder")
+		return errors.New("there can only be one folder")
 	}
 
 	o.set, o.explicit = map[string]bool{}, map[string]bool{}
@@ -157,11 +157,11 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 	}
 
 	if o.cni != cniCilium && o.cni != cniFlannel {
-		return fmt.Errorf("--cni %q: want %s or %s", o.cni, cniCilium, cniFlannel)
+		return fmt.Errorf("--cni is %q, and has to be %s or %s", o.cni, cniCilium, cniFlannel)
 	}
 
 	if o.addresses != v1alpha1.AddressesDHCP && o.addresses != v1alpha1.AddressesStatic {
-		return fmt.Errorf("--addresses %q: want %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
+		return fmt.Errorf("--addresses is %q, and has to be %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
 	}
 
 	o.versionDefaults()

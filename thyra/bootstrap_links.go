@@ -61,9 +61,9 @@ var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,14}$`)
 func checkAlias(v string, taken []string) error {
 	switch {
 	case !aliasPattern.MatchString(v):
-		return errors.New("Use up to 15 lower-case letters, digits, - and _, starting with a letter")
+		return errors.New("Use up to 15 lower-case letters, digits, -, and _, starting with a letter")
 	case slices.Contains(taken, v):
-		return fmt.Errorf("%s is taken already", v)
+		return fmt.Errorf("%s is already taken", v)
 	}
 
 	for _, p := range []string{"eth", "en", "wl", "ww", "lo", "bond", "br", "veth", "cilium", "lxc", "vxlan", "flannel", "kube", "dummy", "tun", "tap"} {
@@ -152,10 +152,10 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 	var buf strings.Builder
 
-	buf.WriteString("# Names of your own for the machines' network ports, by where each sits (its PCI bus\n")
-	buf.WriteString("# path), so every machine built the same gets the same ones: use them in place of\n")
-	buf.WriteString("# Talos's names (enp1s0) in LinkConfig, VIPs and the like. Written by Thyra from\n")
-	buf.WriteString("# " + name + "'s hardware; a machine without a port here just doesn't get the name.\n")
+	buf.WriteString("# Your names for the machines' network ports, by where each one sits (its PCI bus path), so\n")
+	buf.WriteString("# machines with the same hardware get the same names. Use them instead of Talos's own names\n")
+	buf.WriteString("# (e.g. enp1s0) in LinkConfig, VIPs, and the like. Thyra wrote this from " + name + "'s hardware.\n")
+	buf.WriteString("# A machine without one of these ports just doesn't get the name.\n")
 
 	for i, l := range common {
 		if i > 0 {
@@ -188,7 +188,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 			def = "lan"
 		}
 
-		name, err := b.p.askValid("What should "+l.Name+" be called? (e.g. lan, ceph)", def, func(v string) error {
+		name, err := b.p.askValid("What should "+l.Name+" be called? (e.g. lan or ceph)", def, func(v string) error {
 			if v == l.Name {
 				return nil
 			}
@@ -214,10 +214,10 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	}
 
 	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
-	hintf("same hardware get the same names. Enter takes the name in brackets")
+	hintf("same hardware get the same names. Press Enter to use the name in brackets")
 
 	if len(hw.report.Links) > 1 {
-		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra")
+		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra alone")
 	}
 
 	for len(hw.report.Links)-len(asked) > 1 {
@@ -267,7 +267,7 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 
 			if silent == 2 { // a single look may fail for another reason
 				fmt.Fprintln(b.p.out)
-				warnf("%s doesn't answer. If you pulled out the cable that it reaches Thyra by, plug it back in", w.name())
+				warnf("%s doesn't answer. If you pulled out the cable it reaches Thyra through, plug it back in", w.name())
 				fmt.Fprint(b.p.out, question)
 			}
 
@@ -280,7 +280,7 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 			fmt.Fprintln(b.p.out)
 
 			if i := slices.IndexFunc(links, func(l hardware.Link) bool { return l.Name == w.hw.lease.link }); i >= 0 && !asked[links[i].Name] {
-				okf("%s answers again. It reaches Thyra by %s", w.name(), links[i].Name)
+				okf("%s answers again. It reaches Thyra through %s", w.name(), links[i].Name)
 
 				return &links[i], nil
 			}

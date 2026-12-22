@@ -95,11 +95,11 @@ ask for them, and applies later commits one machine at a time.
 In a cluster repository (a folder with .thyra/) the commands need no flags: the
 repository, folder, secrets and Thyra's URL come from .thyra/context.yaml. Outside one,
 the flags and THYRA_* variables say where they are.`,
-		Example: `# A cluster from nothing, in a new or existing git repository
+		Example: `# A cluster from scratch, in a new or existing git repository
 thyra init my-cluster
 thyra bootstrap my-cluster
 
-# Later changes: commit, push, then
+# Later, commit your changes and run
 thyra plan
 thyra sync`,
 		Args: cobra.NoArgs,
@@ -129,13 +129,13 @@ thyra sync`,
 	initCmd := leaf("init [folder]", "Start a cluster repository, or add Thyra to one", cmdInit)
 	initCmd.Long = strings.TrimSpace(initUsage[strings.Index(initUsage, "\n"):])
 
-	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from nothing: commit, boot media, enrol, install, etcd", cmdBootstrap)
+	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from scratch", cmdBootstrap)
 	bootstrap.Long = strings.TrimSpace(bootstrapUsage[strings.Index(bootstrapUsage, "\n"):])
 
 	machines := leaf("machines", "List the machines the server has seen", cmdMachines)
 	machines.Aliases = []string{"ls"}
 
-	reset := leaf("reset", "Start this repository over: what init and bootstrap left moves aside", cmdReset)
+	reset := leaf("reset", "Start over in this repository, with the old files moved aside", cmdReset)
 	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
 
 	root.AddCommand(in("start", initCmd, bootstrap, reset)...)
@@ -225,30 +225,32 @@ func extensionsGroup() *cobra.Command {
 
 // nodeGroup is thyra node: the cluster's machines, coming and going, and their boot media.
 func nodeGroup() *cobra.Command {
-	list := leaf("list", "The cluster's machines, as git, Talos and Kubernetes see them", cmdNodeList)
+	list := leaf("list", "List the cluster's machines, and how they're doing", cmdNodeList)
 	list.Aliases = []string{"ls"}
 
-	add := leaf("add <name>...", "Add machines to a cluster that runs: boot media, enrol, install", cmdNodeAdd)
-	replace := leaf("replace <name>", "Install a machine again, or another in its place, with the settings it has", cmdNodeReplace)
+	add := leaf("add <name>...", "Add machines to a running cluster", cmdNodeAdd)
+	replace := leaf("replace <name>", "Install a machine again, or put another one in its place", cmdNodeReplace)
 
-	remove := leaf("remove <name>", "Take a machine out for good: drain, etcd, wipe, its node and its Machine", cmdNodeRemove)
+	remove := leaf("remove <name>", "Take a machine out of the cluster for good", cmdNodeRemove)
 	remove.Aliases = []string{"rm"}
 
-	reset := leaf("reset <name>", "Wipe a machine (talosctl reset), and nothing else: git still lists it", cmdNodeReset)
+	reset := leaf("reset <name>", "Wipe a machine, and nothing else (git still lists it)", cmdNodeReset)
+
+	flash := leaf("flash <name or file> [disk]", "Write a boot ISO to a USB stick, SD card, or eMMC, and read it back", cmdFlash)
+	address := leaf("address <name> [address/prefix]", "Give a machine a static address", cmdNodeAddress)
 
 	for c, usage := range map[*cobra.Command]string{
 		list: nodeListUsage, add: nodeAddUsage, replace: nodeReplaceUsage, remove: nodeRemoveUsage, reset: nodeResetUsage,
+		flash: flashUsage, address: nodeAddressUsage,
 	} {
 		c.Long = strings.TrimSpace(usage[strings.Index(usage, "\n\n"):])
 	}
 
-	return group("node", "The cluster's machines: add, replace and remove them, their boot media and addresses",
+	return group("node", "Add, replace, and remove machines, and make their boot media",
 		list, add, replace, remove,
-		leaf("token <name>", "A machine's enrolment token: prints its sha256", cmdNodeToken),
-		leaf("iso <name>", "A machine's boot ISO, with its token", cmdNodeISO),
-		leaf("flash <name or file> [disk]", "Write it to a boot medium (USB stick, SD card, eMMC) and read it back; without a disk, pick one; --in-place for one inside a machine in the cluster", cmdFlash),
-		leaf("address <name> [address/prefix]", "Give a machine a static address: its link, gateway and DNS from what DHCP gave it", cmdNodeAddress),
-		reset,
+		leaf("token <name>", "Print the sha256 of a machine's enrolment token", cmdNodeToken),
+		leaf("iso <name>", "Build a machine's boot ISO", cmdNodeISO),
+		flash, address, reset,
 	)
 }
 
@@ -355,8 +357,8 @@ func capitalise(s string) string {
 	if word == "" {
 		return s
 	}
-	for _, r := range word {
-		if !unicode.IsLower(r) && r != '-' && r != ':' && r != ',' {
+	for _, r := range strings.TrimSuffix(word, ".") {
+		if !unicode.IsLower(r) && !strings.ContainsRune("-:,'", r) {
 			return s
 		}
 	}

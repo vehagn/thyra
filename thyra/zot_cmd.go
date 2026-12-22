@@ -389,7 +389,7 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 		}
 	}
 
-	s.succeed("zot runs at %s, and the machines reach it at %s", local, w.Context.Spec.Zot.Address)
+	s.succeed("zot is running at %s, and the machines reach it at %s", local, w.Context.Spec.Zot.Address)
 	hintf("It keeps running, also after a restart, until you run %s", code("thyra zot down"))
 
 	return nil
@@ -413,13 +413,13 @@ func portFree(ctx context.Context, port string) error {
 		}
 	}
 
-	stop := "Stop it: lsof -i :" + port + " shows which one it is"
+	stop := "Find out which one with lsof -i :" + port + ", and stop it"
 	if runtime.GOOS == "darwin" && (port == "5000" || port == "7000") {
-		stop = "On macOS that is the AirPlay Receiver. Turn it off in System Settings > General > AirDrop & Handoff"
+		stop = "On macOS that's the AirPlay Receiver, which you can turn off in System Settings > General > AirDrop & Handoff"
 	}
 
-	return fmt.Errorf("another program here uses port %s, so zot can't start (%w). %s. Or give zot another port: "+
-		"thyra zot config --address <host>:<port>, and if the installer is in zot, that port in spec.talos.installer too", port, err, stop)
+	return fmt.Errorf("another program on this machine uses port %s, so zot can't start (%w). %s. You can also give zot another port with "+
+		"thyra zot config --address <host>:<port>. If the installer is in zot, change the port in spec.talos.installer as well", port, err, stop)
 }
 
 // zotGet asks zot at address for path with a login, trusting the workspace's CA, and

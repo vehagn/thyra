@@ -12,29 +12,28 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 const nodeReplaceUsage = `usage: thyra node replace <name> [flags]
 
-Install a machine again, or put another in its place, under the same name. It takes the
-machine out as thyra node remove does, and then waits, as thyra node add does, for the one
-that boots from the boot medium of that name.
+Install a machine again, or put another one in its place under the same name. We first take the
+machine out, like thyra node remove does. Next, we wait for the one that boots from the ISO with
+that name, like thyra node add does.
 
-The new machine takes over the role, a static address, and what else the old one's Machine
-has: classes, extensions, patches. Only the same machine keeps the patches that go by its
-hardware (a MAC address, a serial number); for another one the install disk and the names
-of its links are settled anew. The rest of the cluster stays as it is. Run it again to go
-on after an interruption.`
+The new machine takes over the role, the static address, and the classes, extensions, and
+patches from git. Patches that go by the hardware, e.g. a MAC address or a serial number, are
+only kept if it's the same machine. For another one, we go through the install disk and the
+network ports again. The other machines are left alone. If it's interrupted, you can run it
+again to continue.`
 
 func cmdNodeReplace(args []string) error {
 	var o bootstrapOptions
 
 	fs := flag.NewFlagSet("node replace", flag.ContinueOnError)
-	fs.BoolVar(&o.reboot, "reboot", false, "install the same machine again: once wiped it reboots, for its boot medium to start (asked without it; with --yes the machine switches itself off)")
+	fs.BoolVar(&o.reboot, "reboot", false, "install the same machine again. It reboots into its boot medium once it's wiped (we ask if you leave this out, and with --yes the machine turns itself off)")
 	enrolFlags(fs, &o)
-	fs.BoolVar(&o.yes, "yes", false, "don't ask, and wipe the disk the install selector picks; where only you can decide, stop")
+	fs.BoolVar(&o.yes, "yes", false, "don't ask, wipe the disk the install selector picks, and stop where only you can decide")
 
 	names, err := parseArgs(fs, args)
 	if err != nil {
@@ -91,8 +90,8 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 	if !b.o.reboot && l.node != nil && b.p.interactive() {
 		pick, err := b.p.choose("Which machine takes its place?", []choice{
-			{"itself", "it is installed again: once wiped it reboots, for its boot medium to start"},
-			{"another", "this one switches itself off once it is wiped"},
+			{"itself", "we install it again. It reboots into its boot medium once it's wiped"},
+			{"another", "this one turns itself off once it's wiped"},
 		}, "itself")
 		if err != nil {
 			return err
@@ -113,8 +112,8 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 
 	current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), iso, isoPath(b.w, iso, b.inv.Spec.Talos.Version))
 	if err == nil && !current {
-		warnf("the ISO on its boot medium is an old one: the cluster has other settings by now, or another Talos version")
-		hintf("%s writes a new one first, while %s still runs", code(write), l.m.Name)
+		warnf("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
+		hintf("To write a new one first, while %s still runs, use %s", l.m.Name, code(write))
 	}
 
 	return err
@@ -202,28 +201,28 @@ func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 
 	left := inherit(m, previous)
 
-	section("The machine in its place")
-	okf("%s stays %s", ui.style(styleBold, m.Metadata.Name), map[bool]string{true: "a control plane", false: "a worker"}[previous.Spec.Role == render.RoleControlPlane])
+	section("What %s keeps", m.Metadata.Name)
+	okf("Role: %s", roleWords(previous.Spec.Role))
 
 	for _, kept := range []struct {
 		what string
 		list []string
-	}{{"classes", m.Spec.Classes}, {"extensions", m.Spec.Extensions}} {
+	}{{"Classes", m.Spec.Classes}, {"Extensions", m.Spec.Extensions}} {
 		if len(kept.list) > 0 {
-			okf("it keeps the %s %s", kept.what, strings.Join(kept.list, ", "))
+			okf("%s: %s", kept.what, strings.Join(kept.list, ", "))
 		}
 	}
 
 	if a := staticOf(previous); a != nil {
-		okf("it keeps the address %s", a.address)
+		okf("Address: %s", a.address)
 	}
 
 	if len(m.Spec.Patches) > 0 {
-		okf("it keeps the patches %s", strings.Join(patchNames(m.Spec.Patches), ", "))
+		okf("Patches: %s", strings.Join(patchNames(m.Spec.Patches), ", "))
 	}
 
 	if len(left) > 0 {
-		warnf("only the same machine keeps these: %s", strings.Join(patchNames(left), ", "))
-		hintf("they go by its hardware. For another one, git log -p -- %s has them", b.machinePath(m.Metadata.Name))
+		warnf("These go by the old hardware, so only the same machine keeps them: %s", strings.Join(patchNames(left), ", "))
+		hintf("If another one needs them, you can find them with %s", code("git log -p -- "+b.machinePath(m.Metadata.Name)))
 	}
 }

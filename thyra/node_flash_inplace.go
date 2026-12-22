@@ -155,13 +155,13 @@ func readMedia(ctx context.Context, st state.State, isoBytes int64) ([]medium, e
 		switch {
 		case m.refused != "":
 		case system != nil && (system.DiskID == id || system.DevPath == dev):
-			m.refused = "it is Talos's system disk"
+			m.refused = "it's Talos's system disk"
 		case s.Readonly:
-			m.refused = "it is read-only"
+			m.refused = "it's read-only"
 		case s.DeviceMapperName != "" || strings.HasPrefix(id, "dm-") || strings.HasPrefix(id, "md"):
-			m.refused = "it is a virtual disk"
+			m.refused = "it's a virtual disk"
 		case s.Size < uint64(isoBytes): //nolint:gosec // file sizes are positive
-			m.refused = "it is smaller than the ISO"
+			m.refused = "it's smaller than the ISO"
 		}
 
 		out = append(out, m)
@@ -191,14 +191,14 @@ func pickMedium(media []medium, want string) (medium, error) {
 		for _, m := range media {
 			if want == m.id || want == m.devPath || (m.link != "" && want == m.link) {
 				if m.refused != "" {
-					return medium{}, fmt.Errorf("not writing %s: %s", m.id, m.refused)
+					return medium{}, fmt.Errorf("we won't write to %s, since %s", m.id, m.refused)
 				}
 
 				return m, nil
 			}
 		}
 
-		return medium{}, fmt.Errorf("no disk %s on the machine; it has %s", want, mediaList(media))
+		return medium{}, fmt.Errorf("there's no disk %s on the machine. It has %s", want, mediaList(media))
 	}
 
 	var found []medium
@@ -213,9 +213,9 @@ func pickMedium(media []medium, want string) (medium, error) {
 	case 1:
 		return found[0], nil
 	case 0:
-		return medium{}, fmt.Errorf("no disk on the machine holds a boot ISO; name the one to write with --disk: %s", mediaList(media))
+		return medium{}, fmt.Errorf("no disk on the machine holds a boot ISO, so name the one to write to with --disk. It has %s", mediaList(media))
 	default:
-		return medium{}, fmt.Errorf("more than one disk holds a boot ISO; name the one to write with --disk: %s", mediaList(media))
+		return medium{}, fmt.Errorf("more than one disk holds a boot ISO, so name the one to write to with --disk. The machine has %s", mediaList(media))
 	}
 }
 
@@ -225,7 +225,7 @@ func mediaList(media []medium) string {
 	for _, m := range media {
 		line := m.id + " (" + m.describe()
 		if m.refused != "" {
-			line += "; not writable: " + m.refused
+			line += ", off limits since " + m.refused
 		}
 
 		s = append(s, line+")")
@@ -235,7 +235,7 @@ func mediaList(media []medium) string {
 		return "no disks"
 	}
 
-	return strings.Join(s, "; ")
+	return strings.Join(s, ", ")
 }
 
 // cmdFlashInPlace rewrites the boot medium of a machine that runs in the cluster, from
@@ -255,16 +255,16 @@ func cmdFlashInPlace(name, want, confirm string) error {
 
 	m, ok := inv.Machine(name)
 	if !ok {
-		return fmt.Errorf("no machine %s in %s/machines", name, w.Path())
+		return fmt.Errorf("there's no machine %s in %s/machines", name, w.Path())
 	}
 
 	ip, err := netip.ParseAddr(m.Address)
 	if err != nil {
-		return fmt.Errorf("%s has no address Thyra can reach it at (spec.address %q)", name, m.Address)
+		return fmt.Errorf("we need an IP address to reach %s at, and spec.address is %q", name, m.Address)
 	}
 
 	if inv.Cluster.Endpoint == "" {
-		return errors.New("cluster.yaml has no endpoint: Thyra needs Kubernetes to write a boot medium in place")
+		return errors.New("cluster.yaml has no endpoint, and we need Kubernetes to write to a boot medium in place")
 	}
 
 	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
@@ -292,7 +292,7 @@ func cmdFlashInPlace(name, want, confirm string) error {
 
 	media, err := machineMedia(ctx, bundle, m, st.Size())
 	if err != nil {
-		return fmt.Errorf("reading %s's disks over the Talos API: %w", name, err)
+		return fmt.Errorf("couldn't read %s's disks over the Talos API: %w", name, err)
 	}
 
 	med, err := pickMedium(media, want)
@@ -327,20 +327,20 @@ func cmdFlashInPlace(name, want, confirm string) error {
 
 	switch {
 	case confirm != "" && strings.TrimPrefix(confirm, "/dev/") != med.id:
-		return fmt.Errorf("--confirm %s, but the disk to write is %s: nothing written", confirm, med.id)
+		return fmt.Errorf("--confirm says %s, though we'd write to %s. Nothing was written", confirm, med.id)
 	case confirm == "":
 		p := newPrompter(false)
 		if !p.interactive() {
-			return errors.New("thyra node flash erases a disk: run it on a terminal to confirm, or pass --confirm <disk>")
+			return fmt.Errorf("we need your OK to erase %s. Run it on a terminal, or pass --confirm %s", med.id, med.id)
 		}
 
-		answer, err := p.ask("Erase "+name+"'s "+med.id+" and write the image to it? Type the disk's name to confirm", "")
+		answer, err := p.ask("Write the image to "+med.id+" on "+name+"? (Disk will be erased. Type its name to confirm)", "")
 		if err != nil {
 			return err
 		}
 
 		if strings.TrimPrefix(strings.TrimSpace(answer), "/dev/") != med.id {
-			hintf("nothing written")
+			infof("Stopped, and nothing was written")
 
 			return nil
 		}
@@ -368,7 +368,7 @@ func machineMedia(ctx context.Context, bundle *secrets.Bundle, m render.Machine,
 func kubeNodeFor(ctx context.Context, kube kubernetes.Interface, name string, ip netip.Addr) (string, error) {
 	nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		return "", fmt.Errorf("listing Kubernetes nodes: %w", err)
+		return "", fmt.Errorf("couldn't list the Kubernetes nodes: %w", err)
 	}
 
 	for _, n := range nodes.Items {
@@ -385,7 +385,7 @@ func kubeNodeFor(ctx context.Context, kube kubernetes.Interface, name string, ip
 		}
 	}
 
-	return "", fmt.Errorf("%s (%s) is not a Kubernetes node: in-place flashing needs it in the cluster; plug its medium into this laptop instead", name, ip)
+	return "", fmt.Errorf("%s (%s) isn't a Kubernetes node, and --in-place only works for a machine in the cluster. Plug its boot medium in here instead", name, ip)
 }
 
 // flashScript runs in the pod: it checks the disk is still the one Talos named, writes
@@ -395,10 +395,10 @@ const flashScript = `set -eu
 name=$1 want_bytes=$2 iso_bytes=$3 sum=$4
 dev=/host/dev/$name
 sys=/sys/class/block/$name
-[ -b "$dev" ] || { echo "$dev is not a block device" >&2; exit 1; }
-[ -d "$sys" ] && [ ! -e "$sys/partition" ] || { echo "$name is not a whole disk" >&2; exit 1; }
+[ -b "$dev" ] || { echo "$dev isn't a disk" >&2; exit 1; }
+[ -d "$sys" ] && [ ! -e "$sys/partition" ] || { echo "$name isn't a whole disk" >&2; exit 1; }
 have=$(blockdev --getsize64 "$dev")
-[ "$have" = "$want_bytes" ] || { echo "$name is $have bytes, Talos said $want_bytes: not writing" >&2; exit 1; }
+[ "$have" = "$want_bytes" ] || { echo "$name has $have bytes, though Talos said $want_bytes. Nothing was written" >&2; exit 1; }
 for h in "$sys"/holders/* "$sys"/"$name"*/holders/*; do
   [ -e "$h" ] && { echo "$name is in use by $(basename "$h")" >&2; exit 1; }
 done
@@ -407,7 +407,7 @@ dd of="$dev" bs=4M conv=fsync 2>/dev/null
 blockdev --flushbufs "$dev"
 blockdev --rereadpt "$dev" 2>/dev/null || true
 got=$(head -c "$iso_bytes" "$dev" | sha256sum | cut -d' ' -f1)
-[ "$got" = "$sum" ] || { echo "$name holds $got after writing, not the ISO's $sum" >&2; exit 1; }
+[ "$got" = "$sum" ] || { echo "what we read back from $name has the sha256 $got, and the ISO has $sum" >&2; exit 1; }
 echo "$got"
 `
 
@@ -420,12 +420,12 @@ func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface
 	pod := flashPod(node, "thyra-flash-"+hex.EncodeToString(suffix))
 	pods := kube.CoreV1().Pods(flashPodNamespace)
 
-	s := begin("starting a pod on %s", node)
+	s := begin("Starting a pod on %s", node)
 
 	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		s.fail("starting a pod on %s", node)
+		s.fail("Couldn't start a pod on %s", node)
 
-		return fmt.Errorf("creating pod %s/%s: %w", flashPodNamespace, pod.Name, err)
+		return fmt.Errorf("couldn't create the pod %s/%s: %w", flashPodNamespace, pod.Name, err)
 	}
 
 	defer func() {
@@ -433,17 +433,17 @@ func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface
 		defer cancel()
 
 		if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}); err != nil && !apierrors.IsNotFound(err) {
-			warnf("pod %s/%s is still there: kubectl -n %s delete pod %s", flashPodNamespace, pod.Name, flashPodNamespace, pod.Name)
+			warnf("The pod %s/%s is still there. Remove it with kubectl -n %s delete pod %s", flashPodNamespace, pod.Name, flashPodNamespace, pod.Name)
 		}
 	}()
 
 	if err := waitPodRunning(ctx, kube, pod.Name, 3*time.Minute); err != nil {
-		s.fail("the pod on %s didn't start", node)
+		s.fail("The pod on %s didn't start", node)
 
 		return err
 	}
 
-	s.succeed("pod %s runs on %s", pod.Name, node)
+	s.succeed("The pod %s is running on %s", pod.Name, node)
 
 	f, err := os.Open(iso)
 	if err != nil {
@@ -451,7 +451,7 @@ func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface
 	}
 	defer f.Close()
 
-	s = begin("writing %s to %s on %s", humanSize(isoBytes), med.id, node)
+	s = begin("Writing %s to %s on %s", humanSize(isoBytes), med.id, node)
 
 	var sent atomic.Int64
 
@@ -469,9 +469,9 @@ func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface
 			case <-t.C:
 				n := sent.Load()
 				if n < isoBytes {
-					s.update("writing %s to %s on %s: %d%%", humanSize(isoBytes), med.id, node, n*100/isoBytes)
+					s.update("Writing %s to %s on %s, %d%% done", humanSize(isoBytes), med.id, node, n*100/isoBytes)
 				} else {
-					s.update("reading %s back on %s", med.id, node)
+					s.update("Reading it back from %s on %s", med.id, node)
 				}
 			}
 		}
@@ -480,19 +480,19 @@ func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface
 	out, err := podExec(ctx, rc, pod.Name, &countingReader{r: f, n: &sent},
 		"sh", "-c", flashScript, "thyra-flash", med.id, strconv.FormatUint(med.bytes, 10), strconv.FormatInt(isoBytes, 10), sum)
 	if err != nil {
-		s.fail("writing %s on %s", med.id, node)
+		s.fail("Couldn't write to %s on %s", med.id, node)
 
 		return err
 	}
 
 	if strings.TrimSpace(out) != sum {
-		s.fail("%s on %s doesn't hold what was written", med.id, node)
+		s.fail("What we read back from %s on %s isn't what we wrote", med.id, node)
 
-		return fmt.Errorf("the pod read back %q, the ISO is %s", strings.TrimSpace(out), sum)
+		return fmt.Errorf("the pod read back %q, and the ISO has the sha256 %s", strings.TrimSpace(out), sum)
 	}
 
 	s.succeed("%s on %s holds the image, sha256 %s", med.id, node, sum)
-	okf("it boots this ISO the next time the machine can't boot its system disk (after thyra node reset)")
+	hintf("The machine boots this ISO the next time it can't boot from its system disk, e.g. after thyra node reset")
 
 	return nil
 }
@@ -539,7 +539,7 @@ func waitPodRunning(ctx context.Context, kube kubernetes.Interface, name string,
 			case corev1.PodRunning:
 				return nil
 			case corev1.PodFailed, corev1.PodSucceeded:
-				return fmt.Errorf("pod %s ended (%s) before it could write: %s", name, p.Status.Phase, p.Status.Message)
+				return fmt.Errorf("the pod %s ended (%s) before it could write: %s", name, p.Status.Phase, p.Status.Message)
 			}
 
 			for _, c := range p.Status.ContainerStatuses {
@@ -551,7 +551,7 @@ func waitPodRunning(ctx context.Context, kube kubernetes.Interface, name string,
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("pod %s/%s isn't running after %s", flashPodNamespace, name, timeout)
+			return fmt.Errorf("the pod %s/%s isn't running after %s", flashPodNamespace, name, timeout)
 		case <-time.After(2 * time.Second):
 		}
 	}

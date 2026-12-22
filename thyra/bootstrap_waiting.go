@@ -158,7 +158,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 			return nil, err
 		}
 
-		infof("%s is in %s, but isn't installed. It is set up like a new machine, with the settings it has there", m.Name, b.machinePath(m.Name))
+		infof("%s is in %s, but isn't installed. We set it up like a new machine, with the settings it has there", m.Name, b.machinePath(m.Name))
 
 		if !named {
 			names = append(names, m.Name)
@@ -297,7 +297,7 @@ func (b *bootstrapper) resume() error {
 		names[i] = w.name()
 	}
 
-	ok, err := b.p.yesNo(fmt.Sprintf("Go on with %s from the last run? (Booted, but not installed yet)", strings.Join(names, ", ")), true)
+	ok, err := b.p.yesNo(fmt.Sprintf("Continue with %s from the last run? (Booted, but not installed yet)", strings.Join(names, ", ")), true)
 	if err != nil || ok {
 		return err
 	}
@@ -321,7 +321,7 @@ func readMachine(file string) (*v1alpha1.Machine, error) {
 	}
 
 	if len(docs) != 1 {
-		return nil, fmt.Errorf("%s: want one Machine, not %d", file, len(docs))
+		return nil, fmt.Errorf("%s should have one Machine, not %d", file, len(docs))
 	}
 
 	return docs[0], nil
@@ -494,7 +494,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 			return true, nil
 		})
 		if err != nil {
-			return fmt.Errorf("%w. Run %s again to go on with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
+			return fmt.Errorf("%w. Run %s again to continue with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
 		}
 	}
 
@@ -515,7 +515,7 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 
 	for _, m := range machines {
 		if m.Address == "" {
-			return fmt.Errorf("%s has no address in its Machine", m.Name)
+			return fmt.Errorf("there's no address for %s in git", m.Name)
 		}
 
 		w := b.waits(m.Name) // nil for one that is installed
@@ -663,7 +663,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 
 	if err != nil || !st.TypedSpec().Ready {
-		return nil, errors.New("it is still looking for its disks")
+		return nil, errors.New("it's still looking for its disks")
 	}
 
 	rep, err := hardware.FromTalos(ctx, c.COSI, name)
@@ -672,7 +672,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 
 	if len(rep.Disks) == 0 {
-		return nil, errors.New("it shows no disk")
+		return nil, errors.New("it doesn't show any disks")
 	}
 
 	rep.Watchdogs = readWatchdogs(ctx, c)

@@ -16,7 +16,7 @@ func askAdvancedVersions(p *prompter, o *bootstrapOptions) error {
 		return nil
 	}
 
-	hintf("Advanced questions. Enter takes the value in brackets")
+	hintf("These are the advanced questions. Press Enter to use the value in brackets")
 
 	var err error
 
@@ -82,7 +82,7 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 
 	if !o.set["install-disk"] {
 		how, err := p.choose("How should the install disk be chosen?", []choice{
-			{"pick", "you pick it from each machine's own list during bootstrap. A machine with one NVMe disk uses that without asking"},
+			{"pick", "you pick it from each machine's own list during the bootstrap. If there's only one NVMe disk, we use that without asking"},
 			{"selector", "by a Talos disk selector that you write now"},
 		}, "pick")
 		if err != nil {
@@ -90,8 +90,8 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 		}
 
 		if how == "selector" {
-			hintf("The disk it matches will be wiped, so it must not match the boot medium or a data disk")
-			hintf(`Example: disk.transport == "nvme" && disk.size < 300u * GB. %s lists a machine's disks`,
+			hintf("The disk it matches will be wiped, so make sure it doesn't match the boot medium or a data disk")
+			hintf(`E.g. disk.transport == "nvme" && disk.size < 300u * GB. You can list a machine's disks with %s`,
 				code("thyra hardware report"))
 
 			if o.installDisk, err = p.askValid("Which disk selector?", o.installDisk, checkDiskSelector); err != nil {

@@ -30,7 +30,7 @@ func checkThyraURL(s string) error {
 
 func checkClusterName(s string) error {
 	if !namePattern.MatchString(s) {
-		return fmt.Errorf("%q can't be the name. Use lower-case letters, digits and -, up to 63 of them", s)
+		return fmt.Errorf("%q can't be the name. Use lower-case letters, digits, and -, up to 63 of them", s)
 	}
 
 	return nil
@@ -50,7 +50,7 @@ func checkZotAddress(s string) error {
 
 func checkRepository(s string) error {
 	if s == "" {
-		return errors.New("Thyra needs a repository to push the installer to, e.g. ghcr.io/<you>/talos-installer")
+		return errors.New("We need a repository to push the installer to, e.g. ghcr.io/<you>/talos-installer")
 	}
 
 	if scheme, _, ok := strings.Cut(s, "://"); ok {
@@ -94,7 +94,7 @@ func checkDiskSelector(s string) error {
 	}
 
 	if _, err := cel.ParseBooleanExpression(s, celenv.DiskLocator()); err != nil {
-		return fmt.Errorf("Talos doesn't take %q (%s). It knows disk.transport, disk.size, disk.model, disk.serial, disk.rotational and more", s, celError(err))
+		return fmt.Errorf("Talos doesn't take %q (%s). It knows disk.transport, disk.size, disk.model, disk.serial, disk.rotational, and more", s, celError(err))
 	}
 
 	return nil

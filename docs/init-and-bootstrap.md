@@ -1,8 +1,8 @@
 # thyra init and thyra bootstrap, as decision trees
 
 What `thyra init` and `thyra bootstrap` ask and do, step by step. Rounded boxes start and
-end a run. Parallelograms are questions. Diamonds are choices thyra makes itself. Boxes
-with double edges stop the run with an error.
+end a run. Parallelograms are questions, and diamonds are choices we make for you. Boxes with
+double edges stop the run with an error.
 
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
 many read an environment variable too (`thyra init --help`). Starting over, where a cluster is
@@ -35,13 +35,13 @@ flowchart TD
   br -- "none, or the one checked out" --> scaf
   br -- exists --> sw[git switch] --> scaf
   br -- "missing, with --new-branch" --> swc[git switch -c] --> scaf
-  br -- missing --> errbr[[error: --new-branch creates it]]
+  br -- missing --> errbr[[error: add --new-branch to create it]]
 
   scaf{machineconfig/cluster.yaml?}
   scaf -- no --> ctx
   scaf -- yes --> keep[/show the settings found: 1. keep them default, 2. start over/]
   scaf -- "there, but broken" --> broke[/say what is wrong: 1. stop default, 2. start over/]
-  broke -- stop --> errscaf[[error: mend it first]]
+  broke -- stop --> errscaf[[error: fix it first]]
   keep -- keep --> ctx
   keep -- start over --> keysq
   broke -- start over --> keysq
@@ -119,13 +119,13 @@ flowchart TD
 flowchart TD
   b0([thyra bootstrap]) --> init[the thyra init tree above]
   init --> fresh{Did init just write machineconfig/,<br/>on a terminal?}
-  fresh -- yes --> goon[/Go on with the bootstrap?<br/>or edit machineconfig/ first/]
+  fresh -- yes --> goon[/Start the bootstrap? Y/n<br/>or edit machineconfig/ first/]
   goon -- no --> later([stop: run thyra bootstrap again when ready])
   goon -- yes --> left
   fresh -- "no: you kept the settings that were there" --> left
   left{Machines an earlier run left waiting,<br/>their disks not settled?}
   left -- no --> nodes
-  left -- yes --> leftq[/Go on with them? Y/n<br/>no: they ask again when switched off and on/]
+  left -- yes --> leftq[/Continue with them from the last run? Y/n<br/>no: they ask again when turned off and on/]
   leftq --> nodes
   nodes[/How many machines, or their names; with machines<br/>there already: how many more<br/>--nodes; default 1, else none/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
@@ -159,7 +159,7 @@ flowchart TD
   enrol{Any machines left to enrol?}
   enrol -- no --> set
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout;<br/>say so if one stopped, for an old install on a disk;<br/>after 2 minutes: say why one may be silent]
-  wait -- timeout --> errt[[error: a rerun goes on waiting]]
+  wait -- timeout --> errt[[error: a rerun keeps waiting]]
   wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
   set{Machines that wait and<br/>aren't settled yet?}
   set -- none --> own
@@ -175,7 +175,7 @@ flowchart TD
   lk -- yes --> lkm[the machine's ports get those names by bus path]
   cab -- yes --> pull[/Pull a cable out, or plug one in<br/>Enter: go through the list/]
   pull -- a port lost its cable, or has one now --> nm[/What should that port be called?/] --> cab
-  pull -- "the machine stops answering:<br/>it was the cable that it reaches Thyra by" --> replug[wait until it is plugged in again] --> nm
+  pull -- "the machine stops answering:<br/>that was the cable it reaches Thyra through" --> replug[wait until it is plugged back in] --> nm
   pull -- Enter --> lkn
   cab -- "no" --> lkn[/What should enp2s0 be called? for each that is left; Enter: lan for the one<br/>that reached Thyra, else Talos's name; LinkAliasConfig by bus path into common/links.yaml/]
   lkn --> ext
@@ -188,9 +188,9 @@ flowchart TD
   wda --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
   sta --> wipe
-  st -- no --> wipe[/the disks Talos wipes, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
+  st -- no --> wipe[/the disks that will be wiped, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
   wipe -- p --> again[/each machine's disk again, by number/] --> wipe
-  wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun goes on with the machines]]
+  wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun continues with the machines]]
   wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit message? push? as above]
   add --> own
   own{Your own installer?}
@@ -219,15 +219,15 @@ flowchart TD
 
 ## A second run
 
-Both commands show the settings that are there and ask whether to keep them. Then they do
-what is missing. A second `thyra init` writes nothing new. A second `thyra bootstrap` asks how
-many more machines there are (none, unless you say so). Without any it commits nothing new,
-keeps the ISOs, finds every machine in `machines/` and etcd bootstrapped, and ends after
-checking that Kubernetes answers. With some, by number, by name or in `--nodes`, it enrols only
-those. In a cluster that runs, `thyra node add <name>` does that without the rest.
+Both commands show the existing settings, and ask if you want to keep them, before they do what's
+missing. A second `thyra init` writes nothing new. A second `thyra bootstrap` asks how many more
+machines there are (none by default). Without any, nothing new is committed, the ISOs are kept,
+and since every machine is in `machines/` and etcd is already running, it ends after checking that
+Kubernetes answers. If there are more, by number, by name, or in `--nodes`, only those are
+enrolled. In a running cluster, `thyra node add <name>` does that without the rest.
 
-After an interrupted run it goes on where that one stopped. A machine whose disk wasn't
-settled has no file in `machines/` yet: it still waits, or asks again when you switch it off
-and on, and its hardware is read and asked about anew. One that has a file there needs no
-more answers: it gets its real config and installs. Only one that was reset since
-(`thyra node reset`) is asked about again, and keeps what its file says.
+If a run was interrupted, the next one continues where it stopped. A machine whose disk wasn't
+picked has no file in `machines/` yet. It still waits, or asks again when you turn it off and on,
+and we read its hardware and ask about it once more. One with a file there has no questions left,
+so it gets its real config and installs. Only a machine that has been reset since
+(`thyra node reset`) is asked about again, though it keeps what its file says.

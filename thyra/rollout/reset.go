@@ -49,13 +49,13 @@ func (o ResetOptions) Request() (*machineapi.ResetRequest, error) {
 
 	switch {
 	case !ok:
-		return nil, fmt.Errorf("wipe mode %q: want %s", o.WipeMode, strings.Join(WipeModes(), ", "))
+		return nil, fmt.Errorf("there's no wipe mode %q. Pick one of %s", o.WipeMode, strings.Join(WipeModes(), ", "))
 	case mode == machineapi.ResetRequest_USER_DISKS && len(o.UserDisks) == 0:
-		return nil, errors.New("wipe mode user-disks wipes only the user disks named: name some")
+		return nil, errors.New("wipe mode user-disks needs the disks to wipe (--user-disks-to-wipe)")
 	case mode == machineapi.ResetRequest_USER_DISKS && len(o.SystemLabels) > 0:
-		return nil, errors.New("wipe mode user-disks leaves the system disk alone: no system labels with it")
+		return nil, errors.New("wipe mode user-disks leaves the system disk alone, so it doesn't take system labels")
 	case mode == machineapi.ResetRequest_SYSTEM_DISK && len(o.UserDisks) > 0:
-		return nil, errors.New("wipe mode system-disk leaves the user disks alone: no user disks with it")
+		return nil, errors.New("wipe mode system-disk leaves the other disks alone, so it doesn't take user disks")
 	}
 
 	req := &machineapi.ResetRequest{
@@ -109,7 +109,7 @@ func WaitForMaintenance(ctx context.Context, log *slog.Logger, address string, t
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("not in maintenance mode after %s: %s", timeout, why)
+			return fmt.Errorf("it isn't in maintenance mode after %s: %s", timeout, why)
 		}
 
 		select {

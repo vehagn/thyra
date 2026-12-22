@@ -38,14 +38,14 @@ disk_info() {
   case "$(uname -s)" in
     Darwin)
       name=${disk#/dev/}
-      [[ "$name" =~ ^disk[0-9]+$ ]] || die "not a whole disk: $disk (want diskN, not diskNsM)"
-      info=$(diskutil info "$name" 2>/dev/null) || die "no disk $name"
+      [[ "$name" =~ ^disk[0-9]+$ ]] || die "$disk isn't a whole disk. Name it like disk4, not disk4s1"
+      info=$(diskutil info "$name" 2>/dev/null) || die "there's no disk $name"
       field() { awk -F': *' -v k="$1" '$1 ~ "^ *"k"$" {print $2; exit}' <<<"$info"; }
       internal=false
       [ "$(field 'Device Location')" = External ] || internal=true
       # The disk the running system boots from, or one holding its APFS container.
       boot=$(diskutil info / | awk -F': *' '/Part of Whole/ {print $2; exit}')
-      [ "$name" != "$boot" ] || die "refusing $name: it holds the running system"
+      [ "$name" != "$boot" ] || die "$name holds the system you're running, so we won't write to it"
       disk_bytes=$(field 'Disk Size' | sed -E 's/.*\(([0-9]+) Bytes\).*/\1/')
       label="$(field 'Device / Media Name') ($(field 'Protocol'))"
       write_dev=/dev/r$name   # raw device: much faster to write
@@ -54,9 +54,9 @@ disk_info() {
     Linux)
       local dev
       dev=$(readlink -f "$disk")
-      [ -b "$dev" ] || die "not a block device: $disk"
+      [ -b "$dev" ] || die "$disk isn't a disk"
       name=$(basename "$dev")
-      [ "$(lsblk -dno TYPE "$dev")" = disk ] || die "not a whole disk: $dev"
+      [ "$(lsblk -dno TYPE "$dev")" = disk ] || die "$dev isn't a whole disk"
       local tran rm
       tran=$(lsblk -dno TRAN "$dev" | tr -d ' ')
       rm=$(lsblk -dno RM "$dev" | tr -d ' ')
@@ -91,25 +91,25 @@ case "$step" in
   check)
     [ $# -eq 2 ] || die "usage: $0 check <image> <disk>"
     image=$1
-    [ -f "$image" ] || die "no file $image"
+    [ -f "$image" ] || die "there's no file $image"
     image_bytes=$(wc -c < "$image" | tr -d ' ')
     disk_info "$2"
     if [ "$allow_internal" != true ] && [ "$internal" = true ]; then
-      die "refusing $name: not an external or removable disk (FLASH_ALLOW_INTERNAL=true to override)"
+      die "$name isn't an external or removable disk. To write to it anyway, set FLASH_ALLOW_INTERNAL=true"
     fi
     if [ "$(uname -s)" = Linux ]; then
       # Nothing on it may be mounted or in use (swap, LVM, RAID, the root filesystem).
       if lsblk -nro MOUNTPOINTS "$write_dev" 2>/dev/null | grep -q .; then
-        die "refusing $write_dev: it or a partition of it is mounted: $(lsblk -nro NAME,MOUNTPOINTS "$write_dev" | awk 'NF>1' | tr '\n' ' ')"
+        die "unmount $write_dev first. It has $(lsblk -nro NAME,MOUNTPOINTS "$write_dev" | awk 'NF>1' | tr '\n' ' ')"
       fi
       for h in /sys/class/block/"$name"/holders/* /sys/class/block/"$name"/"$name"*/holders/*; do
-        [ -e "$h" ] && die "refusing $write_dev: $(basename "$h") uses it"
+        [ -e "$h" ] && die "$write_dev is in use by $(basename "$h"), so we won't write to it"
       done
     fi
-    [[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "could not read the size of $2"
-    [ "$disk_bytes" -ge "$image_bytes" ] || die "too small: $name has $disk_bytes bytes, $image $image_bytes"
-    [ "$disk_bytes" -le $((max_gb * 1000 * 1000 * 1000)) ] ||
-      die "refusing $name: $((disk_bytes / 1000 / 1000 / 1000)) GB is more than FLASH_MAX_GB=$max_gb; is it really the boot medium?"
+    [[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "couldn't read the size of $2"
+    [ "$disk_bytes" -ge "$image_bytes" ] || die "$name is too small. It has $disk_bytes bytes, and the image has $image_bytes"
+    gb=$(((disk_bytes + 999999999) / 1000 / 1000 / 1000))
+    [ "$gb" -le "$max_gb" ] || die "$name has $gb GB, which is a lot for a boot medium. If it's the right one, set FLASH_MAX_GB=$gb"
     printf '%s\t%s\t%s\n' "$name" "$disk_bytes" "$label"
     ;;
   write)

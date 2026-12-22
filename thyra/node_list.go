@@ -24,9 +24,9 @@ import (
 
 const nodeListUsage = `usage: thyra node list [--output text|json]
 
-The machines git lists, as they are now: the Talos version each runs, asked of the machine
-itself, its Kubernetes node, and what thyra sync would do to it. A node that Kubernetes has
-and git doesn't list is there too.`
+List the machines in git as they are right now, with the Talos version each one runs, its
+Kubernetes node, and what thyra sync would do to it. Nodes that only Kubernetes knows about are
+listed as well.`
 
 // listedNode is a machine as git, Talos and Kubernetes see it.
 type listedNode struct {
@@ -103,7 +103,7 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 // answer, since that is when a list is wanted most.
 func listNodes(ctx context.Context, opts *gitOptions) ([]listedNode, error) {
 	if opts.secrets == "" {
-		return nil, errors.New("set --secrets (THYRA_SECRETS): the list asks the machines, with access minted from the secrets bundle (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+		return nil, errors.New("we need the cluster's secrets to ask the machines. Run this in your cluster repository, or set --secrets (THYRA_SECRETS)")
 	}
 
 	planner, err := opts.planner(ctx)

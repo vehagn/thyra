@@ -25,7 +25,7 @@ func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) 
 	log := r.log().With("machine", node)
 
 	if r.Kube == nil {
-		return false, errors.New("drain: no Kubernetes access")
+		return false, fmt.Errorf("couldn't drain %s: there's no access to Kubernetes", node)
 	}
 
 	switch err := cordon(ctx, r.Kube, node, true); {
@@ -34,7 +34,7 @@ func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) 
 
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("cordon: %w", err)
+		return false, fmt.Errorf("couldn't cordon %s: %w", node, err)
 	}
 
 	if err := drain(ctx, r.Kube, node, timeout, r.interval()); err != nil {
@@ -93,7 +93,7 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 			case err == nil, apierrors.IsNotFound(err), apierrors.IsTooManyRequests(err):
 				// gone, or a disruption budget says not yet: look again next round
 			default:
-				return fmt.Errorf("evict %s/%s: %w", p.Namespace, p.Name, err)
+				return fmt.Errorf("couldn't evict %s/%s: %w", p.Namespace, p.Name, err)
 			}
 		}
 
@@ -102,7 +102,7 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("drain: %d pod(s) still on %s after %s: %s", len(waiting), node, timeout, strings.Join(waiting, ", "))
+			return fmt.Errorf("couldn't drain %s in %s. It still has %s", node, timeout, strings.Join(waiting, ", "))
 		}
 
 		select {

@@ -19,7 +19,7 @@ import (
 
 // errInstallDisk stops bootstrap before a machine gets a config whose install selector
 // picks no disk, or more than one: Talos would take the first by kernel name and wipe it.
-var errInstallDisk = errors.New("the install disk selector must match exactly one disk")
+var errInstallDisk = errors.New("the install disk selector has to match exactly one disk")
 
 const installFile = "common/install.yaml"
 
@@ -74,7 +74,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	if len(matched) == 1 && !again {
 		w.hw.disk = matched[0]
 		showDisks(disks)
-		okf("Installs on %s, the only disk that matches %s", ui.style(styleBold, matched[0].ID), expr)
+		okf("Install on %s, since it's the only disk that matches %s", ui.style(styleBold, matched[0].ID), expr)
 
 		return nil
 	}
@@ -87,7 +87,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	if !b.p.interactive() {
 		showDisks(disks)
 
-		return fmt.Errorf("%w. %s %s on %s, and nothing is wiped. Change it in %s/%s, or run %s without --yes and pick the disk",
+		return fmt.Errorf("%w. %s %s on %s, so nothing is wiped. Change it in %s/%s, or run %s without --yes to pick the disk",
 			errInstallDisk, found, expr, w.name(), b.w.Path(), installFile, b.again())
 	}
 
@@ -218,7 +218,7 @@ func diskSelector(d hardware.Disk, disks []hardware.Disk) (sel string, everywher
 		return fmt.Sprintf("disk.serial == %q", d.Serial), false, nil
 	}
 
-	return "", false, fmt.Errorf("nothing tells %s from another disk here: not its model, bus path or serial number", d.ID)
+	return "", false, fmt.Errorf("we can't tell %s from another disk here by its model, bus path, or serial number", d.ID)
 }
 
 var matchLine = regexp.MustCompile(`(?m)^(\s*match:\s*).*$`)
@@ -232,7 +232,7 @@ func setInstallSelector(file, sel string) error {
 	}
 
 	if n := len(matchLine.FindAllIndex(data, -1)); n != 1 {
-		return fmt.Errorf("%s: want one match: line to replace, found %d: set it to %s", file, n, sel)
+		return fmt.Errorf("we need one match: line to replace in %s, and there are %d. Set it to %s yourself", file, n, sel)
 	}
 
 	loc := matchLine.FindSubmatchIndex(data)

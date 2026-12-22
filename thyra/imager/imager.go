@@ -154,7 +154,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 	cmd.Stdout, cmd.Stderr = b.Output, b.Output
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("the Talos imager (%s %s): %w", engine, b.Image(), err)
+		return "", fmt.Errorf("the Talos imager failed (%s %s, %w)", engine, b.Image(), err)
 	}
 
 	file := filepath.Join(out, b.File())

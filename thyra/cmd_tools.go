@@ -51,7 +51,7 @@ func signalContext() (context.Context, context.CancelFunc) {
 func needWorkspace() (*workspace.Workspace, error) {
 	w, err := findWorkspace()
 	if errors.Is(err, workspace.ErrNotFound) {
-		return nil, errors.New("not in a cluster repository with a .thyra folder: run thyra bootstrap (or thyra init), or cd into one")
+		return nil, errors.New("this isn't a cluster repository, since there's no .thyra folder. Go to yours, or start one with thyra init")
 	}
 
 	return w, err
@@ -301,7 +301,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	if ca := enrolCA(w, spec, dir); ca != "" {
 		pem, err := os.ReadFile(ca)
 		if err != nil {
-			return nil, fmt.Errorf("the CA boot media trust: %w", err)
+			return nil, fmt.Errorf("couldn't read the CA that the boot media trust: %w", err)
 		}
 
 		served := orDefault(os.Getenv("THYRA_TLS_CERT"), filepath.Join(filepath.Dir(ca), "server.crt"))
@@ -311,7 +311,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 
 		// The machine trusts this CA alone: Thyra's certificate must come from it.
 		if err := keys.CheckSignedBy(served, pem); err != nil {
-			return nil, fmt.Errorf("Thyra's certificate %s doesn't come from the CA %s, which the boot medium would trust: %w", served, ca, err)
+			return nil, fmt.Errorf("Thyra's certificate %s doesn't come from %s, the CA that the boot medium trusts: %w", served, ca, err)
 		}
 
 		early, err := keys.TrustEarly(pem)
@@ -331,7 +331,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
 	if spec.Talos.SecureBoot {
 		if spec.Talos.Installer == "" || strings.HasPrefix(spec.Talos.Installer, "factory.talos.dev/") {
-			return nil, errors.New("with secureBoot: true, set spec.talos.installer to the installer signed with our keys (thyra talos installer)")
+			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.talos.installer to the repository for it, and build it with thyra talos installer")
 		}
 
 		b.Kind = imager.SecureBootISO
@@ -389,7 +389,8 @@ func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 	have, err := os.ReadFile(path + ".inputs")
 	if errors.Is(err, os.ErrNotExist) {
 		// Built before thyra noted its inputs: kept, as it may well be on a boot medium.
-		hintf("%s is from an older Thyra, so it can't be checked. Delete it if Thyra's URL, the CA, the token or the keys have changed since", filepath.Base(path))
+		hintf("We can't check %s, since it's from an older Thyra. Delete it if", filepath.Base(path))
+		hintf("Thyra's URL, the CA, the token, or the keys have changed since")
 
 		return true, nil
 	}
@@ -449,7 +450,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 
 	if spec.Talos.SecureBoot {
 		sid, _ := spec.Talos.SchematicID()
-		hintf("Secure Boot: it enrols your keys if the firmware is in setup mode. The machines install %s",
+		hintf("It enrols your Secure Boot keys if the firmware is in setup mode. The machines install %s",
 			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.Talos.Version}))
 	}
 
@@ -487,13 +488,13 @@ func checkEnrolURL(raw string) error {
 
 	switch {
 	case raw == "":
-		return errors.New("set spec.enrolment.url in cluster.yaml: where machines reach Thyra, e.g. https://192.0.2.5:8443")
+		return errors.New("set spec.enrolment.url in cluster.yaml to where the machines can reach Thyra, e.g. https://192.0.2.5:8443")
 	case err != nil:
 		return fmt.Errorf("spec.enrolment.url: %w", err)
 	case u.Scheme != "https" || u.Host == "":
-		return fmt.Errorf("spec.enrolment.url %q: want https://<name or address>:<port>", raw)
+		return fmt.Errorf("spec.enrolment.url is %q, and has to be https://<name or address>:<port>", raw)
 	case u.Hostname() == "example.com" || strings.HasSuffix(u.Hostname(), ".example.com"):
-		return fmt.Errorf("spec.enrolment.url is still %s: set it to where your machines reach Thyra", raw)
+		return fmt.Errorf("spec.enrolment.url is still %s. Set it to where your machines can reach Thyra", raw)
 	}
 
 	return nil
@@ -514,11 +515,11 @@ func checkServerCert(certFile, rawURL string) error {
 
 	u, _ := url.Parse(rawURL)
 	if !slices.Contains(names, u.Hostname()) {
-		return fmt.Errorf("%s is for %s, not %s: run thyra ca %s", certFile, strings.Join(names, ", "), u.Hostname(), u.Hostname())
+		return fmt.Errorf("%s is for %s, not %s. Run thyra ca %s to make a new one", certFile, strings.Join(names, ", "), u.Hostname(), u.Hostname())
 	}
 
 	if time.Until(notAfter) < 0 {
-		return fmt.Errorf("%s expired on %s: run thyra ca to make a new one", certFile, notAfter.Format(time.DateOnly))
+		return fmt.Errorf("%s expired on %s. Run thyra ca to make a new one", certFile, notAfter.Format(time.DateOnly))
 	}
 
 	return nil
@@ -674,7 +675,7 @@ func describeAddresses() string {
 	for _, a := range localAddresses() {
 		d := a.ip + " (" + a.iface
 		if a.tunnel {
-			d += ", a tunnel such as a VPN: machines on the LAN don't reach it"
+			d += ", a tunnel such as a VPN, which machines on the LAN can't reach"
 		}
 
 		parts = append(parts, d+")")
@@ -719,7 +720,7 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 				}
 			}
 
-			return "", fmt.Errorf("%w (the imager's log: %s)", err, logFile)
+			return "", fmt.Errorf("%w. The imager's log is in %s", err, logFile)
 		}
 
 		return "", err

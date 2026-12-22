@@ -102,7 +102,7 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 			if prev != hash {
 				infof("%s has changed since it was applied. Each file is applied once, so apply the change yourself if you want it", name)
 			} else {
-				infof("%s is applied already", name)
+				infof("%s is already applied", name)
 			}
 
 			continue

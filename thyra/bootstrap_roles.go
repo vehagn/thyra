@@ -58,7 +58,7 @@ var nodeName = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]*[a-z0-9])?$`)
 func parseNodes(spec string, have []string) ([]string, error) {
 	if n, err := strconv.Atoi(spec); err == nil {
 		if n < 1 || n > 64 {
-			return nil, errors.New("Type a number from 1 to 64, or names")
+			return nil, errors.New("Type a number from 1 to 64, or the names")
 		}
 
 		names := make([]string, 0, n)
@@ -85,11 +85,11 @@ func checkNames(names, have []string) error {
 	for i, n := range names {
 		switch {
 		case !nodeName.MatchString(n):
-			return fmt.Errorf("%q can't be a machine's name. Use lower-case letters, digits and -", n)
+			return fmt.Errorf("%q can't be a machine's name. Use lower-case letters, digits, and -", n)
 		case slices.Contains(names[:i], n):
-			return fmt.Errorf("%s is there twice", n)
+			return fmt.Errorf("%s is listed twice", n)
 		case slices.Contains(have, n):
-			return fmt.Errorf("%s is one of the cluster's machines already", n)
+			return fmt.Errorf("%s is already one of the cluster's machines", n)
 		}
 	}
 
@@ -118,12 +118,12 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	// A lone machine is a control plane, and three are enough: between those is a choice.
 	if b.o.controlPlanes == 0 && have < 3 && machines+len(added) > 1 {
-		hintf("Control planes run etcd, which needs most of them to be up: with 3 you can lose one, with 1 none.")
-		hintf("The other machines become workers. A machine keeps its role until it is reinstalled")
+		hintf("Control planes run etcd, which needs most of them to be up. With 3 you can lose one, whereas with 1")
+		hintf("you can't lose any. The other machines become workers. A machine keeps its role until it's reinstalled")
 
 		def := have + newControlPlanes(have, machines, len(added), 0)
 
-		answer, err := b.p.askValid("How many control planes in total? (Count the machines you will add later, too)", strconv.Itoa(def), func(s string) error {
+		answer, err := b.p.askValid("How many control planes in total? (Count the machines you'll add later as well)", strconv.Itoa(def), func(s string) error {
 			return checkControlPlanes(s, have)
 		})
 		if err != nil {
@@ -148,7 +148,7 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	switch total := have + add; {
 	case total == 2:
-		warnf("With 2 control planes, the cluster stops when one of them does. That is worse than having 1: add a third soon")
+		warnf("With 2 control planes, the cluster stops when one of them does. That's worse than having 1, so add a third soon")
 	case total%2 == 0:
 		warnf("With %d control planes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
 	}
@@ -173,9 +173,9 @@ func checkControlPlanes(s string, have int) error {
 
 	switch {
 	case err != nil || n < 1:
-		return errors.New("Type a number: 1, 3 or 5")
+		return errors.New("Type a number, e.g. 1, 3, or 5")
 	case n < have:
-		return fmt.Errorf("There are %d already. A control plane only becomes a worker when it is reinstalled", have)
+		return fmt.Errorf("There are already %d. A control plane only becomes a worker when it's reinstalled", have)
 	case n == 2:
 		return errors.New("With 2 control planes, the cluster stops when one of them does. Choose 1 or 3")
 	case n%2 == 0:

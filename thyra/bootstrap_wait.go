@@ -58,7 +58,7 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 		if time.Now().After(deadline) {
 			s.fail("%s", what)
 
-			return fmt.Errorf("gave up after %s, waiting for this: %s (%s)", shortly(timeout), what, orDefault(last, "not yet"))
+			return fmt.Errorf("gave up after %s. We were waiting for this: %s (%s)", shortly(timeout), what, orDefault(last, "not yet"))
 		}
 
 		select {

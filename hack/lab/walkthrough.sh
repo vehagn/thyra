@@ -106,8 +106,8 @@ reply() {
       answer=none ;;
     "What should "*" be called?"*"[lan]"*) ;;
     "What should "*" be called?"*) answer=storage ;;
-    "Keep these settings"* | "Commit message"* | "Which address should "* | "Gateway"* | "DNS servers"*) ;;
-    "Push "* | "Wipe them?"*) answer=y ;;
+    "Keep these settings"* | "Commit message"* | "Which address should "* | "Which gateway?"* | "Which DNS servers?"*) ;;
+    "Push "* | "Wipe it?"* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.
     "Add "* | "Use the hardware watchdog?"*) answer=n ;;
@@ -361,7 +361,7 @@ said() { grep -q "$1" "$WALK_DIR/bootstrap.log" || die "thyra bootstrap didn't s
 said "Install on which disk?"
 said "at switch.example.com (Ethernet test port)"
 said "node-1 has one (i6300ESB timer)" # the watchdog that talosctl gives its VMs
-if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra by"; else said "has lost its cable"; fi
+if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra through"; else said "has lost its cable"; fi
 grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || die "common/install.yaml doesn't pick the disk that was asked about"
 
 step "7. One more machine: thyra node add $last"
@@ -569,7 +569,7 @@ sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
 if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
   die "thyra node flash --in-place wrote the system disk $sys"
 fi
-grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
+grep -qi "we won't write to $sys, since it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
 step "14. A machine has an old install on another disk: Thyra says that it stopped"
@@ -582,7 +582,7 @@ lab_sudo cp "$firmware.new" "$firmware"
 start stopped node add extra --yes --shared-iso --timeout 40m
 until_it stopped "== Boot 1 machine"
 vm "$spare" poweron
-until_it stopped "stopped: there is an old install on one of its disks"
+until_it stopped "stopped, since there's an old install on one of its disks"
 printf '\003' >&"$keyboard" # Ctrl-C
 wait_for "thyra node add has stopped" 60 is_over stopped
 vm "$spare" poweroff

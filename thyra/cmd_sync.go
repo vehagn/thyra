@@ -58,7 +58,7 @@ func cmdSync(args []string) error {
 // is. The rollout it returns is nil when it didn't get as far as one.
 func syncHead(ctx context.Context, opts *gitOptions, registryAuth string, log *slog.Logger, machines []string) (*state.Rollout, error) {
 	if opts.secrets == "" {
-		return nil, errors.New("set --secrets (THYRA_SECRETS): a sync needs the cluster's secrets bundle (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
+		return nil, errors.New("we need the cluster's secrets for a sync. Run it in your cluster repository, or set --secrets (THYRA_SECRETS)")
 	}
 
 	bundle, err := secrets.LoadBundle(opts.secrets)
@@ -134,7 +134,7 @@ func planFor(p *plan.Plan, machines []string) (*plan.Plan, error) {
 	for _, name := range machines {
 		i := slices.IndexFunc(p.Machines, func(m plan.Machine) bool { return m.Name == name })
 		if i < 0 {
-			return nil, fmt.Errorf("no machine %s at the head of the branch", name)
+			return nil, fmt.Errorf("there's no machine %s at the head of the branch", name)
 		}
 
 		part.Machines = append(part.Machines, p.Machines[i])

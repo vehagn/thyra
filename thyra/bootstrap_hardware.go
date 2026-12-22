@@ -61,7 +61,8 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 	}
 
 	section("Hardware")
-	hintf("The machines run from their boot media for now. No disk is touched until you have picked the one to install on")
+	hintf("%s for now. No disk is touched until you've picked the one to install on",
+		plural(len(machines), "The machine runs from its boot medium", "The machines run from their boot media"))
 
 	if err := b.meet(ctx, machines); err != nil {
 		return err
@@ -142,7 +143,7 @@ func prefixed(p, s string) string {
 // and asks for a yes. Without one every disk stays as it is.
 func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 	for {
-		section("These disks will be wiped, and Talos installed on them")
+		section("%s", plural(len(machines), "This disk will be wiped before Talos is installed on it", "These disks will be wiped before Talos is installed on them"))
 
 		for _, w := range machines {
 			expr, matched, err := b.installDisks(w)
@@ -151,7 +152,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			}
 
 			if len(matched) != 1 {
-				return fmt.Errorf("%w: on %s, %s matches %d", errInstallDisk, w.name(), expr, len(matched))
+				return fmt.Errorf("%w, and on %s, %s matches %d", errInstallDisk, w.name(), expr, len(matched))
 			}
 
 			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, roleWords(w.doc.Spec.Role)))
@@ -162,16 +163,16 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 		}
 
 		if !b.p.interactive() {
-			return errors.New("nothing is wiped without a yes: run it on a terminal, or pass --yes")
+			return errors.New("we need your OK before we wipe anything. Run it on a terminal, or pass --yes")
 		}
 
-		switch answer, err := b.p.letter("Wipe them? (p: pick the disks again)", "y/N/p"); {
+		switch answer, err := b.p.letter(plural(len(machines), "Wipe it? (p: pick the disk again)", "Wipe them? (p: pick the disks again)"), "y/N/p"); {
 		case err != nil:
 			return err
 		case answer == "y":
 			return nil
 		case answer == "n":
-			return errors.New("stopped. No disk has been touched, and the machines go on waiting: run " + b.again() + " again to go on")
+			return errors.New("stopped. No disk has been touched, and the machines keep waiting. Run " + b.again() + " again to continue")
 		}
 
 		// None is settled now, so the first pick can go into common/install.yaml again.
@@ -303,7 +304,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	if !b.p.interactive() {
-		hintf("Add one with %s (for one machine only: --machine <name>)", code("thyra talos extensions add <name>"))
+		hintf("You can add one with %s (and --machine <name> for one machine only)", code("thyra talos extensions add <name>"))
 
 		return nil
 	}
@@ -388,7 +389,7 @@ func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 	}
 
 	if len(without) > 0 {
-		infof("Found none on %s. It may be turned off in the firmware (on Intel boards: TCO timer)", strings.Join(without, ", "))
+		infof("Found none on %s. It may be turned off in the firmware (look for TCO timer on Intel boards)", strings.Join(without, ", "))
 	}
 
 	if len(without) == len(machines) {
@@ -400,9 +401,10 @@ func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 		return err
 	}
 
-	const doc = `# The hardware watchdog: Talos pings it, and it restarts a machine whose pings stop for
-# as long as the timeout (a kernel lockup). Talos loads the driver by itself. A machine
-# without a watchdog runs on, with an error about this in its log.
+	const doc = `# The hardware watchdog restarts a machine that hangs, e.g. because of a kernel lockup. Talos
+# pings it, and it restarts the machine once the pings have been gone for the timeout below.
+# Talos loads the driver by itself. A machine without a watchdog runs just as well, though
+# with an error about it in its log.
 apiVersion: v1alpha1
 kind: WatchdogTimerConfig
 device: /dev/watchdog0

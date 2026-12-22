@@ -53,7 +53,7 @@ func (s *staticNet) linkName() string { return cmp.Or(s.alias, s.aliasName, stat
 func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error) {
 	addrs, err := safe.StateListAll[*network.AddressStatus](ctx, st)
 	if err != nil {
-		return lease{}, fmt.Errorf("reading its addresses: %w", err)
+		return lease{}, fmt.Errorf("couldn't read its addresses: %w", err)
 	}
 
 	var l lease
@@ -65,12 +65,12 @@ func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error
 	}
 
 	if l.link == "" {
-		return lease{}, fmt.Errorf("no link holds %s", ip)
+		return lease{}, fmt.Errorf("none of its network ports has the address %s", ip)
 	}
 
 	link, err := safe.StateGetByID[*network.LinkStatus](ctx, st, l.link)
 	if err != nil {
-		return lease{}, fmt.Errorf("reading link %s: %w", l.link, err)
+		return lease{}, fmt.Errorf("couldn't read its network port %s: %w", l.link, err)
 	}
 
 	l.alias = link.TypedSpec().Alias
@@ -152,7 +152,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		s.gateway = firstHost(s.address)
 	}
 
-	if answer, err = p.askValid("Gateway", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
+	if answer, err = p.askValid("Which gateway?", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
 		return s, err
 	}
 
@@ -163,7 +163,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		dns[i] = a.String()
 	}
 
-	if answer, err = p.askValid("DNS servers (comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
+	if answer, err = p.askValid("Which DNS servers? (Comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
 		return s, err
 	}
 
@@ -199,7 +199,7 @@ func checkHostPrefix(v string) error {
 	case p.Bits() < 8 || p.Bits() > 30:
 		return errors.New("The prefix length has to be from /8 to /30")
 	case p.Addr() == p.Masked().Addr():
-		return fmt.Errorf("%s is the network's own address. Type the machine's", p.Addr())
+		return fmt.Errorf("%s is the address of the network itself. Type the machine's", p.Addr())
 	}
 
 	return nil
@@ -214,7 +214,7 @@ func checkGateway(v string, address netip.Prefix) error {
 	case !address.Masked().Contains(a):
 		return fmt.Errorf("%s is outside %s", a, address.Masked())
 	case a == address.Addr():
-		return errors.New("That is the machine's own address")
+		return errors.New("That's the machine's own address")
 	}
 
 	return nil
@@ -299,7 +299,7 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		}
 	}
 
-	nodes[0].HeadComment = fmt.Sprintf("%s's static address on %s (Talos runs no DHCP there), and its gateway\nand DNS servers. thyra node address %s changes them. Keep the address out of\nyour DHCP server's pool, or reserve it there.", name, linkName, name)
+	nodes[0].HeadComment = fmt.Sprintf("%s's static address on %s (Talos doesn't run DHCP there), as well as its gateway\nand DNS servers. You can change them with thyra node address %s. Make sure to keep the\naddress out of your DHCP server's pool, or reserve it there.", name, linkName, name)
 
 	return nodes, nil
 }

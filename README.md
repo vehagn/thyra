@@ -32,7 +32,7 @@ the boot media on your machine.
 
 ```
 mkdir home-cluster && cd home-cluster
-thyra init                       # .thyra/, machineconfig/ and the secrets; asks for what it needs
+thyra init                       # .thyra/, machineconfig/, and the secrets
 thyra bootstrap --nodes 3        # boot media, hardware and disks, install, etcd, Kubernetes
 ```
 
@@ -43,9 +43,9 @@ untouched. To write the documents for it first, boot a machine into any live Lin
 
 Without flags, `thyra init` asks: the cluster's name, Secure Boot, a registry cache, the
 installer (in the cache, by default) and Flux. An answer it can't use is asked again.
-Where a cluster is set up already (`machineconfig/cluster.yaml` is there), both commands show its
+If there's already a cluster here (`machineconfig/cluster.yaml` exists), both commands show its
 settings instead (endpoint, Talos and version, installer, Secure Boot, machines, enrolment,
-branch, zot) and ask whether to keep them, which is the default, or to
+branch, zot), and ask if you want to keep them, which is the default, or
 [start over](#starting-over). To change one, edit its file.
 [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has both as decision trees.
 
@@ -72,7 +72,7 @@ look through the documents.
    With a registry cache (`--zot here`), it starts zot here too: [A registry cache](#a-registry-cache-thyra-zot).
 3. It runs Thyra on your machine, holding the secrets, and waits for the machines you
    boot from them. Each one asks Thyra for its config, presenting its token, and gets one
-   to wait with ([Before a machine installs](#before-a-machine-installs)): it goes on
+   to wait with ([Before a machine installs](#before-a-machine-installs)): it keeps
    running from its boot medium, with its disks as they were, and answers on its Talos API.
    One with an old Talos on a disk stops before it asks. Bootstrap says so, with its address.
    Restart it and choose *Reset system disk* in the ISO's boot menu (*Reset Talos
@@ -88,12 +88,12 @@ look through the documents.
    - on the first machine, what to call each network port (`lan`, `ceph`). Your configs then
      say `lan` where Talos says `enp2s0`, on every machine built the same: the names are
      `LinkAliasConfig`s by PCI bus path, in `common/links.yaml`. It lists all the ports
-     first, starting with the one that the machine reached Thyra by, each with its speed and
+     first, starting with the one the machine reached Thyra through, each with its speed and
      address, and the switch and port it is plugged into, if the switch announces itself
-     (LLDP, with Talos 1.15 and later). Where there are several you can pull a cable out or
-     plug one in: bootstrap says which port that was, and asks its name. Leave the one in
-     that the machine reaches Thyra by. If you do pull that one, the machine stops answering
-     until you plug it in again. Enter goes through the list instead.
+     (LLDP, with Talos 1.15 and later). If there are several, you can pull a cable out or plug
+     one in to find out which port is which, and bootstrap asks for its name. Leave the one
+     that reached Thyra alone. If you do pull that one, the machine stops answering until you
+     plug it back in. Press Enter to go through the list instead.
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
@@ -117,11 +117,11 @@ look through the documents.
    Then it waits for every node to be Ready, and writes `.thyra/talosconfig` and
    `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
 
-Every step is skipped when it is done already, so after an interruption you run it again.
-It first asks whether to go on with the machines that still wait.
-`--yes` asks nothing, for scripts. When it is done, Thyra stops and drops the secrets.
+If it's interrupted, you can run it again to continue. Steps that are already done are skipped,
+and it first asks if you want to continue with the machines that still wait. With `--yes`,
+nothing is asked (for scripts). When it's done, Thyra stops and drops the secrets.
 `thyra node add` brings more machines
-([Adding, replacing and removing machines](#adding-replacing-and-removing-machines)), and
+([Adding, replacing, and removing machines](#adding-replacing-and-removing-machines)), and
 later changes are a commit, `thyra plan` and `thyra sync`.
 
 | Flag (init and bootstrap) | |
@@ -148,7 +148,7 @@ later changes are a commit, `thyra plan` and `thyra sync`.
 | `--controlplanes 3` | how many control planes the cluster should have in all, counting machines you add later; the rest are workers, and a machine keeps its role until it is reinstalled. Without it, bootstrap asks where there is a choice, before it builds anything. The default is three once there are three machines, else one, and never two: etcd with two members stops when either does |
 | `--shared-iso` | one ISO for every machine (one token); they are named in the order of their addresses |
 | `--yes`, `--no-push`, `--timeout 1h` | ask nothing (and push); commit but don't push, and leave Flux for a run after you have pushed; how long each wait for machines may take |
-| `--allow-unreachable-installer` | go on when this machine can't reach the installer's registry but the machines can; the installer must be there already |
+| `--allow-unreachable-installer` | continue even if this machine can't reach the installer's registry, as long as the machines can (the installer has to be there already) |
 
 ### Your cluster's repository
 
@@ -404,57 +404,59 @@ flowchart TB
 secrets stay in `.thyra/`. Talos and Kubernetes versions move with tuppr, which Flux runs
 in the cluster: [Upgrades](#upgrades).*
 
-## Adding, replacing and removing machines
+## Adding, replacing, and removing machines
 
 ```
-thyra node list             # every machine, as git, Talos and Kubernetes see it
+thyra node list             # every machine, as git, Talos, and Kubernetes see it
 thyra node add node-4       # another machine, or several by name
-thyra node replace node-2   # install a machine again, or put another in its place
+thyra node replace node-2   # install a machine again, or put another one in its place
 thyra node remove node-3    # take one out for good
 ```
 
-The other machines stay as they are. If git has changes for them too, those wait for a
-`thyra sync`. To change one machine alone, edit its `Machine`, commit, and run
-`thyra sync node-2`. Each of these commands goes on where it was interrupted when you run
-it again, and asks for the message of each commit it makes, with one of its own in brackets
-(`chore(home): remove node-3`). `--yes` asks nothing, and stops where only you can decide.
+The other machines are left alone. If git has changes for them as well, those wait for
+`thyra sync`. To change just one machine, edit its `Machine`, commit it, and run
+`thyra sync node-2`. If one of these commands is interrupted, you can run it again to continue.
+They ask for the message of each commit, with a suggestion in brackets
+(`chore(home): remove node-3`). With `--yes` nothing is asked, and they stop where only you can
+decide.
 
 **`thyra node add`** does for new machines what [bootstrap](#getting-started) did for the
-first ones: it builds their boot ISOs, shows the hardware of each that you boot, and asks
-what depends on it while the disks are untouched. Then it commits their Machines, and each
-installs once. Before all that it checks that there is a cluster to join: Kubernetes
-answers, and etcd is healthy if a control plane comes. It is done when the new machines are
-Ready and etcd has the control planes among them. `--controlplanes 3` says how many of
-those the cluster should have in all. Without it you are asked, where there is a choice.
+first ones. We first check that there's a cluster to join, i.e. that Kubernetes answers, and that
+etcd is healthy if one of them will be a control plane. Next, we build the boot ISOs, show the
+hardware of each machine you boot, and ask for what depends on it while the disks are still
+untouched. Lastly, we commit their Machines, and each of them installs once. It's done when the
+new machines are Ready, and any new control planes are in etcd. `--controlplanes 3` says how many
+control planes the cluster should have in total. If you leave it out, we ask when there's a
+choice.
 
-**`thyra node remove`** checks that the cluster can do without the machine, and asks. The
-only control plane can't go, nor the one whose own address is the cluster's endpoint. The
-machine is drained, leaves etcd, wipes its system disk and switches itself off. Then its
-Kubernetes node goes, and its `Machine` in git, in a commit of its own. What is on its other
-disks stays there.
+**`thyra node remove`** first checks that the cluster can do without the machine, and asks you to
+confirm. The only control plane has to stay, and so does the one whose own address is the
+cluster's endpoint. The machine is then drained, leaves etcd, wipes its system disk, and turns
+itself off. Lastly, we remove its Kubernetes node, as well as its `Machine` in git, in a commit of
+its own. Data on its other disks is kept.
 
-**`thyra node replace`** takes a machine out in the same way, and waits for the one in its
-place. That gets the name, the role, a static address, the classes, the extensions and the
-patches. It asks which machine that is:
+**`thyra node replace`** takes a machine out in the same way, and waits for the one that takes its
+place. That one gets the same name, role, static address, classes, extensions, and patches. We ask
+which machine it is:
 
-- the same one: once it is wiped it reboots, and starts from its boot medium if that is
-  still in it (`--reboot` answers this in advance). Some firmware goes on trying the wiped
-  disk: then pick the medium in its boot menu. The machine keeps all that its `Machine`
-  says. If the ISO on that medium is an old one, Thyra tells you before it wipes anything.
-- another: the old one switches itself off, and you boot the new one from the ISO of that
-  name. It doesn't get the patches that go by the old hardware, such as a link's name by its
-  MAC address or a disk by its serial number. Thyra says which those are.
+- The same one reboots once it's wiped, and starts from its boot medium if that's still in it
+  (`--reboot` answers this in advance). Some firmware keeps trying the wiped disk, so you may have
+  to pick the medium in its boot menu. The machine keeps everything its `Machine` says. If the ISO
+  on the medium is an old one, we tell you before anything is wiped.
+- For another one, the old machine turns itself off, and you boot the new one from the ISO with
+  that name. It doesn't get the patches that go by the old hardware, e.g. a port name by its MAC
+  address, or a disk by its serial number. We tell you which ones those are.
 
 ### A machine that is gone
 
-A machine that doesn't answer can't be drained or wiped. If you say yes (`--yes` alone
-doesn't), `remove` and `replace` do the rest without it: another control plane takes it out
-of etcd, and Kubernetes and git forget it.
+A machine that doesn't answer can't be drained or wiped. If you say yes to take it out anyway
+(`--yes` alone isn't enough), `remove` and `replace` do the rest without it. Another control plane
+takes it out of etcd, before we remove it from Kubernetes and git.
 
-Don't start it from its old system disk after that. The cluster's keys are still on it, and
-it would try to join as it was. The boot ISO doesn't install over it either: with Talos on
-the disk it stops, and says so on the console. *Reset system disk* in the ISO's boot menu
-(*Reset Talos installation* on a machine without UEFI) wipes the disk and starts over.
+Make sure you don't start it from its old system disk after that. The cluster's keys are still on
+it, so it would try to join as it was. The boot ISO doesn't install over it either. With Talos on
+the disk it stops, and says so on its screen. To wipe the disk and start over, pick *Reset system
+disk* in the ISO's boot menu (*Reset Talos installation* on a machine without UEFI).
 
 ## Hardware
 
@@ -621,7 +623,7 @@ settle what depends on it. The second is the real config, which goes to the mach
 through the same API, and with which it installs.
 
 `.thyra/waiting/<name>/` has the machine as it asked and the keys to it, until it has
-installed, so a bootstrap that was stopped can go on from there. A machine that is switched
+installed, so a bootstrap that was interrupted can continue from there. A machine that's turned
 off and on asks for a config again, and bootstrap gives it the one it should have by then.
 
 `thyra node add` and `thyra node replace` do the same. A machine that you add by hand, with
@@ -1141,7 +1143,7 @@ before it starts (`--yes` doesn't), and forgets the machine in the state folder.
 lists it, so the next plan installs it again when it enrols.
 
 ```
-thyra node reset node-3                       # wiped and off
+thyra node reset node-3                       # wiped and turned off
 thyra node reset node-3 --system-labels-to-wipe STATE,EPHEMERAL --wait
                                               # Talos stays installed, boots into maintenance mode
 thyra node reset node-3 --wipe-mode user-disks --user-disks-to-wipe /dev/nvme1n1
@@ -1225,23 +1227,24 @@ be managed without the first, and machines trust the others.
 
 ### Starting over
 
-`thyra init` and `thyra bootstrap` offer to start over where a cluster is set up already, and
-`thyra reset --scaffold` does it by itself: what they made moves to `.thyra.reset-<time>/`, and
-every question comes again. That is `.thyra/`, `machineconfig/`, `bootstrap/` and what init
-wrote for Flux; your own files stay. Nothing is deleted. The folder keeps each file's place, so
-moving them back undoes it, and git ignores it, since it holds secrets: delete it once you are
-sure. `thyra reset` alone leaves the documents in git as they are.
+`thyra init` and `thyra bootstrap` offer to start over if there's already a cluster here, and
+`thyra reset --scaffold` does the same on its own. What they made is moved to
+`.thyra.reset-<time>/`, and you're asked every question again. That's `.thyra/`,
+`machineconfig/`, `bootstrap/`, and what init wrote for Flux, though your own files stay where
+they are. Nothing is deleted. The folder keeps each file's place, so you can undo it by moving
+them back. Git ignores it, since it holds secrets, and you can delete it once you don't need it
+any more. `thyra reset` alone leaves the documents in git as they are.
 
-The keys in `.thyra/` stay unless you say no when it asks (`--keep-keys=false`), and with them
-the boot media and images made with them. New ones cut you off from what knows the old ones:
+The keys in `.thyra/` are kept, as well as the boot media and images made with them, unless you
+say no when we ask (`--keep-keys=false`). New keys cut you off from what has the old ones:
 
-- the Talos secrets: a cluster that runs with the old ones is out of reach, for Thyra,
-  `talosctl` and `kubectl`. Its machines can only be wiped from their boot media.
-- the Secure Boot keys: a machine whose firmware has the old ones enrolled boots nothing signed
+- the Talos secrets: you can't reach a cluster that runs with the old ones any more, be it with
+  Thyra, `talosctl`, or `kubectl`. You can only wipe its machines from their boot media.
+- the Secure Boot keys: a machine with the old ones in its firmware doesn't boot anything signed
   with the new ones, until you enrol those there ([docs/secure-boot.md](docs/secure-boot.md)).
-- the private CA and the machines' tokens: boot media written so far stop working.
+- the private CA and the machines' tokens: the boot media you've written so far stop working.
 
-Machines aren't touched: one that runs the old cluster goes on doing so. To use it again,
+The machines aren't touched, so one that runs the old cluster continues to do so. To use it again,
 [wipe it](#resetting-a-machine) first, while Thyra still knows it.
 
 ### Commands
@@ -1252,9 +1255,9 @@ the repository, the secrets or Thyra's URL.
 | Command | What it does |
 |---|---|
 | `thyra init`, `thyra bootstrap` | start a cluster: [Getting started](#getting-started) |
-| `thyra reset [--scaffold] [--keep-keys=false]` | start the repository over: [Starting over](#starting-over) |
+| `thyra reset [--scaffold] [--keep-keys=false]` | start over in this repository: [Starting over](#starting-over) |
 | `thyra node list [--output json]` | every machine: the Talos and Kubernetes versions it runs, its node, and what a sync would do to it |
-| `thyra node add\|replace\|remove <name>` | machines that come and go: [Adding, replacing and removing machines](#adding-replacing-and-removing-machines) |
+| `thyra node add\|replace\|remove <name>` | machines that come and go: [Adding, replacing, and removing machines](#adding-replacing-and-removing-machines) |
 | `thyra node address <name>` | a static address for a machine in the cluster: [Addresses](#addresses-dhcp-or-static) |
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |

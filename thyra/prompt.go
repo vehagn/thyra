@@ -225,7 +225,7 @@ func (p *prompter) confirm(question string) (bool, error) {
 	}
 
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return false, fmt.Errorf("%s: run it on a terminal, or pass --yes", question)
+		return false, fmt.Errorf("we need an answer to %q. Run it on a terminal, or pass --yes", question)
 	}
 
 	fmt.Fprint(p.out, promptLine(question, "Y/n"))

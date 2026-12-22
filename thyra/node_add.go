@@ -20,14 +20,13 @@ import (
 
 const nodeAddUsage = `usage: thyra node add <name>... [flags]
 
-Add machines to a cluster that runs, the way thyra bootstrap brings its first ones: it
-builds a boot ISO for each and waits for the machines you boot from them, shows each one's
-hardware and asks which disk Talos installs on, writes its Machine, commits, and hands it
-its config. It is done once the machines are Ready nodes, and etcd has the control planes
-among them.
+Add machines to a running cluster. We first build a boot ISO for each, and wait until you've
+booted them. Next, we show the hardware of each machine, and ask which disk to install on.
+Lastly, we commit a file for each in machines/, and hand the machines their configs. Once it's
+done, they should all be Ready, with any new control planes in etcd.
 
-The machines that are there already stay as they are: what git has for them waits for
-thyra sync. Run it again to go on after an interruption.`
+The other machines are left alone, though changes you've committed for them still wait for
+thyra sync. If it's interrupted, you can run it again to continue.`
 
 func cmdNodeAdd(args []string) error {
 	var o bootstrapOptions
@@ -35,7 +34,7 @@ func cmdNodeAdd(args []string) error {
 	fs := flag.NewFlagSet("node add", flag.ContinueOnError)
 	controlPlanesFlag(fs, &o)
 	enrolFlags(fs, &o)
-	fs.BoolVar(&o.yes, "yes", false, "ask nothing: take every default, and wipe the disk the install selector picks")
+	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
 	names, err := parseArgs(fs, args)
 	if err != nil {
@@ -77,7 +76,7 @@ func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.
 
 func (b *bootstrapper) add(ctx context.Context, names []string) error {
 	if len(b.inv.Machines) == 0 {
-		return errors.New("the cluster has no machine yet: thyra bootstrap starts it, with as many machines as you like")
+		return errors.New("the cluster has no machines yet. Start it with thyra bootstrap, with as many machines as you like")
 	}
 
 	if err := b.resume(); err != nil {
@@ -96,9 +95,9 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 
 		switch {
 		case listed && b.waits(n) == nil && slices.Contains(known, n):
-			okf("%s is in the cluster already: %s installs it again", n, code("thyra node replace "+n))
+			okf("%s is already in the cluster. To install it again, run %s", n, code("thyra node replace "+n))
 		case b.waits(n) == nil && fileExists(b.w.File(workspace.WaitingDir, n, previousFile)):
-			return fmt.Errorf("%s is being replaced: thyra node replace %s goes on with that, and thyra node remove %s ends it", n, n, n)
+			return fmt.Errorf("%s is being replaced. Run thyra node replace %s to continue, or thyra node remove %s to take it out for good", n, n, n)
 		default:
 			joining = append(joining, n)
 		}
@@ -184,7 +183,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 	section("Done")
 
 	for _, m := range added {
-		okf("%s is in the cluster, %s at %s", ui.style(styleBold, m.Name), m.Role, m.Address)
+		okf("%s is in the cluster (%s at %s)", ui.style(styleBold, m.Name), roleWords(m.Role), m.Address)
 	}
 
 	return nil
@@ -200,7 +199,7 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 	defer done()
 
 	if _, err := runner.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{Limit: 1}); err != nil {
-		return fmt.Errorf("Kubernetes doesn't answer at %s, so no machine can join it: %w (thyra bootstrap goes on with a cluster that isn't up yet)",
+		return fmt.Errorf("Kubernetes doesn't answer at %s, so no machine can join it: %w. If the cluster isn't up yet, run thyra bootstrap to continue with it",
 			b.inv.Cluster.Endpoint, err)
 	}
 
@@ -214,7 +213,7 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 	}
 
 	if err := etcdHealthy(ctx, runner.Gates); err != nil {
-		return fmt.Errorf("etcd isn't healthy, so no control plane can join it: %w (one that is gone for good: thyra node remove)", err)
+		return fmt.Errorf("etcd isn't healthy, so no control plane can join it: %w. If one of them is gone for good, take it out with thyra node remove", err)
 	}
 
 	return nil

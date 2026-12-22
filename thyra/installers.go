@@ -91,7 +91,7 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 	if o.only != "" {
 		targets = slices.DeleteFunc(targets, func(t installerTarget) bool { return !slices.Contains(t.machines, o.only) })
 		if len(targets) == 0 {
-			return fmt.Errorf("no machine %s among the machines", o.only)
+			return fmt.Errorf("there's no machine %s in git", o.only)
 		}
 	}
 
@@ -99,7 +99,7 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 
 	if spec.Talos.Installer == "" && o.pushTo == "" {
 		if d := distro.MustGet(spec.Talos.Distribution); !d.HasFactory() {
-			return errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
+			return errors.New("we need a repository to push the installer to. Set spec.talos.installer in cluster.yaml, or use --push-to")
 		}
 
 		for _, t := range targets {
@@ -137,7 +137,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 		switch {
 		case err != nil && o.unreachable:
-			warnf("Can't reach %s from here (%v). The machines must find %s there", registryHost(spec.Talos.Installer), err, t.ref)
+			warnf("Can't reach %s from here (%v). Make sure the machines can find %s there", registryHost(spec.Talos.Installer), err, t.ref)
 
 			return nil
 		case err != nil:
@@ -145,18 +145,18 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 			// the machines, where it is harder to see why.
 			hint := "Check the address and your login"
 			if inZot(w, spec.Talos.Installer) {
-				hint = "Start zot there first (thyra zot bundle <folder> writes what runs it)"
+				hint = "Start zot there first (make a folder with all it needs with thyra zot bundle <folder>)"
 			}
 
-			return fmt.Errorf("can't reach %s, and the machines install from it (%w). %s, then try again. "+
-				"If only the machines can reach it, and the installer is there already: --allow-unreachable-installer",
+			return fmt.Errorf("can't reach %s, which the machines install from (%w). %s, and try again. "+
+				"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
 				registryHost(spec.Talos.Installer), err, hint)
 		case ok:
 			okf("The registry has %s", ui.style(styleBold, t.ref))
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
 			if signed, err := signedHere(askCtx, w, t.ref, registryOptions(w, spec.Talos.Installer)...); err == nil && !signed {
-				hintf("It isn't signed with your key. %s signs it", code("thyra talos sign"))
+				hintf("It isn't signed with your key. You can sign it with %s", code("thyra talos sign"))
 			}
 
 			return nil
@@ -176,11 +176,11 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 
 	got, err := registerSchematic(ctx, factory, &t.schematic)
 	if err != nil {
-		return fmt.Errorf("Thyra couldn't register %s schematic with the Image Factory: %w", t.label(), err)
+		return fmt.Errorf("couldn't register %s schematic with the Image Factory: %w", t.label(), err)
 	}
 
 	if got != t.id {
-		return fmt.Errorf("the Image Factory says %s schematic is %s, Thyra worked out %s", t.label(), got, t.id)
+		return fmt.Errorf("the Image Factory says %s schematic is %s, though we worked out %s", t.label(), got, t.id)
 	}
 
 	okf("The Image Factory builds %s installer: %s", t.label(), ui.style(styleBold, t.ref))
@@ -197,7 +197,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	}
 
 	if base == "" {
-		return errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
+		return errors.New("we need a repository to push the installer to. Set spec.talos.installer in cluster.yaml, or use --push-to")
 	}
 
 	id, err := s.ID()
@@ -235,7 +235,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	if err != nil {
 		sp.fail("Couldn't push %s", ref)
 
-		return fmt.Errorf("push %s: %w", ref, err)
+		return fmt.Errorf("couldn't push %s: %w", ref, err)
 	}
 
 	os.RemoveAll(b.Out)
@@ -244,13 +244,13 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
 	if err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
-		warnf("Couldn't sign it (%v). %s tries again", err, code("thyra talos sign"))
+		warnf("Couldn't sign it (%v). Try again with %s", err, code("thyra talos sign"))
 	} else {
 		okf("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
 	}
 
 	if spec.Talos.Installer != base {
-		warnf("The machines pull from %s (spec.talos.installer), which must be this same repository, at the address they reach it", spec.Talos.Installer)
+		warnf("The machines pull from %s (spec.talos.installer), so make sure that's this same repository, at the address they can reach it", spec.Talos.Installer)
 	}
 
 	return nil
@@ -308,10 +308,10 @@ func checkPlanInstallers(ctx context.Context, p *plan.Plan, reinstalls bool) []i
 // installerFix says how to make a missing installer.
 func installerFix(ref string) string {
 	if strings.HasPrefix(ref, "factory.talos.dev/") {
-		return "thyra talos schematic --register registers its schematic"
+		return "Register its schematic with thyra talos schematic --register"
 	}
 
-	return "thyra talos installer --missing builds and pushes it"
+	return "Build and push it with thyra talos installer --missing"
 }
 
 // checkSyncInstallers stops a sync before it reinstalls a machine from an installer the
@@ -324,9 +324,9 @@ func checkSyncInstallers(ctx context.Context, p *plan.Plan) error {
 	for _, c := range checkPlanInstallers(ctx, p, true) {
 		switch {
 		case c.err != nil:
-			warnf("can't ask whether %s is there (%v): the machines must find it", c.ref, c.err)
+			warnf("Can't check if %s is there (%v). Make sure the machines can find it", c.ref, c.err)
 		case !c.ok:
-			return fmt.Errorf("%s reinstall from %s, which isn't there: %s, then sync again",
+			return fmt.Errorf("%s would install from %s, which isn't there. %s, and sync again",
 				strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
 		}
 	}
