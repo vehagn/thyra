@@ -113,10 +113,8 @@ func (b *bootstrapper) wantsNetworks() (bool, error) {
 func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error) {
 	p, hw := b.p, machines[0].hw
 
-	lan := &clusterNetwork{name: hw.aliases[hw.lease.link], subnet: hw.main().Masked()}
-	lan.dhcp = !b.inv.Spec.Network.Static() || slices.ContainsFunc(machines, func(w *waitingMachine) bool {
-		return w.hw.static == nil && staticOf(w.doc) == nil
-	})
+	lan := &clusterNetwork{name: hw.aliases[hw.lease.link], subnet: machines[0].main().Masked()}
+	lan.dhcp = !b.inv.Spec.Network.Static() || slices.ContainsFunc(machines, func(w *waitingMachine) bool { return w.static() == nil })
 
 	section("Networks")
 
@@ -377,8 +375,8 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 	taken := map[netip.Addr]string{}
 
 	for _, w := range machines {
-		taken[w.hw.lease.address.Addr()], taken[w.hw.main().Addr()], taken[w.hw.lease.gateway] = w.name(), w.name(), "The gateway"
-		if s := w.hw.static; s != nil {
+		taken[w.hw.lease.address.Addr()], taken[w.main().Addr()], taken[w.hw.lease.gateway] = w.name(), w.name(), "The gateway"
+		if s := w.static(); s != nil {
 			taken[s.gateway] = "The gateway"
 		}
 	}

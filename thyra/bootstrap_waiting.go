@@ -21,6 +21,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
@@ -42,6 +43,9 @@ type waitingMachine struct {
 	keys *secrets.Bundle
 	// hw is what was read from it there, and what you settled on that.
 	hw *machineHardware
+	// tried are the links in hw once it has tried them, maybe in an earlier run: those aren't
+	// asked about again.
+	tried []yaml.Node
 
 	// given says that it has its real config; notGiven is why it couldn't be handed over.
 	given    bool
@@ -57,18 +61,14 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		return &doc, nil
 	}
 
-	if w.hw.before != nil {
-		doc.Spec.Patches = w.hw.before
-	}
-
 	doc.Spec.Extensions = slices.Concat(doc.Spec.Extensions, w.hw.extensions)
-	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.patches)
+	doc.Spec.Patches = slices.Concat(w.patches(), w.hw.patches)
 
 	if w.hw.install != nil {
 		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
 	}
 
-	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.without, w.hw.links)
+	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.without, w.tried, w.hw.links)
 
 	if s := w.hw.static; s != nil {
 		patches, err := staticPatches(w.name(), *s)
@@ -84,10 +84,38 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 	return &doc, nil
 }
 
+// patches are those that the machine keeps from before, if it was in machines/ already.
+func (w *waitingMachine) patches() []yaml.Node {
+	if w.hw.before != nil {
+		return w.hw.before
+	}
+
+	return w.doc.Spec.Patches
+}
+
+// static is the static address that the machine gets, or has from before, or nil.
+func (w *waitingMachine) static() *staticNet {
+	if w.hw.static != nil {
+		return w.hw.static
+	}
+
+	return staticOf(&v1alpha1.Machine{Spec: v1alpha1.MachineSpec{Address: orDefault(w.hw.address, w.doc.Spec.Address), Patches: w.patches()}})
+}
+
+// main is the address that Thyra reaches the machine at once it has its own network.
+func (w *waitingMachine) main() netip.Prefix {
+	if s := w.static(); s != nil {
+		return s.address
+	}
+
+	return w.hw.lease.address
+}
+
 // Files of a waiting machine, in .thyra/waiting/<name>/.
 const (
 	waitingMachineFile = "machine.yaml"
 	waitingKeysFile    = "keys.yaml"
+	waitingTriedFile   = "tried.yaml"
 )
 
 // hold makes a machine that asked for a config one that waits. It is kept in .thyra/
@@ -202,20 +230,25 @@ func (b *bootstrapper) newMachine(name, role string, m Machine) (*v1alpha1.Machi
 	return doc, err
 }
 
-// saveWaiting keeps a machine that waits for a later run, with the addresses that it tried
-// beside its main one: those aren't asked again.
+// saveWaiting keeps a machine that waits for a later run.
 func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
-	doc := *w.doc
-	if w.hw != nil {
-		doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.links)
+	files := map[string]any{waitingMachineFile: w.doc}
+	if w.tried != nil {
+		files[waitingTriedFile] = w.tried
 	}
 
-	data, err := v1alpha1.Marshal(&doc)
-	if err != nil {
-		return err
+	for name, v := range files {
+		data, err := v1alpha1.Marshal(v)
+		if err != nil {
+			return err
+		}
+
+		if err := workspace.WritePrivate(b.w.File(workspace.WaitingDir, w.name(), name), data); err != nil {
+			return err
+		}
 	}
 
-	return workspace.WritePrivate(b.w.File(workspace.WaitingDir, w.name(), waitingMachineFile), data)
+	return nil
 }
 
 // forget drops a machine from those that wait; nil is none.
@@ -271,6 +304,12 @@ func (b *bootstrapper) resume() error {
 
 		w := &waitingMachine{doc: doc, keys: keys}
 		b.waiting = append(b.waiting, w)
+
+		if data, err := os.ReadFile(filepath.Join(filepath.Dir(f), waitingTriedFile)); err == nil {
+			if err := yaml.Unmarshal(data, &w.tried); err != nil {
+				return err
+			}
+		}
 
 		switch m, ok := b.inv.Machine(w.name()); {
 		case !ok:

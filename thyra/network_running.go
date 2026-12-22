@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -52,10 +51,6 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 	}
 
 	for i, w := range machines {
-		if err := w.moveLan(nets.list[0]); err != nil {
-			return false, err
-		}
-
 		if err := b.ownLinks(w, machines[:i], nets); err != nil {
 			return false, err
 		}
@@ -149,38 +144,6 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 	return machines, nil
 }
 
-// moveLan has what a machine's own documents say of the network it is on written anew where the
-// networks need that. A static address goes to the bridge, or without the DHCP that other
-// machines use there. DHCP goes to the bridge with the document that every machine gets.
-func (w *waitingMachine) moveLan(lan *clusterNetwork) error {
-	s := staticOf(w.doc)
-	if !lan.vms && (s == nil || !lan.dhcp) {
-		return nil
-	}
-
-	if s != nil {
-		s.alias, s.mac, s.dns = lan.name, w.hw.lease.mac, nil // its DNS servers stay as they are
-	}
-
-	rest := []yaml.Node{}
-
-	for _, p := range w.doc.Spec.Patches {
-		d := readNetPatch(&p)
-		moves := d.Kind == netconfig.DHCPv4Kind && d.Name == lan.name || s != nil && s.replaces(&p) && d.Kind != netconfig.ResolverKind
-
-		switch {
-		case !moves:
-			rest = append(rest, p)
-		case !isPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.address.String():
-			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see Networks in the README)", w.name(), d.Kind, d.Name)
-		}
-	}
-
-	w.hw.static, w.hw.before = s, rest
-
-	return nil
-}
-
 // writePatches writes a running machine's patches into its file, if the networks change them.
 func (b *bootstrapper) writePatches(w *waitingMachine) error {
 	doc, err := w.machine()
@@ -188,12 +151,7 @@ func (b *bootstrapper) writePatches(w *waitingMachine) error {
 		return err
 	}
 
-	kept := w.doc.Spec.Patches
-	if w.hw.before != nil {
-		kept = w.hw.before
-	}
-
-	added := doc.Spec.Patches[len(kept):]
+	added := doc.Spec.Patches[len(w.patches()):]
 	if len(added) == 0 {
 		return nil
 	}
