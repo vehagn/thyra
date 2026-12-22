@@ -143,9 +143,17 @@ func settled(w *workspace.Workspace, file string) bool {
 
 // askForLater asks whether you want those, with the default no.
 func askForLater(p *prompter, w *workspace.Workspace, o *bootstrapOptions) error {
+	titled := !p.interactive() // nothing is asked then
+
 	for _, x := range afterBoot {
 		if !o.advanced || settled(w, x.file) {
 			continue
+		}
+
+		if !titled {
+			section("Networks and partitions")
+
+			titled = true
 		}
 
 		want, err := p.yesNo(x.question+" (We go through the details during the bootstrap)", false)
