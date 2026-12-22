@@ -121,8 +121,8 @@ look through the documents.
 7. It starts etcd when the control planes are back, and then waits for the workers, whose
    certificates a control plane signs. As soon as Kubernetes answers, it applies
    `bootstrap/` once: Cilium, then Flux ([What starts first](#what-starts-first-bootstrap)).
-   Then it waits for every node to be Ready, and writes `.thyra/talosconfig` and
-   `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
+   Then it waits until every node is Ready and etcd runs on every control plane, and writes
+   `.thyra/talosconfig` and `.thyra/kubeconfig` for `talosctl` and `kubectl` (12 hours).
 
 If it's interrupted, you can run it again to continue. Steps that are already done are skipped,
 and it first asks if you want to continue with the machines that still wait. With `--yes`,

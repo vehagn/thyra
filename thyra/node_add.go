@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -162,12 +161,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 	}
 
 	if slices.ContainsFunc(added, isControlPlane) {
-		err := poll(ctx, "etcd runs on every control plane", b.o.timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
-			err := etcdHealthy(ctx, runner.Gates)
-
-			return err == nil, err
-		})
-		if err != nil {
+		if err := waitEtcd(ctx, runner.Gates, b.o.timeout); err != nil {
 			return err
 		}
 

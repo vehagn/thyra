@@ -237,7 +237,7 @@ flowchart TD
   fluxp -- no --> fpush[/Push it now? Y/n<br/>--yes pushes; --no-push: no/]
   fpush -- yes --> ready
   fpush -- no --> fwait[Flux waits: push, then run<br/>thyra bootstrap again] --> ready
-  ready[wait for every node Ready; write .thyra/talosconfig and kubeconfig] --> lock
+  ready[wait until every node is Ready and etcd runs on every control plane;<br/>write .thyra/talosconfig and kubeconfig] --> lock
   lock[stop Thyra, if this process ran it] --> done([cluster up, with next steps])
 ```
 

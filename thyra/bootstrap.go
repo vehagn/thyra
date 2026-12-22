@@ -415,17 +415,18 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	kube, err := adminKube(bundle, b.inv)
+	runner, done, err := b.opts.syncTargets(ctx, bundle, b.inv)
 	if err != nil {
 		return err
 	}
+	defer done()
 
 	names := make([]string, len(b.inv.Machines))
 	for i, m := range b.inv.Machines {
 		names[i] = m.Name
 	}
 
-	if err := waitNodes(ctx, kube, names, false, b.o.timeout); err != nil {
+	if err := waitNodes(ctx, runner.Kube, names, false, b.o.timeout); err != nil {
 		return err
 	}
 
@@ -439,8 +440,14 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 	}
 
 	// Without a CNI, which that folder has, no node is ever Ready.
-	if err := waitNodes(ctx, kube, names, true, b.o.timeout); err != nil {
+	if err := waitNodes(ctx, runner.Kube, names, true, b.o.timeout); err != nil {
 		return err
+	}
+
+	if len(b.withRole(render.RoleControlPlane)) > 1 {
+		if err := waitEtcd(ctx, runner.Gates, b.o.timeout); err != nil {
+			return err
+		}
 	}
 
 	return b.accessFiles()

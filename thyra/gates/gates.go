@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/client"
+	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -280,6 +281,11 @@ func (c *Checker) etcd(ctx context.Context) (string, error) {
 
 	resp, err := c.Talos.EtcdStatus(client.WithNodes(ctx, c.ControlPlanes...))
 	if err != nil && resp == nil {
+		// One whose etcd doesn't run yet holds up the answers of the others.
+		if client.StatusCode(err) == codes.DeadlineExceeded {
+			err = errors.New("not every control plane answered in time")
+		}
+
 		return "", err
 	}
 

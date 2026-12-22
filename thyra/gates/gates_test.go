@@ -2,6 +2,7 @@ package gates
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,11 @@ import (
 	"testing"
 	"time"
 
+	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/client"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/types/known/emptypb"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -229,5 +235,43 @@ func TestCheck(t *testing.T) {
 
 	if r := c.Check(context.Background(), []Gate{cephGate}); !AllOK(r) {
 		t.Errorf("ceph after recovery: %+v", r)
+	}
+}
+
+// joiningEtcd is Talos on a control plane that hasn't joined etcd yet: it answers once etcd does.
+type joiningEtcd struct {
+	machineapi.UnimplementedMachineServiceServer
+}
+
+func (joiningEtcd) EtcdStatus(ctx context.Context, _ *emptypb.Empty) (*machineapi.EtcdStatusResponse, error) {
+	<-ctx.Done()
+
+	return nil, ctx.Err()
+}
+
+func TestEtcdStillJoins(t *testing.T) {
+	socket := filepath.Join(t.TempDir(), "talos.sock")
+
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	srv := grpc.NewServer()
+	machineapi.RegisterMachineServiceServer(srv, joiningEtcd{})
+
+	go srv.Serve(l)
+	defer srv.Stop()
+
+	talos, err := client.New(t.Context(), client.WithUnixSocket(socket), client.WithGRPCDialOptions(grpc.WithTransportCredentials(insecure.NewCredentials())))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer talos.Close()
+
+	c := &Checker{Talos: talos, ControlPlanes: []string{"192.0.2.11", "192.0.2.12"}, Timeout: 100 * time.Millisecond}
+
+	if r := c.Check(t.Context(), []Gate{{Name: "etcd", Type: TypeEtcd}}); r[0].OK || r[0].Detail != "not every control plane answered in time" {
+		t.Errorf("while one joins: %+v", r[0])
 	}
 }

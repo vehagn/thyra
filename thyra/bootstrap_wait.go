@@ -105,6 +105,16 @@ func waitNodes(ctx context.Context, kube kubernetes.Interface, machines []string
 	})
 }
 
+// waitEtcd waits until etcd runs on every control plane. Those after the first join it by
+// themselves, and that can take longer than it takes their nodes to be Ready.
+func waitEtcd(ctx context.Context, checker rollout.Gates, timeout time.Duration) error {
+	return poll(ctx, "etcd runs on every control plane", timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+		err := etcdHealthy(ctx, checker)
+
+		return err == nil, err
+	})
+}
+
 // hasFlux reports whether the repository starts Flux: from the bootstrap folder, or from
 // Talos config as thyra init wrote it before.
 func hasFlux(w *workspace.Workspace) bool {
