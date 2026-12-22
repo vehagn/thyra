@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # just lab walkthrough: set up a whole cluster the way the README tells a new user to,
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
-# repository, edit cluster.yaml, thyra bootstrap. Then a later change (thyra sync) and an
-# upgrade to a second signed installer, kept in zot itself.
+# repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
+# add). Next come a later change (thyra sync) and an upgrade to a second signed installer,
+# kept in zot itself. In the end the last machine is installed again (thyra node replace),
+# and leaves for good (thyra node remove).
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -13,7 +15,8 @@
 # `secureBoot: true` in the end.
 #
 # Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
-# openssl, kubectl and a container engine. Settings: WALK_NODES (3), WALK_SECUREBOOT
+# openssl, kubectl and a container engine. Settings: WALK_NODES (3; the last one is the one
+# that joins later, so at least 2), WALK_SECUREBOOT
 # (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
 # extension), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
@@ -21,7 +24,7 @@
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
 # tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses) and WALK_CONTROLPLANES (1, the
-# others being workers, or bootstrap's own choice: thyra bootstrap --controlplanes).
+# others being workers, or 3: thyra bootstrap --controlplanes).
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
 unset THYRA_WORKSPACE
@@ -33,7 +36,7 @@ WALK_UPGRADE=${WALK_UPGRADE:-true}
 WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
 if [ "$WALK_DISTRIBUTION" = talos ]; then
-  WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-}
+  WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-3}
 else
   WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
 fi
@@ -47,11 +50,15 @@ esac
 # An installer of our own: for Secure Boot, and for HeimdallOS, which has no Image Factory.
 own_installer=false
 if [ "$WALK_SECUREBOOT" = true ] || [ "$WALK_DISTRIBUTION" != talos ]; then own_installer=true; fi
+first=$((WALK_NODES - 1)) last=node-$WALK_NODES
+[ "$first" -ge 1 ] || die "WALK_NODES is $WALK_NODES: want 2 at least, since the last one joins later"
 WALK_DIR="$PWD/build/walkthrough"
 # The VMs' state: a short path, because swtpm's control socket lives under it and a unix
 # socket path may be at most 107 characters.
 WALK_STATE=${WALK_STATE:-/tmp/thyra-walkthrough}
+vms="$WALK_STATE/$WALK_NAME"
 repo="$WALK_DIR/cluster"
+machines="$repo/machineconfig/machines"
 registry_port=5000
 zot_port=5443
 
@@ -62,6 +69,60 @@ run() {
   printf '   $ thyra %s\n' "$*"
   (cd "$repo" && thyra "$@")
 }
+# start <name> <thyra arguments...>: the same, in the background, so that this script can power
+# the machines on which it waits for. What it says goes to <name>.log.
+start() {
+  local name=$1
+  shift
+  printf '   $ thyra %s &\n' "$*"
+  # set -e would end this subshell on a failure before it writes the exit code.
+  (cd "$repo" || exit
+   rc=0
+   nohup thyra "$@" > "$WALK_DIR/$name.log" 2>&1 || rc=$?
+   echo "$rc" > "$WALK_DIR/$name.exit") &
+  echo $! > "$WALK_DIR/$name.pid"
+  shown=0
+}
+is_over() { [ -f "$WALK_DIR/$1.exit" ]; }
+# show <name>: what it has said since the last time.
+show() {
+  local total
+  total=$(wc -l < "$WALK_DIR/$1.log")
+  [ "$total" -le "$shown" ] || sed -n "$((shown + 1)),${total}p" "$WALK_DIR/$1.log" | sed 's/^/   | /'
+  shown=$total
+}
+# until_it <name> <pattern>: wait until it says so.
+until_it() {
+  local start=$SECONDS
+  until grep -q "$2" "$WALK_DIR/$1.log" 2> /dev/null; do
+    if is_over "$1"; then show "$1"; die "thyra $1 stopped early"; fi
+    if [ $((SECONDS - start)) -ge 1800 ]; then show "$1"; die "thyra $1 is stuck: 30 minutes without '$2'"; fi
+    sleep 5
+  done
+  show "$1"
+}
+# finish <name>: wait until it is over, and stop here if it failed.
+finish() {
+  local crashed
+  until is_over "$1"; do
+    sleep 10
+    show "$1"
+    # A VM whose QEMU died never asks: stop now rather than wait for as long as thyra does.
+    crashed=$(lab_sudo grep -rl --include='*.log' "process exited with error signal" "$WALK_STATE" 2>/dev/null | head -1 || true)
+    [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -o 'process exited with error signal.*' "$crashed" | head -1)); not Thyra, run it again"
+  done
+  show "$1"
+  [ "$(cat "$WALK_DIR/$1.exit")" = 0 ] || die "thyra $1 failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
+}
+# vm <address> <poweron|poweroff>: the power button of a VM, which its launcher has.
+vm() {
+  local port
+  port=$(lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM)) | .apiport')
+  curl -fsS --retry 10 --retry-connrefused -X POST "http://$LAB_GATEWAY:$port/$2"
+  note "$1: $2"
+}
+# address <machine>: where its Machine says it is.
+address() { yq '.spec.address' "$machines/$1.yaml"; }
 # wait_for <what> <seconds> <command...>: poll until the command succeeds.
 wait_for() {
   local what=$1 limit=$2 start=$SECONDS
@@ -183,30 +244,10 @@ fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
 note "(in the background here, so that this script can power the VMs on when the ISO is ready)"
-roleflags=()
-[ -z "$WALK_CONTROLPLANES" ] || roleflags=(--controlplanes "$WALK_CONTROLPLANES")
-# set -e would end this subshell on a failed bootstrap before it writes the exit code.
-(cd "$repo" || exit
- rc=0
- nohup thyra bootstrap --yes --nodes "$WALK_NODES" "${roleflags[@]}" --shared-iso --timeout 40m \
-   > "$WALK_DIR/bootstrap.log" 2>&1 || rc=$?
- echo "$rc" > "$WALK_DIR/bootstrap.exit") &
-echo $! > "$WALK_DIR/bootstrap.pid"
-iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso"
-ca="$repo/.thyra/ca/ca.crt"
-bootstrap_failed() { [ -f "$WALK_DIR/bootstrap.exit" ]; }
-start=$SECONDS
-until { [ -f "$iso" ] && curl -fs --cacert "$ca" https://127.0.0.1:8443/healthz > /dev/null; } || bootstrap_failed; do
-  if [ $((SECONDS - start)) -ge 1800 ]; then
-    sed 's/^/   | /' "$WALK_DIR/bootstrap.log"
-    die "no ISO and no Thyra after 30 minutes: thyra bootstrap is stuck (its output is above)"
-  fi
-  sleep 5
-done
-if bootstrap_failed; then cat "$WALK_DIR/bootstrap.log"; die "thyra bootstrap stopped early"; fi
-sed 's/^/   | /' "$WALK_DIR/bootstrap.log"
+start bootstrap bootstrap --yes --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
+until_it bootstrap "== Boot $first machine"
 
-step "6. Power on $WALK_NODES machines with the ISO as their boot medium"
+step "6. Power on $first machines with the ISO as their boot medium"
 note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ] || echo ' and a TPM'), all booting one shared ISO (--shared-iso)"
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
@@ -215,53 +256,85 @@ mkdir -p "$WALK_DIR/talosctl"
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
-  --iso-path "$iso" --skip-injecting-config --wait=false "${tpm[@]}" \
+  --iso-path "$repo/.thyra/iso/shared-$WALK_VERSION.iso" --skip-injecting-config --wait=false "${tpm[@]}" \
   --disk-driver virtio --disk 10240 \
   --extra-disks 1 --extra-disks-on-controlplanes --extra-disks-size 1024 --extra-disks-drivers mmc)
+# talosctl starts every VM at once. The last one is off again before its firmware is through.
+# What that remembers now, next to nothing, is kept for step 11.
+spare=$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].ips[0]')
+firmware="$vms/$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].name')-flash1.img"
+vm "$spare" poweroff
+lab_sudo cp "$firmware" "$firmware.new"
 
 note "waiting for thyra bootstrap to finish (it enrols, installs, starts etcd and waits for Kubernetes)"
-shown=$(wc -l < "$WALK_DIR/bootstrap.log")
-until bootstrap_failed; do
-  sleep 10
-  total=$(wc -l < "$WALK_DIR/bootstrap.log")
-  [ "$total" -le "$shown" ] || { sed -n "$((shown + 1)),${total}p" "$WALK_DIR/bootstrap.log" | sed 's/^/   | /'; shown=$total; }
-  # A VM whose QEMU died never asks: stop now rather than wait out bootstrap's 40 minutes.
-  crashed=$(lab_sudo grep -rl --include='*.log' "process exited with error signal" "$WALK_STATE" 2>/dev/null | head -1 || true)
-  [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -o 'process exited with error signal.*' "$crashed" | head -1)); not Thyra, run it again"
-done
-sed -n "$((shown + 1)),\$p" "$WALK_DIR/bootstrap.log" | sed 's/^/   | /'
-[ "$(cat "$WALK_DIR/bootstrap.exit")" = 0 ] || die "thyra bootstrap failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
+finish bootstrap
+export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
 
-mapfile -t addrs < <(cd "$repo/machineconfig/machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)
+# served <count>: a machine asks Thyra for a config once, for the one it waits with. If it
+# asks again, it was installed twice.
+served() {
+  local n
+  n=$(grep -c '"msg":"config served"' "$repo/.thyra/state/thyra.log" || true)
+  [ "$n" = "$1" ] || die "Thyra served $n configs, not $1"
+}
+# settled <name> <machine...>: thyra <name> read each machine's disks before it installed, and
+# left none waiting.
+settled() {
+  local log="$WALK_DIR/$1.log" waiting n
+  shift
+  for n in "$@"; do
+    grep -q "^ *$n  vd.*, virtio" "$log" || die "$(basename "$log"): it didn't say which disk it wipes on $n"
+  done
+  waiting=$(find "$repo/.thyra/waiting" -mindepth 1 2> /dev/null || true)
+  [ -z "$waiting" ] || die "machines are left waiting: $waiting"
+}
+# in_cluster <count>: git, Talos and Kubernetes agree on the machines, and nothing is left to
+# sync. With more control planes than one, etcd has each of them.
+in_cluster() {
+  local list members
+  run node list
+  list=$(cd "$repo" && thyra node list --output json)
+  jq -e --argjson n "$1" --arg v "$WALK_VERSION" \
+    'length == $n and all(.[]; .state == "Ready" and .plan == "none" and .talos == $v)' <<< "$list" > /dev/null \
+    || die "want $1 machines, all Ready and with nothing to sync: $list"
+  members=$(talosctl -n "$(address node-1)" etcd members | tail -n +2 | wc -l)
+  [ "$members" = "$(jq '[.[] | select(.role == "controlplane")] | length' <<< "$list")" ] \
+    || die "etcd has $members members, and the cluster other control planes: $list"
+}
+mapfile -t names < <(seq -f 'node-%g' "$first")
+settled bootstrap "${names[@]}"
+served "$first"
+
+step "7. One more machine: thyra node add $last"
+boots() { for n in "${names[@]}"; do talosctl -n "$(address "$n")" -e "$(address "$n")" read /proc/sys/kernel/random/boot_id; done; }
+before=$(boots)
+start add node add "$last" --yes --shared-iso --timeout 40m
+until_it add "== Boot 1 machine"
+vm "$spare" poweron
+finish add
+settled add "$last"
+served "$WALK_NODES"
+in_cluster "$WALK_NODES"
+[ "$(boots)" = "$before" ] || die "a machine that was there already restarted"
+
+mapfile -t addrs < <(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)
 # The address Thyra saw a machine from is the machine's own only when nothing sits in between.
 for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
-if [ -n "$WALK_CONTROLPLANES" ]; then
-  [ "$(cat "$repo"/machineconfig/machines/*.yaml | grep -c 'role: controlplane')" = "$WALK_CONTROLPLANES" ] \
-    || die "want $WALK_CONTROLPLANES control plane(s), the others workers"
-fi
-# Bootstrap read each machine's disks before it installed. Then each installed once: it
-# asked Thyra for a config a single time, for the one it waited with.
-for n in $(seq "$WALK_NODES"); do
-  grep -q "^ *node-$n  vd.*, virtio" "$WALK_DIR/bootstrap.log" || die "bootstrap didn't say which disk it wipes on node-$n"
-done
-served=$(grep -c '"msg":"config served"' "$repo/.thyra/state/thyra.log" || true)
-[ "$served" = "$WALK_NODES" ] || die "Thyra served $served configs to $WALK_NODES machines"
-waiting=$(find "$repo/.thyra/waiting" -mindepth 1 2> /dev/null || true)
-[ -z "$waiting" ] || die "bootstrap left machines waiting: $waiting"
+[ "$WALK_NODES" -lt 3 ] || [ "$(cat "$machines"/*.yaml | grep -c 'role: controlplane')" = "$WALK_CONTROLPLANES" ] \
+  || die "want $WALK_CONTROLPLANES control plane(s), the others workers"
 if [ "$WALK_ADDRESSES" = static ]; then
-  # Static addresses: bootstrap read each lease from Talos while the machine waited (no
-  # guess), and each Machine names its link by MAC, with the address, gateway and DNS.
-  ! grep -q "couldn't read .*'s network" "$WALK_DIR/bootstrap.log" || die "bootstrap couldn't read a waiting machine's lease"
-  for f in "$repo"/machineconfig/machines/*.yaml; do
+  # Static addresses: each lease was read from Talos while the machine waited (no guess), and
+  # each Machine names its link by MAC, with the address, gateway and DNS.
+  ! grep -q "couldn't read .*'s network" "$WALK_DIR"/{bootstrap,add}.log || die "Thyra couldn't read a waiting machine's lease"
+  for f in "$machines"/*.yaml; do
     [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
       && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \
       || die "$f has no static address with the lab's gateway"
   done
   note "static addresses written from the machines' leases"
 fi
-export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
 if [ "$WALK_CNI" = cilium ]; then
   # The nodes are NotReady until the Job in bootstrap/ has installed Cilium.
   note "waiting for the cilium-install Job and Ready nodes"
@@ -274,8 +347,9 @@ fi
 kubectl get nodes -o wide | sed 's/^/   /'
 (cd "$repo" && git log --format='   %h %G? %s' | head -5)
 
-step "Check: what the machines booted"
-for a in "${addrs[@]}"; do
+# booted <address>: the machine there runs what cluster.yaml asks for.
+booted() {
+  local a=$1 sb cmdline ext ver
   sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
   cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
   ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
@@ -285,7 +359,9 @@ for a in "${addrs[@]}"; do
   [ "$WALK_SECUREBOOT" != true ] || [ "$sb" = true ] || die "$a runs without Secure Boot"
   [[ "$cmdline" == *thyra.walkthrough=1* ]] || die "$a lacks the schematic's kernel argument: $cmdline"
   [[ ",$ext," == *,util-linux-tools,* ]] || die "$a lacks the schematic's extension: $ext"
-done
+}
+step "Check: what the machines booted"
+for a in "${addrs[@]}"; do booted "$a"; done
 
 # zot_holds <repository>: zot has cached it, so the machines pulled through zot.
 # (thyra writes its report to stderr; captured whole, so no pipe ends early.)
@@ -302,7 +378,7 @@ fi
 
 step "Rewrite a boot medium in place: thyra node flash --in-place"
 note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
-a1=$(yq '.spec.address' "$repo/machineconfig/machines/node-1.yaml")
+a1=$(address node-1)
 mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
 [ -n "$mmc" ] || die "node-1 has no mmc disk"
 # A blank disk is only written when named; the second run finds the ISO by itself.
@@ -329,7 +405,7 @@ before=$(cd "$repo" && git rev-parse HEAD)
 (cd "$repo" && thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 10m 2>&1 | sed 's/^/   | /')
 [ "$(cd "$repo" && git rev-parse HEAD)" = "$before" ] || die "the second bootstrap committed"
 
-step "7. A later change: commit, push, thyra plan, thyra sync"
+step "8. A later change: commit, push, thyra plan, thyra sync"
 cat > "$repo/machineconfig/common/sysctl.yaml" <<'EOF'
 apiVersion: v1alpha1
 kind: SysctlConfig
@@ -338,23 +414,22 @@ params:
 EOF
 # One machine's own documents are in its Machine's spec.patches.
 yq -i '.spec.patches += [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "params": {"net.ipv4.tcp_keepalive_probes": "7"}}]' \
-  "$repo/machineconfig/machines/node-1.yaml"
+  "$machines/node-1.yaml"
 commit "walkthrough: a sysctl, and one for node-1 alone"
 run plan
 run sync
-node1=$(yq '.spec.address' "$repo/machineconfig/machines/node-1.yaml")
 for a in "${addrs[@]}"; do
   v=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_time)
   [ "$v" = 601 ] || die "$a has tcp_keepalive_time=$v, not 601"
   p=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_probes)
   want=9
-  [ "$a" = "$node1" ] && want=7
+  [ "$a" = "$a1" ] && want=7
   [ "$p" = "$want" ] || die "$a has tcp_keepalive_probes=$p, not $want"
 done
 note "every node has the new value; node-1 alone has its own patch"
 
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "8. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
+  step "9. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
   # This one lives in zot itself, as thyra init offers with a cache: thyra pushes it with
   # zot's admin login, the machines pull it with theirs.
   installer2="$LAB_GATEWAY:$zot_port/talos/installer-2"
@@ -376,17 +451,16 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
 fi
 
 if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "9. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
-  last=$(find "$repo/machineconfig/machines" -name '*.yaml' -printf '%f\n' | sort | tail -1 | sed 's/\.yaml$//')
+  step "10. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
   run talos extensions add binfmt-misc --machine "$last" --yes
-  [ "$(yq '.spec.extensions[0]' "$repo/machineconfig/machines/$last.yaml")" = siderolabs/binfmt-misc ] \
+  [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
   commit "walkthrough: binfmt-misc for $last alone"
   run plan
   run sync
-  for f in "$repo"/machineconfig/machines/*.yaml; do
+  for f in "$machines"/*.yaml; do
     n=$(basename "$f" .yaml)
-    a=$(yq '.spec.address' "$f")
+    a=$(address "$n")
     ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
     if [ "$n" = "$last" ]; then
       [[ ",$ext," == *,binfmt-misc,* ]] || die "$n doesn't run binfmt-misc: $ext"
@@ -398,6 +472,31 @@ if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
   run talos extensions list 2>&1 | sed 's/^/   | /'
   note "$last alone runs binfmt-misc, from an installer of its own"
 fi
+
+step "11. Install a machine again: thyra node replace $last --reboot"
+# Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
+# to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
+# file as the VM starts again.
+lab_sudo mv "$firmware.new" "$firmware"
+machine() { yq -o json '.spec' "$machines/$last.yaml" | jq -S .; }
+before=$(machine)
+start replace node replace "$last" --reboot --yes --timeout 40m
+finish replace
+settled replace "$last"
+served $((WALK_NODES + 1))
+[ "$(machine)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(machine))"
+in_cluster "$WALK_NODES"
+booted "$spare"
+[ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
+note "$last is back, with the settings it had"
+
+step "12. A machine leaves for good: thyra node remove $last"
+run node remove "$last" --yes
+# It switched itself off, and the VM's launcher starts whatever goes off.
+vm "$spare" poweroff
+in_cluster "$first"
+[ "$(cd "$repo" && git status --porcelain && git rev-parse HEAD)" = "$(cd "$repo" && git rev-parse origin/main)" ] \
+  || die "thyra node remove left something uncommitted, or not pushed"
 
 step "Done"
 run plan

@@ -1209,12 +1209,15 @@ says, as a new user would, with Secure Boot on. It builds the CLI, starts an emp
 repository with a remote, runs `thyra init`, edits the schematic
 (an extension and a kernel argument) and the install disk, registers the schematic,
 pushes a signed installer to a registry it starts, and runs `thyra bootstrap --yes
---nodes 3 --shared-iso`. When the ISO is there it powers on VMs that have UEFI firmware
-in setup mode and a TPM, and waits for bootstrap to finish. Bootstrap must have named the
-disk it wipes on each, and each must have installed once. In the end every node must
+--nodes 2 --shared-iso`. When the ISO is there it powers on VMs that have UEFI firmware
+in setup mode and a TPM, and waits for bootstrap to finish. A third machine joins with
+`thyra node add`, while the first two stay as they are. For each machine Thyra must have
+named the disk it wipes, and each must have installed once. Then every node must
 report `secureBoot: true` and run the schematic's extension and kernel argument; a second
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
-upgrade to a second signed installer too. It needs Linux with KVM, `swtpm`, `crane`,
+upgrade to a second signed installer too. In the end `thyra node replace --reboot` installs
+the third machine again, which must come back with the settings it had, and `thyra node
+remove` takes it out. It needs Linux with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
 runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP,
 and once on HeimdallOS with one control plane and two workers, Cilium and static addresses
