@@ -175,22 +175,14 @@ func cmdNodeReset(args []string) error {
 // forgetMachine drops a reset machine from the state folder, so the next plan installs it
 // again rather than expect it to answer with the cluster's certificate.
 func forgetMachine(c *clusterCommand, name string) error {
-	st, err := c.planner.State.Load()
+	known, err := c.planner.State.Forget(name)
 	if err != nil {
-		return err
-	}
-
-	if _, ok := st.Machines[name]; !ok {
-		return nil
-	}
-
-	delete(st.Machines, name)
-
-	if err := c.planner.State.Save(st); err != nil {
 		return fmt.Errorf("forgetting %s in the state folder: %w", name, err)
 	}
 
-	infof("Git still lists %s, so thyra plan will want to install it again", name)
+	if known {
+		infof("Git still lists %s, so thyra plan will want to install it again", name)
+	}
 
 	return nil
 }

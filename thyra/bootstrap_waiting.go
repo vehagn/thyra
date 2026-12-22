@@ -158,6 +158,7 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 // reset: those among names, or with all every one. It returns names with them. Each goes
 // through the steps of a new machine and keeps what its Machine says: nobody has looked at
 // its disks since, and where its install selector picks several, Talos wipes the first.
+// It asks about one that was installed: that may just be turned off.
 func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) ([]string, error) {
 	known, err := b.known()
 	if err != nil {
@@ -172,7 +173,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 	for _, m := range b.inv.Machines {
 		named := slices.Contains(names, m.Name)
 
-		if m.TokenSHA256 == "" || slices.Contains(known, m.Name) || b.waits(m.Name) != nil || !all && !named {
+		if m.TokenSHA256 == "" || b.waits(m.Name) != nil || !all && !named {
 			continue
 		}
 
@@ -182,6 +183,17 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 
 		if err == nil { // it runs with the cluster's keys: another checkout installed it, say
 			continue
+		}
+
+		if slices.Contains(known, m.Name) {
+			wiped, err := b.p.yesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), false)
+			if err != nil {
+				return nil, err
+			}
+
+			if !wiped {
+				continue
+			}
 		}
 
 		if err := b.returns(m); err != nil {
@@ -563,6 +575,10 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 	}
 
 	if err := b.offerReal(bundle); err != nil {
+		return err
+	}
+
+	if err := b.forgetWaiting(); err != nil {
 		return err
 	}
 

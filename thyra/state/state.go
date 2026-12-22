@@ -157,6 +157,23 @@ func (d Dir) Save(s *State) error {
 	return writeAtomic(filepath.Join(string(d), "state.json"), append(data, '\n'))
 }
 
+// Forget drops a machine, so that the next plan takes it for a new one. It reports whether it
+// was there.
+func (d Dir) Forget(name string) (bool, error) {
+	s, err := d.Load()
+	if err != nil {
+		return false, err
+	}
+
+	if _, ok := s.Machines[name]; !ok {
+		return false, nil
+	}
+
+	delete(s.Machines, name)
+
+	return true, d.Save(s)
+}
+
 // Render is the stored plan-bundle render of a machine, or nil if there is none.
 func (d Dir) Render(name string) ([]byte, error) {
 	if !namePattern.MatchString(name) {

@@ -138,7 +138,10 @@ flowchart TD
   rolec -- yes --> roleq[/How many control planes in total? counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
   roleq -- "even, or fewer than there are" --> roleq
   roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
-  roles --> runq{--advanced, or asked for in thyra init, and machines<br/>that run already, without networks in common/?}
+  roles --> gone{Does each machine<br/>that was installed answer?}
+  gone -- yes --> runq
+  gone -- no --> goneq[/Was it wiped? y/N<br/>no: it may just be turned off<br/>yes: install it again, with what its Machine says/]
+  goneq --> runq{--advanced, or asked for in thyra init, and machines<br/>that run already, without networks in common/?}
   runq -- no --> try
   runq -- yes --> runa[/Set up VLANs, bridges for VMs, or a storage network? Y/n/]
   runa -- no --> try

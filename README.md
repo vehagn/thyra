@@ -1335,6 +1335,10 @@ thyra node reset node-1 --graceful=false --reboot
 thyra bootstrap                               # 0 more machines
 ```
 
+`thyra node reset` can't wipe a machine that doesn't answer. Pick *Reset system disk* in the ISO's
+boot menu instead. `thyra bootstrap` then asks if the machine was wiped, since it may also just be
+turned off.
+
 With `--advanced`, it also asks about [partitions](#partitions) and
 [networks](#networks-vlans-bridges-for-vms-and-subnets), if the cluster doesn't have any yet.
 

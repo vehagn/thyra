@@ -522,6 +522,24 @@ func (b *bootstrapper) known() ([]string, error) {
 	return sortedKeys(st.Machines), nil
 }
 
+// forgetWaiting drops the machines that are about to install from the state folder. One that was
+// wiped without Thyra, e.g. from its ISO's boot menu, is still there with what it had before, so
+// thyra plan would want to upgrade it to what it runs already.
+func (b *bootstrapper) forgetWaiting() error {
+	dir, err := state.Open(b.opts.stateDir)
+	if err != nil {
+		return err
+	}
+
+	for _, w := range b.waiting {
+		if _, err := dir.Forget(w.name()); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 // record has the state folder, which thyra plan compares git with, know the machines that
 // this run brought or took away: those among names, or all of them without names. It is
 // thyra sync for these alone. What git has for the others waits for a sync of yours, and
