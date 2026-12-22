@@ -1075,8 +1075,10 @@ never sends one over the unauthenticated maintenance API, so to install it again
 from its boot medium.
 
 The only control plane can't be replaced, since the cluster is on it. To start a new cluster
-there with the same settings, reset it and run bootstrap again. When it boots from its boot
-medium, it gets the config that git has for it, without a question about its hardware:
+there with the same settings, reset it and run bootstrap again. It is asked about like a new
+machine once it has booted from its boot medium, but keeps what its `Machine` says. So
+bootstrap asks only what git leaves open, such as the disk where the install selector picks
+several, and before it wipes one:
 
 ```
 thyra node reset node-1 --graceful=false --reboot

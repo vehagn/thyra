@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // Files the hardware step writes into the cluster's folder, beside common/install.yaml.
@@ -230,13 +231,21 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 	}
 
 	// The endpoint first: with machines and without one, cluster.yaml isn't valid.
-	if i := slices.IndexFunc(docs, func(d *v1alpha1.Machine) bool { return d.Spec.Role == v1alpha1.RoleControlPlane }); i >= 0 && b.inv.Cluster.Endpoint == "" {
-		endpoint := "https://" + net.JoinHostPort(docs[i].Spec.Address, "6443")
-		if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), endpoint); err != nil {
-			return err
-		}
+	if i := slices.IndexFunc(docs, func(d *v1alpha1.Machine) bool { return d.Spec.Role == v1alpha1.RoleControlPlane }); i >= 0 {
+		api := func(d *v1alpha1.Machine) string { return "https://" + net.JoinHostPort(d.Spec.Address, "6443") }
+		endpoint, is := api(docs[i]), b.inv.Cluster.Endpoint
 
-		item(render.ClusterFile, "endpoint "+endpoint+" (the first control plane; put a VIP here later)")
+		// The only machine may have come back at another address than it had as the endpoint.
+		was := b.back[names[i]]
+		moved := was != nil && len(b.inv.Machines) == 0 && is == api(was) && is != endpoint
+
+		if is == "" || moved {
+			if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), endpoint); err != nil {
+				return err
+			}
+
+			item(render.ClusterFile, "endpoint "+endpoint+" (the first control plane; put a VIP here later)")
+		}
 	}
 
 	for i, d := range docs {
@@ -255,6 +264,15 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 
 	if err := b.commitAndPush("enrol " + strings.Join(names, ", ")); err != nil {
 		return err
+	}
+
+	// Settled: a later run asks nothing about them.
+	for _, n := range names {
+		delete(b.back, n)
+
+		if err := os.RemoveAll(b.w.File(workspace.WaitingDir, n, previousFile)); err != nil {
+			return err
+		}
 	}
 
 	return b.reload()

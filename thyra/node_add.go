@@ -112,6 +112,10 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 		return err
 	}
 
+	if joining, err = b.comeBack(ctx, joining, false); err != nil {
+		return err
+	}
+
 	return b.join(ctx, joining)
 }
 

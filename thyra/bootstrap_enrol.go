@@ -176,10 +176,11 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 		flash = append(flash, "thyra node flash "+iso)
 	}
 
-	if b.o.reboot { // the machine that node replace has just wiped
-		infof("%s starts from its boot medium by itself, and no disk is touched until you say so", names[0])
-		hintf("if it doesn't, its firmware may still try the wiped disk first: pick the medium in its boot menu,")
-		hintf("or write a new one and boot it from that: %s", code(strings.Join(flash, ", ")))
+	// The machine that node replace has just wiped, or those that come back.
+	if b.o.reboot || !slices.ContainsFunc(names, func(n string) bool { return b.back[n] == nil }) {
+		infof("%s: the boot medium from before will do, and no disk is touched until you say so", strings.Join(names, ", "))
+		hintf("if it isn't the one that starts, the firmware may still try the wiped disk first: pick the medium in the")
+		hintf("boot menu, or write a new one and boot from that: %s", code(strings.Join(flash, ", ")))
 
 		return
 	}
@@ -237,6 +238,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		known[m.UUID] = true
 	}
 
+	back := map[string]string{} // UUID → machine name
+	for n, m := range b.back {
+		back[m.Spec.UUID] = n
+	}
+
 	found := map[string]Machine{} // name → machine
 	seen := map[string]bool{}
 	deadline := time.Now().Add(b.o.timeout)
@@ -254,11 +260,16 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 				continue
 			}
 
+			n := hashes[m.TokenSHA256]
+			if shared != "" && m.TokenSHA256 == shared {
+				n = back[m.UUID]
+			}
+
 			switch {
-			case shared != "" && m.TokenSHA256 == shared:
+			case n == "" && shared != "" && m.TokenSHA256 == shared:
 				sharedSeen = append(sharedSeen, m)
-			case hashes[m.TokenSHA256] != "":
-				if n := hashes[m.TokenSHA256]; found[n].UUID == "" {
+			case n != "":
+				if found[n].UUID == "" {
 					found[n] = m
 					okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), m.UUID, m.RemoteAddr)
 				}

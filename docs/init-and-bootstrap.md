@@ -148,7 +148,7 @@ flowchart TD
   zot -- none --> isos
   zup --> isos
   zchk --> isos
-  isos{Machines that haven't<br/>asked for a config yet?}
+  isos{Machines that haven't asked for a config yet?<br/>also those in machines/ that aren't installed,<br/>such as one that was reset: they keep what that says}
   isos -- none --> thyra
   isos -- some --> iso[boot ISO per machine, or one with --shared-iso;<br/>an ISO that is there is kept] --> thyra
   thyra{Does Thyra answer<br/>at its URL already?}
@@ -161,7 +161,7 @@ flowchart TD
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
   wait --> hold[note each in .thyra/waiting/,<br/>with keys made for it alone] --> set
-  set{Machines that wait and<br/>aren't in machines/ yet?}
+  set{Machines that wait and<br/>aren't settled yet?}
   set -- none --> own
   set -- some --> meet["give each a config to wait with: its network, those keys,<br/>and an install selector that matches no disk"]
   meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, links]
@@ -224,4 +224,5 @@ those. In a cluster that runs, `thyra node add <name>` does that without the res
 After an interrupted run it goes on where that one stopped. A machine whose disk wasn't
 settled has no file in `machines/` yet: it still waits, or asks again when you switch it off
 and on, and its hardware is read and asked about anew. One that has a file there needs no
-more answers: it gets its real config and installs.
+more answers: it gets its real config and installs. Only one that was reset since
+(`thyra node reset`) is asked about again, and keeps what its file says.

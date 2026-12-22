@@ -138,9 +138,9 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 		return nil, nil, fmt.Errorf("no machine %s in %s/%s (if Kubernetes still shows it: kubectl delete node %s)", name, b.w.Path(), render.MachinesFolder, name)
 	}
 
-	doc, err := readMachine(machineFile(b.w.ClusterDir(), name))
-	if err != nil || doc.Metadata.Name != name {
-		return nil, nil, fmt.Errorf("%s has to be in a file of its own, %s, to go: %w", name, b.machinePath(name), cmp.Or(err, errors.New("another machine is in that")))
+	doc, err := b.ownFile(name)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	l := &leaver{m: m, doc: doc, rest: without(b.inv, name)}
@@ -382,6 +382,16 @@ func (b *bootstrapper) inHead(name string) bool {
 	_, err := b.g.run("cat-file", "-e", "HEAD:./"+b.machinePath(name))
 
 	return err == nil
+}
+
+// ownFile is a machine's Machine, from the file that it has to itself.
+func (b *bootstrapper) ownFile(name string) (*v1alpha1.Machine, error) {
+	doc, err := readMachine(machineFile(b.w.ClusterDir(), name))
+	if err != nil || doc.Metadata.Name != name {
+		return nil, fmt.Errorf("%s has to be in a file of its own, %s: %w", name, b.machinePath(name), cmp.Or(err, errors.New("another machine is in that")))
+	}
+
+	return doc, nil
 }
 
 // machinePath is where a machine's Machine is in the repository.

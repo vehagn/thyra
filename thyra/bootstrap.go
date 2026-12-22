@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
@@ -180,6 +182,9 @@ type bootstrapper struct {
 	roles map[string]string
 	// waiting are the machines that have asked for a config and don't have their real one.
 	waiting []*waitingMachine
+	// back are the machines that comeBack found: in machines/, but not installed. Until each is
+	// settled, inv is without it.
+	back map[string]*v1alpha1.Machine
 	// offers are the configs to hand to machines that ask, by UUID.
 	offers map[string]offer
 
@@ -197,7 +202,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 	return &bootstrapper{
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts:   addGitFlags(flag.NewFlagSet(cmd, flag.ContinueOnError)),
-		client: localClient(w), stopThyra: func() {},
+		client: localClient(w), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
 		look: readHardware, apply: applyConfig, installed: installStatus,
 	}
 }
@@ -222,6 +227,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	if err := b.settleRoles(names); err != nil {
+		return err
+	}
+
+	if names, err = b.comeBack(ctx, names, true); err != nil {
 		return err
 	}
 
@@ -340,7 +349,7 @@ func (b *bootstrapper) reload() error {
 		return err
 	}
 
-	b.inv = inv
+	b.inv = without(inv, slices.Collect(maps.Keys(b.back))...)
 
 	return nil
 }

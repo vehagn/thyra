@@ -50,7 +50,8 @@ func cmdNodeReplace(args []string) error {
 	})
 }
 
-// previousFile is the Machine that a waiting machine takes the place of, beside its own.
+// previousFile is the Machine that a waiting machine takes the place of, beside its own. It is
+// there until the new one is settled.
 const previousFile = "previous.yaml"
 
 func (b *bootstrapper) replace(ctx context.Context, name string) error {
@@ -138,8 +139,13 @@ func (b *bootstrapper) keepPrevious(m *v1alpha1.Machine) error {
 	return workspace.WritePrivate(b.w.File(workspace.WaitingDir, m.Metadata.Name, previousFile), data)
 }
 
-// previous is the Machine that one with this name takes the place of, or nil.
+// previous is the Machine that one with this name takes the place of, or its own if it comes
+// back, or nil.
 func (b *bootstrapper) previous(name string) (*v1alpha1.Machine, error) {
+	if m := b.back[name]; m != nil {
+		return m, nil
+	}
+
 	m, err := readMachine(b.w.File(workspace.WaitingDir, name, previousFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

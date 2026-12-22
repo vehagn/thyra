@@ -554,6 +554,7 @@ func (l *lab) steps(b *bootstrapper, names []string) error {
 	for _, step := range []func() error{
 		b.reload, b.resume,
 		func() error { return b.settleRoles(names) },
+		func() (err error) { names, err = b.comeBack(ctx, names, true); return err },
 		b.checkConfigs,
 		func() error { return b.commitAndPush("cluster home") },
 		func() error { return b.enlist(ctx, names) },

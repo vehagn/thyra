@@ -128,39 +128,36 @@ func TestBootstrapHandsOverLater(t *testing.T) {
 	}
 }
 
-// The only control plane can't be replaced. Reset, it is where the next bootstrap starts a
-// new cluster, with the Machine it has in git and nothing to ask.
-func TestBootstrapStartsOver(t *testing.T) {
-	l := newCluster(t, true, 1, 1)
-	head, m := l.git("rev-parse", "HEAD"), l.machines[0]
+// reset does what thyra node reset --graceful=false --reboot does to a cluster of one machine:
+// that is gone with it.
+func (l *lab) reset(m *bootedMachine) {
+	l.t.Helper()
 
-	// What thyra node reset node-1 --graceful=false --reboot does. The cluster is on that disk.
 	dir, err := state.Open(filepath.Join(l.dir, ".thyra", workspace.StateDir))
 	if err != nil {
-		t.Fatal(err)
+		l.t.Fatal(err)
 	}
 
-	if err := forgetMachine(&clusterCommand{planner: &plan.Planner{State: dir}}, "node-1"); err != nil {
-		t.Fatal(err)
+	if err := forgetMachine(&clusterCommand{planner: &plan.Planner{State: dir}}, m.name); err != nil {
+		l.t.Fatal(err)
 	}
 
 	l.kube, l.etcd = fake.NewClientset(), nil
 
 	if err := (&labNode{l: l, address: m.address}).Reset(context.Background(), rollout.ResetOptions{WipeMode: "all", Reboot: true}); err != nil {
-		t.Fatal(err)
+		l.t.Fatal(err)
 	}
+}
 
-	// Until it starts from its boot medium.
-	l.cut = "installed"
-	out := captureUI(t)
+// The only control plane can't be replaced. Reset, it is where the next bootstrap starts a
+// new cluster, with the Machine it has in git: only what that leaves open is asked.
+func TestBootstrapStartsOver(t *testing.T) {
+	l := newCluster(t, true, 1, 1)
+	head, m := l.git("rev-parse", "HEAD"), l.machines[0]
 
-	if _, err := l.run(nil); !errors.Is(err, errStop) || !strings.Contains(out.String(), "node-1 gets its config once it starts from its boot medium") {
-		t.Errorf("err %v, and it said\n%s", err, out)
-	}
+	l.reset(m)
 
-	l.cut = ""
-
-	b, err := l.run(nil)
+	b, err := l.run(nil, noExtension, noWatchdog, wipe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +172,52 @@ func TestBootstrapStartsOver(t *testing.T) {
 
 	if got := l.git("rev-parse", "HEAD"); got != head || m.address != "192.0.2.11" {
 		t.Errorf("HEAD is %s, was %s; node-1 is at %s", got, head, m.address)
+	}
+}
+
+// What git says of a machine may not settle its disk: it was enrolled by a selector that
+// picks two. Talos would wipe the first of them, so this is asked as for a new machine, also
+// by a run after one that wiped nothing, and then with what git says by now.
+func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
+	l := newCluster(t, false, 1, 1)
+	m := l.machines[0]
+
+	l.edit("machineconfig/common/install.yaml", ` && disk.model == "KINGSTON SEDC2000BYM8240G"`, "")
+	l.git("commit", "-qam", "any NVMe disk")
+
+	l.reset(m)
+	m.dhcp = "192.0.2.150" // its lease is another one now
+	l.restart(m)
+
+	if _, err := l.run(nil, theKingston, noExtension, noWatchdog, "n"); err == nil || !strings.Contains(err.Error(), "every disk as it was") {
+		t.Fatalf("without a yes: %v", err)
+	}
+
+	if len(m.wiped) > 0 {
+		t.Fatalf("wiped %v without a yes", m.wiped)
+	}
+
+	l.edit("machineconfig/machines/node-1.yaml", "spec:\n", "spec:\n  extensions: [siderolabs/i915]\n")
+
+	// Go on with it, commit what the first run settled, no more extensions, no watchdog.
+	b, err := l.run(nil, "y", "y", noExtension, noWatchdog, wipe, commitMachines)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantInstalled()
+
+	if d := l.machineDoc("node-1"); d.Address != "192.0.2.150" || !slices.Equal(d.Extensions, []string{"siderolabs/i915"}) {
+		t.Errorf("node-1 is %+v", d)
+	}
+
+	if got := b.inv.Cluster.Endpoint; got != "https://192.0.2.150:6443" {
+		t.Errorf("the endpoint is %s", got)
+	}
+
+	// Again: nothing to ask.
+	if _, err := l.run(nil); err != nil {
+		t.Fatal(err)
 	}
 }
 

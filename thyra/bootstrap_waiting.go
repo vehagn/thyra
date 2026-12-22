@@ -112,9 +112,76 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 		return err
 	}
 
+	if m := b.back[name]; m != nil { // its Machine is in machines/, but it isn't settled yet
+		if err := b.keepPrevious(m); err != nil {
+			return err
+		}
+	}
+
 	b.waiting = append(b.waiting, w)
 
 	return b.saveWaiting(w)
+}
+
+// comeBack finds machines that are in machines/ but not installed, such as one that was
+// reset: those among names, or with all every one. It returns names with them. Each goes
+// through the steps of a new machine and keeps what its Machine says: nobody has looked at
+// its disks since, and where its install selector picks several, Talos wipes the first.
+func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) ([]string, error) {
+	known, err := b.known()
+	if err != nil {
+		return nil, err
+	}
+
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	if err != nil {
+		return nil, err
+	}
+
+	for _, m := range b.inv.Machines {
+		named := slices.Contains(names, m.Name)
+
+		if m.TokenSHA256 == "" || slices.Contains(known, m.Name) || b.waits(m.Name) != nil || !all && !named {
+			continue
+		}
+
+		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		_, err := b.installed(callCtx, bundle, m.Address)
+		cancel()
+
+		if err == nil { // it runs with the cluster's keys: another checkout installed it, say
+			continue
+		}
+
+		if err := b.returns(m); err != nil {
+			return nil, err
+		}
+
+		infof("%s is in %s, but isn't installed: it is asked about like a new machine, and keeps what is settled there", m.Name, b.machinePath(m.Name))
+
+		if !named {
+			names = append(names, m.Name)
+		}
+	}
+
+	return names, b.reload()
+}
+
+// returns makes a machine in machines/ one that comes back.
+func (b *bootstrapper) returns(m render.Machine) error {
+	doc, err := b.ownFile(m.Name)
+	if err != nil {
+		return err
+	}
+
+	if b.roles == nil {
+		b.roles = map[string]string{}
+	}
+
+	b.back[m.Name], b.roles[m.Name] = doc, m.Role
+	b.o.sharedISO = b.o.sharedISO || b.isoOf(doc) == sharedToken
+
+	return nil
 }
 
 // newMachine is the Machine of a machine that asked for a config, before anything about it is
@@ -155,6 +222,12 @@ func (b *bootstrapper) forget(w *waitingMachine) error {
 // turnAway drops a machine that waits, and leaves its name to another: that one still takes
 // the place of the machine in previousFile, if there is one.
 func (b *bootstrapper) turnAway(w *waitingMachine) error {
+	if b.back[w.name()] != nil { // its Machine is in machines/ all along
+		delete(b.back, w.name())
+
+		return errors.Join(b.forget(w), b.reload())
+	}
+
 	previous, err := b.previous(w.name())
 	if err != nil {
 		return err
@@ -189,12 +262,28 @@ func (b *bootstrapper) resume() error {
 		w := &waitingMachine{doc: doc, keys: keys}
 		b.waiting = append(b.waiting, w)
 
-		// Another machine has its name by now: this one is no longer awaited.
-		if m, ok := b.inv.Machine(w.name()); ok && m.UUID != w.doc.Spec.UUID {
+		switch m, ok := b.inv.Machine(w.name()); {
+		case !ok:
+		case m.UUID != doc.Spec.UUID: // another machine has its name by now: this one is no longer awaited
 			if err := b.forget(w); err != nil {
 				return err
 			}
+		case fileExists(b.w.File(workspace.WaitingDir, w.name(), previousFile)): // it came back, and nothing was settled
+			if err := b.returns(m); err != nil {
+				return err
+			}
+
+			// With what its Machine says now.
+			if w.doc, err = b.newMachine(w.name(), m.Role, Machine{
+				UUID: m.UUID, Serial: doc.Spec.Serial, MAC: doc.Spec.MAC, TokenSHA256: doc.Spec.TokenSHA256, RemoteAddr: doc.Spec.Address,
+			}); err != nil {
+				return err
+			}
 		}
+	}
+
+	if err := b.reload(); err != nil {
+		return err
 	}
 
 	open := b.unsettled()
@@ -429,8 +518,8 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 			return fmt.Errorf("%s has no address in its Machine", m.Name)
 		}
 
-		w := b.waits(m.Name) // nil for one that an earlier run installed, or that was reset
-		failure, told := "", false
+		w := b.waits(m.Name) // nil for one that is installed
+		failure := ""
 
 		err := poll(ctx, m.Name+" runs from its install disk", b.o.timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
 			if err := b.answer(); err != nil {
@@ -441,13 +530,8 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 
 			st, err := b.installed(ctx, bundle, m.Address)
 			if err != nil {
-				switch _, offered := b.offers[m.UUID]; {
-				case w != nil && !w.given:
+				if w != nil && !w.given {
 					err = w.notGiven
-				case w == nil && offered && !told:
-					told = true
-
-					infof("%s gets its config once it starts from its boot medium. If it doesn't, pick that in its boot menu", m.Name)
 				}
 
 				return false, err
@@ -477,9 +561,8 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 	return nil
 }
 
-// offerReal puts real configs on offer, in place of the ones that machines wait with. Besides
-// the machines that wait, those in machines/ that were never installed get theirs, such as
-// one that was reset. An installed one that asks is left to you, as thyra serve does.
+// offerReal puts real configs on offer, in place of the ones that machines wait with. An
+// installed machine that asks is left to you, as thyra serve does.
 func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
 	r, cluster, err := b.renderer(bundle)
 	if err != nil {
@@ -490,17 +573,10 @@ func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
 		return err
 	}
 
-	known, err := b.known()
-	if err != nil {
-		return err
-	}
-
 	b.offers = map[string]offer{}
 
-	for _, m := range b.inv.Machines {
-		if m.TokenSHA256 == "" || slices.Contains(known, m.Name) && b.waits(m.Name) == nil {
-			continue
-		}
+	for _, w := range b.waiting {
+		m, _ := b.inv.Machine(w.name())
 
 		res, err := r.Machine(cluster, m)
 		if err != nil {
