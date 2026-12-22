@@ -21,6 +21,7 @@ import (
 	"github.com/go-git/go-git/v6/plumbing"
 	"github.com/go-git/go-git/v6/plumbing/client"
 	"github.com/go-git/go-git/v6/plumbing/object"
+	"github.com/go-git/go-git/v6/plumbing/transport"
 	githttp "github.com/go-git/go-git/v6/plumbing/transport/http"
 )
 
@@ -209,6 +210,12 @@ func (s *Source) open(ctx context.Context) error {
 		Tags:          plumbing.NoTags,
 		ClientOptions: s.clientOptions(),
 	})
+	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
+		os.RemoveAll(dir)
+
+		return fmt.Errorf("the branch %s has no commits yet, and we go by commits only. thyra bootstrap makes the first one", s.Branch)
+	}
+
 	if err != nil {
 		os.RemoveAll(dir)
 

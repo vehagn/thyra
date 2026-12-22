@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -297,7 +296,7 @@ func cmdHardwareCheck(args []string) error {
 	}
 
 	if len(paths) == 0 {
-		return errors.New("usage: thyra hardware check <report>... (made by thyra hardware report on each machine)")
+		return missing("a report, which thyra hardware report makes on each machine", "thyra hardware check <report>...")
 	}
 
 	if *role != render.RoleControlPlane && *role != render.RoleWorker {

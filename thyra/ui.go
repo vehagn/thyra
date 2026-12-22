@@ -77,7 +77,76 @@ func (t *terminal) print(text string) {
 	}
 }
 
-func (t *terminal) line(s string) { t.print(s + "\n") }
+func (t *terminal) line(s string) {
+	if width := t.width(); width > 0 {
+		s = wrap(s, width)
+	}
+
+	t.print(s + "\n")
+}
+
+// width is how many columns the terminal has, or 0 when it isn't one.
+func (t *terminal) width() int {
+	if width, _, err := term.GetSize(t.fd); t.live && err == nil {
+		return width
+	}
+
+	return 0
+}
+
+// hang wraps text that starts at a column, and keeps it there.
+func hang(text string, at, width int) string {
+	if width-at < 20 {
+		return text
+	}
+
+	return strings.ReplaceAll(wrap(text, width-at), "\n", "\n"+strings.Repeat(" ", at))
+}
+
+// wrap breaks lines that are wider than width between words, and indents the rest of each as far
+// as its text: past the mark of a list or a tick. The terminal would break them anywhere.
+func wrap(s string, width int) string {
+	var out []string
+
+	for l := range strings.SplitSeq(s, "\n") {
+		plain := []rune(ansi.ReplaceAllString(l, ""))
+		if len(plain) <= width {
+			out = append(out, l)
+
+			continue
+		}
+
+		indent := len(plain) - len([]rune(strings.TrimLeft(string(plain), " ✓✗!·…?")))
+		if indent > width/2 {
+			indent = 0
+		}
+
+		var b strings.Builder
+
+		at := 0
+
+		for i, word := range strings.Split(l, " ") {
+			n := utf8.RuneCountInString(ansi.ReplaceAllString(word, ""))
+
+			switch {
+			case i == 0:
+			case at > indent && at+1+n > width:
+				b.WriteString("\n" + strings.Repeat(" ", indent))
+				at = indent
+			default:
+				b.WriteByte(' ')
+				at++
+			}
+
+			b.WriteString(word)
+			at += n
+		}
+
+		out = append(out, b.String())
+	}
+
+	return strings.Join(out, "\n")
+}
 
 // say prints a line for a person to follow.
 func say(format string, a ...any) { ui.line(fmt.Sprintf(format, a...)) }

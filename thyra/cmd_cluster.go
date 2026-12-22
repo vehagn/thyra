@@ -28,7 +28,7 @@ type clusterCommand struct {
 }
 
 func openCluster(ctx context.Context, opts *gitOptions) (*clusterCommand, error) {
-	if err := opts.needSecrets(); err != nil {
+	if err := needSecrets(opts.secrets); err != nil {
 		return nil, err
 	}
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -127,6 +129,10 @@ func cmdBootstrap(args []string) error {
 
 	p := newPrompter(o.yes)
 
+	if err := canBootstrap(&o); err != nil {
+		return err
+	}
+
 	w, written, err := initWorkspace(p, &o)
 	if err != nil {
 		return err
@@ -163,7 +169,36 @@ func cmdBootstrap(args []string) error {
 	b := newBootstrapper(w, p, &o, bootstrapCommand)
 	defer func() { b.stopThyra() }()
 
+	stayAwake()
+
 	return b.run(ctx)
+}
+
+// canBootstrap finds what would stop a bootstrap half way, before we ask anything.
+func canBootstrap(o *bootstrapOptions) error {
+	if err := canCommit(o.folder); err != nil {
+		return err
+	}
+
+	// Without a machine yet, there's an ISO to build.
+	if files, _ := filepath.Glob(filepath.Join(o.folder, o.path, render.MachinesFolder, "*.yaml")); len(files) > 0 {
+		return nil
+	}
+
+	return imager.Ready(context.Background())
+}
+
+// canCommit checks that git knows who you are: it refuses to commit otherwise.
+func canCommit(folder string) error {
+	if !fileExists(folder) {
+		folder = "."
+	}
+
+	if _, err := (gitRepo{dir: folder}).run("var", "GIT_COMMITTER_IDENT"); err != nil {
+		return errors.New(`git doesn't know who you are yet, and we make commits. Tell it with git config --global user.name "<your name>" and git config --global user.email <your address>`)
+	}
+
+	return nil
 }
 
 const bootstrapCommand = "thyra bootstrap"

@@ -228,7 +228,7 @@ func cmdRegistryLogin(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return errors.New("usage: thyra talos registry-login <registry host, e.g. ghcr.io or zot.example.com:5000> [--username <name>] [--password-stdin]")
+		return missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra talos registry-login <host> [--username <name>] [--password-stdin]")
 	}
 
 	file := userRegistryAuth()

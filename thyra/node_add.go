@@ -44,7 +44,7 @@ func cmdNodeAdd(args []string) error {
 	}
 
 	if len(names) == 0 {
-		return errors.New(nodeAddUsage)
+		return missing("a name for each new machine", nodeAddUsage)
 	}
 
 	if err := checkNames(names, nil); err != nil {
@@ -63,6 +63,10 @@ func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.
 		return err
 	}
 
+	if err := canCommit(w.Root); err != nil {
+		return err
+	}
+
 	ctx, stop := signalContext()
 	defer stop()
 
@@ -72,6 +76,8 @@ func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.
 	if err := b.reload(); err != nil {
 		return err
 	}
+
+	stayAwake()
 
 	return run(ctx, b)
 }

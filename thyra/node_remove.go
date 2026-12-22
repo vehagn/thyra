@@ -51,7 +51,7 @@ func cmdNodeRemove(args []string) error {
 	}
 
 	if len(names) != 1 {
-		return errors.New(nodeRemoveUsage)
+		return whichMachine(nodeRemoveUsage)
 	}
 
 	return onCluster(&o, "thyra node remove", names, func(ctx context.Context, b *bootstrapper) error {

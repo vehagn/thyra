@@ -311,7 +311,7 @@ func TestAccessGiven(t *testing.T) {
 	}
 	defer done()
 
-	if res := checker.Check(t.Context(), nodes); res[0].OK || !strings.Contains(res[0].Detail, "--secrets") {
+	if res := checker.Check(t.Context(), nodes); res[0].OK || !strings.Contains(res[0].Detail, "keys aren't here") {
 		t.Errorf("without any access: %+v", res)
 	}
 }

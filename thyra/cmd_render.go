@@ -37,7 +37,7 @@ func cmdRender(args []string) error {
 		*secretsFile = "" // the environment's (or the workspace's) bundle gives way to --throwaway-secrets
 	}
 
-	inv, err := render.LoadInventory(*dir)
+	inv, err := loadCluster(*dir)
 	if err != nil {
 		return err
 	}
@@ -66,7 +66,7 @@ func cmdRender(args []string) error {
 	}
 
 	if len(targets) == 0 {
-		return errors.New("usage: thyra " + renderUsage)
+		return whichMachine("thyra " + renderUsage)
 	}
 
 	vars, err := inv.Vars()

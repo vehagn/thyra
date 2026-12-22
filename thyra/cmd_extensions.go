@@ -289,7 +289,7 @@ func cmdExtensionsAdd(args []string) error {
 	}
 
 	if len(pos) == 0 {
-		return errors.New("usage: thyra talos extensions add <name>... [--machine <name>]")
+		return missing("the name of an extension", "thyra talos extensions add <name>... [--machine <name>]")
 	}
 
 	w, err := needWorkspace()
@@ -313,7 +313,7 @@ func cmdExtensionsRemove(args []string) error {
 	}
 
 	if len(pos) == 0 {
-		return errors.New("usage: thyra talos extensions remove <name>... [--machine <name>]")
+		return missing("the name of an extension", "thyra talos extensions remove <name>... [--machine <name>]")
 	}
 
 	w, err := needWorkspace()

@@ -91,7 +91,7 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 	if o.only != "" {
 		targets = slices.DeleteFunc(targets, func(t installerTarget) bool { return !slices.Contains(t.machines, o.only) })
 		if len(targets) == 0 {
-			return fmt.Errorf("there's no machine %s in git", o.only)
+			return unknownMachine(o.only, "git", machineNames())
 		}
 	}
 

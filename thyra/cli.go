@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,11 +31,11 @@ func clientFlags(fs *flag.FlagSet) func() (*client, error) {
 
 	return func() (*client, error) {
 		if *u == "" {
-			return nil, errors.New("we need Thyra's address for this. Run it in your cluster repository, or set --url (THYRA_URL)")
+			return nil, cmp.Or(noWorkspaceHere(), errors.New("we need Thyra's address for this, with --url (THYRA_URL)"))
 		}
 
 		if *t == "" {
-			return nil, errors.New("we need Thyra's admin token for this. Run it in your cluster repository, or set --token (THYRA_ADMIN_TOKEN)")
+			return nil, cmp.Or(noWorkspaceHere(), errors.New("we need Thyra's admin token for this, with --token (THYRA_ADMIN_TOKEN)"))
 		}
 
 		transport, err := clientTransport(*ca)
@@ -82,7 +84,7 @@ func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("Thyra doesn't answer at %s (%s). It only runs during thyra bootstrap and thyra node add, or with thyra serve", c.base, dialError(err))
 	}
 	defer resp.Body.Close()
 
@@ -96,6 +98,29 @@ func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
 	}
 
 	return out, nil
+}
+
+// dialError is why a server didn't answer, without the URL that was asked.
+func dialError(err error) string {
+	if u, ok := errors.AsType[*url.Error](err); ok {
+		err = u.Err
+	}
+
+	if o, ok := errors.AsType[*net.OpError](err); ok {
+		err = o.Err
+	}
+
+	if s, ok := errors.AsType[*os.SyscallError](err); ok {
+		err = s.Err
+	}
+
+	return err.Error()
+}
+
+func noWorkspaceHere() error {
+	_, err := needWorkspace()
+
+	return err
 }
 
 // parseArgs lets flags come before or after the positional arguments.
@@ -134,7 +159,11 @@ func setup(fs *flag.FlagSet, args []string, nargs int, usage string) ([]string, 
 	}
 
 	if len(pos) != nargs {
-		return nil, nil, errors.New("usage: thyra " + usage)
+		if nargs == 0 {
+			return nil, nil, fmt.Errorf("thyra %s takes no names, only flags", fs.Name())
+		}
+
+		return nil, nil, missing("a machine's UUID, as in thyra machines", "thyra "+usage)
 	}
 
 	c, err := newClient()
@@ -270,7 +299,7 @@ func cmdApprove(args []string) error {
 	}
 
 	if *configFile == "" || *tokenHash == "" {
-		return errors.New("usage: thyra " + usage)
+		return missing("--config and --token-sha256", "thyra "+usage)
 	}
 
 	f, err := os.Open(*configFile)

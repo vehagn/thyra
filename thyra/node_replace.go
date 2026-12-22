@@ -42,7 +42,7 @@ func cmdNodeReplace(args []string) error {
 	}
 
 	if len(names) != 1 {
-		return errors.New(nodeReplaceUsage)
+		return whichMachine(nodeReplaceUsage)
 	}
 
 	return onCluster(&o, "thyra node replace", names, func(ctx context.Context, b *bootstrapper) error {

@@ -549,7 +549,7 @@ func cmdZotStatus(args []string) error {
 	}
 
 	if w.Context.Spec.Zot == nil {
-		return errors.New("no registry cache in this cluster yet: thyra zot up (here) or thyra zot bundle (for another host)")
+		return errors.New("this cluster has no registry cache yet. To run one here, use thyra zot up, or for another host, thyra zot bundle")
 	}
 
 	ctx, stop := signalContext()
@@ -578,7 +578,13 @@ func cmdZotStatus(args []string) error {
 
 	status, err := zotGet(ctx, w, addr, "/v2/_catalog", zot.AdminUser, adminPw, &catalog)
 	if err != nil || status != http.StatusOK {
-		warnf("zot at %s doesn't answer (%v, status %d): the machines pull straight from the registries", addr, err, status)
+		why := fmt.Sprintf("status %d", status)
+		if err != nil {
+			why = dialError(err)
+		}
+
+		warnf("zot doesn't answer at %s (%s), so the machines pull straight from the registries", addr, why)
+		hintf("Start it with %s", code("thyra zot up"))
 
 		return nil
 	}
@@ -604,7 +610,7 @@ func cmdZotBundle(args []string) error {
 	}
 
 	if len(rest) != 1 {
-		return errors.New("usage: thyra zot bundle <folder> --address <host[:port]>: where zot will run, as the machines reach it")
+		return missing("a folder, and where zot will run", "thyra zot bundle <folder> --address <host[:port]>")
 	}
 
 	w, err := needWorkspace()

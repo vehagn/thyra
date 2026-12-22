@@ -225,8 +225,8 @@ func touched(machines []plan.Machine) bool {
 }
 
 // needSecrets is the error of a command that can't do without the cluster's keys.
-func (o *gitOptions) needSecrets() error {
-	if o.secrets != "" {
+func needSecrets(file string) error {
+	if file != "" {
 		return nil
 	}
 

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
@@ -39,7 +38,7 @@ func cmdNodeAddress(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return errors.New(nodeAddressUsage)
+		return whichMachine(nodeAddressUsage)
 	}
 
 	name := pos[0]
@@ -56,7 +55,7 @@ func cmdNodeAddress(args []string) error {
 
 	m, ok := inv.Machine(name)
 	if !ok {
-		return fmt.Errorf("there's no machine %s in %s/machines", name, w.Path())
+		return unknownMachine(name, w.Path()+"/machines", machineNames())
 	}
 
 	ip, err := netip.ParseAddr(m.Address)

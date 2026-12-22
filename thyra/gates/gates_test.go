@@ -209,7 +209,7 @@ func TestCheck(t *testing.T) {
 		ok     bool
 		detail string
 	}{
-		"etcd":  {false, "no Talos access"},
+		"etcd":  {false, "we can't ask the machines"},
 		"nodes": {false, "not Ready: node-2"},
 		"ceph":  {false, `"HEALTH_WARN", want "HEALTH_OK"`},
 		"up":    {true, "answered 200"},

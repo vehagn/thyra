@@ -5,15 +5,18 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/role"
+	"golang.org/x/term"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // maxAccessTTL bounds the certificates talosconfig and kubeconfig mint. Neither Talos nor
@@ -34,7 +37,7 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h: it can't be revoked)")
-	out := fs.String("out", "", "file to write, readable only by you (default: standard output)")
+	out := fs.String("out", "", "file to write, readable only by you (default: in a cluster repository on a terminal, .thyra/, else standard output)")
 
 	if extra != nil {
 		extra(fs)
@@ -46,7 +49,7 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 
 	switch {
 	case *secretsFile == "":
-		return nil, errors.New("we need the cluster's secrets for this. Run it in your cluster repository, or set --secrets (THYRA_SECRETS)")
+		return nil, needSecrets("")
 	case *ttl <= 0 || *ttl > maxAccessTTL:
 		return nil, fmt.Errorf("--ttl must be between 1s and %s", maxAccessTTL)
 	}
@@ -56,7 +59,7 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 		return nil, err
 	}
 
-	inv, err := render.LoadInventory(*dir)
+	inv, err := loadCluster(*dir)
 	if err != nil {
 		return nil, err
 	}
@@ -64,8 +67,16 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 	return &access{bundle: bundle, inv: inv, ttl: *ttl, out: *out}, nil
 }
 
-// write writes a config for tool to the file it was asked for, or prints it.
-func (a *access) write(data []byte, tool string) error {
+// write writes a config for tool to the file it was asked for. Without one, it prints it for a
+// pipe or a redirect, and on a terminal it goes to name in .thyra/: private keys are nothing to
+// look at.
+func (a *access) write(data []byte, tool, name string) error {
+	variable := ""
+
+	if w, err := findWorkspace(); err == nil && a.out == "" && term.IsTerminal(int(os.Stdout.Fd())) {
+		a.out, variable = w.File(name), strings.ToUpper(name)
+	}
+
 	if a.out == "" {
 		_, err := os.Stdout.Write(data)
 
@@ -82,6 +93,10 @@ func (a *access) write(data []byte, tool string) error {
 
 	item(a.out, "for "+tool+", valid until "+time.Now().Add(a.ttl).Local().Format("2006-01-02 15:04"))
 	warnTracked(a.out, "admin access to the cluster")
+
+	if variable != "" {
+		hintf("To use it in this terminal, run %s", code("export "+variable+"="+a.out))
+	}
 
 	return nil
 }
@@ -104,7 +119,7 @@ func cmdTalosConfig(args []string) error {
 
 	cps := a.inv.ControlPlaneAddresses()
 	if len(cps) == 0 {
-		return errors.New("no control plane among the Machines has an address yet")
+		return errors.New("there's no control plane with an address yet. thyra bootstrap gets you there")
 	}
 
 	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(*roleName))
@@ -120,7 +135,7 @@ func cmdTalosConfig(args []string) error {
 		return err
 	}
 
-	return a.write(data, "talosctl")
+	return a.write(data, "talosctl", workspace.TalosConfig)
 }
 
 // cmdKubeConfig mints a cluster-admin kubeconfig for the operator from the secrets bundle.
@@ -128,6 +143,10 @@ func cmdKubeConfig(args []string) error {
 	a, err := openAccess("kubeconfig", args, nil)
 	if err != nil {
 		return err
+	}
+
+	if a.inv.Cluster.Endpoint == "" {
+		return errors.New("there's no Kubernetes yet: cluster.yaml has no endpoint, and no control plane has joined. thyra bootstrap gets you there")
 	}
 
 	rc, err := rollout.AdminKubeConfigFor(a.bundle, a.inv.Cluster.Endpoint, a.ttl)
@@ -150,5 +169,5 @@ func cmdKubeConfig(args []string) error {
 		return err
 	}
 
-	return a.write(data, "kubectl")
+	return a.write(data, "kubectl", workspace.KubeConfig)
 }

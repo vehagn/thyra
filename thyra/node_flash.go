@@ -48,7 +48,7 @@ func cmdFlash(args []string) error {
 
 	if *inPlace {
 		if len(args) != 1 {
-			return errors.New(flashUsage)
+			return whichMachine(flashUsage)
 		}
 
 		return cmdFlashInPlace(args[0], *onDisk, *confirm)
@@ -59,7 +59,7 @@ func cmdFlash(args []string) error {
 	}
 
 	if len(args) < 1 || len(args) > 2 {
-		return errors.New(flashUsage)
+		return missing("the name of a machine, or an image file", flashUsage)
 	}
 
 	image, err := flashImage(args[0])

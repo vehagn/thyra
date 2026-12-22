@@ -10,6 +10,7 @@ package imager
 import (
 	"archive/tar"
 	"bufio"
+	"bytes"
 	"context"
 	_ "embed"
 	"errors"
@@ -19,8 +20,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -59,6 +62,35 @@ func Engine() (string, error) {
 	return "", errors.New("no container engine to run the Talos imager: install podman or docker " +
 		"(on macOS: brew install podman && podman machine init --rootful && podman machine start), " +
 		"or set CONTAINER_CLI to the one you have")
+}
+
+// Ready checks that the container engine runs. podman on macOS and docker need more than being
+// installed.
+func Ready(ctx context.Context) error {
+	e, err := Engine()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+
+	out, err := exec.CommandContext(ctx, e, "info").CombinedOutput()
+	if err == nil && !bytes.Contains(out, []byte("Cannot connect to the Docker daemon")) {
+		return nil
+	}
+
+	start := "start it"
+	switch {
+	case filepath.Base(e) == "podman" && runtime.GOOS == "darwin":
+		start = "start it with podman machine start"
+	case filepath.Base(e) == "docker" && runtime.GOOS == "darwin":
+		start = "start Docker Desktop"
+	case filepath.Base(e) == "docker":
+		start = "start it, e.g. with sudo systemctl start docker, and make sure that you may use it"
+	}
+
+	return fmt.Errorf("%s is installed, though it doesn't answer, and we need it to build the boot ISOs. Please %s", e, start)
 }
 
 // Build is one run of the imager.

@@ -23,3 +23,21 @@ func TestSpinnerEndTwice(t *testing.T) {
 	f.fail("no")
 	f.end()
 }
+
+// Long lines break between words, under the text of the first, and styles don't count.
+func TestWrap(t *testing.T) {
+	for _, c := range []struct{ in, want string }{
+		{"   ! a machine that is off", "   ! a machine\n     that is off"},
+		{"   \033[33m! a machine that is off\033[0m", "   \033[33m! a machine\n     that is off\033[0m"},
+		{"short", "short"},
+		{"/a/path/that/is/longer/than/that and more", "/a/path/that/is/longer/than/that\nand more"},
+	} {
+		if got := wrap(c.in, 18); got != c.want {
+			t.Errorf("got\n%q\nwant\n%q", got, c.want)
+		}
+	}
+
+	if got := hang("not one but four words", 4, 24); got != "not one but four\n    words" {
+		t.Errorf("%q", got)
+	}
+}

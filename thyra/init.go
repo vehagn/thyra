@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -99,6 +100,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		return nil, nil, err
 	}
 
+	if err := keysElsewhere(p, g, o); err != nil {
+		return nil, nil, err
+	}
+
 	w, created, err := ensureContext(p, g, o)
 	if err != nil {
 		return nil, nil, err
@@ -142,6 +147,51 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 	}
 
 	return w, written, nil
+}
+
+// keysElsewhere stops before it makes new keys for machines that have others: in a clone, git has
+// the machines, and .thyra/ with their keys is still on the computer that they were set up from.
+func keysElsewhere(p *prompter, g gitRepo, o *bootstrapOptions) error {
+	folder := o.path
+
+	if w, err := workspace.Open(g.dir); err == nil {
+		folder = w.Path()
+
+		if w.Has(workspace.SecretsBundle) {
+			return nil
+		}
+	}
+
+	files, _ := filepath.Glob(filepath.Join(g.dir, folder, render.MachinesFolder, "*.yaml"))
+
+	// thyra reset has just moved them aside, on request.
+	moved, _ := filepath.Glob(filepath.Join(g.dir, workspace.DirName+".reset-*", workspace.DirName, workspace.SecretsBundle))
+	if len(files) == 0 || len(moved) > 0 {
+		return nil
+	}
+
+	names := make([]string, len(files))
+	for i, f := range files {
+		names[i] = strings.TrimSuffix(filepath.Base(f), ".yaml")
+	}
+
+	keys := path.Join(workspace.DirName, workspace.SecretsBundle)
+	copyIt := fmt.Sprintf("copy the whole %s/ here from the computer that you set the cluster up on, or from a backup, and run this again", workspace.DirName)
+
+	if !p.interactive() {
+		return fmt.Errorf("git has %s, though their keys aren't here (%s), since git ignores those. To use them, %s", listed(names, "machines"), keys, copyIt)
+	}
+
+	warnf("Git has %s, though their keys aren't here (%s), since git ignores those", listed(names, "machines"), keys)
+	hintf("To use them, %s", copyIt)
+	hintf("With new keys, we can't reach those machines any more. You'd have to wipe each one from its boot medium")
+
+	ok, err := p.yesNo("Make new keys?", false)
+	if err == nil && !ok {
+		err = errNoOK
+	}
+
+	return err
 }
 
 // ignoredFlags warns about flags given for what exists already, and so changes nothing.

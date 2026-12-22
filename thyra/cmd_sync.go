@@ -78,6 +78,8 @@ func cmdSync(args []string) error {
 	ask.wait = begin("Asking the machines what they run")
 	o.approve = ask.approve
 
+	stayAwake()
+
 	ro, err := syncHead(ctx, opts, o)
 	ask.wait.end()
 
@@ -133,7 +135,7 @@ func leftBehind(ro *state.Rollout, interrupted bool) {
 // syncHead applies the head of the branch. The rollout it returns is nil when it didn't get as
 // far as one.
 func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Rollout, error) {
-	if err := opts.needSecrets(); err != nil {
+	if err := needSecrets(opts.secrets); err != nil {
 		return nil, err
 	}
 
@@ -218,11 +220,7 @@ func noMachine(name string, machines []plan.Machine) error {
 		names[i] = m.Name
 	}
 
-	if len(names) == 0 {
-		return fmt.Errorf("there's no machine %s in the last commit, nor any other", name)
-	}
-
-	return fmt.Errorf("there's no machine %s in the last commit. It has %s", name, strings.Join(names, ", "))
+	return unknownMachine(name, "the last commit", names)
 }
 
 // knownGates checks that the gates to leave out are there.
@@ -362,7 +360,7 @@ var syncSteps = map[string][2]string{
 	state.StepReboot:     {"Installing %s, and restarting it", "%s is installed, and has restarted"},
 	state.StepApply:      {"Giving %s its new config", "%s has its new config"},
 	state.StepSettle:     {"Waiting for %s to be healthy, and stay so", "%s is healthy"},
-	state.StepGateAfter:  {"Checking the cluster", ""},
+	state.StepGateAfter:  {"Checking the cluster after the change to %s", ""},
 }
 
 func (p *syncProgress) watch(ro state.Rollout) {

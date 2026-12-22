@@ -194,9 +194,12 @@ func printStatus(w io.Writer, l *clusterLook, st *state.State, nodes []listedNod
 		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last sync  "), last)
 	}
 
-	fmt.Fprintln(w)
-	writeNodes(w, nodes)
-	printGates(w, p.Gates)
+	if len(nodes) > 0 {
+		fmt.Fprintln(w)
+		writeNodes(w, nodes)
+		printGates(w, p.Gates)
+	}
+
 	fmt.Fprintf(w, "\n%s\n", phaseWords(p))
 }
 
@@ -269,9 +272,8 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	if len(p.Machines) > 0 {
 		fmt.Fprintln(w)
 		writeChanges(w, t, p.Machines)
+		printGates(w, p.Gates)
 	}
-
-	printGates(w, p.Gates)
 
 	if showDiff {
 		for _, m := range p.Machines {
@@ -338,13 +340,16 @@ func writeTable(w io.Writer, t *terminal, rows [][]cell) {
 	for _, r := range rows {
 		var b strings.Builder
 
+		at := 0
+
 		for i, c := range r {
 			if i == len(r)-1 {
-				b.WriteString(t.style(c.style, c.text))
+				b.WriteString(t.style(c.style, hang(c.text, at, t.width())))
 
 				break
 			}
 
+			at += widths[i] + 2
 			b.WriteString(t.style(c.style, c.text) + strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text)+2))
 		}
 

@@ -182,7 +182,7 @@ func validate(g *Gate) error {
 
 // errNoKubernetes is a gate's answer without a client: before the cluster has an endpoint,
 // or on a machine that holds neither of these.
-var errNoKubernetes = errors.New("no Kubernetes access: it comes from the secrets bundle (--secrets) and cluster.yaml's endpoint, or --kubeconfig")
+var errNoKubernetes = errors.New("we can't ask Kubernetes: cluster.yaml has no endpoint yet, or the cluster's keys aren't here")
 
 // Checker runs gates. A nil client makes the gates that need it fail with a reason,
 // which is the honest answer before the cluster exists.
@@ -274,9 +274,9 @@ func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 func (c *Checker) etcd(ctx context.Context) (string, error) {
 	switch {
 	case len(c.ControlPlanes) == 0:
-		return "", errors.New("no control plane has an address in its Machine yet")
+		return "", errors.New("there's no control plane with an address yet")
 	case c.Talos == nil:
-		return "", errors.New("no Talos access: it comes from the secrets bundle (--secrets), or --talosconfig")
+		return "", errors.New("we can't ask the machines, since the cluster's keys aren't here")
 	}
 
 	resp, err := c.Talos.EtcdStatus(client.WithNodes(ctx, c.ControlPlanes...))

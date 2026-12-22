@@ -46,7 +46,7 @@ func cmdNodeList(args []string) error {
 	if pos, err := parseArgs(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return errors.New(nodeListUsage)
+		return errors.New("thyra node list lists every machine, so it takes no names")
 	}
 
 	if err := checkOutput(*output); err != nil {
@@ -99,7 +99,7 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 // listNodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
 // answer, since that is when a list is wanted most.
 func listNodes(ctx context.Context, opts *gitOptions) ([]listedNode, error) {
-	if err := opts.needSecrets(); err != nil {
+	if err := needSecrets(opts.secrets); err != nil {
 		return nil, err
 	}
 

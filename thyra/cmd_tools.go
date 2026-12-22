@@ -51,7 +51,7 @@ func signalContext() (context.Context, context.CancelFunc) {
 func needWorkspace() (*workspace.Workspace, error) {
 	w, err := findWorkspace()
 	if errors.Is(err, workspace.ErrNotFound) {
-		return nil, errors.New("this isn't a cluster repository, since there's no .thyra folder. Go to yours, or start one with thyra init")
+		return nil, errors.New("this isn't a cluster repository, since there's no .thyra/ here. Go to yours, or start one with thyra init")
 	}
 
 	return w, err
@@ -222,7 +222,7 @@ func cmdNodeToken(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return errors.New("usage: thyra node token <name>")
+		return whichMachine("thyra node token <name>")
 	}
 
 	w, err := needWorkspace()
@@ -252,7 +252,7 @@ func cmdNodeISO(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return errors.New("usage: thyra node iso <name> [--out <file>]")
+		return missing("the name of a machine", "thyra node iso <name> [--out <file>]")
 	}
 
 	w, err := needWorkspace()
@@ -687,6 +687,10 @@ func describeAddresses() string {
 // runImager builds what with the Talos imager, under a spinner. On a terminal its output goes
 // to a log in .thyra/build, shown in part if it fails; elsewhere to standard error.
 func runImager(ctx context.Context, b *imager.Build, what string) (string, error) {
+	if err := imager.Ready(ctx); err != nil {
+		return "", err
+	}
+
 	var logFile string
 
 	if ui.live {

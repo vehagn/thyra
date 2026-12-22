@@ -48,7 +48,7 @@ func cmdNodeReset(args []string) error {
 	}
 
 	if len(pos) != 1 {
-		return errors.New(nodeResetUsage)
+		return whichMachine(nodeResetUsage)
 	}
 
 	name := pos[0]
@@ -87,7 +87,7 @@ func cmdNodeReset(args []string) error {
 
 	switch {
 	case !ok:
-		return fmt.Errorf("there's no machine %s at the head of the branch", name)
+		return unknownMachine(name, "the last commit", machineNames())
 	case m.Address == "":
 		return fmt.Errorf("there's no address for %s in git, so we can't reach it", name)
 	}
@@ -106,6 +106,16 @@ func cmdNodeReset(args []string) error {
 		infof("Then it reboots")
 	} else {
 		infof("Then it shuts down")
+	}
+
+	if left := len(c.res.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
+		switch {
+		case left == 0:
+			warnf("%s is the only control plane, so this ends the cluster: all that Kubernetes knows is in its etcd", name)
+			hintf("%s keeps a copy of that", code("thyra etcd snapshot"))
+		case left == 1 && !o.Graceful:
+			warnf("Without %s, etcd has one member of two, and stops until it's back. Without --graceful=false, it leaves etcd first", name)
+		}
 	}
 
 	if !*yes {

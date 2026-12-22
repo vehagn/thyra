@@ -255,7 +255,7 @@ func cmdFlashInPlace(name, want, confirm string) error {
 
 	m, ok := inv.Machine(name)
 	if !ok {
-		return fmt.Errorf("there's no machine %s in %s/machines", name, w.Path())
+		return unknownMachine(name, w.Path()+"/machines", machineNames())
 	}
 
 	ip, err := netip.ParseAddr(m.Address)

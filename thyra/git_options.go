@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -54,7 +55,7 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 // was rewritten since the last sync, for the command to say so.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
-		return nil, errors.New("we need to know which repository to use. Run this in your cluster repository, or set --repo (THYRA_REPO)")
+		return nil, cmp.Or(noWorkspaceHere(), errors.New("we need to know which repository to use, with --repo (THYRA_REPO)"))
 	}
 
 	src := &source.Source{
