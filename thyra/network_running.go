@@ -30,13 +30,13 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 	}
 
 	if len(b.waiting)+len(b.back) > 0 {
-		infof("The networks come once every machine is installed. Run %s again then", code(b.cmd+" --advanced"))
+		infof("We can set up the networks once every machine is installed. Run %s again then", code(b.cmd+" --advanced"))
 
 		return false, nil
 	}
 
 	if !fileExists(filepath.Join(b.w.ClusterDir(), networksFile)) { // else thyra init has asked
-		if want, err = b.p.yesNo("Set up VLANs, bridges for VMs or a storage network?", true); err != nil || !want {
+		if want, err = b.p.yesNo("Set up VLANs, bridges for VMs, or a storage network?", true); err != nil || !want {
 			return false, err
 		}
 	}
@@ -61,7 +61,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 		}
 	}
 
-	section("Config in %s/", b.w.Path())
+	section("Config")
 
 	if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), networksFile), nets.common(), 0o644); err != nil {
 		return false, err
@@ -114,13 +114,13 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 		case w.hw.report.System.UUID != "" && !strings.EqualFold(w.hw.report.System.UUID, m.UUID):
 			err = rollout.ErrOtherMachine
 		case w.hw.lease.link == "":
-			err = errors.New("couldn't read its network")
+			err = errors.New("it doesn't say which one has its address")
 		case w.hw.lease.kind != "":
-			err = fmt.Errorf("its address is on %s, from a %s of its own", w.hw.lease.link, w.hw.lease.kind)
+			return nil, fmt.Errorf("%s has its address on %s, from a %s of its own. Set up the networks by hand (see Networks in the README)", m.Name, w.hw.lease.link, w.hw.lease.kind)
 		}
 
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w. The networks depend on the machines' ports, so every one has to answer", m.Name, err)
+			return nil, fmt.Errorf("couldn't read %s's network ports: %w. We need every machine to answer, since the networks depend on their ports", m.Name, err)
 		}
 
 		machines = append(machines, w)
@@ -141,7 +141,7 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 		w.hw.aliases[link] = cmp.Or(w.hw.aliases[link], w.hw.lease.alias) // which its own Machine gives it
 
 		if on, was := w.hw.aliases[link], first.hw.aliases[first.hw.lease.link]; on != was || w.hw.lease.address.Masked() != first.hw.lease.address.Masked() {
-			return nil, fmt.Errorf("%s is at %s on %s, and %s at %s on %s. These questions are for machines on one network, by the same port",
+			return nil, fmt.Errorf("%s has %s on %s, whereas %s has %s on %s. We can only set up networks for machines that are on the same network, through the same port",
 				first.name(), first.hw.lease.address, orDefault(was, first.hw.lease.link), w.name(), w.hw.lease.address, orDefault(on, link))
 		}
 	}
@@ -165,7 +165,7 @@ func (w *waitingMachine) moveStatic(lan *clusterNetwork) error {
 		case !s.replaces(&p) || d.Kind == netconfig.ResolverKind:
 			rest = append(rest, p)
 		case !isPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.address.String():
-			return fmt.Errorf("%s has a %s for %s that says more than its address and gateway. Set up the networks by hand (README, Networks)", w.name(), d.Kind, d.Name)
+			return fmt.Errorf("%s has a %s for %s that says more than its address and gateway. Set up the networks by hand (see Networks in the README)", w.name(), d.Kind, d.Name)
 		}
 	}
 
@@ -212,19 +212,19 @@ func (n *networks) next(b *bootstrapper) {
 	}
 
 	if values := n.cilium(b.w); values != "" {
-		step("Give Cilium these values, in its HelmRelease or with %s:", code("cilium upgrade --version <the one it runs> --values <file>"))
+		step("Give Cilium these values, either in its HelmRelease or with\n          %s", code("cilium upgrade --version <the one it runs> --values <file>"))
 		say("\n%s\n", indent(indent(values)))
-		say("        Then restart it: %s", code("kubectl -n kube-system rollout restart daemonset/cilium"))
+		say("        Then restart it with %s", code("kubectl -n kube-system rollout restart daemonset/cilium"))
 	}
 
-	step("Run %s. No machine reboots. Each tries its networks first, and goes back if Thyra can't reach it there", code("thyra sync"))
+	step("Run %s. The machines don't reboot. Each one tries its new networks first,\n        and goes back if Thyra can't reach it there", code("thyra sync"))
 
 	if n.list[0].vms && strings.HasPrefix(cniSummary(b.w), "Flannel") { // it goes by the port that has the address when it starts
-		step("Restart Flannel: %s. Until then pods can't reach the pods on other machines", code("kubectl -n kube-system rollout restart daemonset/kube-flannel"))
+		step("Restart Flannel with %s.\n        Until then, pods can't reach pods on other machines", code("kubectl -n kube-system rollout restart daemonset/kube-flannel"))
 	}
 
 	if n.vip.IsValid() {
-		step("Set %s in %s/%s, commit it, and run %s again. A control plane has the address by then",
+		step("Set %s in %s/%s, commit it, and run %s again.\n        By then, one of the control planes has the address",
 			code("endpoint: "+n.endpoint()), b.w.Path(), render.ClusterFile, code("thyra sync"))
 	}
 }

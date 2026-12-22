@@ -60,7 +60,7 @@ func ApplyNetwork(ctx context.Context, machines Machines, m render.Machine, node
 		}
 	}
 
-	return nil, fmt.Errorf("%s didn't answer at %s with its new network. Talos should have gone back to the old one, but it doesn't answer there either. Look at its screen (%w)", m.Name, m.Address, err)
+	return nil, fmt.Errorf("%s didn't answer at %s with its new network. Talos should have gone back to the old one, though it doesn't answer there either. Take a look at its screen (%w)", m.Name, m.Address, err)
 }
 
 // onTrial connects to a machine that tries config.
@@ -75,7 +75,7 @@ func onTrial(ctx context.Context, machines Machines, m render.Machine, config []
 
 	_, differs, err := node.DryRun(ctx, config)
 	if err == nil && differs {
-		err = errors.New("it answers, but with another config")
+		err = errors.New("it answers, though with another config")
 	}
 
 	if err != nil {

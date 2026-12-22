@@ -92,8 +92,8 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantText(t, said, "10.244.8.0/24 overlaps the pods' subnet, 10.244.0.0/16", "10.96.4.0/22 overlaps the services' subnet, 10.96.0.0/12",
-		"node-2 has 192.0.2.102 already", "node-1 has 10.10.10.101 already", "devices: br-lan", "forceDeviceDetection: true",
+	wantText(t, said, "10.244.8.0/24 overlaps with the pods' subnet, 10.244.0.0/16", "10.96.4.0/22 overlaps with the services' subnet, 10.96.0.0/12",
+		"node-2 already has 192.0.2.102", "node-1 already has 10.10.10.101", "devices: br-lan", "forceDeviceDetection: true",
 		"Set endpoint: https://192.0.2.9:6443 in machineconfig/cluster.yaml")
 	wantText(t, l.git("log", "-1", "--format=%s"), "feat(home): add networks")
 	wantText(t, l.read("machineconfig/machines/node-1.yaml"), "  # The one with the blue cable.\n", "10.10.10.101/24")
@@ -207,7 +207,7 @@ func TestSharedAddressOfARunningCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantText(t, said, "The control planes share 192.0.2.9 on lan. Change the link of that Layer2VIPConfig to br-lan before you commit", "Restart Flannel")
+	wantText(t, said, "The control planes share 192.0.2.9 on lan. Make sure to change the link of that Layer2VIPConfig to br-lan before you commit", "Restart Flannel")
 }
 
 // What stops it, before anything is written.
@@ -219,7 +219,7 @@ func TestNetworksOfARunningClusterRefused(t *testing.T) {
 		before  func(l *lab)
 		want    string
 	}{
-		{"a machine is off", false, []string{""}, func(l *lab) { l.machines[1].off = true }, "so every one has to answer"},
+		{"a machine is off", false, []string{""}, func(l *lab) { l.machines[1].off = true }, "We need every machine to answer"},
 		{"another machine has its address", false, []string{""}, func(l *lab) {
 			l.machines[0].address, l.machines[1].address = l.machines[1].address, l.machines[0].address
 		}, rollout.ErrOtherMachine.Error()},

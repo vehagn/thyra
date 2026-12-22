@@ -19,7 +19,7 @@ was about; a second Ctrl-C during a slow step ends it at once.
 `--advanced` asks, too, what is otherwise written with defaults: the
 versions and architecture after the CNI, and the machines' NTP servers, install disk,
 workloads on control planes and the CA's key type after tuppr. `thyra bootstrap` then asks
-about networks, on the first machine.
+about the networks, once the first machine has booted.
 
 ## thyra init
 
@@ -113,7 +113,7 @@ flowchart TD
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
   sec --> adv3{thyra init --advanced?}
   adv3 -- no --> next
-  adv3 -- yes --> netw[/Set up VLANs, bridges for VMs or a storage network? y/N<br/>yes: thyra bootstrap asks about them/] --> next
+  adv3 -- yes --> netw[/Set up VLANs, bridges for VMs, or a storage network? y/N<br/>yes: thyra bootstrap asks about them/] --> next
   next([Next: thyra bootstrap, which asks for what depends<br/>on the hardware once it has read that])
 ```
 
@@ -140,7 +140,7 @@ flowchart TD
   roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
   roles --> runq{--advanced, or asked for in thyra init, and machines<br/>that run already, without networks in common/?}
   runq -- no --> try
-  runq -- yes --> runa[/Set up VLANs, bridges for VMs or a storage network? Y/n/]
+  runq -- yes --> runa[/Set up VLANs, bridges for VMs, or a storage network? Y/n/]
   runa -- no --> try
   runa -- yes --> runl[read each machine's ports and addresses over its Talos API;<br/>common/links.yaml? as below]
   runl -- "one doesn't answer, or is another machine" --> errrun[[error: nothing has changed]]
@@ -199,7 +199,7 @@ flowchart TD
   st -- no --> adv4
   sta --> adv4{--advanced, or asked for in thyra init,<br/>and the first machine of a new cluster?}
   adv4 -- no --> subq
-  adv4 -- yes --> nets[/May VMs join lan too? Who uses each other port, with which subnet?<br/>VLANs, by ID: a name, the port that carries it, who uses it<br/>Which network do Kubernetes and etcd use? A shared address for the Kubernetes API<br/>Pod and service subnets<br/>common/networks.yaml, controlplane/etcd.yaml and vip.yaml, the endpoint, Cilium's values/]
+  adv4 -- yes --> nets[/Should VMs be able to join lan? Who should use each of the other ports, with which subnet?<br/>Add a VLAN? by ID: its name, the port that carries it, who uses it<br/>Which network should Kubernetes and etcd use? Which address should the Kubernetes API have?<br/>Which subnets should the pods and services use?<br/>common/networks.yaml, controlplane/etcd.yaml and vip.yaml, the endpoint, Cilium's values/]
   nets --> subq{Networks where the machines<br/>have a subnet?}
   subq -- yes --> ownq[/the machine's address on each;<br/>default: the host part of its address on lan; into its Machine/] --> netq
   subq -- no --> netq{Does its config say more of its network<br/>than DHCP on every port?}

@@ -262,7 +262,7 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 
 		if subnet != nil && len(has.Addresses) == 0 {
 			if mac(link) == "" {
-				warnf("%s has no network port %s, so it gets no address in %s", w.name(), docs.under(link), subnet.subnet)
+				warnf("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.under(link), subnet.subnet)
 
 				continue
 			}
@@ -318,9 +318,9 @@ func checkHost(v string, subnet netip.Prefix, taken map[netip.Addr]string) error
 	case !subnet.Contains(a):
 		return fmt.Errorf("%s is outside %s", a, subnet)
 	case a == hostIn(subnet, netip.IPv4Unspecified()) || a == hostIn(subnet, netip.AddrFrom4([4]byte{255, 255, 255, 255})):
-		return fmt.Errorf("%s isn't an address for a machine in %s", a, subnet)
+		return fmt.Errorf("%s can't be a machine's address in %s", a, subnet)
 	case taken[a] != "":
-		return fmt.Errorf("%s has %s already", taken[a], a)
+		return fmt.Errorf("%s already has %s", taken[a], a)
 	}
 
 	return nil

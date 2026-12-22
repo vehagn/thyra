@@ -107,15 +107,15 @@ func askForNetworks(p *prompter, w *workspace.Workspace, o *bootstrapOptions) er
 		return nil
 	}
 
-	want, err := p.yesNo("Set up VLANs, bridges for VMs or a storage network? (Bootstrap asks for the details)", false)
+	want, err := p.yesNo("Set up VLANs, bridges for VMs, or a storage network? (We go through the details during the bootstrap)", false)
 	if err != nil || !want {
 		return err
 	}
 
-	item(filepath.Join(w.Path(), networksFile), "bootstrap fills this in")
+	item(filepath.Join(w.Path(), networksFile), "we fill this in during the bootstrap")
 
 	return os.WriteFile(filepath.Join(w.ClusterDir(), networksFile),
-		[]byte("# thyra bootstrap asks about the networks on the first machine, and writes them here.\n"), 0o644)
+		[]byte("# thyra bootstrap asks about the networks once the first machine has booted, and writes them here.\n"), 0o644)
 }
 
 // wantsNetworks reports whether to ask about the networks: with --advanced, unless common/ sets
@@ -143,18 +143,18 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 	section("Networks")
 
 	if lan.name == "" {
-		warnf("The network port that reached Thyra has no name yet. Give it one in %s, and run %s again to set up the networks",
+		warnf("The port that reached Thyra doesn't have a name yet. Give it one in %s, and run %s again to set up the networks",
 			linksFile, code(b.cmd+" --advanced"))
 
 		return nil, nil
 	}
 
-	hintf("So far there is one network: %s, %s, with %s", lan.name, lan.subnet, map[bool]string{true: "addresses from DHCP", false: "static addresses"}[lan.dhcp])
+	hintf("So far there's one network, %s (%s, with %s)", lan.name, lan.subnet, map[bool]string{true: "addresses from DHCP", false: "static addresses"}[lan.dhcp])
 	hintf("Every machine gets the same networks, so that VMs can move between them")
 
 	n := &networks{list: []*clusterNetwork{lan}, kube: lan, running: len(b.inv.Machines) > 0}
 	if n.running {
-		hintf("Nothing changes on the machines before %s", code("thyra sync"))
+		hintf("Nothing changes on the machines until you run %s", code("thyra sync"))
 	}
 
 	shared, err := n.now(b, machines[0])
@@ -162,15 +162,15 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 		return nil, err
 	}
 
-	if lan.vms, err = p.yesNo("Can VMs join "+lan.name+"? (With addresses of their own there)", false); err != nil {
+	if lan.vms, err = p.yesNo("Should VMs be able to join "+lan.name+"? (They then get addresses of their own there)", false); err != nil {
 		return nil, err
 	}
 
 	if lan.vms {
-		hintf("The machines keep their addresses, but on a bridge: %s", lan.link())
+		hintf("The machines keep their addresses, though they move to a bridge, %s", lan.link())
 
 		if shared != "" {
-			warnf("The control planes share %s on %s. Change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
+			warnf("The control planes share %s on %s. Make sure to change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
 		}
 	}
 
@@ -255,15 +255,15 @@ func firstIPv4(subnets []netip.Prefix) netip.Prefix {
 // add asks who uses a network, and adds it.
 func (n *networks) add(p *prompter, x *clusterNetwork, def string) error {
 	options := []choice{
-		{"machines", "each gets an address there. Choose this for storage"},
-		{"vms", "they join through a bridge, " + bridgePrefix + x.name},
-		{"both", "the machines and the VMs"},
+		{"machines", "each machine gets an address there, e.g. for storage"},
+		{"vms", "VMs join through a bridge, " + bridgePrefix + x.name},
+		{"both", "the machines as well as VMs"},
 	}
 	if x.vlan == 0 {
-		options = append(options, choice{"nobody", "not in use for now"})
+		options = append(options, choice{"nobody", "it's not in use for now"})
 	}
 
-	who, err := p.choose("Who uses "+x.name+"?", options, def)
+	who, err := p.choose("Who should use "+x.name+"?", options, def)
 	if err != nil {
 		return err
 	}
@@ -271,7 +271,7 @@ func (n *networks) add(p *prompter, x *clusterNetwork, def string) error {
 	x.vms = who == "vms" || who == "both"
 
 	if who == "machines" || who == "both" {
-		answer, err := p.askValid("Which subnet do the machines use on "+x.name+"? (e.g. 10.10.10.0/24, or dhcp)", "", func(v string) error {
+		answer, err := p.askValid("Which subnet should the machines have on "+x.name+"? (e.g. 10.10.10.0/24, or dhcp)", "", func(v string) error {
 			if v == "dhcp" {
 				return nil
 			}
@@ -305,7 +305,7 @@ func (n *networks) askVLANs(p *prompter, links []choice) error {
 
 			for _, x := range n.list {
 				if x.vlan > 0 && x.vlan == id {
-					return fmt.Errorf("VLAN %d is there already: %s", id, x.name)
+					return fmt.Errorf("VLAN %d is already there, as %s", id, x.name)
 				}
 			}
 
@@ -325,7 +325,7 @@ func (n *networks) askVLANs(p *prompter, links []choice) error {
 
 		x.parent = n.list[0].name
 		if len(links) > 1 {
-			if x.parent, err = p.choose("Which port carries "+x.name+"?", links, x.parent); err != nil {
+			if x.parent, err = p.choose("Which port should carry "+x.name+"?", links, x.parent); err != nil {
 				return err
 			}
 		}
@@ -384,15 +384,15 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 		own = "Enter: keep " + endpoint
 	}
 
-	hintf("The control planes can share an address for the Kubernetes API, which then answers as long as one")
-	hintf("of them runs. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
+	hintf("The control planes can share an address for the Kubernetes API, so that it stays reachable when one")
+	hintf("of them is down. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
 
 	taken := map[netip.Addr]string{}
 
 	for _, w := range machines {
-		taken[w.hw.lease.address.Addr()], taken[w.hw.main().Addr()], taken[w.hw.lease.gateway] = w.name(), w.name(), "the gateway"
+		taken[w.hw.lease.address.Addr()], taken[w.hw.main().Addr()], taken[w.hw.lease.gateway] = w.name(), w.name(), "The gateway"
 		if s := w.hw.static; s != nil {
-			taken[s.gateway] = "the gateway"
+			taken[s.gateway] = "The gateway"
 		}
 	}
 
@@ -406,7 +406,7 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 		}
 
 		if inUse(v) {
-			return fmt.Errorf("%s is in use: something answers there", v)
+			return fmt.Errorf("%s is already in use, since something answers there", v)
 		}
 
 		return nil
@@ -424,7 +424,7 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 
 // askSubnets asks for the pods' and the services' subnets.
 func (n *networks) askSubnets(p *prompter) (err error) {
-	hintf("Pods and services each need a subnet that nothing else uses. They are hard to change later")
+	hintf("Pods and services each need a subnet that nothing else uses. They're hard to change later")
 
 	if n.pods, err = n.askSubnet(p, "Which subnet should the pods use?", 8, 22, constants.DefaultIPv4PodCIDR, "10.42.0.0/16", "172.30.0.0/16"); err != nil {
 		return err
@@ -476,14 +476,14 @@ func (n *networks) checkSubnet(v string, shortest, longest int) error {
 	case n == nil:
 		return nil
 	case n.pods.IsValid() && n.pods.Overlaps(s):
-		return fmt.Errorf("%s overlaps the pods' subnet, %s", s, n.pods)
+		return fmt.Errorf("%s overlaps with the pods' subnet, %s", s, n.pods)
 	case n.services.IsValid() && n.services.Overlaps(s):
-		return fmt.Errorf("%s overlaps the services' subnet, %s", s, n.services)
+		return fmt.Errorf("%s overlaps with the services' subnet, %s", s, n.services)
 	}
 
 	for _, x := range n.list {
 		if x.subnet.IsValid() && x.subnet.Overlaps(s) {
-			return fmt.Errorf("%s overlaps %s, %s", s, x.name, x.subnet)
+			return fmt.Errorf("%s overlaps with %s, %s", s, x.name, x.subnet)
 		}
 	}
 
@@ -505,12 +505,12 @@ func (n *networks) subnets(to map[string]*others) {
 	}
 }
 
-const networksHead = `# The machines' networks, from what you answered thyra bootstrap --advanced. They are plain
-# Talos documents: to change them, edit this file, commit it and run thyra sync. Each machine
-# tries them first, and none reboots. A machine's own addresses are in machines/.
+const networksHead = `# The machines' networks, as you answered in thyra bootstrap --advanced. These are plain Talos
+# documents, so to change them, edit this file, commit it, and run thyra sync. Each machine
+# tries its new networks first, and doesn't reboot. Its own addresses are in its file in machines/.
 #
-# With any of these, Talos runs DHCP only where a DHCPv4Config says so. VMs join a network
-# through its bridge: a NetworkAttachmentDefinition (Multus) of type bridge names it.
+# With any of these, Talos only runs DHCP where a DHCPv4Config says so. VMs join a network
+# through its bridge, which you name in a NetworkAttachmentDefinition (Multus) of type bridge.
 `
 
 // common are the documents that every machine gets.
@@ -540,24 +540,24 @@ func (n *networks) common() []byte {
 		case x.vms:
 			add("BridgeConfig\nname: %s\nlinks: [%s]\n", x.link(), x.name)
 		case x.vlan == 0 && i > 0 && (x.machines() || carries(x.name)):
-			add("LinkConfig\nname: %s\nup: true\n# mtu: 9000 # jumbo frames, if the switch takes them too\n", x.name)
+			add("LinkConfig\nname: %s\nup: true\n# mtu: 9000 # for jumbo frames, if your switch supports them\n", x.name)
 		}
 
 		switch {
 		case x.dhcp && i == 0:
 			add("DHCPv4Config\nname: %s\n", x.link())
 		case x.dhcp:
-			add("DHCPv4Config\nname: %s\nignoreRoutes: true # the way out is %s\n", x.link(), n.list[0].name)
+			add("DHCPv4Config\nname: %s\nignoreRoutes: true # the default route stays on %s\n", x.link(), n.list[0].name)
 		}
 	}
 
 	if n.several() {
-		docs = append(docs, fmt.Sprintf("# Of the machine's addresses, Kubernetes uses the one on %s.\napiVersion: v1alpha1\nkind: KubeNodeConfig\nnodeIP:\n  validSubnets: [%s]\n",
+		docs = append(docs, fmt.Sprintf("# Kubernetes uses the machine's address on %s.\napiVersion: v1alpha1\nkind: KubeNodeConfig\nnodeIP:\n  validSubnets: [%s]\n",
 			n.kube.name, n.kube.subnet))
 	}
 
 	if !n.running {
-		docs = append(docs, fmt.Sprintf("# Hard to change once the cluster runs.\napiVersion: v1alpha1\nkind: KubeNetworkConfig\npodSubnets: [%s]\nserviceSubnets: [%s]\n",
+		docs = append(docs, fmt.Sprintf("# These are hard to change once the cluster is up.\napiVersion: v1alpha1\nkind: KubeNetworkConfig\npodSubnets: [%s]\nserviceSubnets: [%s]\n",
 			n.pods, n.services))
 	}
 
@@ -589,7 +589,7 @@ func (n *networks) keep(b *bootstrapper) error {
 
 	write := func(file, doc, what string) error {
 		if fileExists(filepath.Join(b.w.ClusterDir(), file)) {
-			warnf("%s is there already, and stays as it is. For these networks it has to say:", filepath.Join(b.w.Path(), file))
+			warnf("%s is already there, and is left as it is. For these networks it needs to say:", filepath.Join(b.w.Path(), file))
 			say("%s", indent(doc))
 
 			return nil
@@ -601,8 +601,8 @@ func (n *networks) keep(b *bootstrapper) error {
 	}
 
 	if n.several() {
-		if err := write(etcdFile, fmt.Sprintf("# Of the machine's addresses, etcd uses the one on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
-			n.kube.name, n.kube.subnet), "etcd on "+n.kube.name); err != nil {
+		if err := write(etcdFile, fmt.Sprintf("# etcd uses the machine's address on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
+			n.kube.name, n.kube.subnet), "etcd uses "+n.kube.name); err != nil {
 			return err
 		}
 	}
@@ -610,8 +610,8 @@ func (n *networks) keep(b *bootstrapper) error {
 	if n.vip.IsValid() {
 		lan := n.list[0]
 
-		if err := write(vipFile, fmt.Sprintf("# The address of the Kubernetes API, which the control planes share (endpoint in cluster.yaml).\n"+
-			"# One has it at a time. When that one stops, another takes it over.\napiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: %s\nlink: %s\n",
+		if err := write(vipFile, fmt.Sprintf("# The control planes share this address for the Kubernetes API (the endpoint in cluster.yaml).\n"+
+			"# One of them has it at a time, and another takes over when that one stops.\napiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: %s\nlink: %s\n",
 			n.vip, lan.link()), n.vip.String()+" on "+lan.link()); err != nil {
 			return err
 		}
@@ -645,11 +645,11 @@ func (n *networks) cilium(w *workspace.Workspace) string {
 
 	if slices.ContainsFunc(n.list, func(x *clusterNetwork) bool { return x.vms }) {
 		s = `bpf:
-  vlanBypass: [0] # it lets the VMs' VLANs through
+  vlanBypass: [0] # lets the VMs' VLANs through
 cni:
-  exclusive: false # it leaves Multus's configuration alone
+  exclusive: false # leaves Multus's configuration alone
 socketLB:
-  hostNamespaceOnly: true # KubeVirt's VMs reach Services
+  hostNamespaceOnly: true # lets KubeVirt's VMs reach Services
 `
 	}
 
@@ -662,7 +662,7 @@ socketLB:
 	}
 
 	if len(bridges) > 0 {
-		s += "devices: " + strings.Join(bridges, ",") + " # it skips bridges by itself\nforceDeviceDetection: true # and it still finds the others\n"
+		s += "devices: " + strings.Join(bridges, ",") + " # Cilium skips bridges otherwise\nforceDeviceDetection: true # still finds the other ports\n"
 	}
 
 	return s
@@ -691,7 +691,7 @@ func (n *networks) setCilium(b *bootstrapper) error {
 	data, err := os.ReadFile(file)
 	if err != nil || strings.Count(string(data), at) != 1 || ciliumValues.Match(data) {
 		if !n.running {
-			warnf("Cilium needs these values for the networks. Add them where you install it from:")
+			warnf("Cilium needs these values for the networks. Add them where you keep its other values:")
 			say("%s", indent(values))
 		}
 

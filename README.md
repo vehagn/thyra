@@ -96,8 +96,8 @@ look through the documents.
      plug it back in. Press Enter to go through the list instead.
    - with `--addresses static`, each machine's address, gateway, and DNS servers, see
      [Addresses](#addresses-dhcp-or-static).
-   - with `--advanced`, on the first machine, VLANs, bridges for VMs, a storage network and
-     more: [Networks](#networks-vlans-bridges-for-vms-and-subnets).
+   - with `--advanced`, and only for the first machine, VLANs, bridges for VMs, a storage
+     network, and more, see [Networks](#networks-vlans-bridges-for-vms-and-subnets).
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
@@ -105,9 +105,9 @@ look through the documents.
    - whether to use the hardware watchdog, where a machine has one:
      [A hardware watchdog](#a-hardware-watchdog).
 
-   A machine with a network of its own, such as a static address or a bond in
-   `common/`, tries it right away. If Thyra doesn't reach it there within a minute, it goes
-   back to DHCP by itself, and bootstrap asks again.
+   If a machine has a network of its own, e.g. a static address or a bond in `common/`, it
+   tries that right away. If Thyra can't reach it there within a minute, the machine goes back
+   to DHCP by itself, and bootstrap asks again.
 
    Last it lists the disks that Talos is about to wipe, and waits for your yes. With `--yes`
    it asks none of this, and stops when a selector doesn't pick exactly one disk, or when a
@@ -626,8 +626,8 @@ first is one to wait with: DHCP on every link, keys made for it alone, and an in
 selector that matches no disk. Talos then wipes nothing, says `pending` in its
 `UnattendedInstallStatus`, and answers on its API. None of the cluster's secrets are in that
 config. Bootstrap reads the hardware there, over those keys, and you settle what depends on
-it. If the machine's own config has more to say of its network than DHCP on every link, the
-machine tries that part next. So a mistake there shows while its disks are untouched. The
+it. If the machine's own config says more about its network than DHCP on every port, the
+machine tries that part next, so that a mistake shows while its disks are untouched. The
 second is the real config, which goes to the machine through the same API, and with which it
 installs.
 
@@ -904,64 +904,67 @@ patches:
       - address: 192.168.1.1
 ```
 
-Talos then runs DHCP on no link by itself: another link that needs it gets a
-`DHCPv4Config`. Keep the address out of the DHCP server's pool, or reserve it there.
+With a `LinkConfig`, Talos no longer runs DHCP on the other ports by itself, so a port that
+needs it gets a `DHCPv4Config`. Make sure to keep the address out of your DHCP server's pool,
+or reserve it there.
 
-`thyra node address <name>` does the same for a machine already in the cluster: it reads the
-address, gateway and DNS servers that DHCP gave it over the Talos API, asks, and rewrites
-its Machine. A commit and `thyra sync` apply it without a reboot. The address stays the one
-it has, since etcd and Cilium find the machine there: for another one, remove the machine
-and add it again.
+`thyra node address <name>` does the same for a machine that's already in the cluster. It
+reads what DHCP gave the machine over the Talos API, asks for the gateway and DNS servers, and
+writes it into the machine's file. Next, commit that and run `thyra sync`, which changes the
+network without a reboot. The machine keeps its address, since etcd and Cilium find it there.
+To give it another one, remove the machine and add it again.
 
 #### Networks: VLANs, bridges for VMs, and subnets
 
-By itself Talos runs DHCP on every port, and Kubernetes takes its default subnets for pods and
-services. With `--advanced`, `thyra bootstrap` asks for more, once the first machine's ports
-have names and before any disk is wiped:
+By default, Talos runs DHCP on every port, and uses 10.244.0.0/16 for pods and 10.96.0.0/12
+for services. With `--advanced`, `thyra bootstrap` also asks about your networks. It does so
+once the first machine's ports have names, and before any disk is wiped. We then settle
 
-- whether VMs may join `lan` too, and who uses each other port: the machines, as storage
-  does, VMs, both, or nobody. Where the machines use it: their subnet there, or DHCP.
-- VLANs, by their IDs: a name for each, the port that carries it, and who uses it.
-- which network Kubernetes and etcd use, where the machines are on several.
-- an address for the Kubernetes API that the control planes share. It becomes the cluster's
-  endpoint, and answers as long as one of them runs.
-- the pods' and the services' subnets, which are hard to change later.
+- whether VMs should be able to join `lan`, and who should use each of the other ports. That's
+  either the machines (e.g. for storage), VMs, both, or nobody. If it's the machines, we also
+  need their subnet there, or `dhcp`.
+- which VLANs there are, by their IDs, with a name for each, the port that carries it, and who
+  uses it.
+- which network Kubernetes and etcd should use, if the machines are on several.
+- an address for the Kubernetes API which the control planes share. It becomes the cluster's
+  endpoint, and stays reachable when one of them is down.
+- the subnets for pods and services, which are hard to change later.
 
-It then asks each machine's address on every network with a subnet, with the host part of its
-address on `lan` as the default. Each machine tries all of it while its disks are untouched.
-If Thyra doesn't reach it there, Talos goes back to the network it had after a minute, and
-bootstrap asks again. (`thyra init --advanced` only asks whether you want any of this, and
-`thyra bootstrap` then asks the rest.)
+Next, we ask which address each machine should have on every network with a subnet, and suggest
+the same host part as it has on `lan`. The machine then tries its networks while its disks are
+untouched. If Thyra can't reach it there within a minute, Talos goes back to the network it
+had, and we ask again. `thyra init --advanced` only asks whether you want any of this, and
+leaves the rest to `thyra bootstrap`.
 
-What comes out is plain Talos documents. To change them later, edit them, commit, and run
-`thyra sync`, which has each machine try them in the same way:
+The result is plain Talos documents. To change them later, edit them, commit, and run
+`thyra sync`, which has each machine try them in the same way.
 
 | File | Holds |
 | --- | --- |
-| `common/networks.yaml` | the VLANs, a bridge `br-<name>` for each network that VMs join, where DHCP runs, the subnet of the nodes' addresses, and those of pods and services |
+| `common/networks.yaml` | the VLANs, a bridge `br-<name>` for each network that VMs can join, the ports that use DHCP, the subnet that Kubernetes uses, as well as the subnets for pods and services |
 | `controlplane/etcd.yaml` | the subnet that etcd uses |
-| `controlplane/vip.yaml` | the shared address |
-| `machines/<name>.yaml` | the machine's own addresses, and the MAC address that a bridge takes from its port, so the DHCP lease stays the same |
-| `bootstrap/10-cilium.yaml` | what Cilium needs to leave Multus and the VMs' VLANs alone, and to find its node's address on a bridge |
+| `controlplane/vip.yaml` | the address that the control planes share |
+| `machines/<name>.yaml` | the machine's own addresses, as well as the MAC address that a bridge takes from its port, so that the machine keeps its DHCP lease |
+| `bootstrap/10-cilium.yaml` | the values that Cilium needs to leave Multus and the VMs' VLANs alone, and to find the machine's address on a bridge |
 
-VMs join a network through its bridge, by a `NetworkAttachmentDefinition` of Multus with type
-`bridge` that names it. Thyra installs neither Multus nor KubeVirt. If Flux takes Cilium over,
+VMs join a network through its bridge, which you name in a `NetworkAttachmentDefinition`
+(Multus) of type `bridge`. Thyra doesn't install Multus or KubeVirt. If Flux takes over Cilium,
 its `HelmRelease` needs the same values.
 
-On a cluster that runs already, `thyra bootstrap --advanced` asks the same, except for what
-can't move any more: the pods' and the services' subnets, and the network that Kubernetes and
-etcd use. Every machine has to answer, since it reads their ports. It commits what comes out,
-changes nothing on the machines, and says what is left to do:
+If the cluster is already up and running, `thyra bootstrap --advanced` asks the same questions,
+except about what can't change any more, which is the subnets for pods and services, and the
+network that Kubernetes and etcd use. Every machine has to answer, since we read their ports.
+We then commit the result, leave the machines as they are, and list what's left for you to do:
 
-1. Give Cilium the new values, in its `HelmRelease` or with `cilium upgrade`, and restart it.
-   This comes first where VMs join `lan`. With `forceDeviceDetection`, Cilium follows a
-   machine's address to the bridge by itself. Without it, that machine's pods can't reach
-   anything outside the cluster from then on.
-2. Run `thyra sync`. No machine reboots. With Flannel, restart it afterwards where VMs join
-   `lan`: it stays with the port that had the address when it started.
-3. If the control planes share an address now, set it as `endpoint` in `cluster.yaml`, commit,
-   and run `thyra sync` again. Thyra reaches Kubernetes at the endpoint, so a control plane has
-   to have the address by then.
+1. Give Cilium the new values, either in its `HelmRelease` or with `cilium upgrade`, and
+   restart it. Make sure to do this first if VMs can join `lan`. With `forceDeviceDetection`,
+   Cilium follows a machine's address to the bridge by itself. Without it, the machine's pods
+   can't reach anything outside the cluster once the address has moved.
+2. Run `thyra sync`. The machines don't reboot. If you use Flannel, and VMs can join `lan`,
+   restart Flannel afterwards, since it stays on the port that had the address when it started.
+3. If the control planes now share an address, set it as `endpoint` in `cluster.yaml`, commit,
+   and run `thyra sync` again. Thyra reaches Kubernetes through the endpoint, so one of the
+   control planes needs to have the address by then.
 
 #### A registry cache: thyra zot
 
@@ -1081,10 +1084,10 @@ restarts into a crash loop, stops the rollout there. A machine that wasn't ready
 the change isn't waited for, and the gates still are. The idea and the static pod check
 come from [topf](https://github.com/postfinance/topf)'s stabilisation.
 
-A change to a machine's network, its firewall rules included, is tried first. The machine
-keeps it once Thyra has reached it there for ten seconds in a row. If Thyra can't, Talos goes
-back to the old network by itself after a minute, and the rollout stops: a mistake in a
-network document cuts no machine off.
+A machine tries a change to its network first, which includes its firewall rules. It keeps the
+change once Thyra has reached it there for ten seconds in a row. If Thyra can't reach it, Talos
+goes back to the old network by itself after a minute, and the rollout stops. This means that a
+mistake in a network document doesn't cut a machine off.
 
 `rebootMode: powercycle` makes a reinstall reboot through the firmware instead of Talos's
 default (a kexec where it can), for hardware that misbehaves after a kexec.
