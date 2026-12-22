@@ -22,16 +22,22 @@ import (
 // ports are the machine's network ports, first the one that it reached Thyra by.
 func (hw *machineHardware) ports() []hardware.Link {
 	ports := slices.Clone(hw.report.Links)
-	if i := slices.IndexFunc(ports, func(l hardware.Link) bool { return l.Name == hw.lease.link }); i > 0 {
+	if i := slices.IndexFunc(ports, hw.reached); i > 0 {
 		ports = slices.Insert(slices.Delete(ports, i, i+1), 0, hw.report.Links[i])
 	}
 
 	return ports
 }
 
+// reached reports whether the machine reached Thyra by this port, maybe through a bridge, which
+// has the port's MAC.
+func (hw *machineHardware) reached(l hardware.Link) bool {
+	return l.Name == hw.lease.link || l.PermanentAddr != "" && l.PermanentAddr == hw.lease.mac
+}
+
 func showPorts(hw *machineHardware) {
 	for i, l := range hw.ports() {
-		row(map[bool]string{true: "network", false: ""}[i == 0], describeLink(l, l.Name == hw.lease.link))
+		row(map[bool]string{true: "network", false: ""}[i == 0], describeLink(l, hw.reached(l)))
 	}
 }
 
@@ -218,7 +224,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	}
 
 	for _, l := range hw.ports() {
-		say("     %s", describeLink(l, l.Name == hw.lease.link))
+		say("     %s", describeLink(l, hw.reached(l)))
 	}
 
 	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))

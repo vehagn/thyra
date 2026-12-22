@@ -267,10 +267,14 @@ func TestAdvancedStartsOver(t *testing.T) {
 				t.Fatalf("err %v", err)
 			}
 
+			said := captureUI(t)
+
 			b, err := l.run(nil, "y", commitCluster, noExtension, noWatchdog, wipe, commitMachines)
 			if err != nil {
 				t.Fatal(err)
 			}
+
+			wantText(t, said.String(), "network     enp2s0  10G, MAC 00:1e:06:45:e1:44, bus 0000:02:00.0, driver r8169  (reached Thyra)")
 
 			l.wantInstalled()
 			wantVolumes(t, m, "META STATE EPHEMERAL u-data", "bluestore")
