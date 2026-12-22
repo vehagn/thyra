@@ -150,6 +150,16 @@ func TestBootstrapStartsOver(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Until it starts from its boot medium.
+	l.cut = "installed"
+	out := captureUI(t)
+
+	if _, err := l.run(nil); !errors.Is(err, errStop) || !strings.Contains(out.String(), "node-1 gets its config once it starts from its boot medium") {
+		t.Errorf("err %v, and it said\n%s", err, out)
+	}
+
+	l.cut = ""
+
 	b, err := l.run(nil)
 	if err != nil {
 		t.Fatal(err)

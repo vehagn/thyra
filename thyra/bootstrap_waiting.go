@@ -429,8 +429,8 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 			return fmt.Errorf("%s has no address in its Machine", m.Name)
 		}
 
-		w := b.waits(m.Name) // nil for one that an earlier run installed
-		failure := ""
+		w := b.waits(m.Name) // nil for one that an earlier run installed, or that was reset
+		failure, told := "", false
 
 		err := poll(ctx, m.Name+" runs from its install disk", b.o.timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
 			if err := b.answer(); err != nil {
@@ -441,8 +441,13 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 
 			st, err := b.installed(ctx, bundle, m.Address)
 			if err != nil {
-				if w != nil && !w.given {
+				switch _, offered := b.offers[m.UUID]; {
+				case w != nil && !w.given:
 					err = w.notGiven
+				case w == nil && offered && !told:
+					told = true
+
+					infof("%s gets its config once it starts from its boot medium. If it doesn't, pick that in its boot menu", m.Name)
 				}
 
 				return false, err
