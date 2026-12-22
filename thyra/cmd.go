@@ -222,20 +222,27 @@ func extensionsGroup() *cobra.Command {
 	)
 }
 
-// nodeGroup is thyra node: the cluster's machines, and their boot media.
+// nodeGroup is thyra node: the cluster's machines, coming and going, and their boot media.
 func nodeGroup() *cobra.Command {
 	list := leaf("list", "The cluster's machines, as git, Talos and Kubernetes see them", cmdNodeList)
 	list.Aliases = []string{"ls"}
 
 	add := leaf("add <name>...", "Add machines to a cluster that runs: boot media, enrol, install", cmdNodeAdd)
-	reset := leaf("reset <name>", "Wipe a machine (talosctl reset): to reinstall it, or before it goes", cmdNodeReset)
+	replace := leaf("replace <name>", "Install a machine again, or another in its place, with the settings it has", cmdNodeReplace)
 
-	for c, usage := range map[*cobra.Command]string{list: nodeListUsage, add: nodeAddUsage, reset: nodeResetUsage} {
+	remove := leaf("remove <name>", "Take a machine out for good: drain, etcd, wipe, its node and its Machine", cmdNodeRemove)
+	remove.Aliases = []string{"rm"}
+
+	reset := leaf("reset <name>", "Wipe a machine (talosctl reset), and nothing else: git still lists it", cmdNodeReset)
+
+	for c, usage := range map[*cobra.Command]string{
+		list: nodeListUsage, add: nodeAddUsage, replace: nodeReplaceUsage, remove: nodeRemoveUsage, reset: nodeResetUsage,
+	} {
 		c.Long = strings.TrimSpace(usage[strings.Index(usage, "\n\n"):])
 	}
 
-	return group("node", "The cluster's machines: add them, their boot media, addresses and reset",
-		list, add,
+	return group("node", "The cluster's machines: add, replace and remove them, their boot media and addresses",
+		list, add, replace, remove,
 		leaf("token <name>", "A machine's enrolment token: prints its sha256", cmdNodeToken),
 		leaf("iso <name>", "A machine's boot ISO, with its token", cmdNodeISO),
 		leaf("flash <name or file> [disk]", "Write it to a boot medium (USB stick, SD card, eMMC) and read it back; without a disk, pick one; --in-place for one inside a machine in the cluster", cmdFlash),

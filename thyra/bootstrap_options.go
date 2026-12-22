@@ -51,7 +51,7 @@ type bootstrapOptions struct {
 	keyType     string
 	pqc         bool
 
-	// bootstrap and node add
+	// bootstrap, and the node commands
 	nodes         string
 	controlPlanes int
 	sharedISO     bool
@@ -59,6 +59,8 @@ type bootstrapOptions struct {
 	// unreachableInstaller goes on when this machine can't reach the installer's registry.
 	unreachableInstaller bool
 	timeout              time.Duration
+	// reboot has the machine that node replace takes out reboot into its boot medium.
+	reboot bool
 }
 
 func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.FlagSet {
@@ -101,7 +103,8 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	return fs
 }
 
-// enrolFlags are the flags of every command that brings machines: thyra bootstrap and node add.
+// enrolFlags are the flags of every command that brings machines: thyra bootstrap, node add
+// and node replace.
 func enrolFlags(fs *flag.FlagSet, o *bootstrapOptions) {
 	fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")

@@ -92,7 +92,12 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 		return err
 	}
 
-	w := &waitingMachine{keys: keys, doc: newMachine(name, role, m)}
+	doc, err := b.newMachine(name, role, m)
+	if err != nil {
+		return err
+	}
+
+	w := &waitingMachine{keys: keys, doc: doc}
 
 	data, err := v1alpha1.Marshal(keys)
 	if err != nil {
@@ -109,11 +114,18 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 }
 
 // newMachine is the Machine of a machine that asked for a config, before anything about it is
-// settled.
-func newMachine(name, role string, m Machine) *v1alpha1.Machine {
-	return v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
+// settled. One that takes the place of another has what that one had.
+func (b *bootstrapper) newMachine(name, role string, m Machine) (*v1alpha1.Machine, error) {
+	doc := v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
 		Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
 	})
+
+	previous, err := b.previous(name)
+	if previous != nil {
+		inherit(doc, previous)
+	}
+
+	return doc, err
 }
 
 func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
@@ -134,6 +146,21 @@ func (b *bootstrapper) forget(w *waitingMachine) error {
 	b.waiting = slices.DeleteFunc(b.waiting, func(x *waitingMachine) bool { return x == w })
 
 	return os.RemoveAll(b.w.File(workspace.WaitingDir, w.name()))
+}
+
+// turnAway drops a machine that waits, and leaves its name to another: that one still takes
+// the place of the machine in previousFile, if there is one.
+func (b *bootstrapper) turnAway(w *waitingMachine) error {
+	previous, err := b.previous(w.name())
+	if err != nil {
+		return err
+	}
+
+	if err := b.forget(w); err != nil || previous == nil {
+		return err
+	}
+
+	return b.keepPrevious(previous)
 }
 
 // resume finds the machines that an earlier run left waiting, and asks whether to go on
@@ -184,7 +211,7 @@ func (b *bootstrapper) resume() error {
 	hintf("switch them off and on, and they ask for a config again")
 
 	for _, w := range open {
-		if err := b.forget(w); err != nil {
+		if err := b.turnAway(w); err != nil {
 			return err
 		}
 	}
@@ -291,7 +318,12 @@ func (b *bootstrapper) checkConfigs() error {
 	}
 
 	for _, name := range sortedKeys(b.roles) {
-		if _, err := b.waitingConfig(newMachine(name, b.roles[name], Machine{}), keys); err != nil {
+		doc, err := b.newMachine(name, b.roles[name], Machine{})
+		if err != nil {
+			return err
+		}
+
+		if _, err := b.waitingConfig(doc, keys); err != nil {
 			return err
 		}
 	}

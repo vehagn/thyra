@@ -21,8 +21,8 @@ included, after it drained and left etcd, and then it shuts down. The machine is
 at the head of the branch, reached with a certificate minted from the secrets
 bundle, and forgotten by this state folder: the next plan installs it again.
 
-  · to reinstall it, keep its boot medium in and --reboot: it boots that, enrols, and gets
-    its config from Thyra again (thyra serve with the secrets, or thyra approve)
+  · to install it again, use thyra node replace <name>: it wipes the machine and sees it
+    back into the cluster. To take it out for good, use thyra node remove <name>
   · --system-labels-to-wipe STATE,EPHEMERAL keeps Talos installed: with --reboot it boots
     from its disk into maintenance mode, and --wait waits for that
   · --wipe-mode user-disks --user-disks-to-wipe /dev/sdb wipes only other disks

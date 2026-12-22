@@ -55,7 +55,7 @@ func cmdNodeAdd(args []string) error {
 	})
 }
 
-// onCluster runs a command made of bootstrap's steps on the workspace's cluster.
+// onCluster runs one of the node commands on the workspace's cluster.
 func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
 	w, err := needWorkspace()
 	if err != nil {
@@ -96,7 +96,9 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 
 		switch {
 		case listed && b.waits(n) == nil && slices.Contains(known, n):
-			okf("%s is in the cluster already", n)
+			okf("%s is in the cluster already: %s installs it again", n, code("thyra node replace "+n))
+		case b.waits(n) == nil && fileExists(b.w.File(workspace.WaitingDir, n, previousFile)):
+			return fmt.Errorf("%s is being replaced: thyra node replace %s goes on with that, and thyra node remove %s ends it", n, n, n)
 		default:
 			joining = append(joining, n)
 		}
@@ -208,7 +210,7 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 	}
 
 	if err := etcdHealthy(ctx, runner.Gates); err != nil {
-		return fmt.Errorf("etcd isn't healthy, so no control plane can join it: %w", err)
+		return fmt.Errorf("etcd isn't healthy, so no control plane can join it: %w (one that is gone for good: thyra node remove)", err)
 	}
 
 	return nil

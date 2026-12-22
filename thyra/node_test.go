@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -13,7 +15,11 @@ import (
 	talosconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -45,10 +51,39 @@ func (l *lab) add(names []string, answers ...string) error {
 	return l.node("add", answers, func(ctx context.Context, b *bootstrapper) error { return b.add(ctx, names) })
 }
 
+func (l *lab) remove(name string, answers ...string) error {
+	l.t.Helper()
+
+	return l.node("remove", answers, func(ctx context.Context, b *bootstrapper) error { return b.remove(ctx, name) })
+}
+
+func (l *lab) replace(name string, answers ...string) error {
+	l.t.Helper()
+
+	return l.node("replace", answers, func(ctx context.Context, b *bootstrapper) error { return b.replace(ctx, name) })
+}
+
 // switchOn adds a machine to the lab, which asks Thyra for a config.
 func (l *lab) switchOn(m *bootedMachine) *bootedMachine {
 	l.machines = append(l.machines, m)
 	l.ask()
+
+	return m
+}
+
+// machineDoc is the Machine of name in git's checkout.
+func (l *lab) machineDoc(name string) render.Machine {
+	l.t.Helper()
+
+	inv, err := render.LoadInventory(filepath.Join(l.dir, "machineconfig"))
+	if err != nil {
+		l.t.Fatal(err)
+	}
+
+	m, ok := inv.Machine(name)
+	if !ok {
+		l.t.Fatalf("no Machine %s", name)
+	}
 
 	return m
 }
@@ -178,6 +213,170 @@ func TestNodeAddControlPlanes(t *testing.T) {
 	}
 }
 
+// A machine leaves only with a yes, and only where the cluster can do without it. One that
+// is off leaves too, but --yes doesn't say so.
+func TestNodeRemove(t *testing.T) {
+	l := newCluster(t, true, 3, 3)
+	all := []string{"node-1", "node-2", "node-3"}
+
+	refused := func(name, why string, answers ...string) {
+		t.Helper()
+
+		if err := l.remove(name, answers...); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: err %v, want one that says %q", name, err, why)
+		}
+	}
+
+	// Without a question, for a cluster that isn't well and one machine that is off.
+	byItself := func(name string) error {
+		return l.node("remove", nil, func(ctx context.Context, b *bootstrapper) error {
+			b.p.yes, b.o.yes = true, true
+
+			return b.remove(ctx, name)
+		})
+	}
+
+	refused("node-9", "no machine node-9")
+	refused("node-1", "the cluster's endpoint is node-1's own address, 192.0.2.11")
+	refused("node-3", "stopped: node-3 stays as it is", "n")
+
+	l.broken = "etcd"
+	refused("node-3", "etcd isn't healthy without node-3")
+
+	l.broken = "nodes"
+	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 stays as it is, since not every rollout gate passes") {
+		t.Errorf("with a broken gate: %v", err)
+	}
+
+	l.broken = ""
+
+	l.wantNodes(all, all)
+	l.wantInstalled()
+
+	// node-3, which runs. The commit waits for the next run.
+	node3 := l.machines[2]
+	refused("node-3", "stopped before committing", "y", "n")
+
+	if want := (&rollout.ResetOptions{WipeMode: "all", Graceful: true}); !reflect.DeepEqual(node3.reset, want) {
+		t.Errorf("node-3 was reset with %+v, want %+v", node3.reset, want)
+	}
+
+	if err := l.remove("node-3", "y"); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantNodes(all[:2], all[:2])
+	l.wantInstalled()
+	l.wantPlan(map[string]string{"node-1": plan.ActionNone, "node-2": plan.ActionNone})
+
+	// node-2, which is off for good.
+	l.machines[1].off = true
+
+	if err := byItself("node-2"); err == nil || !strings.Contains(err.Error(), "node-2 stays as it is, since it doesn't answer") {
+		t.Errorf("a machine that is off, with --yes: %v", err)
+	}
+
+	if err := l.remove("node-2", "y", "y"); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantNodes(all[:1], all[:1])
+	l.wantPlan(map[string]string{"node-1": plan.ActionNone})
+	refused("node-1", "node-1 is the only control plane")
+
+	if got := strings.Split(strings.TrimSpace(l.git("log", "-2", "--format=%s")), "\n"); !slices.Equal(got, []string{"thyra node remove: take out node-2", "thyra node remove: take out node-3"}) {
+		t.Errorf("commits %q", got)
+	}
+}
+
+// Another machine takes over a worker's name with all that its Machine has, save what goes by
+// the old hardware.
+func TestNodeReplace(t *testing.T) {
+	l := newCluster(t, true, 2, 1)
+	file := "machineconfig/machines/node-2.yaml"
+
+	if err := os.MkdirAll(filepath.Join(l.dir, "machineconfig/classes/big"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l.write("machineconfig/classes/big/sysctl.yaml", "machine:\n  sysctls:\n    vm.nr_hugepages: \"1024\"\n")
+
+	l.edit(file, "  patches:\n", `  classes: [big]
+  extensions: [siderolabs/intel-ucode]
+  patches:
+    - machine:
+        sysctls:
+          kernel.panic: "10"
+    - apiVersion: v1alpha1
+      kind: LinkAliasConfig
+      name: san
+      selector:
+        match: mac(link.permanent_addr) == "02:00:00:00:00:99"
+`)
+	l.git("add", ".")
+	l.git("commit", "-qm", "more for node-2")
+
+	const (
+		itself, another = "1", "2"
+		takeOut         = "y"
+		commitTakeOut   = "y"
+	)
+
+	l.next = []*bootedMachine{l.machine("node-2", testUUID, "192.0.2.150")}
+
+	if err := l.replace("node-2", another, takeOut, commitTakeOut, noExtension, "n"); err == nil || !strings.Contains(err.Error(), "every disk as it was") {
+		t.Fatalf("without a yes: %v", err)
+	}
+
+	l.wantNodes([]string{"node-1"}, []string{"node-1"})
+
+	old, node2 := l.machines[1], l.machines[2]
+	if !old.off || len(node2.wiped) > 0 {
+		t.Errorf("the old machine is off: %t; the new one wiped %v", old.off, node2.wiped)
+	}
+
+	// The next run turns that machine away, and takes the one that asks.
+	l.restart(node2)
+
+	if err := l.replace("node-2", "n", noExtension, wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(uuid string, patches int) {
+		t.Helper()
+		l.wantInstalled()
+		l.wantNodes([]string{"node-1", "node-2"}, []string{"node-1"})
+		l.wantPlan(map[string]string{"node-1": plan.ActionNone, "node-2": plan.ActionNone})
+
+		m := l.machineDoc("node-2")
+		if m.UUID != uuid || m.Role != render.RoleWorker || m.Address != "192.0.2.12" || !slices.Equal(m.Classes, []string{"big"}) ||
+			!slices.Equal(m.Extensions, []string{"siderolabs/intel-ucode"}) || len(m.Patches) != patches {
+			t.Errorf("node-2 is %+v, with %d patches, want %d", m, len(m.Patches), patches)
+		}
+
+		if node2.address != "192.0.2.12" || !bytes.Contains(node2.config, []byte("kernel.panic")) || !bytes.Contains(node2.config, []byte("vm.nr_hugepages")) {
+			t.Errorf("node-2 runs at %s with\n%s", node2.address, node2.config)
+		}
+	}
+
+	check(testUUID, 3) // the sysctl, the static address and the DNS servers
+
+	// The same machine once more: it keeps what its Machine says of that link beside the
+	// address too.
+	l.edit(file, "      routes:\n", "      mtu: 9000\n      routes:\n")
+	l.git("commit", "-qam", "jumbo frames for node-2")
+
+	if err := l.replace("node-2", itself, takeOut, commitTakeOut, noExtension, wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	if node2.reset == nil || !node2.reset.Reboot || !bytes.Contains(node2.config, []byte("mtu: 9000")) {
+		t.Errorf("it was reset with %+v, want a reboot, and runs with\n%s", node2.reset, node2.config)
+	}
+
+	check(testUUID, 3)
+}
+
 // The list has what each machine runs, also when one doesn't answer, and a node that git
 // doesn't have.
 func TestNodeList(t *testing.T) {
@@ -216,5 +415,48 @@ node-2   worker        192.0.2.102  no answer  v1.35.2     Ready               n
 node-9   worker        192.0.2.109  no answer  v1.35.2     NotReady, cordoned  not in git
 `; "\n"+table.String() != want {
 		t.Errorf("got\n%swant%s", table.String(), want)
+	}
+}
+
+// A machine that is installed again keeps every patch, those for its static address on their
+// own. Another one in its place doesn't get those that go by the old hardware, nor what the
+// static address's documents say beside it.
+func TestInherit(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "node-1.yaml")
+	doc := testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: uuid1, Address: "192.0.2.11", Classes: []string{"big"},
+		Extensions: []string{"siderolabs/i915"}, Patches: `
+- machine: {sysctls: {kernel.panic: "10"}}
+- {apiVersion: v1alpha1, kind: UnattendedInstallConfig, provisioning: {diskSelector: {match: disk.model == "A"}}}
+- {apiVersion: v1alpha1, kind: LinkAliasConfig, name: lan, selector: {match: mac(link.permanent_addr) == "02:00:00:00:00:01"}}
+- {apiVersion: v1alpha1, kind: LinkConfig, name: lan, mtu: 9000, addresses: [{address: 192.0.2.11/24}], routes: [{gateway: 192.0.2.1}]}
+- {apiVersion: v1alpha1, kind: ResolverConfig, nameservers: [{address: 192.0.2.1}]}
+- {apiVersion: v1alpha1, kind: LinkAliasConfig, name: ceph, selector: {match: link.bus_path == "0000:01:00.0"}}
+- {apiVersion: v1alpha1, kind: LinkConfig, name: ceph, addresses: [{address: 10.0.0.1/24}]}
+- {apiVersion: v1alpha1, kind: UserVolumeConfig, name: data, provisioning: {diskSelector: {match: disk.serial == "S1"}}}
+`})
+
+	if err := os.WriteFile(file, []byte(strings.Replace(doc, "patches:\n    \n", "patches:\n", 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	previous, err := readMachine(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for uuid, want := range map[string]struct{ kept, left []string }{
+		uuid1: {kept: []string{"machine", "UnattendedInstallConfig", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig data"}},
+		uuid2: {[]string{"machine", "LinkAliasConfig ceph", "LinkConfig ceph"}, []string{"UnattendedInstallConfig", "LinkConfig lan", "UserVolumeConfig data"}},
+	} {
+		m := v1alpha1.NewMachine("node-1", v1alpha1.MachineSpec{UUID: uuid})
+		left := patchNames(inherit(m, previous))
+
+		if kept := patchNames(m.Spec.Patches); !slices.Equal(kept, want.kept) || !slices.Equal(left, want.left) {
+			t.Errorf("%s: kept %q and left %q, want %q and %q", uuid, kept, left, want.kept, want.left)
+		}
+
+		if !slices.Equal(m.Spec.Classes, previous.Spec.Classes) || !slices.Equal(m.Spec.Extensions, previous.Spec.Extensions) {
+			t.Errorf("%s: %+v", uuid, m.Spec)
+		}
 	}
 }

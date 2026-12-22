@@ -180,8 +180,8 @@ func cmdBootstrap(args []string) error {
 
 const bootstrapCommand = "thyra bootstrap"
 
-// bootstrapper is one run of thyra bootstrap after init, or of thyra node add, which is
-// made of the same steps.
+// bootstrapper is one run of thyra bootstrap after init, or of thyra node add, remove or
+// replace, which are made of the same steps.
 type bootstrapper struct {
 	o *bootstrapOptions
 	p *prompter

@@ -328,19 +328,45 @@ func sortByAddress(ms []Machine) {
 }
 
 // staticAddresses asks each machine's static address, when the cluster wants them. The
-// defaults are what DHCP gave it on the link it reached Thyra from.
+// defaults are what DHCP gave the machine on the link it reached Thyra from. One that takes
+// the place of a machine with a static address takes that over, on that link.
 func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
-	if !b.inv.Spec.Network.Static() {
-		return nil
-	}
-
-	section("Static addresses")
-	hintf("each machine keeps the address it got here: reserve it in your DHCP server, or pick one outside its pool")
-
-	var prev *staticNet
+	var (
+		prev *staticNet
+		said bool
+	)
 
 	for _, w := range machines {
-		l := w.hw.lease
+		l, p := w.hw.lease, b.p
+
+		previous, err := b.previous(w.name())
+		if err != nil {
+			return err
+		}
+
+		old := staticOf(previous)
+
+		switch {
+		case old != nil && previous.Spec.UUID == w.doc.Spec.UUID: // the same machine, on the same link
+			w.hw.address = previous.Spec.Address
+
+			for _, doc := range previous.Spec.Patches {
+				if old.replaces(&doc) {
+					w.hw.patches = append(w.hw.patches, doc)
+				}
+			}
+
+			continue
+		case old == nil && !b.inv.Spec.Network.Static():
+			continue
+		}
+
+		if !said {
+			section("Static addresses")
+			hintf("reserve each in your DHCP server, or pick one outside its pool")
+
+			said = true
+		}
 
 		switch {
 		case l.link == "":
@@ -353,16 +379,31 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 			continue
 		}
 
+		if old != nil {
+			l.address, l.gateway, l.dns = old.address, old.gateway, old.dns
+			p = newPrompter(true) // nothing to ask
+		}
+
 		// The link's own name (common/links.yaml), else one the patches name by MAC.
 		l.alias = w.hw.aliases[l.link]
 
-		s, err := askStatic(b.p, w.name(), l, prev)
+		s, err := askStatic(p, w.name(), l, prev)
 		if err != nil {
 			return err
 		}
 
-		if s.alias == "" && slices.Contains(slices.Collect(maps.Values(w.hw.aliases)), staticLink) {
+		taken := slices.Collect(maps.Values(w.hw.aliases))
+
+		switch {
+		case s.alias != "":
+		case old != nil && checkAlias(old.aliasName, taken) == nil: // other patches may use that name
+			s.aliasName = old.aliasName
+		case slices.Contains(taken, staticLink):
 			s.aliasName = "static0"
+		}
+
+		if old != nil {
+			okf("%s takes over %s, on %s", w.name(), s.address, l.link)
 		}
 
 		w.hw.static, w.hw.address, prev = &s, s.address.Addr().String(), &s

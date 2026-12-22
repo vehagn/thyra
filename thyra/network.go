@@ -361,6 +361,20 @@ func (s *staticNet) replaces(n *yaml.Node) bool {
 	return false
 }
 
+// isPlain reports whether a patch that a static address replaces has no more to say than
+// that, such as an MTU.
+func isPlain(n *yaml.Node) bool {
+	d := readNetPatch(n)
+
+	for i := 0; i < len(n.Content); i += 2 {
+		if !slices.Contains([]string{"apiVersion", "kind", "name", "selector", "addresses", "routes", "nameservers"}, n.Content[i].Value) {
+			return false
+		}
+	}
+
+	return len(d.Addresses) <= 1 && len(d.Routes) <= 1
+}
+
 // staticOf is the static address a Machine's patches give it, or nil: the one that Thyra
 // reaches it at.
 func staticOf(m *v1alpha1.Machine) *staticNet {
