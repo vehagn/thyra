@@ -8,10 +8,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -19,10 +21,11 @@ import (
 
 const nodeAddUsage = `usage: thyra node add <name>... [flags]
 
-Add machines to a running cluster. We first build a boot ISO for each, and wait until you've
-booted them. Next, we show the hardware of each machine, and ask which disk to install on.
-Lastly, we commit a file for each in machines/, and hand the machines their configs. Once it's
-done, they should all be Ready, with any new control planes in etcd.
+Add machines to a running cluster. We first list the settings they share with the other machines,
+since we don't ask about those again. Next, we build a boot ISO for each, wait until you've booted
+them, and show the hardware of each machine. No disk is touched before you say yes. Lastly, we
+commit a file for each in machines/, and hand the machines their configs. Once it's done, they
+should all be Ready, with any new control planes in etcd.
 
 The other machines are left alone, though changes you've committed for them still wait for
 thyra sync. If it's interrupted, you can run it again to continue.`
@@ -114,7 +117,82 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 		return err
 	}
 
+	if err := b.saySettings(b.missing(joining)); err != nil {
+		return err
+	}
+
 	return b.join(ctx, joining)
+}
+
+// saySettings lists what new machines get like every other one. That's settled once for the whole
+// cluster, so they would get it without a word.
+func (b *bootstrapper) saySettings(names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+
+	keys, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	if err != nil {
+		return err
+	}
+
+	doc, err := b.newMachine(names[0], b.roles[names[0]], Machine{})
+	if err != nil {
+		return err
+	}
+
+	cfg, err := b.config(&waitingMachine{doc: doc, keys: keys})
+	if err != nil {
+		return err
+	}
+
+	disk, _, err := hardware.InstallDisks(cfg, nil)
+	if err != nil {
+		return err
+	}
+
+	var ports, networks, partitions []string
+
+	for _, a := range cfg.NetworkLinkAliasConfigs() {
+		ports = append(ports, a.Name())
+	}
+
+	for _, l := range cfg.NetworkCommonLinkConfigs() {
+		switch l := l.(type) {
+		case config.NetworkVLANConfig:
+			networks = append(networks, fmt.Sprintf("%s (VLAN %d)", l.Name(), l.VLANID()))
+		case config.NetworkBridgeConfig:
+			networks = append(networks, l.Name()+" (bridge)")
+		}
+	}
+
+	for _, v := range hardware.Volumes(cfg) {
+		partitions = append(partitions, v.Name)
+	}
+
+	watchdog := "no"
+	if cfg.Runtime().WatchdogTimer() != nil {
+		watchdog = "yes"
+	}
+
+	section("Settings")
+	hintf("New machines get the same settings as the others, so we don't ask about these again:")
+	row("disk", "the one that matches "+disk)
+	row("port names", strings.Join(ports, ", ")) // without any, we do ask
+	row("networks", orDefault(strings.Join(networks, ", "), "no VLANs or bridges"))
+	row("partitions", orDefault(strings.Join(partitions, ", "), "none for your own data"))
+	row("extensions", orDefault(strings.Join(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
+	row("watchdog", watchdog)
+
+	if !b.p.interactive() {
+		return nil
+	}
+
+	hintf("We still ask before the disk is wiped, and you can pick another one then. To change the rest,")
+	hintf("edit %s/ and commit it first. Once every machine is installed, you can set up VLANs", b.w.Path())
+	hintf("and bridges with %s", code("thyra bootstrap --advanced"))
+
+	return nil
 }
 
 // join brings new machines, whose roles are settled, into the cluster: they enlist and
