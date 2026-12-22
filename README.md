@@ -85,6 +85,8 @@ look through the documents.
      none of its disks, or several. A selector for the one you pick goes into that file, by
      model, so it holds for every machine built the same. When it doesn't hold for all of
      them, it goes into the `Machine` of the one that differs.
+   - with `--advanced`, and only for the first machine, how much of that disk Talos should
+     use, as well as partitions for your own data, see [Partitions](#partitions).
    - on the first machine, what to call each network port (`lan`, `ceph`). Your configs then
      say `lan` where Talos says `enp2s0`, on every machine built the same: the names are
      `LinkAliasConfig`s by PCI bus path, in `common/links.yaml`. It lists all the ports
@@ -146,7 +148,7 @@ later changes are a commit, `thyra plan` and `thyra sync`.
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--tuppr` | let [tuppr](https://github.com/home-operations/tuppr) upgrade Talos and Kubernetes: [Upgrades](#upgrades) |
 | `--kubernetes-version` | the Kubernetes new machines get, written into `cluster.yaml` (default the one Thyra's Talos library ships) |
-| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk (picked from each machine's own disks during the bootstrap, or by a selector you write), whether control planes run workloads, the CA's key type, and [the networks](#networks-vlans-bridges-for-vms-and-subnets) |
+| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk (picked from each machine's own disks during the bootstrap, or by a selector you write), whether control planes run workloads, the CA's key type, [the partitions](#partitions), and [the networks](#networks-vlans-bridges-for-vms-and-subnets) |
 | `--ntp <servers>` | NTP servers for every machine, comma-separated, in `common/time.yaml` (default `time.cloudflare.com`) |
 | `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with `--yes` it stops |
 | `--control-plane-workloads=false` | keep ordinary pods off control planes: `controlplane/scheduling.yaml`, which drops their NoSchedule taint, is left out |
@@ -1008,6 +1010,59 @@ We then commit the result, leave the machines as they are, and list what's left 
 3. If the control planes now share an address, set it as `endpoint` in `cluster.yaml`, commit,
    and run `thyra sync` again. Thyra reaches Kubernetes through the endpoint, so one of the
    control planes needs to have the address by then.
+
+#### Partitions
+
+By default, Talos uses the whole install disk for container images, logs, and etcd's data. With
+`--advanced`, `thyra bootstrap` asks how much of it Talos should use, right after you've picked
+the first machine's install disk. The rest of that disk, and the other disks, can then hold
+volumes for your own data. For each volume, we ask for
+
+- its name, e.g. `data`.
+- the disk it should be on, and how big it should be. Press Enter to give it all that's left.
+- whether it should have a filesystem, or be raw. Pods find one with a filesystem in
+  `/var/mnt/<name>`, e.g. with a `hostPath`. A raw one is for software that wants a partition of
+  its own, e.g. Ceph, and can be found at `/dev/disk/by-partlabel/r-<name>`. Note that Ceph skips
+  a partition with `ceph` in its name, so we ask for another name then.
+
+Every machine gets the same partitions, so we only ask about the next machines if a volume
+doesn't fit on their disks. They can go on without it. A disk that you don't pick is left as it
+is. Talos only makes a volume where there's free space, so if a disk already holds something, we
+ask if you want to wipe that disk as well. It's then on the list of disks that you confirm before
+anything is wiped. Once a machine is installed, we check that its volumes are there.
+`thyra init --advanced` only asks whether you want partitions, since it can't see the disks yet.
+
+The answers end up in `common/volumes.yaml` as plain Talos documents, e.g.
+
+```yaml
+# Talos's own partition: container images, logs, and etcd's data.
+apiVersion: v1alpha1
+kind: VolumeConfig
+name: EPHEMERAL
+provisioning:
+  maxSize: 100GB
+---
+# Pods find it in /var/mnt/data. Without a maxSize it gets all that's left.
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: data
+provisioning:
+  diskSelector:
+    match: system_disk
+  minSize: 1GB
+```
+
+To add a volume later, add it there, commit, and run `thyra sync`. If there's free space for it,
+Talos makes it right away, without a reboot. Note that
+
+- how much Talos uses itself is settled when a machine is installed. To change that, you have to
+  reinstall the machine, e.g. with `thyra node replace <name>`.
+- reinstalling a machine wipes its install disk, with the volumes on it. A volume on another disk
+  keeps its data, since Talos finds it again by its name.
+- taking a volume out of the file doesn't delete it. Its partition stays until you drop it with
+  `talosctl wipe disk <partition> --drop-partition`.
+- if you encrypt Talos's own partition, as in [docs/secure-boot.md](docs/secure-boot.md), a
+  volume with a filesystem is encrypted in the same way.
 
 #### A registry cache: thyra zot
 
