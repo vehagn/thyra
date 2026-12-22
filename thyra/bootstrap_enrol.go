@@ -169,6 +169,29 @@ func localClient(w *workspace.Workspace) *client {
 		http: &http.Client{Timeout: 30 * time.Second, Transport: transport}}
 }
 
+// sayBoot says how the machines get to start from their boot media.
+func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
+	flash := make([]string, 0, len(isos))
+	for _, iso := range sortedKeys(isos) {
+		flash = append(flash, "thyra node flash "+iso)
+	}
+
+	if b.o.reboot { // the machine that node replace has just wiped
+		infof("%s starts from its boot medium by itself, and no disk is touched until you say so", names[0])
+		hintf("if it doesn't, write one and boot it from that: %s", code(strings.Join(flash, ", ")))
+
+		return
+	}
+
+	steps := []string{"In another terminal, write each to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
+	for _, f := range flash {
+		steps = append(steps, "  `"+f+"`")
+	}
+
+	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order. No disk is touched until you say", "which one Talos installs on.")
+	box("Your turn", steps...)
+}
+
 // enrol waits until each machine that isn't there yet asks for a config, and makes it one
 // that waits.
 func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[string]string) error {
@@ -181,20 +204,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 	section("Boot %d machine(s) from the boot media", len(missing))
 
-	paths := make([]string, 0, len(isos))
-	for _, p := range isos {
-		paths = append(paths, p)
-	}
-
-	slices.Sort(paths)
-
-	steps := []string{"In another terminal, write each to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
-	for _, p := range paths {
-		steps = append(steps, "  `thyra node flash "+strings.TrimSuffix(filepath.Base(p), "-"+b.inv.Spec.Talos.Version+".iso")+"`")
-	}
-
-	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order. No disk is touched until you say", "which one Talos installs on.")
-	box("Your turn", steps...)
+	b.sayBoot(missing, isos)
 
 	waiting := begin("waiting for %s to ask for a config %s", strings.Join(missing, ", "), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
 	defer waiting.end()

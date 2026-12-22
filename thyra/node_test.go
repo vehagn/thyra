@@ -362,9 +362,13 @@ func TestNodeReplace(t *testing.T) {
 	check(testUUID, 3) // the sysctl, the static address and the DNS servers
 
 	// The same machine once more: it keeps what its Machine says of that link beside the
-	// address too.
+	// address too. Its boot medium is one that every machine shares.
+	shared := l.machine(sharedToken, testUUID, "")
+	l.edit(file, workspace.SHA256(node2.token), workspace.SHA256(shared.token))
 	l.edit(file, "      routes:\n", "      mtu: 9000\n      routes:\n")
 	l.git("commit", "-qam", "jumbo frames for node-2")
+
+	node2.token = shared.token
 
 	if err := l.replace("node-2", itself, takeOut, commitTakeOut, noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)

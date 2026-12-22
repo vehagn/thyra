@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -77,6 +78,7 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 
 	if previous != nil && b.waits(name) == nil {
 		b.roles = map[string]string{name: previous.Spec.Role}
+		b.o.sharedISO = b.o.sharedISO || b.isoOf(previous) == sharedToken
 		b.sayInherited(previous)
 	}
 
@@ -84,21 +86,46 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 }
 
 // whoComes settles whether the machine that leaves takes its own place, and so reboots into
-// its boot medium once it is wiped.
-func (b *bootstrapper) whoComes(l *leaver) error {
-	l.reboot = b.o.reboot
+// its boot medium once it is wiped. One that doesn't answer has to be booted by you.
+func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
+	if !b.o.reboot && l.node != nil && b.p.interactive() {
+		pick, err := b.p.choose("Which machine takes its place?", []choice{
+			{"itself", "it is installed again: once wiped it reboots, for its boot medium to start"},
+			{"another", "this one switches itself off once it is wiped"},
+		}, "itself")
+		if err != nil {
+			return err
+		}
 
-	if l.reboot || l.node == nil || !b.p.interactive() {
+		b.o.reboot = pick == "itself"
+	}
+
+	b.o.reboot = b.o.reboot && l.node != nil
+	if !b.o.reboot {
 		return nil
 	}
 
-	pick, err := b.p.choose("Which machine takes its place?", []choice{
-		{"itself", "it is installed again: once wiped it reboots, for its boot medium to start"},
-		{"another", "this one switches itself off once it is wiped"},
-	}, "itself")
-	l.reboot = pick == "itself"
+	iso, write := b.isoOf(l.doc), "thyra node flash "+l.m.Name+" --in-place"
+	if iso == sharedToken {
+		write = "thyra node flash " + iso
+	}
+
+	current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), iso, isoPath(b.w, iso, b.inv.Spec.Talos.Version))
+	if err == nil && !current {
+		warnf("the ISO on its boot medium is an old one: the cluster has other settings by now, or another Talos version")
+		hintf("%s writes a new one first, while %s still runs", code(write), l.m.Name)
+	}
 
 	return err
+}
+
+// isoOf is the name of the ISO a machine booted from: its own, or the one that all have.
+func (b *bootstrapper) isoOf(m *v1alpha1.Machine) string {
+	if t, _ := b.w.ReadSecret(filepath.Join(workspace.NodesDir, sharedToken+".token")); t != "" && workspace.SHA256(t) == m.Spec.TokenSHA256 {
+		return sharedToken
+	}
+
+	return m.Metadata.Name
 }
 
 // keepPrevious keeps a Machine for the one that takes its place.

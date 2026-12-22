@@ -65,8 +65,6 @@ type leaver struct {
 	node    rollout.Node
 	version string
 	silent  error
-	// reboot has it reboot once it is wiped, rather than switch itself off.
-	reboot bool
 	// rest is the cluster without it, and runner reaches that.
 	rest   *render.Inventory
 	runner *rollout.Runner
@@ -114,7 +112,7 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 	defer done()
 
 	if replace {
-		if err := b.whoComes(l); err != nil {
+		if err := b.whoComes(ctx, l); err != nil {
 			return nil, err
 		}
 	}
@@ -207,9 +205,9 @@ func (l *leaver) dial(ctx context.Context) error {
 	return nil
 }
 
-// wiped is what becomes of it in the end.
-func (l *leaver) wiped() string {
-	return map[bool]string{true: "reboots", false: "switches itself off"}[l.reboot]
+// wiped is what a machine does once it is wiped.
+func (b *bootstrapper) wiped() string {
+	return map[bool]string{true: "reboots", false: "switches itself off"}[b.o.reboot]
 }
 
 // confirmLeave says what is about to happen to a machine and asks. Where the cluster isn't
@@ -236,7 +234,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 			warnf("%s: %s", doubt, gates.Failing(results))
 		}
 
-		infof("it is drained, its system disk is wiped, and it %s", l.wiped())
+		infof("it is drained, its system disk is wiped, and it %s", b.wiped())
 		infof("its other disks keep what is on them")
 	}
 
@@ -331,13 +329,13 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 		return errors.New("resets are not supported")
 	}
 
-	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: l.reboot}); err != nil {
+	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: b.o.reboot}); err != nil {
 		return fmt.Errorf("reset %s: %w", name, err)
 	}
 
 	silent := 0
 
-	err := poll(ctx, name+" stops, wipes its disk and "+l.wiped(), b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second),
+	err := poll(ctx, name+" stops, wipes its disk and "+b.wiped(), b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second),
 		func(ctx context.Context) (bool, error) {
 			if _, err := l.node.Version(ctx); err != nil {
 				silent++
