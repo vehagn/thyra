@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -69,7 +70,8 @@ func TestBootstrapElsewhere(t *testing.T) {
 
 	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
 
-	if _, err := b.Bootstrap(context.Background(), inv); !errors.Is(err, ErrAlreadyBootstrapped) || len(*events) != 0 {
+	_, err := b.Bootstrap(context.Background(), inv)
+	if !errors.Is(err, ErrAlreadyBootstrapped) || !strings.HasSuffix(err.Error(), " on node-2") || len(*events) != 0 {
 		t.Fatalf("bootstrap next to a running etcd: %v %v", err, *events)
 	}
 }

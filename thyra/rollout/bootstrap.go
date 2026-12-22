@@ -35,7 +35,7 @@ type Bootstrapper struct {
 }
 
 // Bootstrap returns the machine it bootstrapped. Already bootstrapped is
-// ErrAlreadyBootstrapped, with the members.
+// ErrAlreadyBootstrapped, with the control plane that says so.
 func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (string, error) {
 	var (
 		first       *render.Machine
@@ -134,7 +134,7 @@ func (b *Bootstrapper) survey(ctx context.Context, inv *render.Inventory) (first
 
 		switch {
 		case err == nil && len(members) > 0:
-			return nil, nil, false, fmt.Errorf("%w, on %s", ErrAlreadyBootstrapped, strings.Join(members, ", "))
+			return nil, nil, false, fmt.Errorf("%w on %s", ErrAlreadyBootstrapped, m.Name)
 		case errors.Is(err, ErrNotReachable):
 			unreachable = append(unreachable, m.Name)
 			retry = true
