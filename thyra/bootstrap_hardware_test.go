@@ -208,9 +208,9 @@ func (b *bootstrapper) read(t *testing.T, file string) string {
 // config that installs on the Kingston alone, on every machine built the same.
 func TestHardwareStepAsks(t *testing.T) {
 	// The default selector picks both NVMe drives: 9 is no disk and Enter none, 3 the
-	// Kingston (after mmcblk0 and nvme0n1). Then the links from the list: enp1s0 "ceph",
-	// enp2s0 the default (lan, since it reached Thyra).
-	b := testHome(t, "9\n\n3\n\nceph\n\n")
+	// Kingston (after mmcblk0 and nvme0n1). Then the links from the list: enp2s0, which
+	// reached Thyra, the default (lan), enp1s0 "ceph".
+	b := testHome(t, "9\n\n3\n\n\nceph\n")
 
 	w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
 	if err := b.pickInstallDisk(w, false); err != nil {

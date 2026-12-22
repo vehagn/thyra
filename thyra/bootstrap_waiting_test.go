@@ -25,7 +25,7 @@ func TestBootstrapNewMachines(t *testing.T) {
 	l := newLab(t, true, 2)
 
 	b, err := l.run([]string{"node-1", "node-2"}, commitCluster,
-		theKingston, fromTheList, nameCeph, nameLAN, everyExtension, noWatchdog,
+		theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog,
 		"192.0.2.11/24", "", "", "192.0.2.12/24", "", "",
 		wipe, commitMachines)
 	if err != nil {
@@ -74,7 +74,7 @@ func TestBootstrapGoesOnWithWaitingMachines(t *testing.T) {
 	l := newLab(t, false, 2)
 	names := []string{"node-1", "node-2"}
 
-	_, err := l.run(names, commitCluster, theKingston, fromTheList, nameCeph, nameLAN, everyExtension, noWatchdog, "n")
+	_, err := l.run(names, commitCluster, theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog, "n")
 	if err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
 		t.Fatalf("err %v", err)
 	}
@@ -108,7 +108,7 @@ func TestBootstrapHandsOverLater(t *testing.T) {
 			l.cut = cut
 
 			_, err := l.run([]string{"node-1", "node-2"}, commitCluster,
-				theKingston, fromTheList, nameCeph, nameLAN, everyExtension, noWatchdog, wipe, commitMachines)
+				theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog, wipe, commitMachines)
 			if !errors.Is(err, errStop) {
 				t.Fatalf("err %v", err)
 			}
@@ -230,7 +230,7 @@ func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
 func TestResumeForgets(t *testing.T) {
 	l := newLab(t, false, 2)
 
-	if _, err := l.run([]string{"node-1", "node-2"}, commitCluster, theKingston, fromTheList, nameCeph, nameLAN, everyExtension, noWatchdog, "n"); err == nil {
+	if _, err := l.run([]string{"node-1", "node-2"}, commitCluster, theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog, "n"); err == nil {
 		t.Fatal("went on without a yes")
 	}
 

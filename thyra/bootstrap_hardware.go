@@ -113,10 +113,6 @@ func showHardware(hw *machineHardware) {
 		row("Secure Boot", map[bool]string{true: "on", false: "off"}[*sb])
 	}
 
-	for i, l := range r.Links {
-		row(map[bool]string{true: "network", false: ""}[i == 0], describeLink(l, hw.lease.link == l.Name))
-	}
-
 	for _, n := range r.Notes {
 		hintf("Couldn't read %s", n)
 	}

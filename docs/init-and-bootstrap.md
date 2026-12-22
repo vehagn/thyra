@@ -171,13 +171,13 @@ flowchart TD
   dk -- no --> dkp[/Install on which disk? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
   dkp --> lk
   lk{common/links.yaml?}
-  lk -- no, on a terminal --> cab{More than one network port<br/>not asked about yet?}
+  lk -- no, on a terminal --> lkl[list all its network ports,<br/>first the one that reached Thyra] --> cab{More than one port<br/>not asked about yet?}
   lk -- yes --> lkm[the machine's ports get those names by bus path]
   cab -- yes --> pull[/Pull a cable out, or plug one in<br/>Enter: go through the list/]
-  pull -- a port lost its cable, or has one now --> nm[/What should this port be called?/] --> cab
+  pull -- a port lost its cable, or has one now --> nm[/What should that port be called?/] --> cab
   pull -- "the machine stops answering:<br/>it was the cable that it reaches Thyra by" --> replug[wait until it is plugged in again] --> nm
   pull -- Enter --> lkn
-  cab -- "no" --> lkn[/What should this port be called? for each that is left; Enter: lan for the one<br/>that reached Thyra, else Talos's name; LinkAliasConfig by bus path into common/links.yaml/]
+  cab -- "no" --> lkn[/What should enp2s0 be called? for each that is left; Enter: lan for the one<br/>that reached Thyra, else Talos's name; LinkAliasConfig by bus path into common/links.yaml/]
   lkn --> ext
   lkm --> ext{Extensions the hardware wants<br/>and the schematic lacks?}
   ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]

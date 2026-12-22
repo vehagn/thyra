@@ -86,12 +86,13 @@ look through the documents.
      them, it goes into the `Machine` of the one that differs.
    - on the first machine, what to call each network port (`lan`, `ceph`). Your configs then
      say `lan` where Talos says `enp2s0`, on every machine built the same: the names are
-     `LinkAliasConfig`s by PCI bus path, in `common/links.yaml`. Where there are several
-     ports you can pull a cable out or plug one in: bootstrap says which port that was, and
-     asks its name. Leave the one in that the machine reaches Thyra by. If you do pull that
-     one, the machine stops answering until you plug it in again. Enter goes through the list
-     instead. It shows each port's speed and address, and the switch and port it is plugged
-     into, if the switch announces itself (LLDP, with Talos 1.15 and later).
+     `LinkAliasConfig`s by PCI bus path, in `common/links.yaml`. It lists all the ports
+     first, starting with the one that the machine reached Thyra by, each with its speed and
+     address, and the switch and port it is plugged into, if the switch announces itself
+     (LLDP, with Talos 1.15 and later). Where there are several you can pull a cable out or
+     plug one in: bootstrap says which port that was, and asks its name. Leave the one in
+     that the machine reaches Thyra by. If you do pull that one, the machine stops answering
+     until you plug it in again. Enter goes through the list instead.
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s

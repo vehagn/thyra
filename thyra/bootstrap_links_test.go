@@ -114,8 +114,13 @@ func TestNameLinksByCable(t *testing.T) {
 				t.Errorf("%s has %v, %v", linksFile, got, err)
 			}
 
-			if s := out.String(); !strings.Contains(s, c.says) || c.not != "" && strings.Contains(s, c.not) {
+			s := out.String()
+			if !strings.Contains(s, c.says) || c.not != "" && strings.Contains(s, c.not) {
 				t.Errorf("want %q in it and not %q:\n%s", c.says, c.not, s)
+			}
+
+			if first, next := strings.Index(s, "     enp2s0  "), strings.Index(s, "     enp1s0  "); first < 0 || next < first {
+				t.Errorf("it doesn't list its ports, first the one that reached Thyra:\n%s", s)
 			}
 		})
 	}

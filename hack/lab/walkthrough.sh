@@ -103,8 +103,8 @@ reply() {
       if [ "$cable" = in ]; then cable=out; else cable=in; fi
       pull "$cable"
       answer=none ;;
-    "What should this port be called?"*"[lan]"*) ;;
-    "What should this port be called?"*) answer=storage ;;
+    "What should "*" be called?"*"[lan]"*) ;;
+    "What should "*" be called?"*) answer=storage ;;
     "Keep these settings"* | "Commit message"* | "Which address should "* | "Gateway"* | "DNS servers"*) ;;
     "Push "* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose

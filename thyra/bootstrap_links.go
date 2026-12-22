@@ -19,6 +19,22 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 )
 
+// ports are the machine's network ports, first the one that it reached Thyra by.
+func (hw *machineHardware) ports() []hardware.Link {
+	ports := slices.Clone(hw.report.Links)
+	if i := slices.IndexFunc(ports, func(l hardware.Link) bool { return l.Name == hw.lease.link }); i > 0 {
+		ports = slices.Insert(slices.Delete(ports, i, i+1), 0, hw.report.Links[i])
+	}
+
+	return ports
+}
+
+func showPorts(hw *machineHardware) {
+	for i, l := range hw.ports() {
+		row(map[bool]string{true: "network", false: ""}[i == 0], describeLink(l, l.Name == hw.lease.link))
+	}
+}
+
 // describeLink says what tells a network port from the others: what is plugged in first.
 func describeLink(l hardware.Link, reached bool) string {
 	facts := []string{l.Speed()}
@@ -71,6 +87,11 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return err
 	}
 
+	ask := len(known) == 0 && len(hw.report.Links) > 0 && b.p.interactive()
+	if !ask { // else it lists them there
+		showPorts(hw)
+	}
+
 	if len(known) > 0 {
 		for alias, bus := range known {
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
@@ -90,7 +111,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return nil
 	}
 
-	if len(hw.report.Links) == 0 || !b.p.interactive() {
+	if !ask {
 		return nil
 	}
 
@@ -100,7 +121,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 	var common []hardware.Link
 
-	for _, l := range hw.report.Links {
+	for _, l := range hw.ports() {
 		alias := hw.aliases[l.Name]
 		if alias == "" {
 			continue
@@ -163,9 +184,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 			def = "lan"
 		}
 
-		say("     Network port %s", describeLink(l, l.Name == hw.lease.link))
-
-		name, err := b.p.askValid("What should this port be called? (e.g. lan, ceph)", def, func(v string) error {
+		name, err := b.p.askValid("What should "+l.Name+" be called? (e.g. lan, ceph)", def, func(v string) error {
 			if v == l.Name {
 				return nil
 			}
@@ -180,16 +199,21 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	}
 
 	section("%s's network ports", w.name())
+
+	// As they are by now: a link takes a few seconds to come up.
+	if now, err := b.lookAgain(ctx, w); err == nil {
+		hw.report.Links = now.report.Links
+	}
+
+	for _, l := range hw.ports() {
+		say("     %s", describeLink(l, l.Name == hw.lease.link))
+	}
+
 	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
 	hintf("same hardware get the same names. Enter takes the name in brackets")
 
 	if len(hw.report.Links) > 1 {
 		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra")
-
-		// As they are by now: a link takes a few seconds to come up.
-		if now, err := b.lookAgain(ctx, w); err == nil {
-			hw.report.Links = now.report.Links
-		}
 	}
 
 	for len(hw.report.Links)-len(asked) > 1 {
@@ -207,7 +231,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 		}
 	}
 
-	for _, l := range hw.report.Links {
+	for _, l := range hw.ports() {
 		if asked[l.Name] {
 			continue
 		}
