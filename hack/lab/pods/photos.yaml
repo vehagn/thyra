@@ -1,0 +1,31 @@
+# A pod on every machine that uses its volume photos, the way the README has it. The walkthrough
+# checks with it that what is on the volume is still there once a machine was installed again.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: photos
+  namespace: kube-system # by default, Talos doesn't let pods elsewhere use a machine's folders
+spec:
+  selector:
+    matchLabels:
+      app: photos
+  template:
+    metadata:
+      labels:
+        app: photos
+    spec:
+      terminationGracePeriodSeconds: 1
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: photos
+          image: docker.io/library/busybox:1.37.0
+          command: [sleep, infinity]
+          volumeMounts:
+            - name: photos
+              mountPath: /photos
+      volumes:
+        - name: photos
+          hostPath:
+            path: /var/mnt/photos
+            type: Directory

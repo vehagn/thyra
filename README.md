@@ -1535,33 +1535,32 @@ Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_C
 
 ### The walkthrough
 
-`just lab walkthrough` is the other way round from the scenarios: instead of driving
-Thyra's binary with settings of its own, it does what [Getting started](#getting-started)
-says, as a new user would, with Secure Boot on. It builds the CLI, starts an empty
-repository with a remote, runs `thyra init`, edits the schematic
-(an extension and a kernel argument), registers it,
-pushes a signed installer to a registry it starts, and runs `thyra bootstrap
---nodes 2 --shared-iso` on a terminal. When the ISO is there it powers on VMs that have
-UEFI firmware in setup mode, a TPM and two NICs. It answers what bootstrap asks, the
-install disk among it, and pulls a cable to tell the NICs apart. A third machine joins with
-`thyra node add`, while the first two stay as they are. For each machine Thyra must have
-named the disk it wipes, and each must have installed once. Then every node must
-report `secureBoot: true` and run the schematic's extension and kernel argument; a second
-`thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
-upgrade to a second signed installer too. A machine that a network document cuts off must
-come back by itself. With `thyra bootstrap --advanced`, VMs can join `lan` and VLAN 30, and the
-control planes share an address for the Kubernetes API. A pod in place of a VM joins both
-networks through Multus, and has to answer there, while the pods on all machines still reach
-each other, the Kubernetes API, and what is outside the cluster. Then `thyra node replace
---reboot` installs the third machine again, which must come back with the settings it had, and
-`thyra node remove` takes it out. In the end that one comes back with an old install on another disk,
-and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
-`kubectl` and a container engine that can run privileged containers, and CI
-runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP, and
-with these networks from the start, and once on HeimdallOS with one control plane and two
-workers, Cilium and static addresses, where the networks come once the cluster is up
-(`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also run
-that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
+`just lab walkthrough` is the other way round from the scenarios: instead of driving Thyra's
+binary with settings of its own, it does what [Getting started](#getting-started) says, as a new
+user would, with Secure Boot on. It builds the CLI, starts an empty repository with a remote, runs
+`thyra init`, edits the schematic (an extension and a kernel argument), registers it, pushes a
+signed installer to a registry it starts, and runs `thyra bootstrap --nodes 2 --shared-iso` on a
+terminal. When the ISO is there it powers on VMs that have UEFI firmware in setup mode, a TPM, two
+NICs and a second disk. It answers what bootstrap asks, the install disk among it, and pulls a
+cable to tell the NICs apart. A third machine joins with `thyra node add`, while the first two
+stay as they are. For each machine Thyra must have named the disk it wipes, and each must have
+installed once. Then every node must report `secureBoot: true` and run the schematic's extension
+and kernel argument; a second `thyra bootstrap` must change nothing; a sysctl must roll out with
+`thyra sync`, and an upgrade to a second signed installer too. A machine that a network document
+cuts off must come back by itself. A pod must find a volume on every machine's second disk. With
+`thyra bootstrap --advanced`, VMs can join `lan` and VLAN 30, and the control planes share an
+address for the Kubernetes API. A pod in place of a VM joins both networks through Multus, and has
+to answer there, while the pods on all machines still reach each other, the Kubernetes API, and
+what is outside the cluster. Then `thyra node replace --reboot` installs the third machine again,
+which must come back with the settings it had and what was on its second disk, and
+`thyra node remove` takes it out. In the end that one comes back with an old install on another
+disk, and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
+`kubectl` and a container engine that can run privileged containers, and CI runs it next to the
+lab: once on Talos Linux with three control planes, Flannel and DHCP, and with partitions and
+these networks from the start, and once on HeimdallOS with one control plane and two workers,
+Cilium and static addresses, where the volume (written by hand) and the networks come once the
+cluster is up (`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also
+run that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
 `just lab walkthrough destroy` removes everything.
 
 ## Security notes
