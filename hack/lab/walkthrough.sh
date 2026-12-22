@@ -538,13 +538,13 @@ step "11. Install a machine again: thyra node replace $last --reboot"
 # to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
 # file as the VM starts again.
 lab_sudo mv "$firmware.new" "$firmware"
-machine() { yq -o json '.spec' "$machines/$last.yaml" | jq -S .; }
-before=$(machine)
+last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S .; }
+before=$(last_spec)
 start replace node replace "$last" --reboot --yes --timeout 40m
 finish replace
 settled replace "$last"
 served $((WALK_NODES + 1))
-[ "$(machine)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(machine))"
+[ "$(last_spec)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(last_spec))"
 in_cluster "$WALK_NODES"
 booted "$spare"
 [ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
