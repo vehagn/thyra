@@ -242,8 +242,15 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Errorf("germain: %+v, %v", next.hw.disk, err)
 	}
 
+	out := captureUI(t)
+
 	if err := b.nameLinks(context.Background(), next); err != nil || next.hw.aliases["enp2s0"] != "lan" {
 		t.Errorf("germain: %v, %v", next.hw.aliases, err)
+	}
+
+	// The one that reached Thyra comes first.
+	if said := out.String(); !strings.Contains(said, "enp2s0 is called lan\n   ✓ enp1s0 is called ceph\n") {
+		t.Errorf("germain's names:\n%s", said)
 	}
 
 	// Static addresses on the named link: no alias of their own.

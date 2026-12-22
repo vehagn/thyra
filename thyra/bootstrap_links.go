@@ -93,7 +93,9 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 	}
 
 	if len(known) > 0 {
-		for alias, bus := range known {
+		for _, alias := range sortedKeys(known) {
+			bus := known[alias]
+
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
 				warnf("%s has no network port at bus %s, which %s calls %s", name, bus, linksFile, alias)
@@ -104,8 +106,10 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 			hw.aliases[hw.report.Links[i].Name] = alias
 		}
 
-		for kernel, alias := range hw.aliases {
-			okf("%s is called %s", kernel, alias)
+		for _, l := range hw.ports() {
+			if alias := hw.aliases[l.Name]; alias != "" {
+				okf("%s is called %s", l.Name, alias)
+			}
 		}
 
 		return nil
