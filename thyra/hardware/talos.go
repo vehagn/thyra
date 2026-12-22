@@ -92,7 +92,7 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 		return nil, fmt.Errorf("reading its disks: %w", err)
 	}
 
-	holds, err := diskContents(ctx, st)
+	on, err := diskContents(ctx, st)
 	if err != nil {
 		addNote(r, "what is on its disks: %v", err)
 	}
@@ -103,7 +103,12 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 			continue
 		}
 
-		r.Disks = append(r.Disks, Disk{ID: id, DiskSpec: *s, Holds: holds[id]})
+		disk := Disk{ID: id, DiskSpec: *s, Holds: on[id].holds}
+		if on != nil && !on[id].full {
+			disk.Free = s.Size - min(on[id].used, s.Size)
+		}
+
+		r.Disks = append(r.Disks, disk)
 	}
 
 	links, err := safe.StateListAll[*network.LinkStatus](ctx, st)
@@ -151,22 +156,47 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 	return r, nil
 }
 
+// contents are what Talos finds on a disk.
+type contents struct {
+	holds []string
+	// used is what its partitions have. A disk is full, whatever they have, when Talos can't
+	// add one: a filesystem has all of it, or the partition table isn't GPT.
+	used uint64
+	full bool
+}
+
 // diskContents is what Talos finds on each disk, by the disk's name.
-func diskContents(ctx context.Context, st state.State) (map[string][]string, error) {
+func diskContents(ctx context.Context, st state.State) (map[string]contents, error) {
 	volumes, err := safe.StateListAll[*block.DiscoveredVolume](ctx, st)
 	if err != nil {
 		return nil, err
 	}
 
-	out := map[string][]string{}
+	out, tables := map[string]contents{}, map[string]string{}
 
 	for v := range volumes.All() {
 		s := v.TypedSpec()
+		id, what := cmp.Or(s.Parent, v.Metadata().ID()), cmp.Or(s.PartitionLabel, s.Name)
+		disk := out[id]
 
-		// The disk itself is among them, with its partition table as its name.
-		if what := cmp.Or(s.PartitionLabel, s.Name); what != "" && what != "gpt" {
-			disk := cmp.Or(s.Parent, v.Metadata().ID())
-			out[disk] = append(out[disk], what)
+		switch {
+		case s.Parent != "":
+			disk.used += s.Size
+			disk.holds = append(disk.holds, cmp.Or(what, "an unknown partition"))
+		case what == "" || what == "gpt": // the disk itself is among them, with its partition table as its name
+			tables[id] = what
+		default:
+			disk.full = true
+			disk.holds = append(disk.holds, what)
+		}
+
+		out[id] = disk
+	}
+
+	for id, disk := range out {
+		if tables[id] == "" && disk.used > 0 {
+			disk.full = true
+			out[id] = disk
 		}
 	}
 

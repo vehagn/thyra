@@ -174,8 +174,10 @@ type Disk struct {
 	block.DiskSpec `yaml:",inline" json:",inline"`
 	// RunningOS marks a disk this Linux has mounted: most likely the medium it booted from.
 	RunningOS bool `yaml:"running_os,omitempty" json:"running_os,omitempty"`
-	// Holds is what Talos finds on it: partitions by their labels, else filesystems.
+	// Holds is what Talos finds on it: partitions by their labels, else filesystems. Free is
+	// what is left beside its partitions, where Talos can make a volume.
 	Holds []string `yaml:"holds,omitempty" json:"holds,omitempty"`
+	Free  uint64   `yaml:"free,omitempty" json:"free,omitempty"`
 	SMART *SMART   `yaml:"smart,omitempty" json:"smart,omitempty"`
 }
 
