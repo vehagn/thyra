@@ -320,6 +320,9 @@ if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$s
 fi
 grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
+# The VMs' firmware takes an SD card before the disk: blank again, or node-1's next reboot
+# starts the ISO, which stops there because Talos is installed.
+talosctl -n "$a1" -e "$a1" wipe disk "$mmc"
 
 step "A second thyra bootstrap finds everything done and changes nothing"
 before=$(cd "$repo" && git rev-parse HEAD)
@@ -334,7 +337,7 @@ params:
   net.ipv4.tcp_keepalive_time: "601"
 EOF
 # One machine's own documents are in its Machine's spec.patches.
-yq -i '.spec.patches = [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "params": {"net.ipv4.tcp_keepalive_probes": "7"}}]' \
+yq -i '.spec.patches += [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "params": {"net.ipv4.tcp_keepalive_probes": "7"}}]' \
   "$repo/machineconfig/machines/node-1.yaml"
 commit "walkthrough: a sysctl, and one for node-1 alone"
 run plan
