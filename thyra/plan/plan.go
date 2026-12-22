@@ -312,21 +312,32 @@ type Outcome struct {
 	// Skip are machines that were not installed yet: they stay unrecorded, and keep
 	// planning as install until a sync finds them.
 	Skip map[string]bool
+	// Keep are machines the sync wasn't for: they keep the record they have, if any, and so
+	// what the plan has for them.
+	Keep map[string]bool
 }
 
-// Record stores a plan as applied: the commit and every machine's redacted render. A sync
-// calls it once the rollout is done.
+// Record stores a plan as applied: every machine's redacted render, and the commit unless a
+// machine that was kept is behind it. A sync calls it once the rollout is done.
 func (p *Planner) Record(res *Result, out Outcome) error {
 	st, err := p.State.Load()
 	if err != nil {
 		return err
 	}
 
-	st.Applied = &state.Applied{Commit: res.Plan.Commit.Hash, At: time.Now().UTC()}
+	before, behind := st.Machines, false
 	st.Machines = map[string]state.Machine{}
 
 	for _, m := range res.Plan.Machines {
 		switch {
+		case out.Keep[m.Name]:
+			if old, known := before[m.Name]; known {
+				st.Machines[m.Name] = old
+			}
+
+			behind = behind || m.Action != ActionNone
+
+			continue
 		case m.Action == ActionRemove:
 			if err := p.State.SaveRender(m.Name, nil); err != nil {
 				return err
@@ -342,6 +353,10 @@ func (p *Planner) Record(res *Result, out Outcome) error {
 		}
 
 		st.Machines[m.Name] = m.state
+	}
+
+	if !behind {
+		st.Applied = &state.Applied{Commit: res.Plan.Commit.Hash, At: time.Now().UTC()}
 	}
 
 	return p.State.Save(st)

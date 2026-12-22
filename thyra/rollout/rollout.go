@@ -89,6 +89,9 @@ type Runner struct {
 	// Kube drains nodes before an upgrade.
 	Kube kubernetes.Interface
 	Log  *slog.Logger
+	// Only are the machines to carry the plan out for, by name; empty is every machine. The
+	// others stay as they are, and in the plan.
+	Only []string
 	// Interval is how often a blocked gate, a drain or a rebooting machine is checked
 	// again. Default 10s.
 	Interval time.Duration
@@ -162,9 +165,15 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 		return ro, err
 	}
 
-	outcome := plan.Outcome{Skip: map[string]bool{}}
+	outcome := plan.Outcome{Skip: map[string]bool{}, Keep: map[string]bool{}}
 
 	for _, m := range p.Machines {
+		if len(r.Only) > 0 && !slices.Contains(r.Only, m.Name) {
+			outcome.Keep[m.Name] = true
+
+			continue
+		}
+
 		if m.Action != plan.ActionApply && m.Action != plan.ActionInstall && m.Action != plan.ActionUpgrade {
 			continue
 		}

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
@@ -15,7 +16,8 @@ import (
 )
 
 // TestSyncCommand runs thyra sync against a machine that doesn't answer: it is skipped as
-// not yet enrolled, and the commit is recorded as applied.
+// not yet enrolled, and the commit is recorded as applied. It takes the machines to sync by
+// name, and one that git doesn't list is an error.
 func TestSyncCommand(t *testing.T) {
 	repo := gittest.New(t, formatcfg.SHA256)
 
@@ -54,9 +56,14 @@ func TestSyncCommand(t *testing.T) {
 
 	stateDir := t.TempDir()
 
-	err = cmdSync([]string{"--secrets", secretsFile, "--repo", repo.Dir, "--branch", "main",
-		"--state-dir", stateDir, "--output", "json"})
-	if err != nil {
+	args := []string{"--secrets", secretsFile, "--repo", repo.Dir, "--branch", "main",
+		"--state-dir", stateDir, "--output", "json"}
+
+	if err := cmdSync(append(args, "node-1", "node-9")); err == nil || !strings.Contains(err.Error(), "no machine node-9") {
+		t.Fatalf("err %v, want one about node-9", err)
+	}
+
+	if err := cmdSync(append(args, "node-1")); err != nil {
 		t.Fatal(err)
 	}
 

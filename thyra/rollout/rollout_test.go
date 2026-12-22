@@ -662,6 +662,65 @@ func TestApplyFails(t *testing.T) {
 	}
 }
 
+// A sync for some of the machines leaves the others as they are, and in the plan: also one
+// that doesn't answer, and one that git no longer lists. The commit counts as applied once
+// the last of them has it.
+func TestOnly(t *testing.T) {
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	first := f.stored(t).Applied.Commit
+
+	f.repo.Commit("sysctl", map[string]string{"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"})
+	delete(f.machines.live, "192.0.2.11")
+	f.machines.applies = nil
+	f.runner.Only = []string{"node-2"}
+
+	ro, _, err := f.sync(t)
+	if err != nil || ro.Phase != state.PhaseDone || !slices.Equal(ro.Done, []string{"node-2"}) {
+		t.Fatalf("rollout %+v: %v", ro, err)
+	}
+
+	if !slices.Equal(f.machines.applies, []string{"192.0.2.12"}) {
+		t.Fatalf("applies %v", f.machines.applies)
+	}
+
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionApply || a["node-2"] != plan.ActionNone {
+		t.Fatalf("after the sync for node-2: %v", a)
+	}
+
+	if st := f.stored(t); st.Applied.Commit != first {
+		t.Fatal("the commit counts as applied, and node-1 doesn't have it")
+	}
+
+	// node-1 goes: for node-2 alone it stays recorded, for node-1 alone it is dropped, and
+	// with that the head is applied.
+	head := f.repo.Commit("node-1 is gone", map[string]string{testdocs.MachinesPath: testdocs.Machines(testdocs.Node2)})
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionRemove {
+		t.Fatalf("after another sync for node-2: %v", a)
+	}
+
+	f.runner.Only = []string{"node-1"}
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if st := f.stored(t); st.Applied.Commit != head || len(st.Machines) != 1 || st.Machines["node-2"].UUID == "" {
+		t.Fatalf("after the sync for node-1: %+v", st)
+	}
+}
+
 func TestRefusedAndPaused(t *testing.T) {
 	f := newFixture(t, nil)
 	first := f.repo.Head()
