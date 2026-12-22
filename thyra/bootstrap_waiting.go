@@ -490,13 +490,24 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 	defer c.Close()
 
+	// Its disks turn up one by one, and Talos says when it has them all: one that came later
+	// could match the selector too.
+	st, err := safe.StateGetByID[*block.DiscoveredVolumesStatus](ctx, c.COSI, block.DiscoveredVolumesStatusID)
+	if err != nil && !state.IsNotFoundError(err) {
+		return nil, err
+	}
+
+	if err != nil || !st.TypedSpec().Ready {
+		return nil, errors.New("it is still looking for its disks")
+	}
+
 	rep, err := hardware.FromTalos(ctx, c.COSI, name)
 	if err != nil {
 		return nil, err
 	}
 
 	if len(rep.Disks) == 0 {
-		return nil, errors.New("it shows no disk yet")
+		return nil, errors.New("it shows no disk")
 	}
 
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
