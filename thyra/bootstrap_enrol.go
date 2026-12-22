@@ -462,8 +462,12 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 		}
 
 		if !said {
-			section("Static addresses")
-			hintf("Pick addresses that your DHCP server doesn't hand out, or reserve them there")
+			section("%s", plural(len(machines), "Static address", "Static addresses"))
+
+			if old == nil {
+				hintf("%s", plural(len(machines), "Pick an address that your DHCP server doesn't hand out, or reserve it there",
+					"Pick addresses that your DHCP server doesn't hand out, or reserve them there"))
+			}
 
 			said = true
 		}

@@ -37,13 +37,13 @@ type gitOptions struct {
 
 func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	o := &gitOptions{}
-	fs.StringVar(&o.repo, "repo", env("THYRA_REPO", ""), "git repository to follow: URL or local path (THYRA_REPO)")
-	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "branch to follow (THYRA_BRANCH)")
-	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "folder in the repository with cluster.yaml (THYRA_PATH)")
-	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "folder for Thyra's state (THYRA_STATE_DIR)")
-	fs.StringVar(&o.secrets, "secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle: Thyra mints its access to the cluster from it (THYRA_SECRETS)")
-	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig for the gates plan and status show (os:reader is enough), in place of access minted from --secrets (THYRA_TALOSCONFIG)")
-	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", ""), "kubeconfig for the gates, and a sync's drains, in place of access minted from --secrets (THYRA_KUBECONFIG; your shell's KUBECONFIG is never used)")
+	fs.StringVar(&o.repo, "repo", env("THYRA_REPO", ""), "the git repository to use, as a URL or a local path (THYRA_REPO)")
+	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "the branch to use (THYRA_BRANCH)")
+	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "the folder in the repository that has cluster.yaml (THYRA_PATH)")
+	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "the folder for Thyra's state (THYRA_STATE_DIR)")
+	fs.StringVar(&o.secrets, "secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle, which we make our access to the cluster from (THYRA_SECRETS)")
+	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "a talosconfig for the checks that thyra plan and thyra status show, instead of access made from --secrets (THYRA_TALOSCONFIG. One with os:reader is enough)")
+	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", ""), "a kubeconfig for the checks, and for draining machines, instead of access made from --secrets (THYRA_KUBECONFIG. We never use your shell's KUBECONFIG)")
 
 	return o
 }
@@ -53,7 +53,7 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 // planner builds the planner. Close the returned source when done.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
-		return nil, errors.New("we need to know which repository to follow. Run this in your cluster repository, or set --repo (THYRA_REPO)")
+		return nil, errors.New("we need to know which repository to use. Run this in your cluster repository, or set --repo (THYRA_REPO)")
 	}
 
 	src := &source.Source{

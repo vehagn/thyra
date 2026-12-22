@@ -30,7 +30,7 @@ func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) 
 
 	switch err := cordon(ctx, r.Kube, node, true); {
 	case errors.Is(err, errNoNode):
-		log.Info("not a Kubernetes node yet: nothing to drain")
+		log.Info("isn't a Kubernetes node yet, so there's nothing to drain")
 
 		return false, nil
 	case err != nil:

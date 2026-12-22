@@ -67,7 +67,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
-	fs.StringVar(&o.branch, "branch", "", "the branch Thyra follows (default: the checked-out one, or main)")
+	fs.StringVar(&o.branch, "branch", "", "the branch Thyra uses (default: the checked-out one, or main)")
 	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what's checked out")
 	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents")
 	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
