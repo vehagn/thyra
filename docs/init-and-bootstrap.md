@@ -19,7 +19,7 @@ was about; a second Ctrl-C during a slow step ends it at once.
 `--advanced` asks, too, what is otherwise written with defaults: the
 versions and architecture after the CNI, and the machines' NTP servers, install disk,
 workloads on control planes and the CA's key type after tuppr. `thyra bootstrap` then asks
-about the networks, once the first machine has booted.
+about partitions and the networks, once the first machine has booted.
 
 ## thyra init
 
@@ -113,7 +113,7 @@ flowchart TD
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
   sec --> adv3{thyra init --advanced?}
   adv3 -- no --> next
-  adv3 -- yes --> netw[/Set up VLANs, bridges for VMs, or a storage network? y/N<br/>yes: thyra bootstrap asks about them/] --> next
+  adv3 -- yes --> netw[/Set up VLANs, bridges for VMs, or a storage network? y/N<br/>Set up partitions for your own data? y/N<br/>yes: thyra bootstrap asks about them/] --> next
   next([Next: thyra bootstrap, which asks for what depends<br/>on the hardware once it has read that])
 ```
 
@@ -181,10 +181,19 @@ flowchart TD
   set -- some --> meet["give each a config to wait with: DHCP on every port,<br/>those keys, and an install selector that matches no disk"]
   meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, network ports]
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
-  dk -- yes --> lk
+  dk -- yes --> pt
   dk -- "no, with --yes" --> errdk[[error: no disk has been touched]]
   dk -- no --> dkp[/Install on which disk? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
-  dkp --> lk
+  dkp --> pt
+  pt{--advanced, or asked for in thyra init,<br/>and the first machine of a new cluster?}
+  pt -- no --> room
+  pt -- yes --> ptq[/How much of that disk should Talos use? Enter: all of it<br/>Add a volume? by name: which disk it should be on, how big, and a filesystem or raw<br/>common/volumes.yaml/] --> room
+  room{Is there room for each volume<br/>on the machine's disks?}
+  room -- yes --> lk
+  room -- "its disk holds something else" --> roomw[/Wipe it as well? y/N/] --> room
+  room -- no --> without[/Continue without it on this machine? Y/n<br/>into its Machine/]
+  without -- yes --> room
+  without -- no --> stopv[[stop: no disk has been touched]]
   lk{common/links.yaml?}
   lk -- no, on a terminal --> lkl[list all its network ports,<br/>first the one that reached Thyra] --> cab{More than one port<br/>not asked about yet?}
   lk -- yes --> lkm[the machine's ports get those names by bus path]
@@ -212,10 +221,10 @@ flowchart TD
   exta --> wd{A new cluster without common/watchdog.yaml,<br/>and a machine with a hardware watchdog?}
   wd -- yes, on a terminal --> wda[/Use the hardware watchdog? default yes/]
   wd -- "no; it says where it found none" --> wipe
-  wda --> wipe[/the disks that will be wiped, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
-  wipe -- p --> again[/each machine's disk again, by number/] --> wipe
+  wda --> wipe[/the disks that will be wiped, one line each:<br/>Wipe them? y/N/p; --yes: yes/]
+  wipe -- p --> again[/each machine's disk again, by number, and the partitions/] --> wipe
   wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun continues with the machines]]
-  wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit message? push? as above]
+  wipe -- yes --> more[wipe the disks that volumes need:<br/>Talos wipes the one it's installed on by itself] --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit message? push? as above]
   add --> own
   own{Your own installer?}
   own -- "no: the Image Factory's" --> fac[register each schematic<br/>with the Image Factory] --> install
@@ -225,7 +234,7 @@ flowchart TD
   there -- "can't reach the registry" --> unr{--allow-unreachable-installer?}
   unr -- no --> errinst[[error: the machines install from it]]
   unr -- "yes: only the machines reach it" --> warninst[warn: it must be there already] --> install
-  install[hand each machine that waits its real config, over its Talos API;<br/>they install and reboot; wait until the control planes run from their disks]
+  install[hand each machine that waits its real config, over its Talos API;<br/>they install and reboot; wait until the control planes run from their disks,<br/>and have their volumes]
   install --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> workers
   etcdq -- yes --> workers
