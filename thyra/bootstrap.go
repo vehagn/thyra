@@ -89,8 +89,13 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 		machines = strings.Join(names, ", ")
 	}
 
+	files := w.Path() + "/" + render.ClusterFile
+	if w.Has(workspace.ContextFile) { // a clone has none yet
+		files += " and .thyra/" + workspace.ContextFile
+	}
+
 	section("Settings")
-	hintf("from %s/cluster.yaml and .thyra/context.yaml; edit them to change these", w.Path())
+	hintf("Detected existing %s with config:", files)
 
 	for _, row := range [][2]string{
 		{"cluster", inv.Cluster.Name},
