@@ -491,6 +491,14 @@ booted "$spare"
 note "$last is back, with the settings it had"
 
 step "12. A machine leaves for good: thyra node remove $last"
+# DHCP may have given its address to another machine by then, which mustn't go in its place.
+OTHER=$(address "node-$first") yq -i '.spec.address = strenv(OTHER)' "$machines/$last.yaml"
+if run node remove "$last" --yes > "$WALK_DIR/moved.log" 2>&1; then
+  die "thyra node remove $last went on with node-$first's address"
+fi
+grep "another machine has its address" "$WALK_DIR/moved.log" || { cat "$WALK_DIR/moved.log"; die "the refusal didn't say why"; }
+git -C "$repo" checkout -q -- machineconfig
+in_cluster "$WALK_NODES"
 run node remove "$last" --yes
 # It switched itself off, and the VM's launcher starts whatever goes off.
 vm "$spare" poweroff
