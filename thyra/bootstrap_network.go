@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -104,7 +105,7 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, settled []*waitingMachin
 
 	switch {
 	case old != nil && previous.Spec.UUID == w.doc.Spec.UUID: // the same machine, on the same link
-		w.hw.address, w.hw.before = previous.Spec.Address, previous.Spec.Patches
+		w.hw.address, w.hw.before, w.hw.static = previous.Spec.Address, previous.Spec.Patches, nil
 
 		return nil
 	case old == nil && !b.inv.Spec.Network.Static():
@@ -186,6 +187,7 @@ func (b *bootstrapper) tryNetwork(ctx context.Context, w *waitingMachine) error 
 	s.succeed("%s", what)
 
 	w.doc.Spec.Address = doc.Spec.Address
+	w.tried, w.hw.links = append([]yaml.Node{}, slices.Concat(w.tried, w.hw.links)...), nil
 
 	return b.saveWaiting(w)
 }

@@ -311,7 +311,7 @@ func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 	}
 
 	section("Install")
-	hintf("%s machine gets its config, installs Talos, and reboots", plural(len(names), "The", "Each"))
+	hintf("%s machine gets its config, installs Talos, and reboots", plural(len(b.waiting), "The", "Each"))
 
 	return nil
 }

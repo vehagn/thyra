@@ -208,6 +208,15 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 	}
 
 	w.hw.links = nil
+	if nets != nil { // which may not be the ones of the last run
+		w.tried = nil
+	}
+
+	if w.hw.static == nil {
+		if err := w.moveLan(docs, main); err != nil {
+			return err
+		}
+	}
 
 	if s := w.hw.static; s != nil {
 		if kind := docs.kind(main); kind != netconfig.LinkKind {
@@ -227,7 +236,7 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 		return err
 	case nets != nil:
 		nets.subnets(subnets)
-	case len(b.inv.Machines)+len(settled) == 0 && previous == nil && len(w.doc.Spec.Patches) == 0: // nor an earlier run
+	case len(b.inv.Machines)+len(settled) == 0 && previous == nil && w.tried == nil: // nor an earlier run
 		if err := b.askLostSubnets(docs, main, subnets); err != nil {
 			return err
 		}
@@ -290,12 +299,61 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 	return nil
 }
 
+// moveLan has what a machine's own documents say of its main address written anew, where
+// common/ makes something else of the network by now. A static address goes to the bridge over
+// its port, or without the DHCP that other machines use there. DHCP goes to the bridge with the
+// document that every machine gets.
+func (w *waitingMachine) moveLan(docs linkDocs, main string) error {
+	var ports []string // of the bridge
+	if d := docs.find(main); d != nil {
+		ports = d.Links
+	}
+
+	s := w.static()
+	if s != nil {
+		moved := len(ports) == 0 || s.aliasName == main
+		noDHCP := slices.ContainsFunc(w.patches(), func(p yaml.Node) bool {
+			d := readNetPatch(&p)
+
+			return d.Kind == netconfig.DHCPv4Kind && d.Name == main && d.Patch == "delete"
+		})
+
+		if moved && (noDHCP || !docs.dhcp(main)) {
+			return nil
+		}
+
+		s.alias, s.mac, s.dns = s.aliasName, w.hw.lease.mac, nil // its DNS servers stay as they are
+	}
+
+	rest := []yaml.Node{}
+
+	for _, p := range w.patches() {
+		d := readNetPatch(&p)
+		moves := d.Kind == netconfig.DHCPv4Kind && slices.Contains(ports, d.Name) || s != nil && s.replaces(&p) && d.Kind != netconfig.ResolverKind
+
+		switch {
+		case !moves:
+			rest = append(rest, p)
+		case !isPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.address.String():
+			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see Networks in the README)", w.name(), d.Kind, d.Name)
+		}
+	}
+
+	if s != nil {
+		s.alias = main
+	}
+
+	w.hw.static, w.hw.before = s, rest
+
+	return nil
+}
+
 // askOwnAddress asks a machine's address on a link, with the host part of its main one as the
 // default.
 func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) (netip.Addr, error) {
 	check := func(v string) error { return checkHost(v, o.subnet, o.names) }
 
-	def := hostIn(o.subnet, w.hw.main().Addr()).String()
+	def := hostIn(o.subnet, w.main().Addr()).String()
 	if check(def) != nil {
 		def = ""
 	}

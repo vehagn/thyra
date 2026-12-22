@@ -4,9 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
@@ -215,6 +219,83 @@ func TestOwnDHCPOfARunningCluster(t *testing.T) {
 	l.sync()
 	wantNetworks(t, l.machines[0], "DHCP on br-lan", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44", "ceph, 10.10.10.101/24")
 	wantNetworks(t, l.machines[1], "DHCP on br-lan", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44", "ceph, 10.10.10.33/24")
+}
+
+// A machine's own documents for its network only change where those in common/ need it.
+func TestMoveLan(t *testing.T) {
+	const (
+		bridge = "{kind: BridgeConfig, name: br-lan, links: [lan]}"
+		dhcp   = "{kind: DHCPv4Config, name: lan}"
+		noDHCP = "{kind: DHCPv4Config, name: lan, $patch: delete}"
+		vlan   = "{kind: VLANConfig, name: mgmt, vlanID: 10, parent: lan}"
+		dns    = "{kind: ResolverConfig, nameservers: [{address: 192.0.2.1}]}"
+	)
+
+	on := func(kind, link string) string {
+		return "{kind: " + kind + ", name: " + link + ", addresses: [{address: 192.0.2.11/24}], routes: [{gateway: 192.0.2.1}]}"
+	}
+
+	for name, test := range map[string]struct {
+		common, main string
+		own          []string
+		keeps        []string // of its documents, or nil: all of them, and nothing moves
+		static       bool     // its address is written anew
+		err          string
+	}{
+		"an address to the bridge":        {common: bridge, main: "br-lan", own: []string{on("LinkConfig", "lan"), dns}, keeps: []string{"ResolverConfig"}, static: true},
+		"one by the kernel's name":        {common: bridge, main: "br-lan", own: []string{on("LinkConfig", "enp2s0")}, keeps: []string{}, static: true},
+		"one with an MTU":                 {common: bridge, main: "br-lan", own: []string{strings.Replace(on("LinkConfig", "lan"), ", ", ", mtu: 9000, ", 1)}, err: "more in it"},
+		"one that is there":               {common: bridge, main: "br-lan", own: []string{on("BridgeConfig", "br-lan"), dns}},
+		"without a bridge":                {main: "lan", own: []string{on("LinkConfig", "enp2s0"), dns}},
+		"where the others have DHCP":      {common: dhcp, main: "lan", own: []string{dns, on("LinkConfig", "lan")}, keeps: []string{"ResolverConfig"}, static: true},
+		"where they do, and it opted out": {common: dhcp, main: "lan", own: []string{on("LinkConfig", "lan"), noDHCP}},
+		"DHCP to the bridge":              {common: bridge, main: "br-lan", own: []string{dhcp, dns}, keeps: []string{"ResolverConfig"}},
+		"DHCP beside a VLAN":              {common: vlan, main: "mgmt", own: []string{dhcp, on("VLANConfig", "mgmt")}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			docs, err := decodeLinkDocs([]byte(test.common))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			own := make([]yaml.Node, len(test.own))
+			for i, p := range test.own {
+				if err := yaml.Unmarshal([]byte(p), &own[i]); err != nil {
+					t.Fatal(err)
+				}
+
+				own[i] = *own[i].Content[0]
+			}
+
+			w := &waitingMachine{doc: v1alpha1.NewMachine("node-1", v1alpha1.MachineSpec{Address: "192.0.2.11", Patches: own}), hw: &machineHardware{}}
+
+			err = w.moveLan(docs, test.main)
+			if test.err != "" {
+				if err == nil || !strings.Contains(err.Error(), test.err) {
+					t.Fatalf("err %v", err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := test.keeps
+			if want == nil {
+				want = patchNames(own)
+			}
+
+			if got := patchNames(w.patches()); !slices.Equal(got, want) {
+				t.Errorf("it keeps %q, want %q", got, want)
+			}
+
+			if s := w.hw.static; (s != nil) != test.static || s != nil && (s.linkName() != test.main || s.address.String() != "192.0.2.11/24" || s.gateway.String() != "192.0.2.1" || s.dns != nil) {
+				t.Errorf("its static address is %+v", s)
+			}
+		})
+	}
 }
 
 // An address that the control planes share already isn't asked for, and has to move with lan.

@@ -240,6 +240,64 @@ func TestNetworksAreTried(t *testing.T) {
 	wantNetworks(t, l.machines[0], "br-iot, bridge of iot", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44, 192.0.2.11/24", "ceph, 10.10.10.11/24", "iot, VLAN 30 on lan")
 }
 
+// The only machine of a cluster gets networks by starting over as well: a static address that it
+// had moves to the bridge. The run after one that stopped knows what the machine has tried, and
+// later ones leave its Machine as it is.
+func TestNetworksWhenStartingOver(t *testing.T) {
+	const mac = "with its MAC 00:1e:06:45:e1:44"
+
+	for name, test := range map[string]struct {
+		static bool
+		want   []string
+	}{
+		"DHCP":   {false, []string{"DHCP on br-lan", "br-iot, bridge of iot", "br-lan, bridge of lan, " + mac, "ceph, 10.10.10.101/24", "iot, VLAN 30 on lan"}},
+		"static": {true, []string{"br-iot, bridge of iot", "br-lan, bridge of lan, " + mac + ", 192.0.2.11/24", "ceph, 10.10.10.11/24", "iot, VLAN 30 on lan"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newCluster(t, test.static, 1, 1)
+			m := l.machines[0]
+			l.reset(m)
+
+			b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(theNetworks, []string{"", noExtension, noWatchdog, "n"})...)
+			b.o.advanced = true
+
+			if err := l.steps(b, nil); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
+				t.Fatalf("err %v", err)
+			}
+
+			b, err := l.run(nil, "y", commitCluster, noExtension, noWatchdog, wipe, commitMachines)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			l.wantInstalled()
+			wantNetworks(t, m, test.want...)
+
+			if got := b.inv.Cluster.Endpoint; got != "https://192.0.2.9:6443" {
+				t.Errorf("the endpoint is %s", got)
+			}
+
+			if test.static {
+				wantText(t, string(m.config), "gateway: 192.0.2.1\n", "nameservers:\n    - address: 192.0.2.1\n")
+			}
+
+			head := l.git("rev-parse", "HEAD")
+			l.reset(m)
+
+			if _, err := l.run(nil, noExtension, noWatchdog, wipe); err != nil {
+				t.Fatal(err)
+			}
+
+			l.wantInstalled()
+			wantNetworks(t, m, test.want...)
+
+			if got := l.git("rev-parse", "HEAD"); got != head {
+				t.Errorf("HEAD is %s, was %s:\n%s", got, head, l.git("show", "HEAD"))
+			}
+		})
+	}
+}
+
 // Where no other machine says which addresses the machines have on a network, that is asked.
 func TestNetworksWithoutMachines(t *testing.T) {
 	l := newLab(t, false, 1)
