@@ -73,18 +73,19 @@ look through the documents.
    to wait with ([Before a machine installs](#before-a-machine-installs)): it goes on
    running from its boot medium, with its disks as they were, and answers on its Talos API.
 4. It shows each machine's hardware: system, CPU, memory, Secure Boot, the disks with what
-   is on them, and the links. Then it asks what depends on that:
+   is on them, and the network ports. Then it asks what depends on that:
    - the disk to install on, by number, when the selector in `common/install.yaml` picks
      none of its disks, or several. A selector for the one you pick goes into that file, by
      model, so it holds for every machine built the same. When it doesn't hold for all of
      them, it goes into the `Machine` of the one that differs.
-   - on the first machine, names for the links (`lan`, `ceph`): `LinkAliasConfig`s by PCI
-     bus path in `common/links.yaml`. A port doesn't say which link it is, so where there
-     are several you can pull a cable out or plug one in: bootstrap says which link that
-     was, and asks its name. Leave the one in that the machine reaches Thyra by. If you do
-     pull that one, the machine stops answering until you plug it in again. Enter goes
-     through the list instead. It shows the switch and port each link is at, if the switch
-     announces itself (LLDP, with Talos 1.15 and later).
+   - on the first machine, what to call each network port (`lan`, `ceph`). Your configs then
+     say `lan` where Talos says `enp2s0`, on every machine built the same: the names are
+     `LinkAliasConfig`s by PCI bus path, in `common/links.yaml`. Where there are several
+     ports you can pull a cable out or plug one in: bootstrap says which port that was, and
+     asks its name. Leave the one in that the machine reaches Thyra by. If you do pull that
+     one, the machine stops answering until you plug it in again. Enter goes through the list
+     instead. It shows each port's speed and address, and the switch and port it is plugged
+     into, if the switch announces itself (LLDP, with Talos 1.15 and later).
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s

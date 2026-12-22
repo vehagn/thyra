@@ -122,7 +122,7 @@ func showHardware(hw *machineHardware) {
 	}
 
 	for i, l := range r.Links {
-		row(map[bool]string{true: "links", false: ""}[i == 0], describeLink(l, hw.lease.link == l.Name))
+		row(map[bool]string{true: "network", false: ""}[i == 0], describeLink(l, hw.lease.link == l.Name))
 	}
 
 	for _, n := range r.Notes {

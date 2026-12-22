@@ -87,6 +87,10 @@ func h5(t *testing.T) state.State {
 	heard.TypedSpec().Neighbors = []network.LLDPNeighborSpec{{ChassisID: "02:00:00:00:00:01", SystemName: "storage-switch", PortID: "0/3", PortDescription: "Port 3"}}
 	must(st.Create(ctx, heard))
 
+	at := network.NewAddressStatus(network.NamespaceName, "enp1s0/10.10.10.3/24")
+	at.TypedSpec().LinkName, at.TypedSpec().Address = "enp1s0", mustPrefix("10.10.10.3/24")
+	must(st.Create(ctx, at))
+
 	lo := network.NewLinkStatus(network.NamespaceName, "lo")
 	lo.TypedSpec().Type = nethelpers.LinkLoopbck
 	must(st.Create(ctx, lo))
@@ -115,7 +119,7 @@ func TestFromTalosHints(t *testing.T) {
 		}
 	}
 
-	if got, want := describeLink(rep.Links[0], false), "enp1s0  00:1e:06:45:e4:93, bus 0000:01:00.0, r8169, 10G, at storage-switch (Port 3)"; got != want {
+	if got, want := describeLink(rep.Links[0], false), "enp1s0  10G, 10.10.10.3/24, MAC 00:1e:06:45:e4:93, bus 0000:01:00.0, driver r8169, at storage-switch (Port 3)"; got != want {
 		t.Errorf("link %q, want %q", got, want)
 	}
 
@@ -394,7 +398,7 @@ func TestSuggestExtensions(t *testing.T) {
 }
 
 func TestCheckAlias(t *testing.T) {
-	for v, ok := range map[string]bool{"": true, "lan": true, "ceph-10g": true, "eth0": false, "enp1s0": false, "LAN": false, "averyveryverylongname": false, "lo": false} {
+	for v, ok := range map[string]bool{"": false, "lan": true, "ceph-10g": true, "eth0": false, "enp1s0": false, "LAN": false, "averyveryverylongname": false, "lo": false} {
 		if err := checkAlias(v, []string{"taken"}); (err == nil) != ok {
 			t.Errorf("checkAlias(%q): %v", v, err)
 		}

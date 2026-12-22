@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,28 +19,18 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 )
 
+// describeLink says what tells a network port from the others: what is plugged in first.
 func describeLink(l hardware.Link, reached bool) string {
-	s := l.Name + "  " + l.PermanentAddr
-
-	if l.BusPath != "" {
-		s += ", bus " + l.BusPath
+	facts := []string{l.Speed()}
+	if !l.LinkState {
+		facts[0] = "no cable"
 	}
 
-	if l.Driver != "" {
-		s += ", " + l.Driver
-	}
+	facts = append(facts, l.Addresses...)
+	facts = append(facts, prefixed("MAC ", l.PermanentAddr), prefixed("bus ", l.BusPath), prefixed("driver ", l.Driver),
+		prefixed("at ", strings.Join(l.Neighbours, " and ")))
 
-	switch sp := l.Speed(); {
-	case sp != "":
-		s += ", " + sp
-	case !l.LinkState:
-		s += ", no cable"
-	}
-
-	if len(l.Neighbours) > 0 {
-		s += ", at " + strings.Join(l.Neighbours, " and ")
-	}
-
+	s := l.Name + "  " + strings.Join(slices.DeleteFunc(facts, func(f string) bool { return f == "" }), ", ")
 	if reached {
 		s += ui.style(styleDim, "  (reached Thyra)")
 	}
@@ -49,12 +40,10 @@ func describeLink(l hardware.Link, reached bool) string {
 
 var aliasPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,14}$`)
 
-// checkAlias accepts a link name: empty (keep Talos's), or a short lower-case name that
-// can't be taken for a kernel's own (eth0, enp1s0) or another's (lo, br0).
+// checkAlias accepts a short lower-case name for a link that can't be taken for a kernel's own
+// (eth0, enp1s0) or another's (lo, br0).
 func checkAlias(v string, taken []string) error {
 	switch {
-	case v == "":
-		return nil
 	case !aliasPattern.MatchString(v):
 		return errors.New("lower case letters, digits, - and _, up to 15, starting with a letter")
 	case slices.Contains(taken, v):
@@ -86,7 +75,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		for alias, bus := range known {
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
-				warnf("%s has no link at bus %s, which %s names %s", name, bus, linksFile, alias)
+				warnf("%s has no network port at bus %s, which %s names %s", name, bus, linksFile, alias)
 
 				continue
 			}
@@ -138,10 +127,10 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 	var buf strings.Builder
 
-	buf.WriteString("# Names of your own for the machines' links, by where the NIC sits (its PCI bus\n")
+	buf.WriteString("# Names of your own for the machines' network ports, by where each sits (its PCI bus\n")
 	buf.WriteString("# path), so every machine built the same gets the same ones: use them in place of\n")
 	buf.WriteString("# Talos's names (enp1s0) in LinkConfig, VIPs and the like. Written by Thyra from\n")
-	buf.WriteString("# " + name + "'s hardware; a machine without a link here just doesn't get it.\n")
+	buf.WriteString("# " + name + "'s hardware; a machine without a port here just doesn't get the name.\n")
 
 	for i, l := range common {
 		if i > 0 {
@@ -155,7 +144,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return err
 	}
 
-	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d link name(s), by bus path", len(common)))
+	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d port name(s), by bus path", len(common)))
 
 	return nil
 }
@@ -169,26 +158,33 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	ask := func(l hardware.Link) error {
 		asked[l.Name] = true
 
-		taken, def := slices.Collect(maps.Values(hw.aliases)), ""
+		taken, def := slices.Collect(maps.Values(hw.aliases)), l.Name
 		if l.Name == hw.lease.link && !slices.Contains(taken, "lan") {
 			def = "lan"
 		}
 
-		answer, err := b.p.askValid("Name for "+describeLink(l, l.Name == hw.lease.link), def, func(v string) error {
-			return checkAlias(strings.TrimSpace(v), taken)
-		})
+		say("     Network port %s", describeLink(l, l.Name == hw.lease.link))
 
-		if alias := strings.TrimSpace(answer); err == nil && alias != "" {
-			hw.aliases[l.Name] = alias
+		name, err := b.p.askValid("What should this port be called? (e.g. lan, ceph)", def, func(v string) error {
+			if v == l.Name {
+				return nil
+			}
+
+			return checkAlias(v, taken)
+		})
+		if err == nil && name != l.Name {
+			hw.aliases[l.Name] = name
 		}
 
 		return err
 	}
 
-	hintf("name the links, as every machine like this one will have them (lan, ceph); empty keeps Talos's name")
+	section("%s's network ports", w.name())
+	hintf("give each a name of your own: your configs then say lan where Talos says %s, and every", cmp.Or(hw.lease.link, "enp1s0"))
+	hintf("machine built like this one has the same names. Enter takes the name in brackets")
 
 	if len(hw.report.Links) > 1 {
-		hintf("to see which port is which, pull a cable out or plug one in, but leave the one in that %s reaches Thyra by", w.name())
+		hintf("to see which port is which, pull a cable out or plug one in. Leave the one in that %s reaches Thyra by", w.name())
 
 		// As they are by now: a link takes a few seconds to come up.
 		if now, err := b.lookAgain(ctx, w); err == nil {
@@ -227,7 +223,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 // nextCable waits until a cable is pulled out of a link that wasn't asked about yet, or
 // plugged in there, and returns that link. It is nil once you press Enter instead.
 func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked map[string]bool) (*hardware.Link, error) {
-	question := promptLine("Pull a cable out, or plug one in", "Enter: name them from the list")
+	question := promptLine("Pull a cable out, or plug one in", "Enter: go through the list")
 	links, silent := w.hw.report.Links, 0
 
 	fmt.Fprint(b.p.out, question)

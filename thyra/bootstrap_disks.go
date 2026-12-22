@@ -88,7 +88,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	}
 
 	if len(matched) != 1 {
-		warnf("%s picks %s", expr, picks)
+		warnf("its install selector, %s, picks %s", expr, picks)
 	}
 
 	options := make([]choice, len(disks))

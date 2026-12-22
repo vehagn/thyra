@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -18,9 +19,8 @@ import (
 )
 
 // FromTalos reads a report from a Talos machine's API (SMBIOS, PCI devices, disks, links,
-// Secure Boot). A
-// device's driver is the one Talos's own kernel bound, so a device whose driver only an
-// extension brings has none here. What it can't read is left out, with a note.
+// Secure Boot). A device's driver is the one Talos's own kernel bound, so a device whose
+// driver only an extension brings has none here. What it can't read is left out, with a note.
 func FromTalos(ctx context.Context, st state.State, name string) (*Report, error) {
 	r := New(name)
 	r.Collected = Collected{At: time.Now().UTC(), OS: "Talos", Root: true}
@@ -126,9 +126,19 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 		})
 	}
 
+	at := func(name string) int { return slices.IndexFunc(r.Links, func(l Link) bool { return l.Name == name }) }
+
+	if addresses, err := safe.StateListAll[*network.AddressStatus](ctx, st); err == nil {
+		for a := range addresses.All() {
+			if i := at(a.TypedSpec().LinkName); i >= 0 && a.TypedSpec().Address.Addr().Is4() {
+				r.Links[i].Addresses = append(r.Links[i].Addresses, a.TypedSpec().Address.String())
+			}
+		}
+	}
+
 	if heard, err := safe.StateListAll[*network.LLDPNeighborStatus](ctx, st); err == nil { // not before Talos 1.15
 		for n := range heard.All() {
-			if i := slices.IndexFunc(r.Links, func(l Link) bool { return l.Name == n.Metadata().ID() }); i >= 0 {
+			if i := at(n.Metadata().ID()); i >= 0 {
 				for _, s := range n.TypedSpec().Neighbors {
 					r.Links[i].Neighbours = append(r.Links[i].Neighbours, fmt.Sprintf("%s (%s)", cmp.Or(s.SystemName, s.ChassisID), cmp.Or(s.PortDescription, s.PortID)))
 				}
@@ -182,7 +192,7 @@ func addNote(r *Report, format string, a ...any) {
 // Speed is a link's speed when it has a carrier: 10G, 2.5G, 100M; else "".
 func (l Link) Speed() string {
 	m := l.SpeedMegabits
-	if !l.LinkState || m <= 0 {
+	if !l.LinkState || m <= 0 || m == math.MaxUint32 { // the kernel's "unknown", as VMs have it
 		return ""
 	}
 

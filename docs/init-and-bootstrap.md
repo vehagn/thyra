@@ -164,20 +164,20 @@ flowchart TD
   set{Machines that wait and<br/>aren't settled yet?}
   set -- none --> own
   set -- some --> meet["give each a config to wait with: its network, those keys,<br/>and an install selector that matches no disk"]
-  meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, links]
+  meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, network ports]
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
   dk -- yes --> lk
   dk -- "no, with --yes" --> errdk[[error: every disk as it was]]
   dk -- no --> dkp[/Install on which disk? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
   dkp --> lk
   lk{common/links.yaml?}
-  lk -- no, on a terminal --> cab{More than one link<br/>not asked about yet?}
-  lk -- yes --> lkm[the machine's links get those names by bus path]
-  cab -- yes --> pull[/Pull a cable out, or plug one in<br/>Enter: name them from the list/]
-  pull -- a link lost its cable, or has one now --> nm[/a name for that link/] --> cab
+  lk -- no, on a terminal --> cab{More than one network port<br/>not asked about yet?}
+  lk -- yes --> lkm[the machine's ports get those names by bus path]
+  cab -- yes --> pull[/Pull a cable out, or plug one in<br/>Enter: go through the list/]
+  pull -- a port lost its cable, or has one now --> nm[/What should this port be called?/] --> cab
   pull -- "the machine stops answering:<br/>it was the cable that it reaches Thyra by" --> replug[wait until it is plugged in again] --> nm
   pull -- Enter --> lkn
-  cab -- "no" --> lkn[/a name for each link that is left, lan for the one that reached Thyra<br/>LinkAliasConfig by bus path into common/links.yaml/]
+  cab -- "no" --> lkn[/What should this port be called? for each that is left; Enter: lan for the one<br/>that reached Thyra, else Talos's name; LinkAliasConfig by bus path into common/links.yaml/]
   lkn --> ext
   lkm --> ext{Extensions the hardware wants<br/>and the schematic lacks?}
   ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]
