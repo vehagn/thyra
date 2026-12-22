@@ -31,8 +31,8 @@ Makes, in the folder's git checkout (git init or --clone first, when there is no
   infrastructure/tuppr/ with --tuppr and --flux-operator: tuppr, which upgrades Talos and
                         Kubernetes, and its TalosUpgrade and KubernetesUpgrade
 and the secrets: the Talos bundle, Thyra's admin token, a private CA for Thyra's
-certificate, and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed: edit
-cluster.yaml for your hardware, then run thyra bootstrap.
+certificate, and Secure Boot keys (--secure-boot). What exists is kept. Nothing is committed:
+look through <path>/, then run thyra bootstrap, which asks for what depends on the hardware.
 `
 
 func cmdInit(args []string) error {
@@ -52,10 +52,10 @@ func cmdInit(args []string) error {
 
 	if len(written) > 0 {
 		box("Next",
-			"1. Edit "+w.Path()+"/ for your hardware:",
-			"   · the schematic in cluster.yaml: extensions your NICs and CPU need",
-			"   · the install disk in common/install.yaml",
-			"2. Run `thyra bootstrap`: it commits, builds boot media and enrols",
+			"1. Look through "+w.Path()+"/. An extension the boot medium itself needs (firmware for",
+			"   a network card, say) goes into the schematic in cluster.yaml now",
+			"2. Run `thyra bootstrap`: it commits, builds boot media and enrols. It asks for the",
+			"   install disk and the rest once each machine has shown its hardware",
 		)
 	} else {
 		box("Next", "Run `thyra bootstrap`")

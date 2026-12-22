@@ -54,7 +54,7 @@ Edit the files to change them.
 clones one first, `--branch <name> --new-branch` starts a branch for it). It writes
 `machineconfig/cluster.yaml` and a set of plain Talos documents to start from, and keeps every
 secret in `.thyra/`, which git ignores. Nothing is committed yet: that is the moment to
-edit the documents for your hardware.
+look through the documents.
 
 `thyra bootstrap` then goes the rest of the way, saying what it does as it goes:
 
@@ -124,7 +124,7 @@ later changes are a commit, `thyra plan` and `thyra sync`.
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--tuppr` | let [tuppr](https://github.com/home-operations/tuppr) upgrade Talos and Kubernetes: [Upgrades](#upgrades) |
 | `--kubernetes-version` | the Kubernetes new machines get, written into `cluster.yaml` (default the one Thyra's Talos library ships) |
-| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk, whether control planes run workloads, and the CA's key type |
+| `--advanced` | ask, too, what is otherwise written with defaults: the Talos, extensions and Kubernetes versions, the architecture, NTP servers, the install disk (picked from each machine's own disks during the bootstrap, or by a selector you write), whether control planes run workloads, and the CA's key type |
 | `--ntp <servers>` | NTP servers for every machine, comma-separated, in `common/time.yaml` (default `time.cloudflare.com`) |
 | `--install-disk <selector>` | the disk machines install onto and wipe, a Talos CEL disk selector in `common/install.yaml` (default `disk.transport == "nvme"`). On a machine where it doesn't pick exactly one, bootstrap asks which disk; with `--yes` it stops |
 | `--control-plane-workloads=false` | keep ordinary pods off control planes: `controlplane/scheduling.yaml`, which drops their NoSchedule taint, is left out |

@@ -89,13 +89,13 @@ flowchart TD
   fq --> tq[/tuppr for Talos and Kubernetes upgrades? Y/n/]
   tq --> adv2{--advanced?}
   adv2 -- no --> write
-  adv2 -- yes --> advm[/NTP servers, comma-separated<br/>Install disk, a Talos CEL disk selector<br/>Control planes run workloads? Y/n<br/>CA key type: 1. ecdsa-p384, 2. ecdsa-p256, if no CA yet/]
+  adv2 -- yes --> advm[/NTP servers, comma-separated<br/>Install disk: 1. pick it from each machine's own disks,<br/>once bootstrap has read them default, 2. a Talos CEL disk selector<br/>Control planes run workloads? Y/n<br/>CA key type: 1. ecdsa-p384, 2. ecdsa-p256, if no CA yet/]
   advm -- "not a host or IP; a selector Talos refuses" --> advm
   advm --> write[write machineconfig/: cluster.yaml, common/,<br/>controlplane/, worker/, machines/;<br/>bootstrap/ for Cilium and Flux; tuppr's; zot's config and<br/>common/registry-cache.yaml]
   write --> sec
 
   sec[secrets in .thyra, each only if missing:<br/>Talos bundle, post-quantum if asked;<br/>admin token; private CA, P-384 or --key-type,<br/>and Thyra's certificate; Secure Boot keys]
-  sec --> next([Next: edit machineconfig/ for your hardware,<br/>then thyra bootstrap])
+  sec --> next([Next: thyra bootstrap, which asks for what depends<br/>on the hardware once it has read that])
 ```
 
 ## thyra bootstrap

@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bufio"
+	"io"
 	"strings"
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -87,5 +90,25 @@ func TestCELError(t *testing.T) {
 	err := checkDiskSelector("disk.size >")
 	if err == nil || strings.Contains(err.Error(), "<input>") || strings.Contains(err.Error(), "expecting") {
 		t.Errorf("want the gist of the CEL error: %v", err)
+	}
+}
+
+// With --advanced the install disk is picked from each machine's own, unless you write a
+// selector.
+func TestAskInstallDisk(t *testing.T) {
+	const small = `disk.transport == "nvme" && disk.size < 300u * GB`
+
+	for answers, want := range map[string]string{
+		"\n":                              scaffold.DefaultInstallDisk,
+		"pick\n":                          scaffold.DefaultInstallDisk,
+		"2\ndisk.colour\n" + small + "\n": small,
+	} {
+		o := bootstrapOptions{advanced: true, installDisk: scaffold.DefaultInstallDisk,
+			set: map[string]bool{"ntp": true, "control-plane-workloads": true, "key-type": true}}
+		p := &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}
+
+		if err := askAdvancedMachines(p, &workspace.Workspace{Root: t.TempDir()}, &o); err != nil || o.installDisk != want {
+			t.Errorf("%q: %s, %v; want %s", answers, o.installDisk, err, want)
+		}
 	}
 }

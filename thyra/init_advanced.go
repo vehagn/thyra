@@ -83,12 +83,22 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 	}
 
 	if !o.set["install-disk"] {
-		hintf("the install disk is wiped: match only the OS disk, never the boot medium or data disks,")
-		hintf(`e.g. disk.transport == "nvme" && disk.size < 300u * GB; %s lists a machine's disks`,
-			code("thyra hardware report"))
-
-		if o.installDisk, err = p.askValid("Install disk, a Talos disk selector", o.installDisk, checkDiskSelector); err != nil {
+		how, err := p.choose("Which disk do the machines install on", []choice{
+			{"pick", "one of its own, which bootstrap lists before it touches any; a machine with a single NVMe disk gets that one unasked"},
+			{"selector", "the one that a Talos disk selector of yours matches"},
+		}, "pick")
+		if err != nil {
 			return err
+		}
+
+		if how == "selector" {
+			hintf("the install disk is wiped: match only the OS disk, never the boot medium or data disks,")
+			hintf(`e.g. disk.transport == "nvme" && disk.size < 300u * GB; %s lists a machine's disks`,
+				code("thyra hardware report"))
+
+			if o.installDisk, err = p.askValid("Install disk, a Talos disk selector", o.installDisk, checkDiskSelector); err != nil {
+				return err
+			}
 		}
 	}
 
