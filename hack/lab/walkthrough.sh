@@ -8,13 +8,14 @@
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
-# user would do by hand and this does for them are editing files and powering machines on.
+# user would do by hand and this does for them are editing files, powering machines on,
+# answering what thyra bootstrap asks, and pulling a cable.
 #
 # The VMs have UEFI firmware in setup mode and a TPM (swtpm), so the boot ISO enrols the
 # Secure Boot keys the way real firmware does, and every node must report
 # `secureBoot: true` in the end.
 #
-# Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
+# Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3; the last one is the one
 # that joins later, so at least 2), WALK_SECUREBOOT
 # (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
@@ -23,8 +24,9 @@
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
 # tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
-# WALK_ADDRESSES (static, or dhcp: thyra init --addresses) and WALK_CONTROLPLANES (1, the
-# others being workers, or 3: thyra bootstrap --controlplanes).
+# WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
+# others being workers, or 3: thyra bootstrap --controlplanes) and WALK_CABLE (the one to
+# pull: net0, which a machine reaches Thyra by, or net1, its other link's).
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
 unset THYRA_WORKSPACE
@@ -37,8 +39,10 @@ WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
 if [ "$WALK_DISTRIBUTION" = talos ]; then
   WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-3}
+  WALK_CABLE=${WALK_CABLE:-net1}
 else
   WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
+  WALK_CABLE=${WALK_CABLE:-net0}
 fi
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
@@ -70,7 +74,8 @@ run() {
   (cd "$repo" && thyra "$@")
 }
 # start <name> <thyra arguments...>: the same, in the background, so that this script can power
-# the machines on which it waits for. What it says goes to <name>.log.
+# the machines on which it waits for. It runs on a terminal, where it asks what --yes leaves
+# out and reply answers. What it says goes to <name>.log.
 start() {
   local name=$1
   shift
@@ -78,17 +83,55 @@ start() {
   # set -e would end this subshell on a failure before it writes the exit code.
   (cd "$repo" || exit
    rc=0
-   nohup thyra "$@" > "$WALK_DIR/$name.log" 2>&1 || rc=$?
+   TERM=dumb nohup script -qefc "thyra $*" /dev/null < "$WALK_DIR/keyboard" > "$WALK_DIR/$name.log" 2>&1 || rc=$?
    echo "$rc" > "$WALK_DIR/$name.exit") &
   echo $! > "$WALK_DIR/$name.pid"
-  shown=0
+  shown=0 heard=0 cable=in
+}
+# reply <name>: answer what it asks, as a person at that terminal does. False if it asks
+# nothing now: a question is a line that hasn't ended.
+reply() {
+  local new="$WALK_DIR/$1.new" question answer=""
+  tail -c "+$((heard + 1))" "$WALK_DIR/$1.log" > "$new" 2> /dev/null || return 1
+  [ -n "$(tail -c 1 "$new")" ] || return 1
+  question=$(tail -n 1 "$new")
+  case $question in
+    # The VMs have none of the NVMe drives that thyra init's selector asks for.
+    "Which disk should Talos install on?"*) answer=vda ;;
+    # Asked twice where that is the cable the machine reaches Thyra by: then it goes back in.
+    "Pull a cable out"*)
+      if [ "$cable" = in ]; then cable=out; else cable=in; fi
+      pull "$cable"
+      answer=none ;;
+    "Name for "*"(reached Thyra)"*) ;; # lan
+    "Name for "*) answer=storage ;;
+    "Keep these settings"* | "Commit it?"* | "Static address for "* | "Its "*) ;;
+    "Push "* | "Wipe them?"*) answer=y ;;
+    # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
+    # watchdog runs out.
+    "Add "* | "Use it?"*) answer=n ;;
+    *": ") die "thyra $1 asks what this script has no answer to: $question" ;;
+    *) return 1 ;;
+  esac
+  heard=$((heard + $(wc -c < "$new")))
+  [ "$answer" = none ] || printf '%s\n' "$answer" >&"$keyboard"
+}
+# pull <in|out>: the first machine's cable WALK_CABLE, through its QEMU monitor.
+pull() {
+  local state=on
+  [ "$1" = in ] || state=off
+  # shellcheck disable=SC2016 # Perl's own variables
+  lab_sudo perl -MIO::Socket::UNIX -e 'my $m = IO::Socket::UNIX->new(shift) or die "$!\n";
+    print $m "@ARGV\n"; $m->shutdown(1); my @said = <$m>; die @said if grep { /^Error/ } @said' \
+    "$vms/$WALK_NAME-controlplane-1.monitor" set_link "$WALK_CABLE" "$state"
+  note "node-1: the cable of $WALK_CABLE is $1"
 }
 is_over() { [ -f "$WALK_DIR/$1.exit" ]; }
 # show <name>: what it has said since the last time.
 show() {
   local total
   total=$(wc -l < "$WALK_DIR/$1.log")
-  [ "$total" -le "$shown" ] || sed -n "$((shown + 1)),${total}p" "$WALK_DIR/$1.log" | sed 's/^/   | /'
+  [ "$total" -le "$shown" ] || sed -n "$((shown + 1)),${total}p" "$WALK_DIR/$1.log" | sed 's/^/   | /; s/\r$//'
   shown=$total
 }
 # until_it <name> <pattern>: wait until it says so.
@@ -97,7 +140,7 @@ until_it() {
   until grep -q "$2" "$WALK_DIR/$1.log" 2> /dev/null; do
     if is_over "$1"; then show "$1"; die "thyra $1 stopped early"; fi
     if [ $((SECONDS - start)) -ge 1800 ]; then show "$1"; die "thyra $1 is stuck: 30 minutes without '$2'"; fi
-    sleep 5
+    reply "$1" || sleep 5
   done
   show "$1"
 }
@@ -105,7 +148,7 @@ until_it() {
 finish() {
   local crashed died='process exited with error signal.*|QEMU failed to start: [^,]*$'
   until is_over "$1"; do
-    sleep 10
+    reply "$1" || sleep 5
     show "$1"
     # A VM whose QEMU died never asks: stop now rather than wait for as long as thyra does.
     crashed=$(lab_sudo grep -rlE --include='*.log' "$died" "$WALK_STATE" 2>/dev/null | head -1 || true)
@@ -155,7 +198,7 @@ fi
 
 [ "$(uname -s)" = Linux ] || die "the walkthrough needs Linux with KVM"
 [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable"
-for t in talosctl go crane yq jq git openssl kubectl curl; do require_tool "$t" "see README.md, Test lab"; done
+for t in talosctl go crane yq jq git openssl kubectl curl perl script; do require_tool "$t" "see README.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 require_container_cli
@@ -169,6 +212,8 @@ export XDG_CONFIG_HOME="$WALK_DIR/config"
 unset THYRA_REPO THYRA_DIR THYRA_PATH TALOS_REGISTRY
 export CONTAINER_CLI LAB_ARCH
 mkdir -p "$WALK_DIR" "$XDG_CONFIG_HOME"
+mkfifo "$WALK_DIR/keyboard"
+exec {keyboard}<> "$WALK_DIR/keyboard"
 
 step "1. Install the thyra CLI (here: built from this checkout; a release binary works the same)"
 mkdir -p "$WALK_DIR/bin"
@@ -209,7 +254,7 @@ if [ "$WALK_PQC" = true ]; then
   note "the Talos API CA is ML-DSA-65"
 fi
 
-step "4. Edit machineconfig/ for the hardware: schematic, serial numbers, install disk"
+step "4. Edit machineconfig/ for the hardware: schematic, serial numbers"
 # One extension and one kernel argument, so the walkthrough sees that boot media and the
 # installer carry what the schematic asks for. VMs have no serial number, and Talos would
 # wait 90 seconds for one before each ask: enrolment.serial false leaves it out.
@@ -218,8 +263,6 @@ yq -i '.spec.enrolment.serial = false |
   .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
-# The install disk: the VMs' OS disk is virtio.
-perl -pi -e 's|match: .*|match: disk.transport == "virtio"|' "$repo/machineconfig/common/install.yaml"
 # HeimdallOS has no Image Factory: its installer is the one thyra builds below.
 [ "$WALK_DISTRIBUTION" != talos ] || run talos schematic --register
 
@@ -246,7 +289,7 @@ fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
 note "(in the background here, so that this script can power the VMs on when the ISO is ready)"
-start bootstrap bootstrap --yes --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
+start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
 until_it bootstrap "== Boot $first machine"
 
 step "6. Power on $first machines with the ISO as their boot medium"
@@ -254,11 +297,13 @@ note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ]
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
 mkdir -p "$WALK_DIR/talosctl"
+# --with-iommu comes with a second NIC, net1, and --with-lldp has a switch announce itself on net0.
 (cd "$WALK_DIR/talosctl" && lab_sudo talosctl cluster create dev --name "$WALK_NAME" --state "$WALK_STATE" \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
   --iso-path "$repo/.thyra/iso/shared-$WALK_VERSION.iso" --skip-injecting-config --wait=false "${tpm[@]}" \
+  --with-iommu --with-lldp \
   --disk-driver virtio --disk 10240 \
   --extra-disks 1 --extra-disks-on-controlplanes --extra-disks-size 1024 --extra-disks-drivers mmc)
 # talosctl starts every VM at once. The last one is off again before its firmware is through.
@@ -306,6 +351,12 @@ in_cluster() {
 mapfile -t names < <(seq -f 'node-%g' "$first")
 settled bootstrap "${names[@]}"
 served "$first"
+# What came of the questions.
+said() { grep -q "$1" "$WALK_DIR/bootstrap.log" || die "thyra bootstrap didn't say '$1'"; }
+said "none of its disks"
+said "at switch.example.com (Ethernet test port)"
+if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra by"; else said "has lost its cable"; fi
+grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || die "common/install.yaml doesn't pick the disk that was asked about"
 
 step "7. One more machine: thyra node add $last"
 boots() { for n in "${names[@]}"; do talosctl -n "$(address "$n")" -e "$(address "$n")" read /proc/sys/kernel/random/boot_id; done; }
@@ -351,7 +402,7 @@ kubectl get nodes -o wide | sed 's/^/   /'
 
 # booted <address>: the machine there runs what cluster.yaml asks for.
 booted() {
-  local a=$1 sb cmdline ext ver
+  local a=$1 sb cmdline ext ver links
   sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
   cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
   ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
@@ -359,6 +410,8 @@ booted() {
   note "$a: $ver secureBoot=$sb extensions=$ext"
   [ "$ver" = "$WALK_VERSION" ] || die "$a runs $ver, not $WALK_DISTRIBUTION $WALK_VERSION"
   [ "$WALK_SECUREBOOT" != true ] || [ "$sb" = true ] || die "$a runs without Secure Boot"
+  links=$(talosctl -n "$a" -e "$a" get links -o json | jq -rs '[.[].spec.alias // empty] | sort | join(",")')
+  [ "$links" = lan,storage ] || die "$a has these names for its links, not lan and storage: $links"
   [[ "$cmdline" == *thyra.walkthrough=1* ]] || die "$a lacks the schematic's kernel argument: $cmdline"
   [[ ",$ext," == *,util-linux-tools,* ]] || die "$a lacks the schematic's extension: $ext"
 }
