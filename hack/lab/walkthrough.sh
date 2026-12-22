@@ -486,6 +486,14 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   done
   zot_holds "talos/installer-2" || die "zot doesn't hold the upgrade's installer"
   note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
+  # What zot's web UI shows: the installer is signed, by a key zot trusts.
+  repo2="talos/installer-2/$(cd "$repo" && thyra talos schematic --id)"
+  signatures=$(curl -fsS -G --noproxy '*' --cacert "$repo/.thyra/ca/ca.crt" \
+    -u "admin:$(cat "$repo/.thyra/zot/admin-password")" "https://$LAB_GATEWAY:$zot_port/v2/_zot/ext/search" \
+    --data-urlencode "query={ExpandedRepoInfo(repo:\"$repo2\"){Images{Tag IsSigned SignatureInfo{IsTrusted}}}}")
+  jq -e '.data.ExpandedRepoInfo.Images | length > 0 and all(.IsSigned and any(.SignatureInfo[]; .IsTrusted))' \
+    <<< "$signatures" > /dev/null || die "zot doesn't show the installer as signed with thyra's key: $signatures"
+  note "zot shows it as signed, with the key in .thyra/image-signing"
 fi
 
 if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then

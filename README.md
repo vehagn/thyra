@@ -159,6 +159,7 @@ later changes are a commit, `thyra plan` and `thyra sync`.
   admin-token            for Thyra's admin API
   ca/                    the private CA and Thyra's certificate
   secureboot/            Secure Boot signing keys: back them up
+  image-signing/         the key that signs the installers thyra builds, and cosign.pub that checks them
   registry-auth.yaml     logins the machines pull images with (thyra talos registry-login)
   zot/                   the registry cache: config, logins, certificate, data (thyra zot)
   nodes/<name>.token     enrolment tokens; iso/ the boot media that carry them
@@ -778,6 +779,46 @@ than the machines do. A `host:port` registry is taken to speak plain HTTP, and t
 machines then need a `RegistryMirrorConfig` saying so
 ([docs/secure-boot.md](docs/secure-boot.md) has one).
 
+#### Signed installers
+
+thyra signs every installer it builds, as [cosign](https://docs.sigstore.dev) does: the
+signature is an image of its own beside the installer, tagged `sha256-<digest>.sig`. The key
+is the cluster's, ECDSA P-256 like cosign's, made in `.thyra/image-signing/` with the first
+installer. Nothing goes to a public transparency log. This isn't Secure Boot, whose keys
+sign what is inside the image, for the firmware: this one says who pushed the image.
+
+```sh
+thyra talos sign        # sign the installers the registry has already, without a build
+cosign verify --key .thyra/image-signing/cosign.pub --insecure-ignore-tlog=true \
+  <installer>/<schematic id>:<version>
+```
+
+An installer the registry had before is only signed when you ask, since anyone who can push
+there may have made it. thyra also gives its [zot](#a-registry-cache-thyra-zot) the public
+key, and zot's web UI then shows the installer as signed, by a key it trusts. A zot set up
+before thyra signed anything needs `thyra zot up` and `thyra talos sign` once.
+
+The machines don't check signatures unless you tell them to, with a document such as
+`machineconfig/common/image-verification.yaml`:
+
+```yaml
+apiVersion: v1alpha1
+kind: ImageVerificationConfig
+rules:
+  - image: zot.example.com:5443/heimdallos/installer/*
+    publicKey:
+      certificate: |
+        (what is in .thyra/image-signing/cosign.pub)
+```
+
+Talos then refuses to install or upgrade from an installer there that this key didn't
+sign. Sign what is there first, and back the key up: with a new one, the machines need the
+new `cosign.pub` before they take another installer.
+
+Images zot caches from other registries keep their makers' signatures, but zot fetches a
+signature only when someone asks for it (`cosign verify`, Flux, or a Talos rule for that
+registry). Until then its web UI says "Not signed", whatever the registry it came from has.
+
 #### A private installer
 
 The installer's repository doesn't have to be public. `thyra talos registry-login <host>`
@@ -1175,7 +1216,8 @@ certificates the machines accept. A new CA means building the ISOs again.
 ### Secrets
 
 Nothing secret is committed: `.thyra/` holds the cluster's secrets bundle, Thyra's admin
-token, the node tokens, the private CA and the Secure Boot keys, and git ignores it.
+token, the node tokens, the private CA, the Secure Boot keys and the image signing key, and
+git ignores it.
 `thyra serve` only ever gets the sha256 of the admin token and of each node token.
 Registry logins for the machines (`registry-auth.yaml`) go with the bundle and are held
 in memory, like it. Back up the bundle, `ca/ca.key` and `secureboot/`: the cluster can't
@@ -1217,7 +1259,7 @@ the repository, the secrets or Thyra's URL.
 | `thyra node token\|iso\|flash <name>` | a machine's enrolment token, boot ISO, and writing it to a medium |
 | `thyra node reset <name>` | wipe a machine as `talosctl reset` does (drained and out of etcd first), and forget it in the state folder: [Resetting a machine](#resetting-a-machine) |
 | `thyra serve [--hold 12h]` | the server alone, to enrol machines by hand: it holds the secrets, hands machines in git their configs, and syncs the head |
-| `thyra talos schematic [--id] [--register]`, `keys`, `installer [--missing] [--machine <name>]` | the Image Factory schematic (`--register` registers every machine's); Secure Boot keys; our own installers, one per schematic |
+| `thyra talos schematic [--id] [--register]`, `keys`, `installer [--missing] [--machine <name>]`, `sign` | the Image Factory schematic (`--register` registers every machine's); Secure Boot keys; our own installers, one per schematic, [signed](#signed-installers); a signature for the ones the registry has already |
 | `thyra talos extensions list\|available\|add\|remove` | system extensions, for every machine or one (`--machine`): [System extensions](#system-extensions) |
 | `thyra zot up\|down\|status\|config\|bundle\|cluster` | a registry cache for the machines: [A registry cache](#a-registry-cache-thyra-zot) |
 | `thyra talos registry-login <host> [--user]` | keep a login the machines pull images with (a private installer, zot); `--user` shares it with every cluster |
