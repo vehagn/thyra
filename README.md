@@ -1075,6 +1075,15 @@ control plane. A machine in maintenance mode gets a config only through enrolmen
 never sends one over the unauthenticated maintenance API, so to install it again, boot it
 from its boot medium.
 
+The only control plane can't be replaced, since the cluster is on it. To start a new cluster
+there with the same settings, reset it and run bootstrap again. When it boots from its boot
+medium, it gets the config that git has for it, without a question about its hardware:
+
+```
+thyra node reset node-1 --graceful=false --reboot
+thyra bootstrap                               # 0 more machines
+```
+
 ## Running Thyra
 
 `thyra bootstrap`, `thyra node add` and `thyra node replace` run Thyra for as long as they

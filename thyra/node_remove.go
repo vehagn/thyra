@@ -147,7 +147,7 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 
 	if isControlPlane(m) {
 		if len(l.rest.ControlPlaneAddresses()) == 0 {
-			return nil, nil, fmt.Errorf("%s is the only control plane: without it there is no cluster (thyra node reset %s --graceful=false wipes it)", name, name)
+			return nil, nil, fmt.Errorf("%s is the only control plane: without it there is no cluster (thyra node reset %s --graceful=false --reboot wipes it, and thyra bootstrap then starts a new cluster on it)", name, name)
 		}
 
 		// Everything that talks to Kubernetes would lose it, this command first.
@@ -322,25 +322,30 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 		return fmt.Errorf("reset %s: %w", name, err)
 	}
 
-	silent := 0
-
-	err := poll(ctx, name+" stops, wipes its disk and "+b.wiped(), b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second),
-		func(ctx context.Context) (bool, error) {
-			if _, err := l.node.Version(ctx); err != nil {
-				silent++
-
-				return silent == 3, err
-			}
-
-			silent = 0
-
-			return false, errors.New("it still answers")
-		})
+	err := stops(ctx, l.node, name+" stops, wipes its disk and "+b.wiped(), b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second))
 	if err != nil {
 		return fmt.Errorf("%w (its console says why, and so does talosctl dmesg; thyra node reset %s --graceful=false wipes it as it is)", err, name)
 	}
 
 	return nil
+}
+
+// stops waits until a machine that Talos resets has stopped answering: until then it passes
+// for installed.
+func stops(ctx context.Context, node rollout.Node, what string, timeout, every time.Duration) error {
+	silent := 0
+
+	return poll(ctx, what, timeout, every, func(ctx context.Context) (bool, error) {
+		if _, err := node.Version(ctx); err != nil {
+			silent++
+
+			return silent == 3, err
+		}
+
+		silent = 0
+
+		return false, errors.New("it still answers")
+	})
 }
 
 // leaveEtcd takes the machine out of etcd through another control plane, unless it left by

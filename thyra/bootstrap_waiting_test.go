@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -8,8 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/client-go/kubernetes/fake"
+
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
+	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -119,6 +125,46 @@ func TestBootstrapHandsOverLater(t *testing.T) {
 
 			l.wantInstalled()
 		})
+	}
+}
+
+// The only control plane can't be replaced. Reset, it is where the next bootstrap starts a
+// new cluster, with the Machine it has in git and nothing to ask.
+func TestBootstrapStartsOver(t *testing.T) {
+	l := newCluster(t, true, 1, 1)
+	head, m := l.git("rev-parse", "HEAD"), l.machines[0]
+
+	// What thyra node reset node-1 --graceful=false --reboot does. The cluster is on that disk.
+	dir, err := state.Open(filepath.Join(l.dir, ".thyra", workspace.StateDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := forgetMachine(&clusterCommand{planner: &plan.Planner{State: dir}}, "node-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	l.kube, l.etcd = fake.NewClientset(), nil
+
+	if err := (&labNode{l: l, address: m.address}).Reset(context.Background(), rollout.ResetOptions{WipeMode: "all", Reboot: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := l.run(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.record(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantInstalled()
+	l.wantNodes([]string{"node-1"}, []string{"node-1"})
+	l.wantPlan(map[string]string{"node-1": plan.ActionNone})
+
+	if got := l.git("rev-parse", "HEAD"); got != head || m.address != "192.0.2.11" {
+		t.Errorf("HEAD is %s, was %s; node-1 is at %s", got, head, m.address)
 	}
 }
 

@@ -27,7 +27,7 @@ bundle, and forgotten by this state folder: the next plan installs it again.
     from its disk into maintenance mode, and --wait waits for that
   · --wipe-mode user-disks --user-disks-to-wipe /dev/sdb wipes only other disks
   · --graceful=false when draining or leaving etcd can't work: a broken cluster, or the
-    last control plane`
+    last control plane. With --reboot, thyra bootstrap then starts a new cluster on it`
 
 // cmdNodeReset wipes one machine with Talos's reset, as topf reset and talosctl reset do.
 func cmdNodeReset(args []string) error {
@@ -39,7 +39,7 @@ func cmdNodeReset(args []string) error {
 	graceful := fs.Bool("graceful", true, "drain the node and leave etcd first")
 	reboot := fs.Bool("reboot", false, "reboot after the wipe instead of shutting down")
 	wait := fs.Bool("wait", false, "reboot, then wait until the machine is in maintenance mode")
-	timeout := fs.Duration("timeout", 15*time.Minute, "how long --wait waits")
+	timeout := fs.Duration("timeout", 15*time.Minute, "how long the machine may take to stop, and with --wait to be in maintenance mode")
 	yes := fs.Bool("yes", false, "don't ask")
 
 	pos, err := parseArgs(fs, args)
@@ -152,6 +152,10 @@ func cmdNodeReset(args []string) error {
 
 	if err := forgetMachine(c, name); err != nil {
 		return err
+	}
+
+	if err := stops(ctx, node, name+" stops and is wiped", *timeout, 5*time.Second); err != nil {
+		return fmt.Errorf("%w (its console says why, and so does talosctl dmesg)", err)
 	}
 
 	if *wait {
