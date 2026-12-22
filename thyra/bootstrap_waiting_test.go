@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -138,9 +139,16 @@ func (l *lab) reset(m *bootedMachine) {
 		l.t.Fatal(err)
 	}
 
-	if err := forgetMachine(&clusterCommand{planner: &plan.Planner{State: dir}}, m.name); err != nil {
+	if _, err := dir.Forget(m.name); err != nil {
 		l.t.Fatal(err)
 	}
+
+	l.wipe(m)
+}
+
+// wipe is reset from the boot menu of the machine's ISO, which Thyra learns nothing of.
+func (l *lab) wipe(m *bootedMachine) {
+	l.t.Helper()
 
 	l.kube, l.etcd = fake.NewClientset(), nil
 
@@ -172,6 +180,50 @@ func TestBootstrapStartsOver(t *testing.T) {
 
 	if got := l.git("rev-parse", "HEAD"); got != head || m.address != "192.0.2.11" {
 		t.Errorf("HEAD is %s, was %s; node-1 is at %s", got, head, m.address)
+	}
+}
+
+// Thyra still knows a machine that was wiped from its ISO's boot menu as it was before, whether
+// you take it out of git or not. Once a bootstrap has installed it again, with another schematic
+// here, nothing is left to do for a sync.
+func TestBootstrapAfterAWipeFromTheBootMenu(t *testing.T) {
+	for _, listed := range []bool{true, false} {
+		t.Run(fmt.Sprintf("in git: %t", listed), func(t *testing.T) {
+			l := newCluster(t, true, 1, 1)
+			l.wipe(l.machines[0])
+
+			var answers []string
+
+			if listed {
+				b := l.bootstrapper("thyra bootstrap", "") // it's just turned off
+				if err := b.reload(); err != nil {
+					t.Fatal(err)
+				}
+
+				if names, err := b.comeBack(context.Background(), nil, true); err != nil || len(names) > 0 {
+					t.Fatalf("%v comes back without a yes: %v", names, err)
+				}
+
+				answers = []string{"y"}
+			} else {
+				l.git("rm", "-q", "machineconfig/machines/node-1.yaml")
+				l.git("commit", "-qm", "start over")
+
+				answers = []string{"192.0.2.11/24", "", ""}
+			}
+
+			b, err := l.run([]string{"node-1"}, append(answers, everyExtension, noWatchdog, wipe, commitMachines)...)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := b.record(context.Background(), nil); err != nil {
+				t.Fatal(err)
+			}
+
+			l.wantInstalled()
+			l.wantPlan(map[string]string{"node-1": plan.ActionNone})
+		})
 	}
 }
 
