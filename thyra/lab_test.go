@@ -352,7 +352,7 @@ func (l *lab) look(_ context.Context, keys *secrets.Bundle, name, address string
 		return nil, err
 	}
 
-	rep.Disks = m.disks
+	rep.Disks, rep.Watchdogs = m.disks, []hardware.Watchdog{{Device: "/dev/watchdog0", Identity: "wdat_wdt"}}
 
 	return &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{
 		link: "enp2s0", mac: "00:1e:06:45:e1:44", address: netip.MustParsePrefix(address + "/24"), gateway: netip.MustParseAddr("192.0.2.1"),

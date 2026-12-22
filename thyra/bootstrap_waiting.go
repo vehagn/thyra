@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"os"
@@ -674,6 +675,8 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 		return nil, errors.New("it shows no disk")
 	}
 
+	rep.Watchdogs = readWatchdogs(ctx, c)
+
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
 
 	if ip, err := netip.ParseAddr(address); err == nil {
@@ -683,6 +686,26 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 
 	return hw, nil
+}
+
+// readWatchdogs asks a machine for its hardware watchdogs. Talos has loaded their drivers by
+// itself, the same ones while the machine waits as when it is installed.
+func readWatchdogs(ctx context.Context, c *talosclient.Client) (found []hardware.Watchdog) {
+	for i := 0; ; i++ {
+		r, err := c.Read(ctx, fmt.Sprintf("/sys/class/watchdog/watchdog%d/identity", i))
+		if err != nil {
+			return found
+		}
+
+		identity, err := io.ReadAll(r)
+		r.Close()
+
+		if err != nil { // there is no such file
+			return found
+		}
+
+		found = append(found, hardware.Watchdog{Device: fmt.Sprintf("/dev/watchdog%d", i), Identity: strings.TrimSpace(string(identity))})
+	}
 }
 
 // applyConfig gives a machine a config, which it takes on without a reboot.

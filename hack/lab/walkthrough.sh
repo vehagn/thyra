@@ -109,7 +109,7 @@ reply() {
     "Push "* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.
-    "Add "* | "Use it?"*) answer=n ;;
+    "Add "* | "Use the hardware watchdog?"*) answer=n ;;
     *": ") die "thyra $1 asks what this script has no answer to: $question" ;;
     *) return 1 ;;
   esac
@@ -359,6 +359,7 @@ served "$first"
 said() { grep -q "$1" "$WALK_DIR/bootstrap.log" || die "thyra bootstrap didn't say '$1'"; }
 said "Install on which disk?"
 said "at switch.example.com (Ethernet test port)"
+said "node-1 has one (i6300ESB timer)" # the watchdog that talosctl gives its VMs
 if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra by"; else said "has lost its cable"; fi
 grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || die "common/install.yaml doesn't pick the disk that was asked about"
 

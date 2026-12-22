@@ -182,9 +182,9 @@ flowchart TD
   lkm --> ext{Extensions the hardware wants<br/>and the schematic lacks?}
   ext -- yes, on a terminal --> exta[/Add them? default yes; every machine of a new cluster wants it: cluster.yaml,<br/>else only those machines: Machine spec.extensions/]
   ext -- no --> wd
-  exta --> wd{common/watchdog.yaml?}
-  wd -- no, on a terminal --> wda[/Use the hardware watchdog? default yes/]
-  wd -- yes --> st
+  exta --> wd{A new cluster without common/watchdog.yaml,<br/>and a machine with a hardware watchdog?}
+  wd -- yes, on a terminal --> wda[/Use the hardware watchdog? default yes/]
+  wd -- "no; it says where it found none" --> st
   wda --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read from Talos;<br/>asked again until valid; into its Machine/]
   sta --> wipe

@@ -96,7 +96,8 @@ look through the documents.
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s
      `spec.extensions`.
-   - whether to use the hardware watchdog (`common/watchdog.yaml`).
+   - whether to use the hardware watchdog, where a machine has one:
+     [A hardware watchdog](#a-hardware-watchdog).
    - with `--addresses static`, each machine's address, gateway and DNS servers:
      [Addresses](#addresses-dhcp-or-static).
 
@@ -490,6 +491,22 @@ not in `machines/` yet is checked as `--role` (controlplane by default) in `--cl
 
 Serial numbers and MACs are in the report: keep reports out of a public repository if
 that matters to you.
+
+### A hardware watchdog
+
+A watchdog on the board restarts a machine that hangs so hard that nothing else can: Talos
+pings it, and after a minute without a ping it resets the board. Bootstrap looks for one on
+each machine while that waits, names what it finds, and asks whether to use it. When it finds
+none, the watchdog may be turned off in the firmware (on Intel boards the setting is often
+called TCO timer). In a cluster that runs already, turn it on there, add this as
+`common/watchdog.yaml`, commit it and run `thyra sync`:
+
+```yaml
+apiVersion: v1alpha1
+kind: WatchdogTimerConfig
+device: /dev/watchdog0
+timeout: 1m
+```
 
 ## Rendering
 

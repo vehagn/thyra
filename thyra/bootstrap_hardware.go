@@ -371,37 +371,42 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	return nil
 }
 
-// suggestWatchdog offers a new cluster the hardware watchdog: Talos then pings it, and the
-// firmware resets a machine that hangs hard (kernel lockup, no more pings).
+// suggestWatchdog offers a new cluster the hardware watchdog, if its machines have one: Talos
+// then pings it, and it resets a machine that hangs hard (kernel lockup, no more pings).
 func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 	file := filepath.Join(b.w.ClusterDir(), watchdogFile)
-	x86 := func(w *waitingMachine) bool { return w.hw.report.CPU.Vendor != "" }
-
-	if fileExists(file) || len(b.inv.Machines) > 0 || !b.p.interactive() || !slices.ContainsFunc(machines, x86) {
+	if fileExists(file) || len(b.inv.Machines) > 0 || !b.p.interactive() {
 		return nil
 	}
 
-	section("Watchdog")
-	hintf("a hardware watchdog resets a machine that hangs; most x86 boards have one (ACPI WDAT,")
-	hintf("or Intel's TCO timer: turn it on in the firmware if it has the setting)")
+	section("Hardware watchdog")
 
-	ok, err := b.p.yesNo("Use it? Talos pings /dev/watchdog0 and the board resets after a minute without", true)
+	var without []string
+
+	for _, w := range machines {
+		if found := w.hw.report.Watchdogs; len(found) > 0 {
+			okf("%s has one (%s)", ui.style(styleBold, w.name()), found[0].Identity)
+		} else {
+			without = append(without, w.name())
+		}
+	}
+
+	if len(without) > 0 {
+		infof("Found none on %s. It may be turned off in the firmware (on Intel boards: TCO timer)", strings.Join(without, ", "))
+	}
+
+	if len(without) == len(machines) {
+		return nil
+	}
+
+	ok, err := b.p.yesNo("Use the hardware watchdog? (It restarts a machine that hangs for a minute)", true)
 	if err != nil || !ok {
 		return err
 	}
 
-	const doc = `# The hardware watchdog: Talos pings it, and the board resets a machine that stops
-# (a kernel lockup) after the timeout. wdat_wdt drives an ACPI WDAT watchdog, iTCO_wdt
-# Intel's TCO timer; whichever the board has becomes /dev/watchdog0 (with both, the
-# kernel takes WDAT). A board with neither: delete this file.
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: wdat_wdt
----
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: iTCO_wdt
----
+	const doc = `# The hardware watchdog: Talos pings it, and it restarts a machine whose pings stop for
+# as long as the timeout (a kernel lockup). Talos loads the driver by itself. A machine
+# without a watchdog runs on, with an error about this in its log.
 apiVersion: v1alpha1
 kind: WatchdogTimerConfig
 device: /dev/watchdog0
@@ -412,7 +417,7 @@ timeout: 1m
 		return err
 	}
 
-	item(filepath.Join(b.w.Path(), watchdogFile), "wdat_wdt, iTCO_wdt, /dev/watchdog0, 1m")
+	item(filepath.Join(b.w.Path(), watchdogFile), "/dev/watchdog0, 1m")
 
 	return nil
 }

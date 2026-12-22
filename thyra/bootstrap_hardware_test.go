@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -12,9 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
@@ -392,6 +395,57 @@ func TestSuggestExtensions(t *testing.T) {
 				if !slices.Equal(w.hw.extensions, c.own[i]) {
 					t.Errorf("%s: %v, want %v", w.name(), w.hw.extensions, c.own[i])
 				}
+			}
+		})
+	}
+}
+
+// Bootstrap asks about the watchdog only where it found one, and Talos takes what it writes.
+func TestSuggestWatchdog(t *testing.T) {
+	for name, c := range map[string]struct {
+		has     [2]bool
+		answers string
+		says    string
+		writes  bool
+	}{
+		"each has one": {[2]bool{true, true}, "\n", "node-2 has one (wdat_wdt)", true},
+		"one has one":  {[2]bool{true, false}, "y\n", "Found none on node-2.", true},
+		"no":           {[2]bool{true, true}, "n\n", "node-1 has one (wdat_wdt)", false},
+		"none has one": {[2]bool{}, "", "Found none on node-1, node-2.", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			out := captureUI(t)
+			b := testHome(t, c.answers)
+
+			for i, role := range []string{render.RoleControlPlane, render.RoleWorker} {
+				if w := b.waitingH5(t, fmt.Sprintf("node-%d", i+1), role); c.has[i] {
+					w.hw.report.Watchdogs = []hardware.Watchdog{{Device: "/dev/watchdog0", Identity: "wdat_wdt"}}
+				}
+			}
+
+			if err := b.suggestWatchdog(b.waiting); err != nil {
+				t.Fatal(err)
+			}
+
+			if !strings.Contains(out.String(), c.says) {
+				t.Errorf("no %q in\n%s", c.says, out)
+			}
+
+			if fileExists(filepath.Join(b.w.ClusterDir(), watchdogFile)) != c.writes {
+				t.Fatalf("%s written: %v, want %v", watchdogFile, !c.writes, c.writes)
+			}
+
+			if !c.writes {
+				return
+			}
+
+			cfg, err := configloader.NewFromBytes([]byte(b.read(t, watchdogFile)))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if wd := cfg.Runtime().WatchdogTimer(); wd == nil || wd.Device() != "/dev/watchdog0" || wd.Timeout() != time.Minute {
+				t.Errorf("the watchdog Talos reads from it: %+v", wd)
 			}
 		})
 	}
