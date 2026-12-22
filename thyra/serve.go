@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -105,7 +106,6 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	}
 
 	httpServer := &http.Server{
-		Addr:              *listen,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -139,17 +139,26 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		httpServer.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: certs.GetCertificate}
 	}
 
+	l, err := net.Listen("tcp", *listen)
+	if err != nil {
+		return err
+	}
+
 	errCh := make(chan error, 1)
 
-	go func() {
-		log.Info("listening", "addr", *listen, "tls", *tlsMode)
+	if httpServer.TLSConfig != nil {
+		api, sent := split(l, log)
 
-		if httpServer.TLSConfig != nil {
-			errCh <- httpServer.ListenAndServeTLS("", "")
-		} else {
-			errCh <- httpServer.ListenAndServe()
-		}
-	}()
+		reports := newReports(srv.store, log)
+		defer reports.Stop()
+
+		go func() { _ = reports.Serve(sent) }()
+		go func() { errCh <- httpServer.ServeTLS(api, "", "") }()
+	} else {
+		go func() { errCh <- httpServer.Serve(l) }()
+	}
+
+	log.Info("listening", "addr", *listen, "tls", *tlsMode)
 
 	select {
 	case err := <-errCh:

@@ -74,10 +74,11 @@ look through the documents.
    boot from them. Each one asks Thyra for its config, presenting its token, and gets one
    to wait with ([Before a machine installs](#before-a-machine-installs)): it goes on
    running from its boot medium, with its disks as they were, and answers on its Talos API.
-   One with an old Talos on a disk stops before it asks, and says so on its own screen only:
-   after two minutes without a machine, bootstrap explains that. Restart it and choose
-   *Reset system disk* in the ISO's boot menu (*Reset Talos installation* on a machine
-   without UEFI), which wipes the disk with the old install.
+   One with an old Talos on a disk stops before it asks. Bootstrap says so, with its address.
+   Restart it and choose *Reset system disk* in the ISO's boot menu (*Reset Talos
+   installation* on a machine without UEFI), which wipes the disk with the old install. With
+   an ISO from an older Thyra only the machine's own screen says it: bootstrap explains that
+   after two minutes without a machine.
 4. It shows each machine's hardware: system, CPU, memory, Secure Boot, the disks with what
    is on them, and the network ports. Then it asks what depends on that:
    - the disk to install on, by number, when the selector in `common/install.yaml` picks
@@ -549,8 +550,8 @@ the same way.
 ## Enrolment
 
 A new machine boots a Talos ISO from its boot medium: whatever it boots first, such as
-a USB stick, an SD card or an eMMC. The ISO carries one kernel argument, which points
-Talos at Thyra with a token only that machine knows:
+a USB stick, an SD card or an eMMC. The ISO carries a kernel argument that points Talos at
+Thyra with a token only that machine knows:
 
 ```
 talos.config=https://thyra.example.com:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
@@ -560,6 +561,10 @@ Talos fills in the variables. The serial number and MAC are only shown, for you 
 compare with the machine in front of you. A machine without a serial number (most
 VMs) makes Talos wait 90 seconds for one before each ask; `thyra machines` says so, and
 `spec.enrolment.serial: false` in the Cluster builds ISOs that don't ask for it.
+
+Another one, `talos.events.sink=thyra.example.com:8443`, has Talos tell Thyra what it does
+while it boots. A machine that has Talos on a disk already stops before it asks for
+anything, and this way `thyra bootstrap` and `thyra machines` can say so.
 
 ```mermaid
 sequenceDiagram
@@ -1331,9 +1336,10 @@ install disk among it, and pulls a cable to tell the NICs apart. A third machine
 named the disk it wipes, and each must have installed once. Then every node must
 report `secureBoot: true` and run the schematic's extension and kernel argument; a second
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
-upgrade to a second signed installer too. In the end `thyra node replace --reboot` installs
+upgrade to a second signed installer too. Then `thyra node replace --reboot` installs
 the third machine again, which must come back with the settings it had, and `thyra node
-remove` takes it out. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
+remove` takes it out. In the end the first machine starts from its boot medium though Talos is
+on its disk, and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
 runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP,
 and once on HeimdallOS with one control plane and two workers, Cilium and static addresses
@@ -1363,6 +1369,12 @@ What each secret lets its holder do, and what Thyra doesn't protect against:
 - `GET /v1/config` is open to the network by design and isn't rate limited. The token is
   256 bits, so guessing isn't the worry; filling the machine table (256 entries, pending
   ones evicted first) is only a nuisance, and it lasts only while `thyra serve` runs.
+- **What a machine tells Thyra while it boots** travels in clear text, since Talos can't
+  encrypt it, and Thyra can't check who sends it. It can only make Thyra say that the
+  machine at the sender's address stopped. If a machine can't get its config for three hours,
+  Talos would also send the URL it tried, with its token. Thyra prevents that: it lets a
+  machine go on with what it sends only once that has its config. Somebody who takes over
+  Thyra's address for those three hours would still get the token.
 - An `http` gate fetches a URL from wherever Thyra runs. Gates come from the same commits,
   so that is as trusted as the rest of `machineconfig/`.
 

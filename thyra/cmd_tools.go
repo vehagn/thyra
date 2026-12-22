@@ -411,6 +411,16 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		out = isoPath(w, name, spec.Talos.Version)
 	}
 
+	// Not one of its inputs: an ISO without it works too, and may be on a boot medium already.
+	inputs := isoInputs(w, b)
+
+	sink, err := reportsTo(enrolURL)
+	if err != nil {
+		return "", err
+	}
+
+	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink)
+
 	file, err := runImager(ctx, b, fmt.Sprintf("Building %s's boot ISO", name))
 	if err != nil {
 		return "", err
@@ -424,7 +434,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return "", err
 	}
 
-	if err := os.WriteFile(out+".inputs", []byte(isoInputs(w, b)+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(out+".inputs", []byte(inputs+"\n"), 0o600); err != nil {
 		return "", err
 	}
 

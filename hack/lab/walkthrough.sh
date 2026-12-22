@@ -3,8 +3,9 @@
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
 # repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
 # add). Next come a later change (thyra sync) and an upgrade to a second signed installer,
-# kept in zot itself. In the end the last machine is installed again (thyra node replace),
-# and leaves for good (thyra node remove).
+# kept in zot itself. Then the last machine is installed again (thyra node replace), and
+# leaves for good (thyra node remove). In the end one starts from its boot medium though it is
+# installed.
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -436,30 +437,6 @@ if [ "$own_installer" = true ]; then
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
 fi
 
-step "Rewrite a boot medium in place: thyra node flash --in-place"
-note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
-a1=$(address node-1)
-mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
-[ -n "$mmc" ] || die "node-1 has no mmc disk"
-# A blank disk is only written when named; the second run finds the ISO by itself.
-(cd "$repo" && thyra node flash node-1 --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
-(cd "$repo" && thyra node flash node-1 --in-place --confirm "$mmc" 2>&1 | sed 's/^/   | /')
-vols=$(talosctl -n "$a1" -e "$a1" get discoveredvolumes -o json)
-jq -e --arg d "/dev/$mmc" 'select(.spec.dev_path == $d and .spec.name == "iso9660")' <<<"$vols" > /dev/null \
-  || die "node-1's $mmc holds no ISO after thyra node flash --in-place"
-! kubectl -n kube-system get pods -l app.kubernetes.io/name=thyra-flash -o name | grep -q . \
-  || die "thyra node flash left its pod behind"
-# It refuses the system disk.
-sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
-if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
-  die "thyra node flash --in-place wrote the system disk $sys"
-fi
-grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
-note "node-1's $mmc holds its ISO; the system disk $sys was refused"
-# The VMs' firmware takes an SD card before the disk: blank again, or node-1's next reboot
-# starts the ISO, which stops there because Talos is installed.
-talosctl -n "$a1" -e "$a1" wipe disk "$mmc"
-
 step "A second thyra bootstrap finds everything done and changes nothing"
 before=$(cd "$repo" && git rev-parse HEAD)
 (cd "$repo" && thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 10m 2>&1 | sed 's/^/   | /')
@@ -478,6 +455,7 @@ yq -i '.spec.patches += [{"apiVersion": "v1alpha1", "kind": "SysctlConfig", "par
 commit "walkthrough: a sysctl, and one for node-1 alone"
 run plan
 run sync
+a1=$(address node-1)
 for a in "${addrs[@]}"; do
   v=$(talosctl -n "$a" -e "$a" read /proc/sys/net/ipv4/tcp_keepalive_time)
   [ "$v" = 601 ] || die "$a has tcp_keepalive_time=$v, not 601"
@@ -565,6 +543,43 @@ vm "$spare" poweroff
 in_cluster "$first"
 [ "$(cd "$repo" && git status --porcelain && git rev-parse HEAD)" = "$(cd "$repo" && git rev-parse origin/main)" ] \
   || die "thyra node remove left something uncommitted, or not pushed"
+
+step "13. Rewrite a boot medium in place: thyra node flash --in-place"
+note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
+mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
+[ -n "$mmc" ] || die "node-1 has no mmc disk"
+# A blank disk is only written when named; the second run finds the ISO by itself.
+(cd "$repo" && thyra node flash node-1 --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
+(cd "$repo" && thyra node flash node-1 --in-place --confirm "$mmc" 2>&1 | sed 's/^/   | /')
+vols=$(talosctl -n "$a1" -e "$a1" get discoveredvolumes -o json)
+jq -e --arg d "/dev/$mmc" 'select(.spec.dev_path == $d and .spec.name == "iso9660")' <<<"$vols" > /dev/null \
+  || die "node-1's $mmc holds no ISO after thyra node flash --in-place"
+! kubectl -n kube-system get pods -l app.kubernetes.io/name=thyra-flash -o name | grep -q . \
+  || die "thyra node flash left its pod behind"
+# It refuses the system disk.
+sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
+if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then
+  die "thyra node flash --in-place wrote the system disk $sys"
+fi
+grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
+note "node-1's $mmc holds its ISO; the system disk $sys was refused"
+
+step "14. A machine starts from its boot medium though Talos is on its disk: Thyra says that it stopped"
+# The VMs' firmware takes an SD card before the disk, so that is what node-1 starts from next.
+start stopped node add extra --yes --shared-iso --timeout 40m
+until_it stopped "== Boot 1 machine"
+talosctl -n "$a1" -e "$a1" reboot --wait=false
+until_it stopped "node-1 started from its boot medium"
+printf '\003' >&"$keyboard" # Ctrl-C
+wait_for "thyra node add has stopped" 60 is_over stopped
+# Blank again, and it starts from its disk.
+vm "$a1" poweroff
+sd="$vms/$(machine "$a1" | yq .name)-1.disk"
+lab_sudo truncate -s 0 "$sd"
+lab_sudo truncate -s 1G "$sd"
+vm "$a1" poweron
+all_ready() { (cd "$repo" && thyra node list --output json) | jq -e 'all(.[]; .state == "Ready")'; }
+wait_for "node-1 is back, from its disk" 900 all_ready
 
 step "Done"
 run plan

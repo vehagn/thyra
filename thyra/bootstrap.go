@@ -183,6 +183,8 @@ type bootstrapper struct {
 	// started, if it did.
 	client    *client
 	stopThyra func()
+	// stopped are the machines that this run has said to have stopped, by address.
+	stopped map[string]time.Time
 	// roles are the roles settled for the machines this run adds, by name.
 	roles map[string]string
 	// waiting are the machines that have asked for a config and don't have their real one.

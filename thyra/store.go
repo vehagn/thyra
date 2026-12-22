@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -80,8 +81,11 @@ var (
 // Store keeps the machine table in memory only. A restart forgets everything, which is fine:
 // machines keep polling, so pending entries come back, and approvals are re-pushed.
 type Store struct {
-	mu         sync.Mutex
-	machines   map[string]*Machine
+	mu       sync.Mutex
+	machines map[string]*Machine
+	// stopped are the addresses of the machines that stopped before they asked, and when
+	// (reports.go).
+	stopped    map[string]time.Time
 	maxEntries int
 	now        func() time.Time
 }
@@ -89,6 +93,7 @@ type Store struct {
 func NewStore(maxEntries int) *Store {
 	return &Store{
 		machines:   map[string]*Machine{},
+		stopped:    map[string]time.Time{},
 		maxEntries: maxEntries,
 		now:        time.Now,
 	}
@@ -247,6 +252,46 @@ func (s *Store) List() []Machine {
 	})
 
 	return out
+}
+
+// MarkStopped notes that the machine at addr stopped before it asked for a config.
+func (s *Store) MarkStopped(addr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if _, ok := s.stopped[addr]; ok || len(s.stopped) < s.maxEntries {
+		s.stopped[addr] = s.now()
+	}
+}
+
+// UnmarkStopped notes that the machine at addr goes on.
+func (s *Store) UnmarkStopped(addr string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	delete(s.stopped, addr)
+}
+
+// Stopped are the addresses of the machines that stopped before they asked, and when.
+func (s *Store) Stopped() map[string]time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return maps.Clone(s.stopped)
+}
+
+// ServedSince reports whether a machine at addr has fetched its config since t.
+func (s *Store) ServedSince(addr string, t time.Time) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, m := range s.machines {
+		if m.RemoteAddr == addr && m.State == StateEnrolled && m.EnrolledAt.After(t) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // getOrAddLocked returns the machine with this uuid, adding a pending one (and making

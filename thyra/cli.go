@@ -175,12 +175,16 @@ func cmdMachines(args []string) error {
 		return err
 	}
 
-	var list struct{ Machines []Machine }
+	var list machineList
 	if err := json.Unmarshal(out, &list); err != nil {
 		return err
 	}
 
 	printMachines(os.Stdout, list.Machines, time.Now())
+
+	for _, addr := range sortedKeys(list.Stopped) {
+		fmt.Printf("The machine at %s stopped %s: there is an old install on one of its disks\n", addr, ago(time.Now(), list.Stopped[addr]))
+	}
 
 	return nil
 }

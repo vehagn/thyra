@@ -123,8 +123,15 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	http.Error(w, "pending", http.StatusServiceUnavailable)
 }
 
+// machineList is what GET /v1/machines answers.
+type machineList struct {
+	Machines []Machine `json:"machines"`
+	// Stopped are the addresses of the machines that stopped before they asked, and when.
+	Stopped map[string]time.Time `json:"stopped"`
+}
+
 func (s *Server) handleList(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"machines": s.store.List()})
+	writeJSON(w, http.StatusOK, machineList{s.store.List(), s.store.Stopped()})
 }
 
 // handleApprove takes the rendered config as the body. Query parameters:
@@ -253,10 +260,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-func remoteIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
+func remoteIP(r *http.Request) string { return hostOf(r.RemoteAddr) }
+
+// hostOf is an address without its port.
+func hostOf(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
-		return r.RemoteAddr
+		return addr
 	}
 
 	return host

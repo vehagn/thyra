@@ -301,7 +301,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 		if silent := time.Since(start); silent > b.o.timeout {
 			return fmt.Errorf("gave up after %s: no sign of %s. Run %s again to go on waiting", shortly(b.o.timeout), strings.Join(unnamed, ", "), b.again())
-		} else if silent > 2*time.Minute && !explained {
+		} else if silent > 2*time.Minute && !explained && len(b.stopped) < len(unnamed) {
 			explained = true
 
 			b.explainSilence(unnamed)
@@ -323,14 +323,53 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	return nil
 }
 
-// explainSilence says why a machine that is on may not have asked. Thyra can't know: one that
-// an old install stops does nothing on the network, and only its screen says so.
+// explainSilence says why a machine that is on may not have asked, as far as Thyra can't know:
+// it can't be reached, or an ISO from an older Thyra keeps it from saying that it stopped.
 func (b *bootstrapper) explainSilence(names []string) {
 	warnf("Nothing from %s yet. If it is turned on, look at its screen. If that says:", strings.Join(names, ", "))
 	hintf("\"already installed to disk\": there is an old install on one of its disks, which stops it. Restart it,")
 	hintf("and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk with the old")
 	hintf("install. If it stops again, another disk has one too")
 	hintf("\"failed to download config\": it can't reach %s. Check its cable, and the firewall here", b.w.Context.Spec.Thyra.URL)
+}
+
+// sayStopped says once of each machine that it stopped, why, and how to get it going.
+func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
+	for _, addr := range sortedKeys(stopped) {
+		if stopped[addr].Equal(b.stopped[addr]) {
+			continue
+		}
+
+		if name := b.installedAt(addr); name != "" {
+			warnf("%s started from its boot medium, not from the disk it is installed on, and stopped there", name)
+			hintf("Take the medium out, or put the disk first in the firmware's boot order. Then restart it")
+
+			continue
+		}
+
+		warnf("The machine at %s stopped: there is an old install on one of its disks", addr)
+		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk")
+		hintf("with the old install. If it stops again, another disk has one too")
+	}
+
+	b.stopped = stopped
+}
+
+// installedAt is the machine that runs at addr, or installs there, as far as git knows.
+func (b *bootstrapper) installedAt(addr string) string {
+	for _, w := range b.waiting {
+		if w.doc.Spec.Address == addr && w.given {
+			return w.name()
+		}
+	}
+
+	for _, m := range b.machines() {
+		if m.Address == addr {
+			return m.Name
+		}
+	}
+
+	return ""
 }
 
 func sayFound(name string, m Machine) {
@@ -349,16 +388,20 @@ func shortly(d time.Duration) string {
 	return s
 }
 
+// pending are the machines that have asked for a config and have none. It says which others
+// stopped before they asked.
 func (b *bootstrapper) pending() ([]Machine, error) {
 	out, err := b.client.do(http.MethodGet, "/v1/machines", nil)
 	if err != nil {
 		return nil, err
 	}
 
-	var list struct{ Machines []Machine }
+	var list machineList
 	if err := json.Unmarshal(out, &list); err != nil {
 		return nil, err
 	}
+
+	b.sayStopped(list.Stopped)
 
 	var pending []Machine
 

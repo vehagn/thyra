@@ -1,0 +1,152 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"net/url"
+	"time"
+
+	"github.com/siderolabs/siderolink/api/events"
+	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/peer"
+)
+
+// A machine that starts from its boot medium stops there if Talos is on one of its disks
+// already (talos.halt_if_installed, which every ISO of Talos has). It never asks for a config,
+// and only its screen says why. So Thyra's boot media also have Talos send what it does to
+// Thyra (talos.events.sink), and Thyra hears of it.
+
+// reportsTo is where a machine sends what it does, on Thyra's own port.
+func reportsTo(enrolURL string) (string, error) {
+	u, err := url.Parse(enrolURL)
+	if err != nil {
+		return "", err
+	}
+
+	return net.JoinHostPort(u.Hostname(), orDefault(u.Port(), "443")), nil
+}
+
+// reports takes what the machines send.
+type reports struct {
+	events.UnimplementedEventSinkServiceServer
+
+	store *Store
+	log   *slog.Logger
+}
+
+// newReports is a server for what the machines send: to be served, and stopped.
+func newReports(store *Store, log *slog.Logger) *grpc.Server {
+	s := grpc.NewServer(grpc.MaxRecvMsgSize(256<<10), grpc.ConnectionTimeout(10*time.Second))
+	events.RegisterEventSinkServiceServer(s, &reports{store: store, log: log})
+
+	return s
+}
+
+// Publish takes one event. Talos sends them in order, each once it has the answer to the one
+// before.
+func (r *reports) Publish(ctx context.Context, req *events.EventRequest) (*events.EventResponse, error) {
+	var phase machine.PhaseEvent
+
+	from, ok := peer.FromContext(ctx)
+	if !ok || req.GetData().UnmarshalTo(&phase) != nil || phase.GetAction() != machine.PhaseEvent_START {
+		return &events.EventResponse{}, nil
+	}
+
+	addr := hostOf(from.Addr.String())
+
+	switch phase.GetPhase() {
+	case "haltIfInstalled": // a phase of its boot that is only there if the machine does stop
+		r.store.MarkStopped(addr)
+		r.log.Warn("machine stopped: Talos is on one of its disks already", "remote", addr)
+	case "config": // the one after that
+		r.store.UnmarkStopped(addr)
+
+		// All this travels in clear text, and a machine that can't fetch its config would send
+		// the URL that it tried, with its token. So it waits here until it has its config.
+		for asked := r.store.now().Add(-time.Minute); !r.store.ServedSince(addr, asked); {
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(time.Second):
+			}
+		}
+	}
+
+	return &events.EventResponse{}, nil
+}
+
+// split shares l between Thyra's API, which is TLS, and what the machines send, which Talos
+// can only do in clear text: HTTP/2, whose first words are always the same.
+func split(l net.Listener, log *slog.Logger) (api, sent net.Listener) {
+	a, s, done := make(chan net.Conn), make(chan net.Conn), make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		for {
+			conn, err := l.Accept()
+
+			switch {
+			case errors.Is(err, net.ErrClosed):
+				return
+			case err != nil: // too many open files, say
+				log.Warn("couldn't take a connection", "error", err)
+				time.Sleep(time.Second)
+
+				continue
+			}
+
+			go func() {
+				c, to := &peeked{conn, bufio.NewReader(conn)}, a
+
+				_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+				first, err := c.buf.Peek(3)
+				_ = conn.SetReadDeadline(time.Time{})
+
+				if string(first) == "PRI" {
+					to = s
+				}
+
+				if err == nil {
+					select {
+					case to <- c:
+						return
+					case <-done:
+					}
+				}
+
+				conn.Close()
+			}()
+		}
+	}()
+
+	return &branch{l, a, done}, &branch{l, s, done}
+}
+
+// peeked is a connection whose first bytes have been looked at.
+type peeked struct {
+	net.Conn
+	buf *bufio.Reader
+}
+
+func (c *peeked) Read(p []byte) (int, error) { return c.buf.Read(p) }
+
+// branch is a listener that gets some of the connections of another one.
+type branch struct {
+	net.Listener
+	conns chan net.Conn
+	done  chan struct{}
+}
+
+func (b *branch) Accept() (net.Conn, error) {
+	select {
+	case c := <-b.conns:
+		return c, nil
+	case <-b.done:
+		return nil, net.ErrClosed
+	}
+}
