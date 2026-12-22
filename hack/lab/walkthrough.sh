@@ -2,8 +2,9 @@
 # just lab walkthrough: set up a whole cluster the way the README tells a new user to,
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
 # repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
-# add). Next come later changes (thyra sync), a mistake in a machine's network among them,
-# and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
+# add). Next come later changes (thyra sync), a mistake in a machine's network among them.
+# The networks for VMs follow (thyra bootstrap --advanced), with Multus and a pod in place of a
+# VM, and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
 # installed again (thyra node replace), and leaves for good (thyra node remove). In the end
 # it comes back with an old install on another disk.
 #
@@ -26,8 +27,10 @@
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
 # tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
-# others being workers, or 3: thyra bootstrap --controlplanes) and WALK_CABLE (the one to
-# pull: net0, which a machine reaches Thyra by, or net1, its other link's).
+# others being workers, or 3: thyra bootstrap --controlplanes), WALK_CABLE (the one to
+# pull: net0, which a machine reaches Thyra by, or net1, its other link's) and WALK_NETWORKS
+# (when thyra bootstrap --advanced asks about VLANs, bridges and a shared address for the
+# Kubernetes API: later, when the cluster runs, or from the start).
 source hack/lab/lib.sh
 # The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
 unset THYRA_WORKSPACE
@@ -40,10 +43,10 @@ WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
 if [ "$WALK_DISTRIBUTION" = talos ]; then
   WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-3}
-  WALK_CABLE=${WALK_CABLE:-net1}
+  WALK_CABLE=${WALK_CABLE:-net1} WALK_NETWORKS=${WALK_NETWORKS:-start}
 else
   WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
-  WALK_CABLE=${WALK_CABLE:-net0}
+  WALK_CABLE=${WALK_CABLE:-net0} WALK_NETWORKS=${WALK_NETWORKS:-later}
 fi
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
@@ -66,6 +69,10 @@ repo="$WALK_DIR/cluster"
 machines="$repo/machineconfig/machines"
 registry_port=5000
 zot_port=5443
+# On the lab's network: the address that the control planes share, and the one of the pod in place
+# of a VM. That pod is on VLAN 30 as well, where this machine has 10.30.0.1.
+shared=${LAB_GATEWAY%.*}.50 guest=${LAB_GATEWAY%.*}.60
+MULTUS_VERSION=${MULTUS_VERSION:-v4.3.2}
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
@@ -87,7 +94,7 @@ start() {
    TERM=dumb nohup script -qefc "thyra $*" /dev/null < "$WALK_DIR/keyboard" > "$WALK_DIR/$name.log" 2>&1 || rc=$?
    echo "$rc" > "$WALK_DIR/$name.exit") &
   echo $! > "$WALK_DIR/$name.pid"
-  shown=0 heard=0 cable=in
+  shown=0 heard=0 cable=in vlan=30
 }
 # reply <name>: answer what it asks, as a person at that terminal does. False if it asks
 # nothing now: a question is a line that hasn't ended.
@@ -104,8 +111,23 @@ reply() {
       if [ "$cable" = in ]; then cable=out; else cable=in; fi
       pull "$cable"
       answer=none ;;
+    "What should VLAN "*) answer=iot ;;
     "What should "*" be called?"*"[lan]"*) ;;
-    "What should "*" be called?"*) answer=storage ;;
+    "What should "*" be called?"*)
+      answer=storage
+      if [ "$cable" = out ]; then
+        cable=in
+        pull in
+      fi ;;
+    # The networks: VMs join lan and VLAN 30, and the machines have addresses on storage as well.
+    "Should VMs be able to join lan?"*) answer=y ;;
+    "Who should use storage?"*) answer=machines ;;
+    "Which subnet should the machines have on storage?"*) answer=10.6.0.0/24 ;;
+    "Add a VLAN?"*) answer=$vlan vlan="" ;;
+    "Which address should the Kubernetes API have?"*) answer=$shared ;;
+    "Set up VLANs"* | "Which port should carry "* | "Who should use iot?"* | "Which network should "* | "Which subnet should "*) ;;
+    # Only once, since it asks again when the machine doesn't answer there.
+    "Which address should node-1 have? "*) answer=$mistake mistake="" ;;
     "Keep these settings"* | "Commit message"* | "Which address should "* | "Which gateway?"* | "Which DNS servers?"*) ;;
     "Push "* | "Wipe it?"* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
@@ -178,7 +200,7 @@ wait_for() {
   local what=$1 limit=$2 start=$SECONDS
   shift 2
   until "$@" > /dev/null 2>&1; do
-    [ $((SECONDS - start)) -lt "$limit" ] || die "gave up waiting for $what after ${limit}s"
+    [ $((SECONDS - start)) -lt "$limit" ] || { "$@" || true; die "gave up waiting for $what after ${limit}s"; }
     sleep 5
   done
   note "$what (after $((SECONDS - start))s)"
@@ -203,7 +225,7 @@ fi
 
 [ "$(uname -s)" = Linux ] || die "the walkthrough needs Linux with KVM"
 [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable"
-for t in talosctl go crane yq jq git openssl kubectl curl perl script; do require_tool "$t" "see README.md, Test lab"; done
+for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do require_tool "$t" "see README.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 require_container_cli
@@ -294,7 +316,11 @@ fi
 
 step "5. thyra bootstrap: commit, boot media, Thyra, enrol, install, etcd"
 note "(in the background here, so that this script can power the VMs on when the ISO is ready)"
-start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
+advanced=()
+[ "$WALK_NETWORKS" != start ] || advanced=(--advanced)
+mistake=""
+[ "$WALK_ADDRESSES" != static ] || mistake=10.6.0.2/24
+start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m "${advanced[@]}"
 until_it bootstrap "== Boot $first machine"
 
 step "6. Power on $first machines with the ISO as their boot medium"
@@ -312,11 +338,15 @@ mkdir -p "$WALK_DIR/talosctl"
   --disk-driver virtio --disk 10240 \
   --extra-disks 1 --extra-disks-on-controlplanes --extra-disks-size 1024 --extra-disks-drivers mmc)
 # talosctl starts every VM at once. The last one is off again before its firmware is through.
-# What that remembers now, next to nothing, is kept for step 12.
+# What that remembers now, next to nothing, is kept for step 13.
 spare=$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].ips[0]')
 firmware="$vms/$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].name')-flash1.img"
 vm "$spare" poweroff
 lab_sudo cp "$firmware" "$firmware.new"
+# This machine is on VLAN 30 too. It goes with the lab's bridge.
+lab_sudo ip link add link "$(lab_sudo cat "$vms/state.yaml" | yq .bridgename)" name walk-iot type vlan id 30
+lab_sudo ip address add 10.30.0.1/24 dev walk-iot
+lab_sudo ip link set walk-iot up
 
 note "waiting for thyra bootstrap to finish (it enrols, installs, starts etcd and waits for Kubernetes)"
 finish bootstrap
@@ -362,6 +392,7 @@ said "Install on which disk?"
 said "at switch.example.com (Ethernet test port)"
 said "node-1 has one (i6300ESB timer)" # the watchdog that talosctl gives its VMs
 if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra through"; else said "has lost its cable"; fi
+[ "$WALK_ADDRESSES" != static ] || said "node-1 didn't answer at 10.6.0.2 with its new network, so it went back to the old one"
 grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || die "common/install.yaml doesn't pick the disk that was asked about"
 
 step "7. One more machine: thyra node add $last"
@@ -388,9 +419,7 @@ if [ "$WALK_ADDRESSES" = static ]; then
   # each Machine names its link by MAC, with the address, gateway and DNS.
   ! grep -q "Couldn't read .*'s network" "$WALK_DIR"/{bootstrap,add}.log || die "Thyra couldn't read a waiting machine's lease"
   for f in "$machines"/*.yaml; do
-    [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
-      && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \
-      || die "$f has no static address with the lab's gateway"
+    [ "$(yq '[.spec.patches[].routes[].gateway] | join(" ")' "$f")" = "$LAB_GATEWAY" ] || die "$f has no static address with the lab's gateway"
   done
   note "static addresses written from the machines' leases"
 fi
@@ -475,17 +504,103 @@ commit "walkthrough: a mistake that takes $last off its network"
 if run sync > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
 grep "so it went back to the old one. Nothing has changed" "$WALK_DIR/mistake.log" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
 yq -i 'del(.spec.patches[-1])' "$machines/$last.yaml"
-patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.3/24"}]}'
-# With a LinkConfig, Talos runs DHCP only where a document says so.
-[ "$WALK_ADDRESSES" = static ] || patch '{"apiVersion": "v1alpha1", "kind": "DHCPv4Config", "name": "lan"}'
+patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.33/24"}]}'
+# With a LinkConfig, Talos runs DHCP only where a document says so. The networks have one already.
+[ "$WALK_ADDRESSES" = static ] || [ "$WALK_NETWORKS" = start ] || patch '{"apiVersion": "v1alpha1", "kind": "DHCPv4Config", "name": "lan"}'
 commit "walkthrough: an address for $last on its other link"
 run sync
-talosctl -n "$where" -e "$where" get addresses -o json | jq -rs '[.[].spec.address] | join(" ")' | grep "10.6.0.3/24" \
+talosctl -n "$where" -e "$where" get addresses -o json | jq -rs '[.[].spec.address] | join(" ")' | grep "10.6.0.33/24" \
   || die "$last has no address on its other link"
 in_cluster "$WALK_NODES"
 
+step "10. Networks: VMs on lan and on VLAN 30, a shared address for the Kubernetes API, and Multus"
+# reach: the pod on each machine reaches those on the others, a Service by its name, and this machine.
+reach() {
+  local pod to ips
+  ips=$(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}')
+  for pod in $(kubectl get pods -l app=reach -o name); do
+    for to in $ips reach; do
+      kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname" || return 1
+    done
+    [ "$own_installer" != true ] || kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$LAB_GATEWAY:$registry_port/v2/" || return 1
+  done
+}
+api_at() { kubectl --server "https://$1:6443" get --raw /readyz; }
+kubectl apply -f hack/lab/pods/reach.yaml
+kubectl rollout status daemonset/reach --timeout=5m
+wait_for "pods reach each other, a Service, and this machine" 120 reach
+
+if [ "$WALK_NETWORKS" = later ]; then
+  names+=("$last")
+  before=$(boots)
+  start networks bootstrap --advanced --nodes "$WALK_NODES"
+  finish networks
+
+  # What it says is left to do.
+  if [ "$WALK_CNI" = cilium ]; then
+    note "Cilium's new values, with the CLI and the version that installed it"
+    job=$(yq 'select(.kind == "Job") | .spec.template.spec.containers[0]' "$repo/bootstrap/10-cilium.yaml")
+    yq 'select(.kind == "ConfigMap") | .data["values.yaml"]' "$repo/bootstrap/10-cilium.yaml" > "$WALK_DIR/cilium-values.yaml"
+    "$CONTAINER_CLI" run --rm --network host --entrypoint cilium -e KUBECONFIG=/kubeconfig \
+      -v "$KUBECONFIG:/kubeconfig:ro" -v "$WALK_DIR/cilium-values.yaml:/values.yaml:ro" "$(yq .image <<< "$job")" \
+      upgrade "$(yq '.command[] | select(test("^--version="))' <<< "$job")" --values /values.yaml
+    kubectl -n kube-system rollout restart daemonset/cilium
+    kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
+    wait_for "pods still reach each other, a Service, and this machine" 120 reach
+  fi
+  run sync
+  if [ "$WALK_CNI" = flannel ]; then
+    kubectl -n kube-system rollout restart daemonset/kube-flannel
+    kubectl -n kube-system rollout status daemonset/kube-flannel --timeout=5m
+  fi
+  wait_for "pods reach each other, a Service, and this machine on the new networks" 120 reach
+  wait_for "the Kubernetes API answers at $shared" 60 api_at "$shared"
+
+  ENDPOINT="https://$shared:6443" yq -i '.spec.endpoint = strenv(ENDPOINT)' "$cluster"
+  commit "walkthrough: the control planes' shared address as the endpoint"
+  run sync
+  run kubeconfig --out .thyra/kubeconfig
+  [ "$(boots)" = "$before" ] || die "a machine restarted for its networks"
+fi
+
+[ "$(yq .spec.endpoint "$cluster")" = "https://$shared:6443" ] || die "cluster.yaml's endpoint isn't the shared address"
+in_cluster "$WALK_NODES"
+for a in "${addrs[@]}"; do
+  links=$(talosctl -n "$a" -e "$a" get links -o json | jq -rs '[.[].metadata.id] | join(" ")')
+  has=$(talosctl -n "$a" -e "$a" get addresses -o json | jq -rs '[.[].metadata.id] | join(" ")')
+  note "$a: $has"
+  for l in br-lan iot br-iot; do [[ " $links " == *" $l "* ]] || die "$a has no $l: $links"; done
+  [[ " $has " == *" br-lan/$a/24 "* && "$has" == */10.6.0.* ]] || die "$a isn't on br-lan and storage: $has"
+done
+# With addresses on two networks, both would take whichever comes first.
+nodes=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select(.type == "InternalIP").address] | sort | join(" ")')
+[ "$nodes" = "$(printf '%s\n' "${addrs[@]}" | sort | xargs)" ] || die "Kubernetes has other addresses for the machines: $nodes"
+! talosctl -n "$(address node-1)" etcd members | grep -F 10.6.0. || die "etcd uses storage"
+
+# Multus as it comes, at its latest release, though with more memory than the 50 MB that its
+# daemon would be stopped at.
+curl -fsSL "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$MULTUS_VERSION/deployments/multus-daemonset-thick.yml" \
+  | TAG=$MULTUS_VERSION-thick yq '(select(.kind == "DaemonSet") | .spec.template.spec) |=
+      ((.containers[0], .initContainers[0]).image |= sub("snapshot-thick$", strenv(TAG)) | .containers[0].resources.limits.memory = "300Mi")' \
+  | kubectl apply -f -
+kubectl -n kube-system rollout status daemonset/kube-multus-ds --timeout=5m
+# A pod that starts before Multus has put its file there only gets the cluster's network.
+multus_ready() { for a in "${addrs[@]}"; do talosctl -n "$a" -e "$a" ls /etc/cni/net.d | grep 00-multus.conf || return 1; done; }
+wait_for "Multus is set up on every machine" 60 multus_ready
+# guest_answers: the pod in place of a VM has addresses of its own on lan and on VLAN 30, where this
+# machine reaches it, and is on the cluster's network as well.
+guest_answers() {
+  curl -fsS -m 5 "http://$guest:8080/hostname" && curl -fsS -m 5 http://10.30.0.60:8080/hostname \
+    && kubectl exec deployment/guest -- wget -q -T 5 -O /dev/null http://reach:8080/hostname
+}
+sed "s/10\.5\.0\./${LAB_GATEWAY%.*}./" hack/lab/pods/guest.yaml | kubectl apply -f -
+kubectl rollout status deployment/guest --timeout=5m \
+  || { kubectl describe pods -l app=guest | tail -n 30; kubectl -n kube-system logs daemonset/kube-multus-ds --tail=30; die "the pod in place of a VM doesn't start"; }
+wait_for "a pod in place of a VM answers on lan and on VLAN 30" 120 guest_answers
+wait_for "pods still reach each other, a Service, and this machine with Multus" 120 reach
+
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "10. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
+  step "11. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
   # This one lives in zot itself, as thyra init offers with a cache: thyra pushes it with
   # zot's admin login, the machines pull it with theirs.
   installer2="$LAB_GATEWAY:$zot_port/talos/installer-2"
@@ -515,7 +630,7 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
 fi
 
 if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "11. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
+  step "12. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
   run talos extensions add binfmt-misc --machine "$last" --yes
   [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
@@ -537,7 +652,7 @@ if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
   note "$last alone runs binfmt-misc, from an installer of its own"
 fi
 
-step "12. Install a machine again: thyra node replace $last --reboot"
+step "13. Install a machine again: thyra node replace $last --reboot"
 # Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
 # to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
 # file as the VM starts again.
@@ -554,7 +669,7 @@ booted "$spare"
 [ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
 note "$last is back, with the settings it had"
 
-step "13. A machine leaves for good: thyra node remove $last"
+step "14. A machine leaves for good: thyra node remove $last"
 # DHCP may have given its address to another machine by then, which mustn't go in its place.
 OTHER=$(address "node-$first") yq -i '.spec.address = strenv(OTHER)' "$machines/$last.yaml"
 if run node remove "$last" --yes > "$WALK_DIR/moved.log" 2>&1; then
@@ -570,7 +685,7 @@ in_cluster "$first"
 [ "$(cd "$repo" && git status --porcelain && git rev-parse HEAD)" = "$(cd "$repo" && git rev-parse origin/main)" ] \
   || die "thyra node remove left something uncommitted, or not pushed"
 
-step "14. Rewrite a boot medium in place: thyra node flash --in-place"
+step "15. Rewrite a boot medium in place: thyra node flash --in-place"
 note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
 mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
 [ -n "$mmc" ] || die "node-1 has no mmc disk"
@@ -590,7 +705,7 @@ fi
 grep -qi "we won't write to $sys, since it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
-step "15. A machine has an old install on another disk: Thyra says that it stopped"
+step "16. A machine has an old install on another disk: Thyra says that it stopped"
 # The machine that left, new again but for its SD card. That gets the partition table of node-1's
 # disk, which is what Talos knows an install by, and has to be larger than that disk.
 vm_name() { machine "$1" | yq .name; }
@@ -606,5 +721,7 @@ wait_for "thyra node add has stopped" 60 is_over stopped
 vm "$spare" poweroff
 
 step "Done"
+wait_for "the pods still reach each other, a Service, and this machine" 120 reach
+wait_for "the pod in place of a VM still answers on lan and on VLAN 30" 120 guest_answers
 run plan
 note "The cluster is up. 'just lab walkthrough destroy' removes it."

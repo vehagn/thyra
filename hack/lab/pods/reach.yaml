@@ -1,0 +1,32 @@
+# A web server on every machine, and a Service for all of them. The walkthrough checks with them
+# that pods reach each other, a Service, and what is outside the cluster.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: reach
+spec:
+  selector:
+    matchLabels:
+      app: reach
+  template:
+    metadata:
+      labels:
+        app: reach
+    spec:
+      terminationGracePeriodSeconds: 1
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: web
+          image: docker.io/library/busybox:1.37.0
+          command: [httpd, -f, -p, "8080", -h, /etc]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: reach
+spec:
+  selector:
+    app: reach
+  ports:
+    - port: 8080

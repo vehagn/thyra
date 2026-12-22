@@ -947,9 +947,33 @@ The result is plain Talos documents. To change them later, edit them, commit, an
 | `machines/<name>.yaml` | the machine's own addresses, as well as the MAC address that a bridge takes from its port, so that the machine keeps its DHCP lease |
 | `bootstrap/10-cilium.yaml` | the values that Cilium needs to leave Multus and the VMs' VLANs alone, and to find the machine's address on a bridge |
 
-VMs join a network through its bridge, which you name in a `NetworkAttachmentDefinition`
-(Multus) of type `bridge`. Thyra doesn't install Multus or KubeVirt. If Flux takes over Cilium,
-its `HelmRelease` needs the same values.
+If Flux takes over Cilium, its `HelmRelease` needs the same values.
+
+VMs join a network through its bridge. With [Multus](https://github.com/k8snetworkplumbingwg/multus-cni)
+installed, we name that bridge in a `NetworkAttachmentDefinition`, and the VM then names that as
+one of its networks:
+
+```yaml
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: iot
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": "iot",
+      "type": "bridge",
+      "bridge": "br-iot"
+    }
+```
+
+The VM asks the DHCP server on that network for its address, whereas a pod needs an `ipam` in
+there as well. Talos already has the plugins `bridge` and `host-local`, and you can find an
+example with both in `hack/lab/pods/guest.yaml`. Thyra doesn't install Multus or KubeVirt. Note
+that Multus's own manifest only gives its daemon 50 MiB of memory, so make sure to raise that
+limit. Also note that the `bridge` plugin turns off IPv6 router advertisements on a bridge once
+something joins it, so a machine shouldn't depend on those for its address on `br-lan`.
 
 If the cluster is already up and running, `thyra bootstrap --advanced` asks the same questions,
 except about what can't change any more, which is the subnets for pods and services, and the
@@ -1451,13 +1475,17 @@ named the disk it wipes, and each must have installed once. Then every node must
 report `secureBoot: true` and run the schematic's extension and kernel argument; a second
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
 upgrade to a second signed installer too. A machine that a network document cuts off must
-come back by itself. Then `thyra node replace --reboot` installs
+come back by itself. With `thyra bootstrap --advanced`, VMs can join `lan` and VLAN 30, and the
+control planes share an address for the Kubernetes API. A pod in place of a VM joins both
+networks through Multus, and has to answer there, while the pods on all machines still reach
+each other and what is outside the cluster. Then `thyra node replace --reboot` installs
 the third machine again, which must come back with the settings it had, and `thyra node
 remove` takes it out. In the end that one comes back with an old install on another disk,
 and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
-runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP,
-and once on HeimdallOS with one control plane and two workers, Cilium and static addresses
+runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP, and
+with these networks from the start, and once on HeimdallOS with one control plane and two
+workers, Cilium and static addresses, where the networks come once the cluster is up
 (`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also run
 that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
 `just lab walkthrough destroy` removes everything.
