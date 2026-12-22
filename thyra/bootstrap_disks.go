@@ -131,9 +131,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 // neither a USB disk nor an SD card or eMMC. Where there is a choice it is none.
 func likelyDisk(matched, disks []hardware.Disk) string {
 	if len(matched) != 1 {
-		matched = slices.DeleteFunc(slices.Clone(disks), func(d hardware.Disk) bool {
-			return d.Transport == "usb" || d.Transport == "mmc"
-		})
+		matched = slices.DeleteFunc(slices.Clone(disks), removable)
 	}
 
 	if len(matched) != 1 {
@@ -142,6 +140,9 @@ func likelyDisk(matched, disks []hardware.Disk) string {
 
 	return matched[0].ID
 }
+
+// removable reports whether a disk is a USB disk, an SD card, or an eMMC: what machines boot from.
+func removable(d hardware.Disk) bool { return d.Transport == "usb" || d.Transport == "mmc" }
 
 // selectDisk makes a machine's config pick disk d. The selector goes into
 // common/install.yaml, for every machine built the same, if each machine settled so far

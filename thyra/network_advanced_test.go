@@ -92,8 +92,8 @@ func TestNetworks(t *testing.T) {
 
 	w := newTestWorkspace(t, l.dir, "main")
 
-	if err := askForNetworks(&prompter{in: bufio.NewReader(strings.NewReader("y\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || networksSettled(w) {
-		t.Fatalf("settled: %v, %v", networksSettled(w), err)
+	if err := askForLater(&prompter{in: bufio.NewReader(strings.NewReader("y\nn\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, networksFile) {
+		t.Fatalf("settled: %v, %v", settled(w, networksFile), err)
 	}
 
 	answers := slices.Concat([]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}, theNetworks,
@@ -220,7 +220,7 @@ func TestNetworksAreTried(t *testing.T) {
 	l := newLab(t, true, 1)
 
 	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(
-		[]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph},
+		[]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph},
 		[]string{"198.51.100.11/24", "", ""}, []string{"", "nobody", "7", "guests", "", "", "", "", "", ""}, // Thyra can't reach that subnet
 		[]string{"192.0.2.11/24", "", ""}, theNetworks, []string{""},
 		[]string{noExtension, noWatchdog, "n"})...)
@@ -240,10 +240,10 @@ func TestNetworksAreTried(t *testing.T) {
 	wantNetworks(t, l.machines[0], "br-iot, bridge of iot", "br-lan, bridge of lan, with its MAC 00:1e:06:45:e1:44, 192.0.2.11/24", "ceph, 10.10.10.11/24", "iot, VLAN 30 on lan")
 }
 
-// The only machine of a cluster gets networks by starting over as well: a static address that it
-// had moves to the bridge. The run after one that stopped knows what the machine has tried, and
-// later ones leave its Machine as it is.
-func TestNetworksWhenStartingOver(t *testing.T) {
+// The only machine of a cluster gets partitions and networks by starting over as well: a static
+// address that it had moves to the bridge. The run after one that stopped knows what the machine
+// has tried, and later ones leave its Machine as it is.
+func TestAdvancedStartsOver(t *testing.T) {
 	const mac = "with its MAC 00:1e:06:45:e1:44"
 
 	for name, test := range map[string]struct {
@@ -256,9 +256,11 @@ func TestNetworksWhenStartingOver(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			l := newCluster(t, test.static, 1, 1)
 			m := l.machines[0]
+			wantVolumes(t, m, "META STATE EPHEMERAL", "bluestore")
 			l.reset(m)
 
-			b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(theNetworks, []string{"", noExtension, noWatchdog, "n"})...)
+			b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{"100GB", "data", onKingston, allOfIt, filesystem, noVolume},
+				theNetworks, []string{"", noExtension, noWatchdog, "n"})...)
 			b.o.advanced = true
 
 			if err := l.steps(b, nil); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
@@ -271,6 +273,7 @@ func TestNetworksWhenStartingOver(t *testing.T) {
 			}
 
 			l.wantInstalled()
+			wantVolumes(t, m, "META STATE EPHEMERAL u-data", "bluestore")
 			wantNetworks(t, m, test.want...)
 
 			if got := b.inv.Cluster.Endpoint; got != "https://192.0.2.9:6443" {
@@ -289,6 +292,7 @@ func TestNetworksWhenStartingOver(t *testing.T) {
 			}
 
 			l.wantInstalled()
+			wantVolumes(t, m, "META STATE EPHEMERAL u-data", "bluestore")
 			wantNetworks(t, m, test.want...)
 
 			if got := l.git("rev-parse", "HEAD"); got != head {
@@ -302,7 +306,7 @@ func TestNetworksWhenStartingOver(t *testing.T) {
 func TestNetworksWithoutMachines(t *testing.T) {
 	l := newLab(t, false, 1)
 
-	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}, theNetworks,
+	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph}, theNetworks,
 		[]string{"", noExtension, noWatchdog, wipe, commitMachines})...)
 	b.o.advanced = true
 

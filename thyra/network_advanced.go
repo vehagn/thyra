@@ -96,36 +96,10 @@ func (n *clusterNetwork) about() string {
 	return s
 }
 
-// networksSettled reports whether the cluster's networks are written down already.
-func networksSettled(w *workspace.Workspace) bool {
-	data, err := os.ReadFile(filepath.Join(w.ClusterDir(), networksFile))
-
-	return err == nil && !render.OnlyComments(data)
-}
-
-// askForNetworks has thyra init --advanced ask whether you want any, with the default no. The
-// questions themselves need a machine's links, so bootstrap asks them: until then the file is
-// there with only a comment.
-func askForNetworks(p *prompter, w *workspace.Workspace, o *bootstrapOptions) error {
-	if !o.advanced || networksSettled(w) {
-		return nil
-	}
-
-	want, err := p.yesNo("Set up VLANs, bridges for VMs, or a storage network? (We go through the details during the bootstrap)", false)
-	if err != nil || !want {
-		return err
-	}
-
-	item(filepath.Join(w.Path(), networksFile), "we fill this in during the bootstrap")
-
-	return os.WriteFile(filepath.Join(w.ClusterDir(), networksFile),
-		[]byte("# thyra bootstrap asks about the networks once the first machine has booted, and writes them here.\n"), 0o644)
-}
-
 // wantsNetworks reports whether to ask about the networks: with --advanced, unless common/ sets
 // up links already, or because thyra init --advanced left the file for them.
 func (b *bootstrapper) wantsNetworks() (bool, error) {
-	if !b.p.interactive() || networksSettled(b.w) {
+	if !b.p.interactive() || settled(b.w, networksFile) {
 		return false, nil
 	}
 

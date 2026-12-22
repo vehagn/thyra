@@ -25,6 +25,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/config/machine"
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -50,6 +51,11 @@ type bootedMachine struct {
 	// dhcp is its address until a config gives it another.
 	address, dhcp string
 	disks         []hardware.Disk
+
+	// volumes are what became of the ones its config has, by their labels, and cleared the disks
+	// that it wiped for them.
+	volumes map[string]block.VolumeStatusSpec
+	cleared []string
 
 	config []byte
 	// reverts takes back a config that it tries.
@@ -323,6 +329,7 @@ func (l *lab) take(m *bootedMachine, data []byte) {
 
 	m.wiped = append(m.wiped, picked[0].ID)
 	m.name = cfg.NetworkHostnameConfig().Hostname()
+	l.makeVolumes(m, cfg, picked[0].ID)
 
 	controlPlane := cfg.Machine().Type() == machine.TypeControlPlane
 	if controlPlane {
@@ -331,6 +338,45 @@ func (l *lab) take(m *bootedMachine, data []byte) {
 
 	if _, err := l.kube.CoreV1().Nodes().Create(context.Background(), l.kubeNode(m.name, m.address, controlPlane), metav1.CreateOptions{}); err != nil {
 		l.t.Error(err)
+	}
+}
+
+// makeVolumes has a machine that is installed on a disk make the volumes of its config.
+func (l *lab) makeVolumes(m *bootedMachine, cfg config.Provider, install string) {
+	volumes, err := hardware.PlaceVolumes(cfg, m.disks, install, 0)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+
+	m.fill(install, "META", "STATE", "EPHEMERAL")
+	m.volumes = map[string]block.VolumeStatusSpec{}
+
+	for _, v := range volumes {
+		switch {
+		case v.Disk == nil:
+			m.volumes[v.Label] = block.VolumeStatusSpec{Phase: block.VolumePhaseFailed, ErrorMessage: "not enough space"}
+
+			continue
+		case !v.There:
+			m.fill(v.Disk.ID, append(m.disk(v.Disk.ID).Holds, v.Label)...)
+		}
+
+		m.volumes[v.Label] = block.VolumeStatusSpec{Phase: block.VolumePhaseReady, ParentLocation: "/dev/" + v.Disk.ID}
+	}
+}
+
+// disk is one of the machine's disks, by its name.
+func (m *bootedMachine) disk(id string) *hardware.Disk {
+	return &m.disks[slices.IndexFunc(m.disks, func(d hardware.Disk) bool { return d.ID == id })]
+}
+
+// fill has a disk hold this and nothing else. With nothing it's empty.
+func (m *bootedMachine) fill(id string, holds ...string) {
+	d := m.disk(id)
+	d.Holds, d.Free = holds, 0
+
+	if len(holds) == 0 {
+		d.Free = d.Size
 	}
 }
 
@@ -450,6 +496,33 @@ func (l *lab) installed(_ context.Context, keys *secrets.Bundle, address string)
 	}
 
 	return &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhaseInstalled}, nil
+}
+
+func (l *lab) wipeDisk(_ context.Context, keys *secrets.Bundle, address, disk string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	m, err := l.at(keys, address)
+	if err != nil {
+		return err
+	}
+
+	m.fill(disk)
+	m.cleared = append(m.cleared, disk)
+
+	return nil
+}
+
+func (l *lab) volumesOf(_ context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	m, err := l.at(keys, address)
+	if err != nil {
+		return nil, err
+	}
+
+	return m.volumes, nil
 }
 
 // deleteNode is what Kubernetes makes of a node that is deleted while its machine runs: the
@@ -601,6 +674,10 @@ func (n *labNode) Reset(_ context.Context, o rollout.ResetOptions) error {
 		n.l.etcd = slices.DeleteFunc(n.l.etcd, func(name string) bool { return name == m.name })
 	}
 
+	for _, disk := range m.wiped {
+		m.fill(disk)
+	}
+
 	m.reset, m.wiped, m.name, m.off = &o, nil, "", !o.Reboot
 	n.l.machines, n.l.next = append(n.l.machines, n.l.next...), nil
 	n.l.restart(m)
@@ -639,7 +716,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}
 	b.client = &client{base: l.srv.URL, token: testAdminToken, http: l.srv.Client()}
-	b.look, b.apply, b.installed = l.look, l.apply, l.installed
+	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
 	b.try = func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
 		return tryOn(ctx, labMachines{l, keys}, address, m, config, 10*time.Millisecond)
 	}
@@ -715,8 +792,10 @@ func (l *lab) wantInstalled() {
 const (
 	commitCluster  = "y"
 	theKingston    = "3" // after mmcblk0 and nvme0n1
-	fromTheList    = ""  // no cable is pulled
-	nameLAN        = ""  // the default for the link that reached Thyra, which comes first
+	allForTalos    = ""  // the partitions, with --advanced
+	noVolume       = ""
+	fromTheList    = "" // no cable is pulled
+	nameLAN        = "" // the default for the link that reached Thyra, which comes first
 	nameCeph       = "ceph"
 	everyExtension = "y"
 	noExtension    = "n"

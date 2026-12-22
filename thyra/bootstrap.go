@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -197,6 +198,8 @@ type bootstrapper struct {
 	back map[string]*v1alpha1.Machine
 	// offers are the configs to hand to machines that ask, by UUID.
 	offers map[string]offer
+	// partitioned: this run has asked about the partitions.
+	partitioned bool
 
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
 	// with another network, and installed says how far its install is. All go through its
@@ -205,6 +208,10 @@ type bootstrapper struct {
 	apply     func(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error
 	try       func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error
 	installed func(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error)
+	// wipeDisk wipes a disk that the machine doesn't use, and volumes says what has become of
+	// its volumes.
+	wipeDisk func(ctx context.Context, keys *secrets.Bundle, address, disk string) error
+	volumes  func(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error)
 }
 
 // newBootstrapper is a run of cmd in a workspace whose settings are in the environment
@@ -214,7 +221,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts:   addGitFlags(flag.NewFlagSet(cmd, flag.ContinueOnError)),
 		client: localClient(w), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
-		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus,
+		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
 	}
 }
 
