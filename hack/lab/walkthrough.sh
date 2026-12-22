@@ -103,8 +103,8 @@ reply() {
       if [ "$cable" = in ]; then cable=out; else cable=in; fi
       pull "$cable"
       answer=none ;;
-    "Name for "*"(reached Thyra)"*) ;; # lan
-    "Name for "*) answer=storage ;;
+    "What should this port be called?"*"[lan]"*) ;;
+    "What should this port be called?"*) answer=storage ;;
     "Keep these settings"* | "Commit it?"* | "Static address for "* | "Its "*) ;;
     "Push "* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
@@ -123,7 +123,7 @@ pull() {
   # shellcheck disable=SC2016 # Perl's own variables
   lab_sudo perl -MIO::Socket::UNIX -e 'my $m = IO::Socket::UNIX->new(shift) or die "$!\n";
     print $m "@ARGV\n"; $m->shutdown(1); my @said = <$m>; die @said if grep { /^Error/ } @said' \
-    "$vms/$WALK_NAME-controlplane-1.monitor" set_link "$WALK_CABLE" "$state"
+    "$vms/$WALK_NAME-controlplane-1.monitor" set_link "$WALK_CABLE" "$state" || die "node-1's QEMU doesn't pull its cable"
   note "node-1: the cable of $WALK_CABLE is $1"
 }
 is_over() { [ -f "$WALK_DIR/$1.exit" ]; }
