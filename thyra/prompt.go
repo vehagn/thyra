@@ -178,7 +178,11 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 		return def, nil
 	}
 
-	defNumber := ""
+	defNumber, width := "", 0
+
+	for _, c := range options {
+		width = max(width, len(c.name))
+	}
 
 	for i, c := range options {
 		n := strconv.Itoa(i + 1)
@@ -186,7 +190,7 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 			defNumber = n
 		}
 
-		say("     %s %s  %s", ui.style(styleBold, n+"."), ui.style(styleBold, c.name), ui.style(styleDim, c.about))
+		say("     %s %s  %s", ui.style(styleBold, n+"."), ui.style(styleBold, fmt.Sprintf("%-*s", width, c.name)), ui.style(styleDim, c.about))
 	}
 
 	for {
