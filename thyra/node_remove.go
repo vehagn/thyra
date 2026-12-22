@@ -225,7 +225,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		doubt = "it doesn't answer"
 		warnf("%s doesn't answer at %s: %v", name, orDefault(l.m.Address, "any address"), l.silent)
 		infof("it can't be drained or wiped so: if it still works, switch it on first, and run this again")
-		infof("once it is out, don't start it from the system disk it has")
+		infof("once it is out, don't start it from the system disk it has: Reset system disk, in its ISO's boot menu, wipes that")
 	} else {
 		okf("%s answers, with Talos %s", name, l.version)
 

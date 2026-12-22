@@ -13,7 +13,7 @@ import (
 )
 
 // clusterDir is the default of every --dir flag: THYRA_DIR (set from the workspace, an
-// absolute path), else THYRA_PATH, else talos.
+// absolute path), else THYRA_PATH, else machineconfig.
 func clusterDir() string {
 	return env("THYRA_DIR", env("THYRA_PATH", plan.DefaultPath))
 }

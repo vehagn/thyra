@@ -205,7 +205,8 @@ Both commands keep what is there and do what is missing. A second `thyra init` a
 nothing and writes nothing new. A second `thyra bootstrap` asks how many more machines there
 are (none, unless you say so). Without any it commits nothing new, keeps the ISOs, finds every
 machine in `machines/` and etcd bootstrapped, and ends after checking that Kubernetes answers.
-With some, by number, by name or in `--nodes`, it enrols only those.
+With some, by number, by name or in `--nodes`, it enrols only those. In a cluster that runs,
+`thyra node add <name>` does that without the rest.
 
 After an interrupted run it goes on where that one stopped. A machine whose disk wasn't
 settled has no file in `machines/` yet: it still waits, or asks again when you switch it off

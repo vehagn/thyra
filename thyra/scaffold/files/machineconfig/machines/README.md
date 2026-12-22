@@ -23,10 +23,11 @@ spec:
         match: mac(link.permanent_addr) == "02:00:00:00:00:01"
 ```
 
-`thyra bootstrap` writes a Machine for each machine it enrols; add `patches` by hand.
+`thyra bootstrap` and `thyra node add` write a Machine for each machine they enrol; add
+`patches` by hand. To take a machine out, run `thyra node remove <name>` rather than delete
+its file: that also drains and wipes it.
 
-A machine shows up as pending in Thyra (`thyra machines`) when it boots its boot medium.
-Its config is common/, then <role>/, then its `spec.patches`, with the hostname set to
+A machine's config is common/, then <role>/, then its `spec.patches`, with the hostname set to
 its name. `thyra render <name>` writes it to `.thyra/render/`, with the cluster's keys in
 it. Nothing here is secret: the token itself lives only on the boot medium and in your
 local secrets.

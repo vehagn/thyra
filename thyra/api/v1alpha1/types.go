@@ -102,8 +102,8 @@ type TalosSpec struct {
 	// configuration). It picks where the imager and installer-base come from. HeimdallOS
 	// has no Image Factory, so it needs an installer of your own (spec.talos.installer).
 	Distribution string `yaml:"distribution,omitempty" json:"distribution,omitempty"`
-	// Version, e.g. v1.15.0 or v1.15.0-heimdall.3. Changing it upgrades the machines, one
-	// at a time.
+	// Version new machines install, e.g. v1.15.0 or v1.15.0-heimdall.3. The others keep
+	// theirs: tuppr upgrades them.
 	Version string `yaml:"version" json:"version"`
 	// ExtensionsVersion is the siderolabs/extensions release the official extensions are
 	// taken from. Empty: Version, which is right for Talos. HeimdallOS builds no
@@ -466,7 +466,7 @@ type ContextSpec struct {
 
 // ZotSpec is the registry cache: zot, run by thyra here or from a bundle on another host.
 type ZotSpec struct {
-	// Address the machines reach zot at, host or host:port (port 5000 by default).
+	// Address the machines reach zot at, host or host:port (port 5443 by default).
 	Address string `yaml:"address" json:"address"`
 	// Upstreams it caches besides docker.io, ghcr.io, registry.k8s.io, quay.io and
 	// factory.talos.dev: a registry, or http://host:port for one without TLS.
@@ -479,7 +479,7 @@ type RepositorySpec struct {
 	URL string `yaml:"url" json:"url"`
 	// Branch, default main.
 	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
-	// Path of the folder with cluster.yaml, default talos.
+	// Path of the folder with cluster.yaml, default machineconfig.
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 
