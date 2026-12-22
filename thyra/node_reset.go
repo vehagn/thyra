@@ -18,7 +18,7 @@ const nodeResetUsage = `usage: thyra node reset <name> [--wipe-mode all|system-d
 
 Wipe a machine, as talosctl reset does: by default its whole system disk, Talos itself
 included, after it drained and left etcd, and then it shuts down. The machine is found
-at the signed head of the branch, reached with a certificate minted from the secrets
+at the head of the branch, reached with a certificate minted from the secrets
 bundle, and forgotten by this state folder: the next plan installs it again.
 
   · to reinstall it, keep its boot medium in and --reboot: it boots that, enrols, and gets
@@ -88,7 +88,7 @@ func cmdNodeReset(args []string) error {
 
 	switch {
 	case !ok:
-		return fmt.Errorf("no machine %s at the signed head of the branch", name)
+		return fmt.Errorf("no machine %s at the head of the branch", name)
 	case m.Address == "":
 		return fmt.Errorf("%s has no address in its Machine: Thyra can't reach it", name)
 	}

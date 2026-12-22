@@ -20,7 +20,7 @@ import (
 )
 
 // clusterCommand is what etcd bootstrap and etcd snapshot share: the secrets bundle and the
-// inventory at the signed head of the branch.
+// inventory at the head of the branch.
 type clusterCommand struct {
 	bundle  *secrets.Bundle
 	planner *plan.Planner

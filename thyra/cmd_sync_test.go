@@ -17,7 +17,6 @@ import (
 // TestSyncCommand runs thyra sync against a machine that doesn't answer: it is skipped as
 // not yet enrolled, and the commit is recorded as applied.
 func TestSyncCommand(t *testing.T) {
-	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
 
 	files := map[string]string{
@@ -36,7 +35,7 @@ func TestSyncCommand(t *testing.T) {
 		files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
-	head := repo.Commit("initial", key, files)
+	head := repo.Commit("initial", files)
 
 	bundle, err := render.ThrowawaySecrets("v1.14.7")
 	if err != nil {
@@ -56,7 +55,7 @@ func TestSyncCommand(t *testing.T) {
 	stateDir := t.TempDir()
 
 	err = cmdSync([]string{"--secrets", secretsFile, "--repo", repo.Dir, "--branch", "main",
-		"--allowed-signers", gittest.SignersFile(t, "dev "+pub), "--state-dir", stateDir, "--output", "json"})
+		"--state-dir", stateDir, "--output", "json"})
 	if err != nil {
 		t.Fatal(err)
 	}

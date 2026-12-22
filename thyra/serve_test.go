@@ -102,7 +102,6 @@ func (passGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult {
 // installed; node-2, listed with a token hash, gets its config approved from git and can
 // fetch it once.
 func TestServeWithSecrets(t *testing.T) {
-	key, pub := gittest.NewKey(t)
 	repo := gittest.New(t, formatcfg.SHA256)
 
 	token := "node-2-token"
@@ -123,9 +122,9 @@ func TestServeWithSecrets(t *testing.T) {
 		files["machineconfig/common/"+filepath.Base(p)] = string(data)
 	}
 
-	head := repo.Commit("initial", key, files)
+	head := repo.Commit("initial", files)
 
-	opts := &gitOptions{repo: repo.Dir, branch: "main", signers: gittest.SignersFile(t, "dev "+pub), stateDir: t.TempDir()}
+	opts := &gitOptions{repo: repo.Dir, branch: "main", stateDir: t.TempDir()}
 
 	planner, err := opts.planner(context.Background())
 	if err != nil {

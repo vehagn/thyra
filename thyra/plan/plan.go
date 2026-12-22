@@ -41,13 +41,12 @@ const DefaultPath = "machineconfig"
 
 // Plan is what a commit would change.
 type Plan struct {
-	// Commit is the branch head, verified or not. Its fields are repeated flat below for
+	// Commit is the branch head, refused or not. Its fields are repeated flat below for
 	// JSON readers.
 	Commit    *source.Commit `json:"-"`
 	Hash      string         `json:"commit,omitempty"`
 	Subject   string         `json:"subject,omitempty"`
 	Author    string         `json:"author,omitempty"`
-	Signer    string         `json:"signer,omitempty"`
 	Committed time.Time      `json:"committed,omitzero"`
 	Applied   string         `json:"applied,omitempty"`
 	// Phase is state.PhaseIdle, PhaseWaitingForSync, PhasePaused or PhaseRefused.
@@ -110,7 +109,7 @@ func (r *Result) Cleanup() {
 	}
 }
 
-// Make fetches the branch, verifies its head and plans it. A refused head is a plan in
+// Make fetches the branch and plans its head. A refused head is a plan in
 // phase refused, not an error; errors are for what couldn't be checked at all.
 func (p *Planner) Make(ctx context.Context) (*Result, error) {
 	st, err := p.State.Load()
@@ -125,8 +124,8 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 
 	head, err := p.Source.Head(ctx, plan.Applied)
 	if head != nil {
-		plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Signer, plan.Committed =
-			head, head.Hash, head.Subject, head.Author, head.Signer, head.Committed
+		plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Committed =
+			head, head.Hash, head.Subject, head.Author, head.Committed
 	}
 
 	if errors.Is(err, source.ErrRefused) {

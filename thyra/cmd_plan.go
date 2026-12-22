@@ -148,7 +148,7 @@ func cmdStatus(args []string) error {
 
 		r = stored(st)
 	default:
-		return errors.New("give --repo (with --allowed-signers or --allowed-pgp-keys, and --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
+		return errors.New("give --repo (with --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
 	}
 
 	if *output == "json" {
@@ -187,7 +187,6 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 
 	if p.Commit != nil {
 		fmt.Fprintf(w, "%s   %s  %s\n", t.style(styleDim, "commit"), t.style(styleWarn, shortHash(p.Commit.Hash)), t.style(styleBold, p.Commit.Subject))
-		fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "signer"), dash(p.Commit.Signer))
 	}
 
 	fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "applied"), dash(shortHash(p.Applied)))

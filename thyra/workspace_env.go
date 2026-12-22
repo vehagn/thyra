@@ -5,7 +5,6 @@ import (
 	"flag"
 	"net/url"
 	"os"
-	"path/filepath"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -22,25 +21,6 @@ func clusterDir() string {
 func registryAuthFlag(fs *flag.FlagSet) *string {
 	return fs.String("registry-auth", env("THYRA_REGISTRY_AUTH", ""),
 		"Talos RegistryAuthConfig documents, kept with the secrets and never in git: every machine gets them (THYRA_REGISTRY_AUTH)")
-}
-
-// allowedSignersDefault is where the keys Thyra trusts live on this workstation: outside
-// every repository, so a commit can never change them.
-func allowedSignersDefault() string {
-	if dir := userConfigDir(); dir != "" {
-		return filepath.Join(dir, "allowed_signers")
-	}
-
-	return ""
-}
-
-// allowedPGPKeysDefault is allowedSignersDefault for OpenPGP (GnuPG) keys.
-func allowedPGPKeysDefault() string {
-	if dir := userConfigDir(); dir != "" {
-		return filepath.Join(dir, "allowed_pgp_keys.asc")
-	}
-
-	return ""
 }
 
 // findWorkspace is the workspace the current folder is in: THYRA_WORKSPACE if set (off:
@@ -61,9 +41,6 @@ func findWorkspace() (*workspace.Workspace, error) {
 // What decides a setting is, in order: a flag, the environment, the workspace, a default.
 // Outside a workspace (Thyra in its container, say) nothing changes.
 func applyWorkspace() error {
-	setDefault("THYRA_ALLOWED_SIGNERS", existing(allowedSignersDefault()))
-	setDefault("THYRA_ALLOWED_PGP_KEYS", existing(allowedPGPKeysDefault()))
-
 	w, err := findWorkspace()
 	if errors.Is(err, workspace.ErrNotFound) {
 		return nil

@@ -15,7 +15,6 @@ import (
 	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
@@ -223,7 +222,6 @@ func (g *fakeGates) Check(_ context.Context, gs []gates.Gate) []state.GateResult
 
 type fixture struct {
 	repo     *gittest.Repo
-	key      ssh.Signer
 	files    map[string]string
 	runner   *Runner
 	machines *fakeMachines
@@ -260,23 +258,15 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		f.files[k] = v
 	}
 
-	var pub string
-
-	f.key, pub = gittest.NewKey(t)
 	f.repo = gittest.New(t, formatcfg.SHA256)
-	f.repo.Commit("initial", f.key, f.files)
-
-	signers, err := source.LoadSigners(gittest.SignersFile(t, "dev "+pub))
-	if err != nil {
-		t.Fatal(err)
-	}
+	f.repo.Commit("initial", f.files)
 
 	dir, err := state.Open(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	src := &source.Source{Repo: f.repo.Dir, Branch: "main", Signers: signers, CacheDir: dir.GitCache()}
+	src := &source.Source{Repo: f.repo.Dir, Branch: "main", CacheDir: dir.GitCache()}
 	t.Cleanup(func() { src.Close() })
 
 	if f.bundle, err = render.ThrowawaySecrets("v1.14.7"); err != nil {
@@ -442,7 +432,7 @@ func TestUpgrade(t *testing.T) {
 	f.runner.Kube = kube
 
 	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer")
-	f.repo.Commit("our own installer", f.key, f.files)
+	f.repo.Commit("our own installer", f.files)
 
 	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade {
 		t.Fatalf("plan: %v", a)
@@ -492,7 +482,7 @@ func TestReinstallWaitsForTuppr(t *testing.T) {
 	}
 
 	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer")
-	f.repo.Commit("new version and installer", f.key, f.files)
+	f.repo.Commit("new version and installer", f.files)
 
 	f.events = nil
 
@@ -647,7 +637,7 @@ func TestApplyFails(t *testing.T) {
 	first := f.stored(t).Applied.Commit
 
 	files := map[string]string{"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"}
-	f.repo.Commit("sysctl", f.key, files)
+	f.repo.Commit("sysctl", files)
 	f.machines.failOn = "192.0.2.12"
 
 	ro, _, err := f.sync(t)
@@ -674,13 +664,24 @@ func TestApplyFails(t *testing.T) {
 
 func TestRefusedAndPaused(t *testing.T) {
 	f := newFixture(t, nil)
-	f.repo.Commit("unsigned", nil, map[string]string{"machineconfig/x.txt": "x"})
+	first := f.repo.Head()
+	applied := f.repo.Commit("applied", map[string]string{"machineconfig/x.txt": "x"})
 
-	if ro, _, err := f.sync(t); err == nil || ro.Phase != state.PhaseRefused {
-		t.Fatalf("unsigned: %+v %v", ro, err)
+	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhaseDone {
+		t.Fatalf("applied: %+v %v", ro, err)
 	}
 
-	f.repo.Commit("paused", f.key, map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true\nreadyFor: 20ms")})
+	// The branch reset to before what was applied.
+	f.repo.Reset(first)
+	f.events = nil
+
+	if ro, _, err := f.sync(t); err == nil || ro.Phase != state.PhaseRefused || len(f.events) != 0 {
+		t.Fatalf("backwards: %+v %v %v", ro, err, f.events)
+	}
+
+	f.repo.Reset(applied)
+
+	f.repo.Commit("paused", map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true\nreadyFor: 20ms")})
 	f.machines.live["192.0.2.11"] = []byte("old")
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhasePaused || len(f.events) != 0 {
@@ -756,7 +757,7 @@ func TestPowercycleNoWait(t *testing.T) {
 	}
 
 	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer")
-	f.repo.Commit("our own installer", f.key, f.files)
+	f.repo.Commit("our own installer", f.files)
 
 	ro, _, err := f.sync(t)
 	if err != nil || ro.Phase != state.PhaseDone {

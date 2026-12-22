@@ -67,7 +67,7 @@ jobs:
       # as the lab does.
       - name: Token scenario against a local Thyra
         run: |
-          # The lab's settings: hack/lib.sh, minus the real repo, signers and state.
+          # The lab's settings: hack/lib.sh, minus the real repo and state.
           source hack/lab/lib.sh
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
           private_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost

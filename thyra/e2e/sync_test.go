@@ -19,7 +19,6 @@ import (
 // sees it, and a change to it should break this test.
 type plan struct {
 	Commit   string        `json:"commit"`
-	Signer   string        `json:"signer"`
 	State    string        `json:"state"` // idle, waiting_for_sync, refused, paused
 	Error    string        `json:"error"`
 	Machines []planMachine `json:"machines"`
@@ -44,23 +43,18 @@ type rolloutStatus struct {
 	Error string `json:"error"`
 }
 
-// gitRepo is the lab's git repo of its machineconfig/ folder, with a signing key Thyra is told to
-// trust and one it isn't. It lives in the lab folder, so the scenarios after sync-signed
-// (and `just lab e2e <scenario>` on its own) carry on from the same history.
+// gitRepo is the lab's git repo of its machineconfig/ folder, in the lab folder, so the
+// scenarios after sync (and `just lab e2e <scenario>` on its own) carry on from the same
+// history.
 type gitRepo struct {
-	dir, trusted, stranger, allowed string
+	dir string
 }
 
 func (l *lab) repo(t *testing.T) *gitRepo {
 	t.Helper()
 
 	base := filepath.Join(l.dir, "repo")
-	r := &gitRepo{
-		dir:      filepath.Join(base, "repo"),
-		trusted:  filepath.Join(base, "trusted"),
-		stranger: filepath.Join(base, "stranger"),
-		allowed:  filepath.Join(base, "allowed_signers"),
-	}
+	r := &gitRepo{dir: filepath.Join(base, "repo")}
 
 	if _, err := os.Stat(filepath.Join(r.dir, ".git")); err == nil {
 		return r
@@ -70,30 +64,13 @@ func (l *lab) repo(t *testing.T) *gitRepo {
 		t.Fatal(err)
 	}
 
-	for _, key := range []string{r.trusted, r.stranger} {
-		_ = os.Remove(key)
-		_ = os.Remove(key + ".pub")
-		run(t, "ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", filepath.Base(key), "-f", key)
-	}
-
-	pub, err := os.ReadFile(r.trusted + ".pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.WriteFile(r.allowed, []byte("lab@thyra.invalid "+string(pub)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
 	run(t, "cp", "-R", l.talosDir, filepath.Join(r.dir, "machineconfig"))
 	r.git(t, "init", "-q", "-b", "main")
 	r.git(t, "config", "user.name", "Thyra lab")
 	r.git(t, "config", "user.email", "lab@thyra.invalid")
-	r.git(t, "config", "gpg.format", "ssh")
-	// The lab's own keys, whatever signs this user's commits elsewhere (an agent, a
-	// password manager): plain ssh-keygen with the key file.
-	r.git(t, "config", "gpg.ssh.program", "ssh-keygen")
-	r.commit(t, r.trusted, "lab: the enrolled cluster")
+	// Whatever signs this user's commits elsewhere (an agent, a password manager).
+	r.git(t, "config", "commit.gpgsign", "false")
+	r.commit(t, "lab: the enrolled cluster")
 
 	return r
 }
@@ -118,18 +95,12 @@ func (r *gitRepo) git(t *testing.T, args ...string) {
 	run(t, "git", append([]string{"-C", r.dir}, args...)...)
 }
 
-// commit commits everything, signed with key, or unsigned when key is "".
-func (r *gitRepo) commit(t *testing.T, key, msg string) {
+// commit commits everything.
+func (r *gitRepo) commit(t *testing.T, msg string) {
 	t.Helper()
 	r.git(t, "add", "-A")
 
-	if key == "" {
-		r.git(t, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", msg)
-
-		return
-	}
-
-	r.git(t, "-c", "user.signingkey="+key, "-c", "commit.gpgsign=true", "commit", "-q", "--allow-empty", "-m", msg)
+	r.git(t, "commit", "-q", "--allow-empty", "-m", msg)
 }
 
 func (l *lab) reconcileArgs(r *gitRepo) []string {
@@ -137,7 +108,7 @@ func (l *lab) reconcileArgs(r *gitRepo) []string {
 }
 
 func (l *lab) reconcileArgsIn(r *gitRepo, stateDir string) []string {
-	return []string{"--repo", r.dir, "--branch", "main", "--allowed-signers", r.allowed,
+	return []string{"--repo", r.dir, "--branch", "main",
 		"--state-dir", stateDir, "--talosconfig", l.talosconfig(), "--output", "json"}
 }
 
@@ -201,25 +172,24 @@ func requireCommand(t *testing.T, l *lab, cmd string) {
 	}
 }
 
-// scenarioSyncSigned: Thyra acts only on commits signed by a key it trusts. An unsigned
-// commit, or one signed by another key, is refused. A trusted commit that sets a sysctl is
-// planned as an apply on every node, and once Thyra can sync, it rolls out and the value
-// shows up on every node.
-func scenarioSyncSigned(t *testing.T, l *lab) {
+// scenarioSync: Thyra acts only on what is committed. A changed file leaves the plan as it
+// was; the commit that sets a sysctl is planned as an apply on every node, rolls out, and
+// the value shows up on every node.
+func scenarioSync(t *testing.T, l *lab) {
 	requireCommand(t, l, "plan")
 
 	nodes := l.enrolled(t)
 	r := l.repo(t)
 
-	t.Log("The enrolled cluster, committed and signed by the trusted key: Thyra accepts it")
+	t.Log("The enrolled cluster, committed: Thyra plans it")
 
 	p, err := l.plan(t, r)
 	if err != nil {
 		t.Fatalf("plan: %v", err)
 	}
 
-	if p.State == "refused" || p.Signer == "" {
-		t.Fatalf("a trusted commit was not accepted: state %s, %s", p.State, p.Error)
+	if p.State == "refused" {
+		t.Fatalf("the commit was not accepted: state %s, %s", p.State, p.Error)
 	}
 
 	// Thyra has no record of these machines yet, and can't read their live configs while
@@ -236,30 +206,25 @@ func scenarioSyncSigned(t *testing.T, l *lab) {
 
 	r.setSysctl(t, value)
 
-	for _, c := range []struct{ key, what string }{{"", "unsigned"}, {r.stranger, "signed by an unknown key"}} {
-		r.commit(t, c.key, "lab: "+c.what)
-		t.Logf("A commit %s: Thyra refuses it", c.what)
-
-		if p, err = l.plan(t, r); err != nil {
-			t.Fatalf("plan: %v", err)
-		}
-
-		if p.State != "refused" {
-			t.Fatalf("a commit %s got state %q, want refused", c.what, p.State)
-		}
-
-		t.Logf("  %s", p.Error)
-	}
-
-	r.commit(t, r.trusted, "lab: set "+sysctlParam+" "+value)
-	t.Log("The same change signed by the trusted key: accepted again")
+	before := p.Commit
 
 	if p, err = l.plan(t, r); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
 
-	if p.State == "refused" {
-		t.Fatalf("the trusted commit was refused: %s", p.Error)
+	if p.Commit != before {
+		t.Fatalf("a change that isn't committed moved the plan from %s to %s", before, p.Commit)
+	}
+
+	r.commit(t, "lab: set "+sysctlParam+" "+value)
+	t.Log("The change is committed: Thyra plans it")
+
+	if p, err = l.plan(t, r); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+
+	if p.State == "refused" || p.Commit != r.head(t) {
+		t.Fatalf("the new commit was not planned: state %s, commit %s: %s", p.State, p.Commit, p.Error)
 	}
 
 	requireCommand(t, l, "sync")

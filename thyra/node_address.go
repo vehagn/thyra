@@ -21,7 +21,7 @@ const nodeAddressUsage = "usage: thyra node address <name> [<address>/<prefix le
 
 // cmdNodeAddress gives a machine already in the cluster a static address: it reads what
 // DHCP gave it over the Talos API, asks, and writes the Talos documents into its Machine,
-// for a signed commit and thyra sync to apply (no reboot).
+// for a commit and thyra sync to apply (no reboot).
 func cmdNodeAddress(args []string) error {
 	fs := flag.NewFlagSet("node address", flag.ContinueOnError)
 	gateway := fs.String("gateway", "", "its gateway (default: the one DHCP gave it)")
@@ -112,7 +112,7 @@ func cmdNodeAddress(args []string) error {
 	}
 
 	box("Next",
-		"Look it over, then commit it signed and apply it:",
+		"Look it over, then commit it and apply it:",
 		"  `git commit -S -am \"machines: "+name+" static\"`",
 		"  `thyra sync`",
 		"Talos applies a network change without a reboot.")

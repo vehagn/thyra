@@ -110,15 +110,11 @@ flowchart TD
   review -- yes --> nodes
   nodes[/How many machines, or their names<br/>--nodes; default 1/]
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
-  nodes --> signk{"Does allowed_signers (SSH) or<br/>allowed_pgp_keys.asc (GnuPG)<br/>trust your git signing key?"}
-  signk -- yes --> preview
-  signk -- no --> addk[/Add it to ~/.config/thyra/allowed_signers<br/>or allowed_pgp_keys.asc?/]
-  addk -- no --> errk[[error: Thyra acts only on signed commits]]
-  addk -- yes --> preview
-  preview[/show the files the commit holds;<br/>commit it, signed? d shows the diff/]
+  nodes --> preview
+  preview[/show the files the commit holds;<br/>commit it? d shows the diff/]
   preview -- no --> stopc[[stop: the changes stay staged]]
   preview -- yes --> commit
-  commit[signed commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/]
+  commit[commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/]
   commit --> pushq[/Push it to origin now? y/N<br/>--yes pushes; --no-push or no remote: no/]
   pushq --> zot{zot?}
   zot -- here --> zup[start it, or keep the one running]
@@ -147,7 +143,7 @@ flowchart TD
   enrol -- no --> install
   enrol -- yes --> wait[you flash and boot them; wait for each<br/>to ask with its token, up to --timeout]
   wait -- timeout --> errt[[error: a rerun goes on waiting]]
-  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>signed commit; push? as above]
+  wait --> add[machines/name.yaml for each: control planes<br/>up to 3, never 2; the rest workers;<br/>endpoint = the first control plane;<br/>commit; push? as above]
   add --> install
   install[machines fetch their configs,<br/>install and reboot; wait for Talos]
   install --> hw["each machine this run enrolled: its hardware, read over the cluster's certificates<br/>(Talos opens no API before it has a config):<br/>system, CPU, memory, Secure Boot, disks and the one it installed on, links"]
@@ -168,7 +164,7 @@ flowchart TD
   wda --> st{spec.network.addresses<br/>static?}
   st -- yes --> sta[/each machine: its address/prefix, gateway, DNS<br/>defaults: its DHCP lease, read over the certificates;<br/>asked again until valid; into its Machine/]
   sta --> hwc
-  st -- no --> hwc[signed commit of what changed;<br/>Thyra here rolls it out once Kubernetes runs]
+  st -- no --> hwc[commit of what changed;<br/>Thyra here rolls it out once Kubernetes runs]
   hwc --> etcdq{etcd bootstrapped?}
   etcdq -- no --> eb[etcd bootstrap] --> k8s
   etcdq -- yes --> k8s

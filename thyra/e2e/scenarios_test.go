@@ -27,7 +27,7 @@ func TestLab(t *testing.T) {
 		{"token", scenarioToken},
 		{"enrol", scenarioEnrol},
 		{"bootstrap", scenarioBootstrap},
-		{"sync-signed", scenarioSyncSigned},
+		{"sync", scenarioSync},
 		{"gates", scenarioGates},
 		{"upgrade", scenarioUpgrade},
 		{"serve", scenarioServe},
@@ -291,7 +291,7 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 
 	r := l.repo(t)
 	args := []string{"etcd", "bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
-		"--allowed-signers", r.allowed, "--state-dir", filepath.Join(l.dir, "thyra-state")}
+		"--state-dir", filepath.Join(l.dir, "thyra-state")}
 
 	t.Logf("thyra etcd bootstrap: etcd starts on the first control plane, %s", nodes[0].name)
 	run(t, l.thyraBin, args...)

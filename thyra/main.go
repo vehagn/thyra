@@ -1,5 +1,5 @@
 // Command thyra brings up a Talos cluster from a git repository and keeps it in line with
-// signed commits, from your own machine.
+// its commits, from your own machine.
 //
 // A machine boots Talos from its boot medium (a USB stick, an SD card, an eMMC) with
 //
@@ -7,7 +7,7 @@
 //
 // and keeps asking until thyra serve (or thyra bootstrap, which runs it) hands it its
 // config. thyra serve holds the cluster's secrets in memory for as long as it runs; it
-// never writes a config to disk. Later changes are a signed commit, thyra plan and
+// never writes a config to disk. Later changes are a commit, thyra plan and
 // thyra sync.
 package main
 

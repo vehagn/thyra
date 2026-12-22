@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -9,146 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"golang.org/x/crypto/ssh"
-
 	"github.com/vehagn/thyra/thyra/scaffold"
-	"github.com/vehagn/thyra/thyra/source"
 )
 
-// signing makes sure git signs commits with an SSH or OpenPGP key, and that Thyra
-// trusts it.
-func (b *bootstrapper) signing() error {
-	section("Signing")
-	hintf("Thyra acts only on commits signed by a key in your allowed_signers or allowed_pgp_keys.asc")
-
-	key, err := b.g.signingKey()
-	if err != nil {
-		return err
-	}
-
-	if key.format == "openpgp" {
-		return b.trustPGP(key)
-	}
-
-	return b.trustSSH(key.ssh)
-}
-
-func (b *bootstrapper) trustSSH(key string) error {
-	file := env("THYRA_ALLOWED_SIGNERS", allowedSignersDefault())
-
-	pub, _, _, _, err := ssh.ParseAuthorizedKey([]byte(key))
-	if err != nil {
-		return fmt.Errorf("your signing key %q: %w", truncate(key, 40), err)
-	}
-
-	if signers, err := source.LoadSigners(file); err == nil {
-		for _, s := range signers {
-			if s.Key != nil && bytes.Equal(s.Key.Marshal(), pub.Marshal()) {
-				okf("%s trusts your signing key", file)
-				os.Setenv("THYRA_ALLOWED_SIGNERS", file)
-
-				return nil
-			}
-		}
-	}
-
-	key = strings.TrimSpace(string(ssh.MarshalAuthorizedKey(pub)))
-
-	email := orDefault(b.g.config("user.email"), "you")
-	line := fmt.Sprintf("%s namespaces=\"git\" %s\n", email, key)
-
-	if ok, err := b.p.confirm(fmt.Sprintf("Add your signing key (%s) to %s?", truncate(key, 40), file)); err != nil {
-		return err
-	} else if !ok {
-		return fmt.Errorf("add your SSH signing key to %s first: %s", file, strings.TrimSpace(line))
-	}
-
-	if err := appendPrivate(file, []byte(line)); err != nil {
-		return err
-	}
-
-	os.Setenv("THYRA_ALLOWED_SIGNERS", file)
-	okf("added to %s: Thyra trusts commits signed with it", file)
-
-	return nil
-}
-
-// trustPGP is trustSSH for a GnuPG key: the file holds armored public keys, and the key
-// counts as there when every key gpg exported for it is, by fingerprint.
-func (b *bootstrapper) trustPGP(key signingKey) error {
-	file := env("THYRA_ALLOWED_PGP_KEYS", allowedPGPKeysDefault())
-
-	mine, err := source.ParsePGPKeys(key.pgp)
-	if err != nil {
-		return fmt.Errorf("your OpenPGP key %s: %w", key.id, err)
-	}
-
-	fingerprints := make([]string, len(mine))
-	for i, e := range mine {
-		fingerprints[i] = fmt.Sprintf("%X", e.PrimaryKey.Fingerprint)
-	}
-
-	if trusted, err := source.LoadPGPKeys(file); err == nil {
-		have := map[string]bool{}
-		for _, e := range trusted {
-			have[fmt.Sprintf("%X", e.PrimaryKey.Fingerprint)] = true
-		}
-
-		all := true
-		for _, f := range fingerprints {
-			all = all && have[f]
-		}
-
-		if all {
-			okf("%s trusts your OpenPGP key", file)
-			os.Setenv("THYRA_ALLOWED_PGP_KEYS", file)
-
-			return nil
-		}
-	}
-
-	what := "key " + strings.Join(fingerprints, ", ")
-	if len(fingerprints) > 1 {
-		what = fmt.Sprintf("%d keys gpg has for %s (%s)", len(fingerprints), key.id, strings.Join(fingerprints, ", "))
-	}
-
-	if ok, err := b.p.confirm(fmt.Sprintf("Add your OpenPGP %s to %s?", what, file)); err != nil {
-		return err
-	} else if !ok {
-		return fmt.Errorf("add your OpenPGP key to %s first: gpg --armor --export %s >> %s", file, key.id, file)
-	}
-
-	if err := appendPrivate(file, key.pgp); err != nil {
-		return err
-	}
-
-	os.Setenv("THYRA_ALLOWED_PGP_KEYS", file)
-	okf("added to %s: Thyra trusts commits signed with it", file)
-
-	return nil
-}
-
-// appendPrivate appends data to a file only you can read, making it and its folder.
-func appendPrivate(file string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return err
-	}
-
-	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-
-		return err
-	}
-
-	return f.Close()
-}
-
-// commitAndPush commits the cluster's folders, signed, and pushes them. It shows what
+// commitAndPush commits the cluster's folders and pushes them. It shows what
 // the commit holds first and, on a terminal without --yes, asks.
 func (b *bootstrapper) commitAndPush(message string) error {
 	paths := []string{b.w.Path(), ".gitignore"}
@@ -181,7 +44,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 			return err
 		}
 
-		okf("signed commit: %s", ui.style(styleBold, message))
+		okf("committed: %s", ui.style(styleBold, message))
 	}
 
 	if !push {
@@ -277,7 +140,7 @@ func (b *bootstrapper) previewCommit(message string, paths []string) (bool, erro
 		return true, nil
 	}
 
-	question := "Commit it, signed? (d: show the diff)"
+	question := "Commit it? (d: show the diff)"
 
 	for {
 		fmt.Fprint(b.p.out, promptLine(question, "Y/n/d"))

@@ -18,15 +18,10 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/gittest"
 )
 
-func newSource(t *testing.T, repo string, signers ...string) *Source {
+func newSource(t *testing.T, repo string) *Source {
 	t.Helper()
 
-	list, err := LoadSigners(gittest.SignersFile(t, signers...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	s := &Source{Repo: repo, Branch: "main", Signers: list}
+	s := &Source{Repo: repo, Branch: "main"}
 	t.Cleanup(func() { s.Close() })
 
 	return s
@@ -36,41 +31,33 @@ func TestHead(t *testing.T) {
 	for _, format := range []formatcfg.ObjectFormat{formatcfg.SHA1, formatcfg.SHA256} {
 		t.Run(string(format), func(t *testing.T) {
 			ctx := context.Background()
-			key, pub := gittest.NewKey(t)
-			other, _ := gittest.NewKey(t)
-
 			r := gittest.New(t, format)
-			first := r.Commit("first", key, map[string]string{"machineconfig/machines.yaml": "machines: []\n"})
-			s := newSource(t, r.Dir, `dev@example.com namespaces="git" `+pub)
+			first := r.Commit("first", map[string]string{"machineconfig/machines.yaml": "machines: []\n"})
+			s := newSource(t, r.Dir)
 
 			head, err := s.Head(ctx, "")
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if head.Hash != first || head.Signer != "dev@example.com" || head.Subject != "first" {
+			if head.Hash != first || head.Subject != "first" {
 				t.Fatalf("head: %+v", head)
 			}
 
-			r.Commit("unsigned", nil, map[string]string{"README.md": "hi\n"})
-			if _, err := s.Head(ctx, first); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "not signed") {
-				t.Errorf("unsigned commit: %v", err)
+			// Not committed: not there.
+			if err := os.WriteFile(filepath.Join(r.Dir, "machineconfig", "draft.yaml"), []byte("a: 0\n"), 0o644); err != nil {
+				t.Fatal(err)
 			}
 
-			r.Commit("someone else", other, nil)
-			if _, err := s.Head(ctx, first); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "not in allowed_signers") {
-				t.Errorf("unknown key: %v", err)
-			}
-
-			third := r.Commit("signed again", key, map[string]string{"machineconfig/common/a.yaml": "a: 1\n"})
+			second := r.Commit("second", map[string]string{"machineconfig/common/a.yaml": "a: 1\n"})
 
 			head, err = s.Head(ctx, first)
 			if err != nil {
 				t.Fatal(err)
 			}
 
-			if head.Hash != third {
-				t.Errorf("head %s, want %s", head.Hash, third)
+			if head.Hash != second {
+				t.Errorf("head %s, want %s", head.Hash, second)
 			}
 
 			dest := filepath.Join(t.TempDir(), "machineconfig")
@@ -82,55 +69,34 @@ func TestHead(t *testing.T) {
 				t.Errorf("extracted: %q", b)
 			}
 
-			// Back to the first commit: signed, but behind what was applied.
+			if _, err := os.Stat(filepath.Join(dest, "draft.yaml")); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("a file that isn't committed was extracted: %v", err)
+			}
+
+			// Back to the first commit, behind what was applied.
 			r.Reset(first)
 
-			if _, err := s.Head(ctx, third); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "descend") {
+			if _, err := s.Head(ctx, second); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "descend") {
 				t.Errorf("backwards: %v", err)
 			}
 		})
 	}
 }
 
-func TestNamespace(t *testing.T) {
-	key, pub := gittest.NewKey(t)
-	r := gittest.New(t, formatcfg.SHA1)
-	r.Commit("first", key, nil)
-
-	// The key may sign files, not git commits.
-	s := newSource(t, r.Dir, `dev@example.com namespaces="file" `+pub)
-	if _, err := s.Head(context.Background(), ""); !errors.Is(err, ErrRefused) {
-		t.Errorf("wrong namespace accepted: %v", err)
-	}
-}
-
-func TestLoadSignersRejectsBadLines(t *testing.T) {
-	_, pub := gittest.NewKey(t)
-
-	if _, err := LoadSigners(gittest.SignersFile(t, "dev@example.com "+pub, "garbage")); err == nil {
-		t.Error("a bad line should be an error")
-	}
-
-	if _, err := LoadSigners(gittest.SignersFile(t, "# only a comment")); err == nil {
-		t.Error("no signers should be an error")
-	}
-}
-
 // plan and status fetch while a sync does, each in its own process with the same cache.
 func TestConcurrentFetches(t *testing.T) {
 	ctx := context.Background()
-	key, pub := gittest.NewKey(t)
 	r := gittest.New(t, formatcfg.SHA256)
 	cache := filepath.Join(t.TempDir(), "git")
 
 	sources := make([]*Source, 4)
 	for i := range sources {
-		sources[i] = newSource(t, r.Dir, `dev@example.com namespaces="git" `+pub)
+		sources[i] = newSource(t, r.Dir)
 		sources[i].CacheDir = cache
 	}
 
 	for round := range 10 {
-		want := r.Commit(fmt.Sprintf("round %d", round), key, map[string]string{"a.yaml": fmt.Sprintf("a: %d\n", round)})
+		want := r.Commit(fmt.Sprintf("round %d", round), map[string]string{"a.yaml": fmt.Sprintf("a: %d\n", round)})
 
 		var wg sync.WaitGroup
 		errs := make([]error, len(sources))
@@ -170,8 +136,6 @@ func TestToken(t *testing.T) {
 		http.Error(w, "no", http.StatusUnauthorized)
 	})
 
-	_, pub := gittest.NewKey(t)
-
 	for _, tc := range []struct {
 		name   string
 		server *httptest.Server
@@ -185,7 +149,7 @@ func TestToken(t *testing.T) {
 
 			seen = nil
 
-			s := newSource(t, tc.server.URL+"/cluster.git", `dev@example.com namespaces="git" `+pub)
+			s := newSource(t, tc.server.URL+"/cluster.git")
 			s.Token, s.extraClient = "s3cret", []client.Option{client.WithInsecureSkipTLS()}
 
 			if _, err := s.Head(context.Background(), ""); err == nil {

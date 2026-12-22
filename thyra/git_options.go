@@ -22,11 +22,11 @@ import (
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// gitOptions are the flags that point Thyra at a repository, its signers, a state
+// gitOptions are the flags that point Thyra at a repository, a state
 // folder, and read-only access to the cluster. serve, plan and status share them.
 type gitOptions struct {
-	repo, branch, path, signers, pgpKeys, stateDir string
-	talosconfig, kubeconfig                        string
+	repo, branch, path, stateDir string
+	talosconfig, kubeconfig      string
 }
 
 func addGitFlags(fs *flag.FlagSet) *gitOptions {
@@ -34,8 +34,6 @@ func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	fs.StringVar(&o.repo, "repo", env("THYRA_REPO", ""), "git repository to follow: URL or local path (THYRA_REPO)")
 	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "branch to follow (THYRA_BRANCH)")
 	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "folder in the repository with cluster.yaml (THYRA_PATH)")
-	fs.StringVar(&o.signers, "allowed-signers", env("THYRA_ALLOWED_SIGNERS", ""), "allowed_signers file: the SSH keys whose signed commits are trusted (THYRA_ALLOWED_SIGNERS)")
-	fs.StringVar(&o.pgpKeys, "allowed-pgp-keys", env("THYRA_ALLOWED_PGP_KEYS", ""), "OpenPGP public keys (gpg --armor --export) whose signed commits are trusted (THYRA_ALLOWED_PGP_KEYS)")
 	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "folder for Thyra's state (THYRA_STATE_DIR)")
 	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig with read access (os:reader), for the gates (THYRA_TALOSCONFIG)")
 	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", os.Getenv("KUBECONFIG")), "kubeconfig with read access, for the gates (THYRA_KUBECONFIG)")
@@ -47,36 +45,14 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 
 // planner builds the planner. Close the returned source when done.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
-	switch {
-	case o.repo == "":
+	if o.repo == "" {
 		return nil, errors.New("set --repo (THYRA_REPO) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
-	case o.signers == "" && o.pgpKeys == "":
-		return nil, errors.New("set --allowed-signers (THYRA_ALLOWED_SIGNERS) for SSH keys or --allowed-pgp-keys (THYRA_ALLOWED_PGP_KEYS) for GnuPG keys, " +
-			"or put your signing key in ~/.config/thyra/allowed_signers or allowed_pgp_keys.asc (thyra bootstrap offers to): Thyra acts only on signed commits")
 	}
 
 	src := &source.Source{
 		Repo: o.repo, Branch: o.branch,
 		// From the environment only: a flag would show the token in the process list.
 		Token: os.Getenv("THYRA_REPO_TOKEN"), User: os.Getenv("THYRA_REPO_USER"),
-	}
-
-	if o.signers != "" {
-		signers, err := source.LoadSigners(o.signers)
-		if err != nil {
-			return nil, err
-		}
-
-		src.Signers = signers
-	}
-
-	if o.pgpKeys != "" {
-		keys, err := source.LoadPGPKeys(o.pgpKeys)
-		if err != nil {
-			return nil, err
-		}
-
-		src.PGPKeys = keys
 	}
 
 	dir, err := state.Open(o.stateDir)

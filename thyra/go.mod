@@ -5,14 +5,12 @@ go 1.27.5
 require (
 	charm.land/fang/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
-	github.com/ProtonMail/go-crypto v1.5.2
 	github.com/anatol/smart.go v0.0.0-20261201170436-8da543c15c33
 	github.com/cosi-project/runtime v1.17.1
 	github.com/dustin/go-humanize v1.1.0
 	github.com/go-git/go-git/v6 v6.0.0-beta.2
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/go-tpm v0.9.8
-	github.com/hiddeco/sshsig v0.6.0
 	github.com/klauspost/compress v1.20.5
 	github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
 	github.com/safchain/ethtool v0.7.0
@@ -39,6 +37,7 @@ require (
 	cel.dev/expr v0.25.3 // indirect
 	charm.land/tone v0.2.0 // indirect
 	github.com/Microsoft/go-winio v0.6.4 // indirect
+	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/ProtonMail/gopenpgp/v3 v3.5.2 // indirect
 	github.com/adrg/xdg v0.5.3 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect

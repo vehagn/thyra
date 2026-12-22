@@ -12,7 +12,7 @@
 # Secure Boot keys the way real firmware does, and every node must report
 # `secureBoot: true` in the end.
 #
-# Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git, ssh-keygen,
+# Needs Linux with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3), WALK_SECUREBOOT
 # (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
 # extension), WALK_DISTRIBUTION
@@ -69,8 +69,8 @@ wait_for() {
   note "$what (after $((SECONDS - start))s)"
 }
 commit() {
-  (cd "$repo" && git add -A && git commit -q -S -m "$1" && git push -q origin main)
-  note "signed commit pushed: $1"
+  (cd "$repo" && git add -A && git commit -q -m "$1" && git push -q origin main)
+  note "commit pushed: $1"
 }
 
 if [ "${1:-}" = destroy ]; then
@@ -88,7 +88,7 @@ fi
 
 [ "$(uname -s)" = Linux ] || die "the walkthrough needs Linux with KVM"
 [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable"
-for t in talosctl go crane yq jq git ssh-keygen openssl kubectl curl; do require_tool "$t" "see README.md, Test lab"; done
+for t in talosctl go crane yq jq git openssl kubectl curl; do require_tool "$t" "see README.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 require_container_cli
@@ -96,7 +96,7 @@ if [ -d "$WALK_DIR" ] || [ -d "$WALK_STATE" ]; then
   die "$WALK_DIR or $WALK_STATE exists: 'just lab walkthrough destroy' first"
 fi
 
-# Everything the CLI keeps outside the repository (allowed_signers) goes under the
+# Everything the CLI keeps outside the repository (registry logins) goes under the
 # walkthrough's folder, so your own is left alone.
 export XDG_CONFIG_HOME="$WALK_DIR/config"
 unset THYRA_REPO THYRA_DIR THYRA_PATH TALOS_REGISTRY
@@ -109,18 +109,15 @@ go build -C thyra -o "$WALK_DIR/bin/thyra" .
 export PATH="$WALK_DIR/bin:$PATH"
 note "$(thyra version)"
 
-step "2. An empty repository with a remote, and git signing with an SSH key"
-ssh-keygen -q -t ed25519 -N "" -C walkthrough -f "$WALK_DIR/signing-key"
+step "2. An empty repository with a remote"
 git init -q --bare -b main "$WALK_DIR/remote.git"
 mkdir -p "$repo"
 (
   cd "$repo"
   git init -q -b main
   git config user.name "Walkthrough" && git config user.email walkthrough@example.com
-  git config gpg.format ssh && git config user.signingkey "$WALK_DIR/signing-key.pub"
-  # Whatever signs your own commits (an agent, a password manager), these use this key.
-  git config gpg.ssh.program ssh-keygen
-  git config commit.gpgsign true
+  # Whatever signs your own commits (an agent, a password manager), these are unsigned.
+  git config commit.gpgsign false
   git remote add origin "$WALK_DIR/remote.git"
 )
 
@@ -317,7 +314,7 @@ before=$(cd "$repo" && git rev-parse HEAD)
 (cd "$repo" && thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 10m 2>&1 | sed 's/^/   | /')
 [ "$(cd "$repo" && git rev-parse HEAD)" = "$before" ] || die "the second bootstrap committed"
 
-step "7. A later change: commit signed, push, thyra plan, thyra sync"
+step "7. A later change: commit, push, thyra plan, thyra sync"
 cat > "$repo/machineconfig/common/sysctl.yaml" <<'EOF'
 apiVersion: v1alpha1
 kind: SysctlConfig

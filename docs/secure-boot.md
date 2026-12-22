@@ -56,7 +56,7 @@ installer when its registry doesn't have it yet. By hand, in your cluster's repo
    `<installer>/<schematic id>:<version>` (and one for each machine with extensions of
    its own), with the credentials in your Docker config
    (`crane auth login ghcr.io` or `docker login` first, for ghcr.io).
-4. Commit `cluster.yaml` signed and push.
+4. Commit `cluster.yaml` and push.
 5. Run `thyra node iso <name>` and `thyra node flash <name> <disk>` for each node. The ISO
    now enrols our keys when it boots.
 

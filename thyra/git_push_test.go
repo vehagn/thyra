@@ -42,8 +42,8 @@ func TestPushFilter(t *testing.T) {
 	}
 }
 
-// commitAndPush with --yes shows what it commits, commits it signed, and pushes the
-// branch to origin.
+// commitAndPush with --yes shows what it commits, commits it, and pushes the branch to
+// origin. Whether the commit is signed is git's own setting.
 func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	if _, err := exec.LookPath("ssh-keygen"); err != nil {
 		t.Skip("no ssh-keygen")
@@ -73,7 +73,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 
 	for _, kv := range [][2]string{
 		{"user.name", "Dev"}, {"user.email", "dev@example.com"}, {"gpg.format", "ssh"},
-		{"gpg.ssh.program", "ssh-keygen"}, {"user.signingkey", key + ".pub"},
+		{"gpg.ssh.program", "ssh-keygen"}, {"user.signingkey", key + ".pub"}, {"commit.gpgsign", "true"},
 	} {
 		run("git", "-C", dir, "config", kv[0], kv[1])
 	}
@@ -102,6 +102,10 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Errorf("committed: %s", files)
 	}
 
+	if commit := run("git", "-C", dir, "cat-file", "commit", "HEAD"); !strings.Contains(commit, "BEGIN SSH SIGNATURE") {
+		t.Errorf("git signs commits here (commit.gpgsign), and this one isn't:\n%s", commit)
+	}
+
 	if b.g.pushed("feature/x") {
 		t.Fatal("pushed with --no-push")
 	}
@@ -127,7 +131,9 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Error("pushed() after the push")
 	}
 
-	// --yes without --no-push pushes the commit it makes.
+	// --yes without --no-push pushes the commit it makes. Git set not to sign: unsigned.
+	run("git", "-C", dir, "config", "commit.gpgsign", "false")
+
 	if err := os.WriteFile(filepath.Join(dir, "machineconfig/cluster.yaml"), []byte("kind: Cluster\n# more\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -141,10 +147,21 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Errorf("remote feature/x is %s, want %s", got, head)
 	}
 
+	if commit := run("git", "-C", dir, "cat-file", "commit", "HEAD"); strings.Contains(commit, "SIGNATURE") {
+		t.Errorf("signed although git doesn't sign here:\n%s", commit)
+	}
+
 	// Nothing new: no commit, no push, no error.
 	if err := b.commitAndPush("again"); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// isolateGit keeps this machine's own git config (a signing key, say) out of a test.
+func isolateGit(t *testing.T) {
+	t.Helper()
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 }
 
 func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {

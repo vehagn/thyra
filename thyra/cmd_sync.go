@@ -13,7 +13,7 @@ import (
 	"github.com/vehagn/thyra/thyra/rollout"
 )
 
-// cmdSync applies the signed head of the branch in the foreground: one machine at a
+// cmdSync applies the head of the branch in the foreground: one machine at a
 // time, behind the gates. It holds the secrets bundle only while it runs, and records
 // its progress in the state folder, so `thyra status` can follow it from elsewhere.
 func cmdSync(args []string) error {

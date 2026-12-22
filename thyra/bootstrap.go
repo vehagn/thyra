@@ -23,7 +23,7 @@ const bootstrapUsage = `thyra bootstrap [folder] [flags]: bring up a cluster fro
 
 Runs thyra init when needed, then, each step skipped when it is done already, so it can
 be run again after an interruption:
-  1. commits the folder with a signed commit, and pushes it (git, signed as you sign)
+  1. commits the folder and pushes it (with your git and its settings)
   2. builds the boot ISOs (the Talos imager, in podman or docker) into .thyra/iso/
   3. runs Thyra here, holding the secrets, and waits for the machines you boot
   4. adds a Machine for each to <path>/machines/, commits and pushes
@@ -194,10 +194,6 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	// asked how many machines there are.
 	names, err := b.nodeNames()
 	if err != nil {
-		return err
-	}
-
-	if err := b.signing(); err != nil {
 		return err
 	}
 
@@ -422,7 +418,7 @@ func (b *bootstrapper) done() {
 	box("Next",
 		"Your access, for 12 hours (thyra talosconfig|kubeconfig mints more):",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
-		"Later changes: commit signed, push, `thyra plan`, then `thyra sync`",
+		"Later changes: commit, push, `thyra plan`, then `thyra sync`",
 		"More machines: `thyra bootstrap --nodes <more names>` enrols the new ones",
 	)
 
@@ -453,7 +449,7 @@ func (b *bootstrapper) done() {
 			"",
 			"To move it off this machine: `thyra zot bundle <folder> --address <host>`",
 			"(a NAS) or `thyra zot cluster --address <IP>`, then `thyra talos installer`",
-			"to push the installer there, a signed commit and `thyra sync`.",
+			"to push the installer there, a commit and `thyra sync`.",
 		)
 
 		box("Registry cache (zot)", lines...)

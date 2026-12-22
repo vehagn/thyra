@@ -88,9 +88,9 @@ func newRoot() *cobra.Command {
 
 	root := &cobra.Command{
 		Use:   "thyra",
-		Short: "Talos machine configs from signed git commits",
+		Short: "Talos machine configs from git commits",
 		Long: `Thyra hands Talos machine configs from a git repository to the machines that boot and
-ask for them, and applies later signed commits one machine at a time.
+ask for them, and applies later commits one machine at a time.
 
 In a cluster repository (a folder with .thyra/) the commands need no flags: the
 repository, folder, secrets and Thyra's URL come from .thyra/context.yaml. Outside one,
@@ -99,7 +99,7 @@ the flags and THYRA_* variables say where they are.`,
 thyra init my-cluster
 thyra bootstrap my-cluster
 
-# Later changes: commit signed, push, then
+# Later changes: commit, push, then
 thyra plan
 thyra sync`,
 		Args: cobra.NoArgs,
@@ -123,7 +123,7 @@ thyra sync`,
 		&cobra.Group{ID: "start", Title: "Start a cluster"},
 		&cobra.Group{ID: "talos", Title: "Talos and boot media"},
 		&cobra.Group{ID: "thyra", Title: "Thyra itself"},
-		&cobra.Group{ID: "git", Title: "Following the repository (signed commits only)"},
+		&cobra.Group{ID: "git", Title: "Following the repository (commits only)"},
 	)
 
 	initCmd := leaf("init [folder]", "Start a cluster repository, or add Thyra to one", cmdInit)
@@ -175,9 +175,9 @@ thyra sync`,
 		}),
 	)...)
 	root.AddCommand(in("git",
-		leaf("plan", "What the signed head of the branch would change", cmdPlan),
+		leaf("plan", "What the head of the branch would change", cmdPlan),
 		leaf("status", "The rollout: phase, node, step and gates", cmdStatus),
-		leaf("sync", "Apply the signed head, one machine at a time", cmdSync),
+		leaf("sync", "Apply the head, one machine at a time", cmdSync),
 		group("etcd", "Start etcd, and save snapshots",
 			leaf("bootstrap", "Start etcd on the first control plane, once", cmdEtcdBootstrap),
 			leaf("snapshot", "Save an etcd snapshot", cmdEtcdSnapshot),

@@ -18,7 +18,7 @@ up:
 status:
     hack/lab/status.sh
 
-# Run the end-to-end scenarios against the lab: all, or one of token, enrol, bootstrap, sync-signed, gates, upgrade, serve, reset
+# Run the end-to-end scenarios against the lab: all, or one of token, enrol, bootstrap, sync, gates, upgrade, serve, reset
 e2e scenario="":
     hack/lab/e2e.sh {{scenario}}
 
@@ -26,7 +26,7 @@ e2e scenario="":
 destroy:
     hack/lab/destroy.sh
 
-# Needs Linux with KVM, swtpm, crane, ssh-keygen, kubectl and a container engine (hack/lab/walkthrough.sh
+# Needs Linux with KVM, swtpm, crane, kubectl and a container engine (hack/lab/walkthrough.sh
 # lists it all). WALK_SECUREBOOT=false leaves Secure Boot out, WALK_PQC=false the post-quantum Talos API; `destroy` removes it again.
 #
 # Set up a whole cluster as a new user does (thyra init, thyra bootstrap), Secure Boot on, against VMs

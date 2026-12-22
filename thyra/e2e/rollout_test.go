@@ -184,7 +184,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	t.Log("A commit adds a gate that answers 503, and changes the sysctl")
 	r.write(t, "machineconfig/rollout.yaml", rolloutYAML(gateYAML(gate)))
 	r.setSysctl(t, "602")
-	r.commit(t, r.trusted, "lab: a gate the test holds shut, and "+sysctlParam+" 602")
+	r.commit(t, "lab: a gate the test holds shut, and "+sysctlParam+" 602")
 
 	var stdout, stderr bytes.Buffer
 
@@ -250,7 +250,7 @@ func scenarioGates(t *testing.T, l *lab) {
 	t.Log("paused: true in rollout.yaml: Thyra plans, but a sync changes nothing")
 	r.write(t, "machineconfig/rollout.yaml", rolloutYAML("paused: true\n"+gateYAML(gate)))
 	r.setSysctl(t, "603")
-	r.commit(t, r.trusted, "lab: pause, and "+sysctlParam+" 603")
+	r.commit(t, "lab: pause, and "+sysctlParam+" 603")
 
 	p, err := l.plan(t, r)
 	if err != nil {
@@ -269,7 +269,7 @@ func scenarioGates(t *testing.T, l *lab) {
 
 	t.Log("Lift the pause: the change rolls out")
 	r.write(t, "machineconfig/rollout.yaml", rolloutYAML(gateYAML(gate)))
-	r.commit(t, r.trusted, "lab: resume")
+	r.commit(t, "lab: resume")
 
 	if ro := l.sync(t, r); ro.State != "done" {
 		t.Fatalf("sync ended %s at %s/%s: %s", ro.State, ro.Node, ro.Step, ro.Error)
@@ -282,7 +282,7 @@ func scenarioGates(t *testing.T, l *lab) {
 		t.Fatal(err)
 	}
 
-	r.commit(t, r.trusted, "lab: default gates again")
+	r.commit(t, "lab: default gates again")
 	l.wantIdle(t, r)
 }
 
@@ -333,7 +333,7 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 
 	t.Logf("cluster.yaml gets the upgrade schematic %s", l.upgradeSchematic)
 	r.write(t, "machineconfig/cluster.yaml", string(data))
-	r.commit(t, r.trusted, "lab: upgrade to the schematic with thyra.lab=upgraded")
+	r.commit(t, "lab: upgrade to the schematic with thyra.lab=upgraded")
 
 	p, err := l.plan(t, r)
 	if err != nil {
@@ -381,7 +381,7 @@ func scenarioUpgrade(t *testing.T, l *lab) {
 }
 
 // scenarioServe: thyra serve, holding the secrets bundle and following the checkout, syncs
-// a new signed commit by itself while it runs, as it does during thyra bootstrap. Stopped,
+// a new commit by itself while it runs, as it does during thyra bootstrap. Stopped,
 // it leaves the state folder to thyra plan and thyra sync, which see nothing to do.
 func scenarioServe(t *testing.T, l *lab) {
 	nodes := l.enrolled(t)
@@ -405,9 +405,9 @@ func scenarioServe(t *testing.T, l *lab) {
 	}
 	defer logFile.Close()
 
-	t.Log("A new signed commit: " + sysctlParam + " 604")
+	t.Log("A new commit: " + sysctlParam + " 604")
 	r.setSysctl(t, "604")
-	r.commit(t, r.trusted, "lab: "+sysctlParam+" 604, synced by thyra serve")
+	r.commit(t, "lab: "+sysctlParam+" 604, synced by thyra serve")
 	head := r.head(t)
 
 	t.Logf("thyra serve at %s, holding the secrets, following the repo", addr)
@@ -486,7 +486,7 @@ func scenarioReset(t *testing.T, l *lab) {
 	t.Logf("Reset %s: STATE and EPHEMERAL, graceful, reboot into maintenance mode", last.name)
 
 	out, err := tryRun(t, l.thyraBin, "node", "reset", last.name, "--system-labels-to-wipe", "STATE,EPHEMERAL", "--wait", "--yes",
-		"--secrets", l.secrets, "--repo", r.dir, "--branch", "main", "--allowed-signers", r.allowed,
+		"--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
 		"--state-dir", filepath.Join(l.dir, "thyra-state"))
 	if err != nil {
 		t.Fatalf("node reset: %v\n%s", err, out)
