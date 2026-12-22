@@ -8,10 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/state"
 )
@@ -29,61 +30,72 @@ func checkOutput(o string) error {
 	return nil
 }
 
-// cmdPlan fetches the branch, verifies its head and shows what a sync would change. It
-// only reads: nothing is applied and the state is left as it was.
+const planUsage = `usage: thyra plan [--diff] [--offline] [--output text|json]
+
+Show what thyra sync would do: ask every machine what it runs, and compare that to the last
+commit. That finds changes in git as well as machines that were changed some other way. Nothing
+is changed, here or on the machines.
+
+  · Without the cluster's secrets, or with --offline, we compare to what the last sync left
+  · --detailed-exitcode is for scripts: it exits with 2 when there's something to sync`
+
+// cmdPlan shows what a sync would change. It only reads: nothing is applied and the state is
+// left as it was.
 func cmdPlan(args []string) error {
 	fs := flag.NewFlagSet("plan", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
-	showDiff := fs.Bool("diff", false, "show each machine's config diff (text output; json always has it)")
-	offline := fs.Bool("offline", false, "don't ask the registry whether the installers are there")
-	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when the head would change a machine, 0 when it changes nothing, 1 on errors (as tofu plan does)")
+	registryAuth := registryAuthFlag(fs)
+	showDiff := fs.Bool("diff", false, "show each machine's config diff (json always has it)")
+	offline := fs.Bool("offline", false, "don't ask the machines, Kubernetes, or the registry, and compare to what the last sync left")
+	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when a machine would change, 0 when none would, 1 on errors (as tofu plan does)")
 
-	if _, err := parseArgs(fs, args); err != nil {
+	if pos, err := parseArgs(fs, args); err != nil {
 		return err
+	} else if len(pos) > 0 {
+		return errors.New("thyra plan is for all machines, so it takes no names. thyra sync does")
 	}
 
 	if err := checkOutput(*output); err != nil {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signalContext()
 	defer stop()
 
-	planner, err := opts.planner(ctx)
+	look := func() (*clusterLook, error) {
+		if *offline {
+			return opts.lookAway(ctx, false)
+		}
+
+		s := begin("Asking the machines what they run")
+		defer s.end()
+
+		return opts.look(ctx, *registryAuth)
+	}
+
+	l, err := look()
 	if err != nil {
 		return err
 	}
-	defer planner.Source.Close()
+	defer l.Close()
 
-	if err := opts.checkGates(ctx, planner); err != nil {
-		return err
-	}
-
-	res, err := planner.Make(ctx)
-	if err != nil {
-		return err
-	}
-	defer res.Cleanup()
+	p := l.res.Plan
 
 	if *output == "json" {
-		if err := writeJSONTo(os.Stdout, res.Plan); err != nil {
+		if err := writeJSONTo(os.Stdout, p); err != nil {
 			return err
 		}
 	} else {
-		printPlan(os.Stdout, res.Plan, *showDiff)
+		printPlan(os.Stdout, p, *showDiff)
+		opts.warnings(p)
 
 		if !*offline {
-			printInstallers(ctx, res.Plan)
+			printInstallers(ctx, p)
 		}
 	}
 
-	// A refused head is still a plan (it says why), but scripts should see a failure.
-	if res.Plan.Phase == state.PhaseRefused {
-		return errors.New(res.Plan.Error)
-	}
-
-	if *detailed && res.Plan.Changes() {
+	if *detailed && p.Changes() {
 		return errChanges
 	}
 
@@ -99,8 +111,14 @@ func (e exitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) 
 // scheduled job can tell them from an error.
 const errChanges = exitCode(2)
 
-// cmdStatus shows the rollout: from a running Thyra with --url, worked out here from the
-// repository and the state folder with --repo, or from the state folder alone.
+const statusUsage = `usage: thyra status [--output text|json]
+
+Show how the cluster is doing: the last commit and the last sync, each machine as it, Kubernetes
+and git see it, and whether the cluster is healthy (the gates in rollout.yaml). While a sync runs
+in another terminal, it says how far that is.`
+
+// cmdStatus shows the cluster: worked out here from the repository, or from the state folder
+// alone.
 func cmdStatus(args []string) error {
 	fs := flag.NewFlagSet("status", flag.ExitOnError)
 	opts := addGitFlags(fs)
@@ -114,36 +132,7 @@ func cmdStatus(args []string) error {
 		return err
 	}
 
-	var r state.Rollout
-
-	switch {
-	case opts.enabled():
-		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-		defer stop()
-
-		planner, err := opts.planner(ctx)
-		if err != nil {
-			return err
-		}
-		defer planner.Source.Close()
-
-		if err := opts.checkGates(ctx, planner); err != nil {
-			return err
-		}
-
-		res, err := planner.Make(ctx)
-		if err != nil {
-			return err
-		}
-		defer res.Cleanup()
-
-		st, err := planner.State.Load()
-		if err != nil {
-			return err
-		}
-
-		r = *status(st, res.Plan)
-	case opts.stateDir != "":
+	if !opts.enabled() && opts.stateDir != "" {
 		dir, err := state.Open(opts.stateDir)
 		if err != nil {
 			return err
@@ -154,18 +143,96 @@ func cmdStatus(args []string) error {
 			return err
 		}
 
-		r = stored(st)
-	default:
-		return errors.New("give --repo (with --state-dir) to work it out here, or --state-dir alone; in a cluster repository .thyra/ has them")
+		return writeJSONTo(os.Stdout, stored(st))
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+
+	s := begin("Asking the machines, and Kubernetes")
+	defer s.end()
+
+	l, err := opts.look(ctx, env("THYRA_REGISTRY_AUTH", ""))
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+
+	st, err := l.planner.State.Load()
+	if err != nil {
+		return err
 	}
 
 	if *output == "json" {
-		return writeJSONTo(os.Stdout, r)
+		return writeJSONTo(os.Stdout, status(st, l.res.Plan))
 	}
 
-	printRollout(os.Stdout, &r)
+	// One that was killed is still running, by its own account.
+	if r := st.Rollout; r != nil && (r.Phase == state.PhaseRunning || r.Phase == state.PhaseBlocked) {
+		if unlock, err := l.planner.State.Lock(); err == nil {
+			unlock()
+
+			r.Phase, r.Error = state.PhaseFailed, "it was cut short"
+		}
+	}
+
+	nodes := l.nodes(ctx)
+	s.end()
+
+	printStatus(os.Stdout, l, st, nodes)
+	opts.warnings(l.res.Plan)
 
 	return nil
+}
+
+func printStatus(w io.Writer, l *clusterLook, st *state.State, nodes []listedNode) {
+	t, p := stdoutStyle(w), l.res.Plan
+
+	printCommit(w, p)
+
+	if last := lastSync(st); last != "" {
+		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last sync  "), last)
+	}
+
+	fmt.Fprintln(w)
+	writeNodes(w, nodes)
+	printGates(w, p.Gates)
+	fmt.Fprintf(w, "\n%s\n", phaseWords(p))
+}
+
+// lastSync is what became of the last sync, or how far one is that runs now.
+func lastSync(st *state.State) string {
+	r := st.Rollout
+	if r == nil {
+		return "none yet"
+	}
+
+	what := shortHash(r.Commit) + ", " + ago(time.Now(), r.Updated)
+
+	switch r.Phase {
+	case state.PhaseRunning, state.PhaseBlocked:
+		if words, ok := syncSteps[r.Step]; ok {
+			what += ". " + fmt.Sprintf(words[0], r.Node)
+		}
+
+		if r.Phase == state.PhaseBlocked {
+			what += ", which waits for " + gates.Failing(r.Gates)
+		}
+
+		return what
+	case state.PhaseFailed:
+		return what + ", failed: " + r.Error
+	case state.PhasePaused:
+		return what + ", paused"
+	}
+
+	return what
+}
+
+// printCommit writes which commit the rest is about.
+func printCommit(w io.Writer, p *plan.Plan) {
+	t := stdoutStyle(w)
+	fmt.Fprintf(w, "%s  %s  %s\n", t.style(styleDim, "last commit"), t.style(styleWarn, shortHash(p.Hash)), t.style(styleBold, p.Subject))
 }
 
 // stored is the rollout as the state folder alone knows it: the last sync, or idle at the
@@ -193,26 +260,15 @@ func writeJSONTo(w io.Writer, v any) error {
 func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	t := stdoutStyle(w)
 
-	if p.Commit != nil {
-		fmt.Fprintf(w, "%s   %s  %s\n", t.style(styleDim, "commit"), t.style(styleWarn, shortHash(p.Commit.Hash)), t.style(styleBold, p.Commit.Subject))
-	}
+	printCommit(w, p)
 
-	fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "applied"), dash(shortHash(p.Applied)))
-	fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "state"), t.style(phaseStyle(p.Phase), p.Phase))
-
-	if p.Error != "" {
-		fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "error"), t.style(styleErr, p.Error))
+	if p.Applied != p.Hash && p.Changes() {
+		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last synced"), orDefault(shortHash(p.Applied), "none yet"))
 	}
 
 	if len(p.Machines) > 0 {
 		fmt.Fprintln(w)
-
-		rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"ACTION", styleDim}, {"WHY", styleDim}}}
-		for _, m := range p.Machines {
-			rows = append(rows, []cell{{m.Name, styleBold}, {m.Role, ""}, {m.Action, actionStyle(m.Action)}, {strings.Join(m.Reasons, "; "), ""}})
-		}
-
-		writeTable(w, t, rows)
+		writeChanges(w, t, p.Machines)
 	}
 
 	printGates(w, p.Gates)
@@ -224,31 +280,12 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 			}
 		}
 	}
+
+	fmt.Fprintf(w, "\n%s\n", phaseWords(p))
 }
 
-func printRollout(w io.Writer, r *state.Rollout) {
-	t := stdoutStyle(w)
-
-	fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "commit"), t.style(styleWarn, dash(shortHash(r.Commit))))
-	fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "state"), t.style(phaseStyle(r.Phase), r.Phase))
-
-	if r.Node != "" {
-		fmt.Fprintf(w, "%s    %s %s\n", t.style(styleDim, "node"), t.style(styleBold, r.Node), t.style(styleDim, "("+r.Step+")"))
-	}
-
-	if len(r.Done) > 0 {
-		fmt.Fprintf(w, "%s    %s\n", t.style(styleDim, "done"), t.style(styleOK, strings.Join(r.Done, ", ")))
-	}
-
-	if r.Error != "" {
-		fmt.Fprintf(w, "%s   %s\n", t.style(styleDim, "error"), t.style(styleErr, r.Error))
-	}
-
-	printGates(w, r.Gates)
-}
-
-func printGates(w io.Writer, gates []state.GateResult) {
-	if len(gates) == 0 {
+func printGates(w io.Writer, results []state.GateResult) {
+	if len(results) == 0 {
 		return
 	}
 
@@ -256,9 +293,9 @@ func printGates(w io.Writer, gates []state.GateResult) {
 
 	fmt.Fprintln(w)
 
-	rows := [][]cell{{{"GATE", styleDim}, {"KIND", styleDim}, {"OK", styleDim}, {"DETAIL", styleDim}}}
+	rows := [][]cell{{{"GATE", styleDim}, {"OK", styleDim}, {"", styleDim}}}
 
-	for _, g := range gates {
+	for _, g := range results {
 		ok := cell{"✗ no", styleErr}
 		if g.OK {
 			ok = cell{"✓ yes", styleOK}
@@ -268,7 +305,7 @@ func printGates(w io.Writer, gates []state.GateResult) {
 			ok.text = strings.TrimPrefix(strings.TrimPrefix(ok.text, "✓ "), "✗ ")
 		}
 
-		rows = append(rows, []cell{{g.Name, styleBold}, {g.Kind, ""}, ok, {g.Detail, ""}})
+		rows = append(rows, []cell{{g.Name, styleBold}, ok, {g.Detail, ""}})
 	}
 
 	writeTable(w, t, rows)

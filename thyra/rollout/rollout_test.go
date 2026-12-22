@@ -114,6 +114,13 @@ func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
 	return liveKubernetes(n.f.live[n.addr])
 }
 
+func (n *fakeNode) Config(context.Context) ([]byte, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	return n.f.live[n.addr], nil
+}
+
 // liveKubernetes is the Kubernetes version of a live config, as a machine would read it.
 // A stand-in that isn't a config runs the version Thyra's Clusters default to.
 func liveKubernetes(live []byte) (string, error) {

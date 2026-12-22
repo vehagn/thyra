@@ -50,7 +50,8 @@ func addGitFlags(fs *flag.FlagSet) *gitOptions {
 
 func (o *gitOptions) enabled() bool { return o.repo != "" }
 
-// planner builds the planner. Close the returned source when done.
+// planner builds the planner. Close the returned source when done. It takes a branch whose history
+// was rewritten since the last sync, for the command to say so.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
 		return nil, errors.New("we need to know which repository to use. Run this in your cluster repository, or set --repo (THYRA_REPO)")
@@ -69,7 +70,7 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 
 	src.CacheDir = dir.GitCache()
 
-	return &plan.Planner{Source: src, Path: o.path, State: dir}, nil
+	return &plan.Planner{Source: src, Path: o.path, State: dir, Rewritten: true}, nil
 }
 
 // readTTL is how long the certificates plan and status check the gates with are valid.

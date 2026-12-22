@@ -1,0 +1,242 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// clusterLook is the head of the branch, beside what the cluster says of itself.
+type clusterLook struct {
+	planner *plan.Planner
+	res     *plan.Result
+	// runner reaches the machines, which get configs. It is nil when we couldn't ask them, and
+	// res goes by the state folder alone.
+	runner  *rollout.Runner
+	configs map[string][]byte
+	cleanup []func()
+}
+
+func (l *clusterLook) Close() {
+	for _, f := range slices.Backward(l.cleanup) {
+		f()
+	}
+}
+
+// look plans the head of the branch by what the machines run, and checks the gates. That takes
+// the cluster's secrets. Without them, or with a talosconfig in their place, only the gates are
+// asked, and the plan goes by the state folder.
+func (o *gitOptions) look(ctx context.Context, registryAuth string) (*clusterLook, error) {
+	if o.secrets == "" || o.talosconfig != "" {
+		return o.lookAway(ctx, true)
+	}
+
+	bundle, err := secrets.LoadBundle(o.secrets)
+	if err != nil {
+		return nil, err
+	}
+
+	docs, err := readRegistryAuth(registryAuth)
+	if err != nil {
+		return nil, err
+	}
+
+	l, err := o.lookAway(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := l.ask(ctx, o, bundle, func(name, kube string) ([]byte, error) {
+		return rollout.RenderMachine(l.res, bundle, docs, name, kube)
+	}); err != nil {
+		l.Close()
+
+		return nil, err
+	}
+
+	return l, nil
+}
+
+// lookAway plans by the state folder, without a word to the machines.
+func (o *gitOptions) lookAway(ctx context.Context, checks bool) (*clusterLook, error) {
+	planner, err := o.planner(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	l := &clusterLook{planner: planner, cleanup: []func(){func() { planner.Source.Close() }}}
+
+	if checks {
+		err = o.checkGates(ctx, planner)
+	}
+
+	if err == nil {
+		l.res, err = planner.Make(ctx)
+	}
+
+	if err != nil {
+		l.Close()
+
+		return nil, err
+	}
+
+	l.cleanup = append(l.cleanup, l.res.Cleanup)
+
+	return l, nil
+}
+
+func (l *clusterLook) ask(ctx context.Context, o *gitOptions, bundle *secrets.Bundle, render func(name, kube string) ([]byte, error)) error {
+	l.configs = map[string][]byte{}
+
+	for _, m := range l.res.Inventory.Machines {
+		config, err := render(m.Name, "")
+		if err != nil {
+			return err
+		}
+
+		l.configs[m.Name] = config
+	}
+
+	runner, done, err := o.syncTargets(ctx, bundle, l.res.Inventory)
+	if err != nil {
+		return err
+	}
+
+	runner.Planner, runner.Rerender = l.planner, render
+	l.runner, l.cleanup = runner, append(l.cleanup, done)
+
+	var wg sync.WaitGroup
+
+	wg.Go(func() { runner.Inspect(ctx, l.res, l.configs) })
+	wg.Go(func() { l.res.Plan.Gates = runner.Gates.Check(ctx, l.res.Rollout.Gates) })
+	wg.Wait()
+
+	return ctx.Err()
+}
+
+// warnings are what the plan itself doesn't show: what git has and the head of the branch
+// doesn't, and a history that was rewritten.
+func (o *gitOptions) warnings(p *plan.Plan) {
+	g := gitRepo{dir: o.repo}
+
+	if now := g.branch(); now != "" && now != o.branch {
+		warnf("You're on the branch %s, and we go by %s", now, o.branch)
+	}
+
+	if files := g.uncommitted(o.path); len(files) > 0 {
+		warnf("%s %s changes that aren't committed, and we go by commits only", listed(files, "files"), plural(len(files), "has", "have"))
+	}
+
+	if p.Rewritten != "" {
+		warnf("%s", capitalise(p.Rewritten))
+	}
+}
+
+// What a sync does to a machine, in words.
+var actionWords = map[string]string{
+	plan.ActionNone: "nothing", plan.ActionInstall: "install", plan.ActionApply: "new config",
+	plan.ActionUpgrade: "reinstall", plan.ActionRemove: "forget",
+}
+
+// syncWords says what a sync would do to a machine, and what to know about that.
+func syncWords(m plan.Machine) (cell, string) {
+	why := slices.Clone(m.Reasons)
+	if m.Action == plan.ActionApply { // which says so
+		why = slices.DeleteFunc(why, func(r string) bool { return r == rollout.NewConfig })
+	}
+
+	if m.Live != nil {
+		switch {
+		case m.Live.Silent != "" && m.Action == plan.ActionInstall:
+			why = []string{m.Reasons[0] + ". It takes " + code("thyra node add "+m.Name)}
+		case m.Live.Silent != "":
+			why = append(why, "doesn't answer: "+m.Live.Silent)
+		case m.Live.Problem != "":
+			why = append(why, m.Live.Problem)
+		}
+
+		if m.Action != plan.ActionInstall && m.Live.Silent+m.Live.Problem != "" {
+			return cell{actionWords[m.Action] + "?", styleWarn}, strings.Join(why, ". ")
+		}
+	}
+
+	return cell{actionWords[m.Action], actionStyle(m.Action)}, strings.Join(why, ". ")
+}
+
+// writeChanges writes a line per machine: what a sync would do to it.
+func writeChanges(w io.Writer, t *terminal, machines []plan.Machine) {
+	rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"SYNC", styleDim}, {"", styleDim}}}
+
+	for _, m := range machines {
+		does, why := syncWords(m)
+		rows = append(rows, []cell{{m.Name, styleBold}, {roleWords(m.Role), ""}, does, {why, ""}})
+	}
+
+	writeTable(w, t, rows)
+}
+
+// indented is what write writes, further in, for the terminal.
+func indented(write func(io.Writer)) {
+	var b strings.Builder
+
+	write(&b)
+
+	for l := range strings.Lines(b.String()) {
+		ui.print("     " + l)
+	}
+}
+
+// phaseWords sums up a plan in a line.
+func phaseWords(p *plan.Plan) string {
+	silent := slices.ContainsFunc(p.Machines, func(m plan.Machine) bool { return m.Live != nil && m.Live.Silent+m.Live.Problem != "" })
+
+	switch {
+	case p.Phase == state.PhasePaused:
+		return "There are changes, though rollout.yaml says paused: true, so thyra sync leaves them for now"
+	case p.Phase == state.PhaseWaitingForSync && !touched(p.Machines):
+		return "There's nothing to sync to the machines that are installed"
+	case p.Phase == state.PhaseWaitingForSync:
+		return "thyra sync applies this"
+	case silent:
+		return "There's nothing to sync to the machines that answer"
+	case len(p.Machines) == 0:
+		return "There are no machines yet. thyra bootstrap brings up the first ones"
+	default:
+		return "There's nothing to sync"
+	}
+}
+
+// touched reports whether a sync changes any of the machines, and not just what we know of them.
+func touched(machines []plan.Machine) bool {
+	return slices.ContainsFunc(machines, func(m plan.Machine) bool {
+		return m.Action == plan.ActionApply || m.Action == plan.ActionUpgrade
+	})
+}
+
+// needSecrets is the error of a command that can't do without the cluster's keys.
+func (o *gitOptions) needSecrets() error {
+	if o.secrets != "" {
+		return nil
+	}
+
+	w, err := needWorkspace()
+	if err != nil {
+		return err
+	}
+
+	return fmt.Errorf("the cluster's keys aren't here: there's no %s. They're not in git, so copy .thyra/ from the computer that the cluster was made on, or from a backup",
+		relPath(w, w.File(workspace.SecretsBundle)))
+}
+
+var errNoOK = errors.New("stopped. Nothing has changed")

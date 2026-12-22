@@ -194,16 +194,20 @@ func (n *talosNode) Apply(ctx context.Context, config []byte) error {
 	return err
 }
 
-func (n *talosNode) Compare(ctx context.Context, config []byte) (render.Change, error) {
+func (n *talosNode) Config(ctx context.Context) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
 	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.State(), configres.ActiveID)
 	if err != nil {
-		return render.Change{}, fmt.Errorf("reading the live config: %w", err)
+		return nil, fmt.Errorf("reading the live config: %w", err)
 	}
 
-	live, err := mc.Provider().Bytes()
+	return mc.Provider().Bytes()
+}
+
+func (n *talosNode) Compare(ctx context.Context, config []byte) (render.Change, error) {
+	live, err := n.Config(ctx)
 	if err != nil {
 		return render.Change{}, err
 	}

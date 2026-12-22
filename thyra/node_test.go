@@ -474,10 +474,10 @@ func TestNodeList(t *testing.T) {
 	writeNodes(&table, got)
 
 	if want := `
-MACHINE  ROLE          ADDRESS      TALOS      KUBERNETES  NODE                SYNC
-node-1   controlplane  192.0.2.101  v1.15.0    v1.35.2     Ready               none
-node-2   worker        192.0.2.102  no answer  v1.35.2     Ready               none
-node-9   worker        192.0.2.109  no answer  v1.35.2     NotReady, cordoned  not in git
+MACHINE  ROLE           ADDRESS      TALOS      KUBERNETES  NODE                SYNC
+node-1   control plane  192.0.2.101  v1.15.0    v1.35.2     Ready               nothing
+node-2   worker         192.0.2.102  no answer  v1.35.2     Ready               nothing
+node-9   worker         192.0.2.109  no answer  v1.35.2     NotReady, cordoned  not in git
 `; "\n"+table.String() != want {
 		t.Errorf("got\n%swant%s", table.String(), want)
 	}

@@ -59,6 +59,13 @@ func leaf(use, short string, run func(args []string) error) *cobra.Command {
 	return c
 }
 
+// long gives c the text of its usage, without the line that cobra writes itself.
+func long(c *cobra.Command, usage string) *cobra.Command {
+	c.Long = strings.TrimSpace(usage[strings.Index(usage, "\n\n"):])
+
+	return c
+}
+
 func group(use, short string, subs ...*cobra.Command) *cobra.Command {
 	c := &cobra.Command{Use: use, Short: short, Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error { return c.Help() }}
 	c.AddCommand(subs...)
@@ -176,9 +183,9 @@ thyra sync`,
 		}),
 	)...)
 	root.AddCommand(in("git",
-		leaf("plan", "What the head of the branch would change", cmdPlan),
-		leaf("status", "The rollout: phase, node, step and gates", cmdStatus),
-		leaf("sync [machine...]", "Apply the head, one machine at a time: to all of them, or the ones named", cmdSync),
+		long(leaf("status", "Show how the cluster is doing", cmdStatus), statusUsage),
+		long(leaf("plan", "Show what a sync would change", cmdPlan), planUsage),
+		long(leaf("sync [machine...]", "Bring the machines in line with the last commit", cmdSync), syncUsage),
 		group("etcd", "Start etcd, and save snapshots",
 			leaf("bootstrap", "Start etcd on the first control plane, once", cmdEtcdBootstrap),
 			leaf("snapshot", "Save an etcd snapshot", cmdEtcdSnapshot),

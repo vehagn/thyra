@@ -68,6 +68,8 @@ func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
 	return render.KubernetesVersion(cfg)
 }
 
+func (n *fakeNode) Config(context.Context) ([]byte, error) { return n.f.live[n.addr], nil }
+
 func (n *fakeNode) Compare(context.Context, []byte) (render.Change, error) {
 	return render.Change{}, nil
 }

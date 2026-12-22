@@ -16,7 +16,6 @@ import (
 
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
-	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -29,8 +28,8 @@ type clusterCommand struct {
 }
 
 func openCluster(ctx context.Context, opts *gitOptions) (*clusterCommand, error) {
-	if opts.secrets == "" {
-		return nil, errors.New("we need the cluster's secrets for this. Run it in your cluster repository, or set --secrets (THYRA_SECRETS)")
+	if err := opts.needSecrets(); err != nil {
+		return nil, err
 	}
 
 	bundle, err := secrets.LoadBundle(opts.secrets)
@@ -48,12 +47,6 @@ func openCluster(ctx context.Context, opts *gitOptions) (*clusterCommand, error)
 		planner.Source.Close()
 
 		return nil, err
-	}
-
-	if res.Plan.Phase == state.PhaseRefused {
-		planner.Source.Close()
-
-		return nil, errors.New(res.Plan.Error)
 	}
 
 	return &clusterCommand{bundle: bundle, planner: planner, res: res}, nil

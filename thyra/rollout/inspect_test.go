@@ -1,0 +1,240 @@
+package rollout
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	"github.com/vehagn/thyra/thyra/internal/testdocs"
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/state"
+)
+
+// inspect plans, and asks the machines.
+func (f *fixture) inspect(t *testing.T) *plan.Plan {
+	t.Helper()
+
+	res, err := f.runner.Planner.Make(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Cleanup()
+
+	configs, err := Render(res, f.bundle, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.runner.Rerender = func(name, kube string) ([]byte, error) { return RenderMachine(res, f.bundle, nil, name, kube) }
+	f.runner.Inspect(context.Background(), res, configs)
+
+	return res.Plan
+}
+
+func synced(t *testing.T) *fixture {
+	t.Helper()
+
+	f := newFixture(t, nil)
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	return f
+}
+
+// The machines have the last word on what a sync does, not the record of the last one.
+func TestInspect(t *testing.T) {
+	f := synced(t)
+
+	if p := f.inspect(t); p.Changes() || p.Phase != state.PhaseIdle || p.Machines[0].Live.Talos != "v1.14.7" {
+		t.Fatalf("in sync: %+v", p)
+	}
+
+	// A record from before the machine was installed again, or none at all.
+	st := f.stored(t)
+	old := st.Machines["node-1"]
+	old.SchematicID, old.ConfigSHA256 = strings.Repeat("0", 64), "old"
+	st.Machines["node-1"] = old
+	delete(st.Machines, "node-2")
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade || a["node-2"] != plan.ActionInstall {
+		t.Fatalf("by the record: %v", a)
+	}
+
+	if p := f.inspect(t); p.Changes() || p.Phase != state.PhaseIdle {
+		t.Fatalf("asked: %v", p.Machines)
+	}
+}
+
+func TestInspectDrift(t *testing.T) {
+	f := synced(t)
+	config := string(f.machines.live["192.0.2.11"])
+	f.machines.live["192.0.2.11"] = []byte(config + "---\napiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"1\"\n")
+
+	m := f.inspect(t).Machines[0]
+	if m.Action != plan.ActionApply || !strings.Contains(m.Reasons[0], "outside git") || !strings.Contains(m.Diff, "-  vm.swappiness") && !strings.Contains(m.Diff, "-    vm.swappiness") {
+		t.Fatalf("%s %q\n%s", m.Action, m.Reasons, m.Diff)
+	}
+
+	for _, secret := range []string{f.bundle.Cluster.Secret, f.bundle.Secrets.BootstrapToken, f.bundle.TrustdInfo.Token} {
+		if strings.Contains(m.Diff, secret) {
+			t.Fatal("the diff has a secret of the cluster")
+		}
+	}
+}
+
+// A machine that doesn't answer keeps what the record has for it.
+func TestInspectSilent(t *testing.T) {
+	f := synced(t)
+	f.repo.Commit("sysctl", map[string]string{"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n"})
+	delete(f.machines.live, "192.0.2.12")
+
+	p := f.inspect(t)
+	if m := p.Machines[0]; m.Action != plan.ActionApply || !slices.Equal(m.Reasons, []string{"new config"}) || m.Live.Silent != "" {
+		t.Errorf("node-1: %+v", m)
+	}
+
+	if m := p.Machines[1]; m.Action != plan.ActionApply || m.Live.Silent == "" || m.Live.Other {
+		t.Errorf("node-2: %+v", m)
+	}
+
+	f.machines.uuids = map[string]string{"192.0.2.11": testdocs.Node2.UUID}
+
+	if m := f.inspect(t).Machines[0]; !m.Live.Other {
+		t.Errorf("node-1's address has another machine: %+v", m.Live)
+	}
+}
+
+// Another installer, and extensions that a machine should have and doesn't, take an install.
+func TestInspectReinstall(t *testing.T) {
+	f := synced(t)
+	f.repo.Commit("extension", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "schematic: {customization: {systemExtensions: {officialExtensions: [siderolabs/i915]}}}"),
+	})
+
+	m := f.inspect(t).Machines[0]
+	if m.Action != plan.ActionUpgrade || m.Reasons[0] != "+siderolabs/i915" {
+		t.Fatalf("%s %q", m.Action, m.Reasons)
+	}
+
+	if _, _, err := f.sync(t); err == nil || !strings.Contains(err.Error(), "came back without siderolabs/i915") {
+		t.Fatalf("the fake doesn't have the extension: %v", err)
+	}
+
+	// Its config says the new installer by now, though it still runs without the extension.
+	f.machines.live["192.0.2.11"], _ = f.config(t, "node-1")
+
+	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionUpgrade || m.Reasons[0] != "runs without siderolabs/i915" {
+		t.Fatalf("%s %q", m.Action, m.Reasons)
+	}
+}
+
+func (f *fixture) config(t *testing.T, name string) ([]byte, error) {
+	t.Helper()
+
+	res, err := f.runner.Planner.Make(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Cleanup()
+
+	return RenderMachine(res, f.bundle, nil, name, "")
+}
+
+func (f *fixture) cordoned(t *testing.T, node string) bool {
+	t.Helper()
+
+	n, err := f.runner.Kube.CoreV1().Nodes().Get(context.Background(), node, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return n.Spec.Unschedulable
+}
+
+// A drain that fails leaves no node cordoned, unless somebody had cordoned it before.
+func TestDrainFails(t *testing.T) {
+	f := synced(t)
+	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}, pod("app", "node-1", "ReplicaSet"))
+	kube.PrependReactor("create", "pods/eviction", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("no")
+	})
+
+	f.runner.Kube = kube
+
+	f.repo.Commit("our own installer", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer"),
+	})
+
+	if ro, _, err := f.sync(t); err == nil || ro.Step != state.StepDrain || ro.Drained != "" || f.cordoned(t, "node-1") {
+		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+
+	if err := cordon(context.Background(), kube, "node-1", true); err != nil {
+		t.Fatal(err)
+	}
+
+	if ro, _, err := f.sync(t); err == nil || ro.Drained != "" || !f.cordoned(t, "node-1") {
+		t.Fatalf("somebody else's: %+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
+// A run that ended while its machine installed leaves the node cordoned: the next one takes
+// care of that, also when it has nothing else to do.
+func TestDrainedBefore(t *testing.T) {
+	f := synced(t)
+	f.runner.Kube = fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}, Spec: corev1.NodeSpec{Unschedulable: true}})
+
+	st := f.stored(t)
+	st.Rollout.Drained = "node-1"
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	if ro, _, err := f.sync(t); err != nil || ro.Drained != "" || f.cordoned(t, "node-1") || f.stored(t).Rollout.Drained != "" {
+		t.Fatalf("%+v: %v", ro, err)
+	}
+}
+
+func TestSkipGates(t *testing.T) {
+	f := synced(t)
+	f.repo.Commit("sysctl", map[string]string{
+		"machineconfig/common/zz-sysctl.yaml": "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  net.ipv4.tcp_keepalive_time: \"601\"\n",
+		testdocs.RolloutPath:                  testdocs.Rollout("readyFor: 20ms\ngateTimeout: 1ms"),
+	})
+
+	f.gates.ok = func() bool { return false }
+
+	if _, _, err := f.sync(t); err == nil || !strings.Contains(err.Error(), "before the change, not every gate passes") {
+		t.Fatal(err)
+	}
+
+	var steps []string
+
+	f.runner.SkipGates = []string{"etcd", "nodes", "tuppr"}
+	f.runner.Watch = func(ro state.Rollout) { steps = append(steps, strings.TrimSpace(ro.Node+" "+ro.Step)) }
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{"", "node-1 gate_before", "node-1 apply", "node-1 settle", "node-1 gate_after", "", "node-2 gate_before"}; !slices.Equal(steps[:len(want)], want) {
+		t.Fatalf("steps %q", steps)
+	}
+}

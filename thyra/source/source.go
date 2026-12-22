@@ -251,9 +251,11 @@ func (s *Source) url() string {
 // descends refuses a head that doesn't have after in its history: the branch was reset
 // or force-pushed to something older, and following it would undo applied changes.
 func (s *Source) descends(head *object.Commit, after string) error {
+	gone := fmt.Errorf("it doesn't descend from %s, the last commit that was applied, which %s no longer has. Was that amended, rebased, or reset?", short(after), s.Branch)
+
 	prev, err := s.repo.CommitObject(plumbing.NewHash(after))
 	if err != nil {
-		return fmt.Errorf("the last applied commit %s is no longer in the branch's history (force-push?)", short(after))
+		return gone
 	}
 
 	ok, err := prev.IsAncestor(head)
@@ -262,7 +264,7 @@ func (s *Source) descends(head *object.Commit, after string) error {
 	}
 
 	if !ok {
-		return fmt.Errorf("does not descend from the last applied commit %s (force-push or reset?)", short(after))
+		return gone
 	}
 
 	return nil

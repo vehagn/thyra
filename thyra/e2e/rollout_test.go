@@ -96,7 +96,7 @@ func (l *lab) wantIdle(t *testing.T, r *gitRepo) {
 
 // syncCmd is `thyra sync` with the lab's bundle, its log going to the test log when done.
 func (l *lab) syncCmd(r *gitRepo, stdout, stderr *bytes.Buffer) *exec.Cmd {
-	cmd := exec.Command(l.thyraBin, append([]string{"sync", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
+	cmd := exec.Command(l.thyraBin, append([]string{"sync", "--yes", "--secrets", l.secrets}, l.reconcileArgs(r)...)...)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 
 	return cmd

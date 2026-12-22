@@ -19,8 +19,9 @@ import (
 // errNoNode means Kubernetes has no node by that name: nothing to drain.
 var errNoNode = errors.New("no such Kubernetes node")
 
-// Drain cordons a node and evicts its pods, for up to timeout. It reports false for a
-// machine that isn't a Kubernetes node: there is nothing to drain then.
+// Drain cordons a node and evicts its pods, for up to timeout. It reports whether the node is
+// cordoned now by its doing: not one that Kubernetes doesn't have, nor one that somebody had
+// cordoned before, which is theirs to uncordon. When the drain fails, pods may run there again.
 func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) (bool, error) {
 	log := r.log().With("machine", node)
 
@@ -28,22 +29,44 @@ func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) 
 		return false, fmt.Errorf("couldn't drain %s: there's no access to Kubernetes", node)
 	}
 
-	switch err := cordon(ctx, r.Kube, node, true); {
-	case errors.Is(err, errNoNode):
+	n, err := r.Kube.CoreV1().Nodes().Get(ctx, node, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
 		log.Info("isn't a Kubernetes node yet, so there's nothing to drain")
 
 		return false, nil
-	case err != nil:
+	}
+
+	ours := err == nil && !n.Spec.Unschedulable
+	if ours {
+		err = cordon(ctx, r.Kube, node, true)
+	}
+
+	if err != nil {
 		return false, fmt.Errorf("couldn't cordon %s: %w", node, err)
 	}
 
 	if err := drain(ctx, r.Kube, node, timeout, r.interval()); err != nil {
-		return true, err
+		if ours {
+			if still := r.Uncordon(ctx, node); still != nil {
+				return true, fmt.Errorf("%w. It's still cordoned, since Kubernetes doesn't answer (%w)", err, still)
+			}
+		}
+
+		return false, err
 	}
 
 	log.Info("drained")
 
-	return true, nil
+	return ours, nil
+}
+
+// Uncordon lets pods run on a node again, also when ctx has ended: that may be why a drain
+// stopped.
+func (r *Runner) Uncordon(ctx context.Context, node string) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+
+	return cordon(ctx, r.Kube, node, false)
 }
 
 // cordon marks a node (un)schedulable.

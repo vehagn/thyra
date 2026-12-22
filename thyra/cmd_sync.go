@@ -5,26 +5,55 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
-	"os/signal"
 	"slices"
+	"strings"
+	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// cmdSync applies the head of the branch in the foreground: one machine at a
-// time, behind the gates. It holds the secrets bundle only while it runs, and records
-// its progress in the state folder, so `thyra status` can follow it from elsewhere.
+const syncUsage = `usage: thyra sync [machine...] [--yes] [--skip-gate <name>]
+
+Bring the machines in line with the last commit: all of them, or only the ones you name. We ask
+every machine what it runs, show what would change, and ask before we change anything.
+
+  · One machine at a time, and only while the cluster is healthy (the gates in rollout.yaml)
+  · A new config is applied without a restart. New extensions, or another installer, take a
+    reinstall: the machine is drained, installs, restarts, and has to be healthy before the next
+  · Talos and Kubernetes versions stay as they are, since upgrades are up to tuppr
+  · If it's interrupted, you can run it again to continue
+  · When a gate fails because of the very machine you want to fix, --skip-gate goes on without
+    that one, e.g. --skip-gate nodes`
+
+// syncOptions say what a sync is for, and who follows it.
+type syncOptions struct {
+	registryAuth string
+	// machines are the ones to sync, by name; empty is all of them.
+	machines  []string
+	skipGates []string
+	log       *slog.Logger
+	// approve is asked before anything changes, and watch told of every step. Nil: a sync in the
+	// background, for machines that have just been installed.
+	approve func(ctx context.Context, l *clusterLook, part *plan.Plan) error
+	watch   func(state.Rollout)
+}
+
+// cmdSync applies the head of the branch in the foreground: one machine at a time, behind the
+// gates. It records its progress in the state folder, for thyra status elsewhere.
 func cmdSync(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
 	registryAuth := registryAuthFlag(fs)
+	yes := fs.Bool("yes", false, "don't ask")
+	skip := fs.String("skip-gate", "", "gates to leave out this once, comma-separated, e.g. nodes")
+	rewritten := fs.Bool("rewritten", false, "with --yes, sync a branch that no longer has the commit that was synced last (amended, rebased, or reset)")
 
 	machines, err := parseArgs(fs, args)
 	if err != nil {
@@ -35,91 +64,130 @@ func cmdSync(args []string) error {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signalContext()
 	defer stop()
 
-	ro, runErr := syncHead(ctx, opts, *registryAuth, slog.New(logHandler()), machines)
+	o := syncOptions{registryAuth: *registryAuth, machines: machines, skipGates: splitList(*skip), log: slog.New(logHandler())}
+
+	if ui.live {
+		p := &syncProgress{}
+		o.log, o.watch = slog.New(p), p.watch
+	}
+
+	ask := &syncQuestion{p: newPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
+	ask.wait = begin("Asking the machines what they run")
+	o.approve = ask.approve
+
+	ro, err := syncHead(ctx, opts, o)
+	ask.wait.end()
+
 	if ro == nil {
-		return runErr
+		return err
 	}
 
 	if *output == "json" {
-		if err := writeJSONTo(os.Stdout, ro); err != nil {
-			return err
-		}
-	} else {
-		printRollout(os.Stdout, ro)
+		return errors.Join(writeJSONTo(os.Stdout, ro), err)
 	}
 
-	return runErr
+	if err != nil {
+		leftBehind(ro, isInterrupt(err))
+
+		return err
+	}
+
+	switch {
+	case ro.Phase == state.PhasePaused:
+		warnf("Nothing has changed, since rollout.yaml says paused: true")
+	case len(ro.Done) == 0:
+		okf("Nothing to change%s", prefixed(" at ", shortHash(ro.Commit)))
+	default:
+		okf("%s %s in sync%s", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
+	}
+
+	return nil
 }
 
-// syncHead applies the head of the branch to the machines named, or to all of them when none
-// is. The rollout it returns is nil when it didn't get as far as one.
-func syncHead(ctx context.Context, opts *gitOptions, registryAuth string, log *slog.Logger, machines []string) (*state.Rollout, error) {
-	if opts.secrets == "" {
-		return nil, errors.New("we need the cluster's secrets for a sync. Run it in your cluster repository, or set --secrets (THYRA_SECRETS)")
+// leftBehind says how a sync that didn't get to its end has left the cluster.
+func leftBehind(ro *state.Rollout, interrupted bool) {
+	if len(ro.Done) > 0 {
+		infof("%s %s done", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"))
 	}
 
-	bundle, err := secrets.LoadBundle(opts.secrets)
+	if interrupted {
+		switch ro.Step {
+		case "":
+		case state.StepReboot:
+			infof("%s goes on without us: Talos installs, and restarts it", ro.Node)
+		case state.StepSettle, state.StepGateAfter:
+			infof("%s has its change, though we didn't see if it stays healthy", ro.Node)
+		default:
+			infof("%s is as it was", ro.Node)
+		}
+	}
+
+	if ro.Drained != "" {
+		warnf("No new pods run on %s, since we drained it. The next %s takes care of that, and so does %s", ro.Drained, code("thyra sync"), code("kubectl uncordon "+ro.Drained))
+	}
+}
+
+// syncHead applies the head of the branch. The rollout it returns is nil when it didn't get as
+// far as one.
+func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Rollout, error) {
+	if err := opts.needSecrets(); err != nil {
+		return nil, err
+	}
+
+	// A talosconfig is for plan and status, in place of the secrets. This needs those.
+	withKeys := *opts
+	withKeys.talosconfig = ""
+
+	dir, err := state.Open(opts.stateDir)
 	if err != nil {
 		return nil, err
 	}
 
-	planner, err := opts.planner(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer planner.Source.Close()
-
-	unlock, err := planner.State.Lock()
+	unlock, err := dir.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	res, err := planner.Make(ctx)
+	l, err := withKeys.look(ctx, o.registryAuth)
 	if err != nil {
 		return nil, err
 	}
-	defer res.Cleanup()
+	defer l.Close()
 
-	runner := &rollout.Runner{}
-
-	var configs map[string][]byte
-
-	if res.Inventory != nil {
-		picked, err := planFor(res.Plan, machines)
-		if err != nil {
-			return nil, err
-		}
-
-		if err := checkSyncInstallers(ctx, picked); err != nil {
-			return nil, err
-		}
-
-		docs, err := readRegistryAuth(registryAuth)
-		if err != nil {
-			return nil, err
-		}
-
-		if configs, err = rollout.Render(res, bundle, docs); err != nil {
-			return nil, err
-		}
-
-		var cleanup func()
-
-		if runner, cleanup, err = opts.syncTargets(ctx, bundle, res.Inventory); err != nil {
-			return nil, err
-		}
-		defer cleanup()
-
-		runner.Rerender = func(name, kube string) ([]byte, error) { return rollout.RenderMachine(res, bundle, docs, name, kube) }
+	part, err := planFor(l.res.Plan, o.machines)
+	if err != nil {
+		return nil, err
 	}
 
-	runner.Planner, runner.Log, runner.Only = planner, log, machines
+	if err := knownGates(l.res.Rollout, o.skipGates); err != nil {
+		return nil, err
+	}
 
-	return runner.Run(ctx, res, configs)
+	if part.Phase == state.PhaseWaitingForSync {
+		if err := canSync(ctx, l, part); err != nil {
+			return nil, err
+		}
+
+		if i := slices.IndexFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }); i >= 0 && o.approve == nil {
+			m := part.Machines[i]
+
+			return nil, fmt.Errorf("%s needs a reinstall (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
+		}
+
+		if o.approve != nil && touched(part.Machines) {
+			if err := o.approve(ctx, l, part); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	l.runner.Log, l.runner.Only, l.runner.SkipGates, l.runner.Watch = o.log, o.machines, o.skipGates, o.watch
+
+	return l.runner.Run(ctx, l.res, l.configs)
 }
 
 // planFor is a plan's part for the machines named, or all of it when none is.
@@ -134,11 +202,227 @@ func planFor(p *plan.Plan, machines []string) (*plan.Plan, error) {
 	for _, name := range machines {
 		i := slices.IndexFunc(p.Machines, func(m plan.Machine) bool { return m.Name == name })
 		if i < 0 {
-			return nil, fmt.Errorf("there's no machine %s at the head of the branch", name)
+			return nil, noMachine(name, p.Machines)
 		}
 
 		part.Machines = append(part.Machines, p.Machines[i])
 	}
 
 	return &part, nil
+}
+
+// noMachine is the error for a name that no machine has.
+func noMachine(name string, machines []plan.Machine) error {
+	names := make([]string, len(machines))
+	for i, m := range machines {
+		names[i] = m.Name
+	}
+
+	if len(names) == 0 {
+		return fmt.Errorf("there's no machine %s in the last commit, nor any other", name)
+	}
+
+	return fmt.Errorf("there's no machine %s in the last commit. It has %s", name, strings.Join(names, ", "))
+}
+
+// knownGates checks that the gates to leave out are there.
+func knownGates(r *gates.Rollout, skip []string) error {
+	names := make([]string, len(r.Gates))
+	for i, g := range r.Gates {
+		names[i] = g.Name
+	}
+
+	for _, s := range skip {
+		if !slices.Contains(names, s) {
+			return fmt.Errorf("there's no gate %s. The gates are %s", s, strings.Join(names, ", "))
+		}
+	}
+
+	return nil
+}
+
+// canSync finds what would stop a sync half way, before it changes the first machine.
+func canSync(ctx context.Context, l *clusterLook, part *plan.Plan) error {
+	var (
+		stuck, others []string
+		errs          []error
+	)
+
+	for _, m := range part.Machines {
+		live, changes := m.Live, m.Action == plan.ActionApply || m.Action == plan.ActionUpgrade
+		if live == nil {
+			live = &plan.Live{}
+		}
+
+		switch target := l.res.Vars["TALOS_VERSION"]; {
+		case live.Silent != "" && (changes || live.Other):
+			errs = append(errs, fmt.Errorf("%s doesn't answer, and git has a change for it: %s", m.Name, live.Silent))
+		case live.Problem != "":
+			errs = append(errs, fmt.Errorf("%s: %s", m.Name, live.Problem))
+		case m.Action == plan.ActionUpgrade && live.Talos != "" && live.Talos != target:
+			errs = append(errs, fmt.Errorf("%s runs Talos %s, and cluster.yaml says %s. A reinstall keeps the version, so let tuppr upgrade it first, or set the version back", m.Name, live.Talos, target))
+		default:
+			if live.Silent == "" {
+				others = append(others, m.Name)
+			}
+
+			continue
+		}
+
+		stuck = append(stuck, m.Name)
+	}
+
+	if len(stuck) > 0 {
+		hint := "Nothing has changed"
+		if len(others) > 0 {
+			hint += ". To leave " + plural(len(stuck), "it", "them") + " out for now, run thyra sync " + strings.Join(others, " ")
+		}
+
+		return fmt.Errorf("%w. %s", errors.Join(errs...), hint)
+	}
+
+	return checkSyncInstallers(ctx, part)
+}
+
+// syncQuestion shows what a sync does, and asks.
+type syncQuestion struct {
+	p         *prompter
+	opts      *gitOptions
+	rewritten bool
+	machines  []string
+	skipped   []string
+	// wait is the spinner of the time before the question.
+	wait *spinner
+}
+
+func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Plan) error {
+	q.wait.end()
+	section("Sync %s with %s %s", l.res.Inventory.Cluster.Name, shortHash(part.Hash), ui.style(styleDim, part.Subject))
+	indented(func(w io.Writer) { writeChanges(w, ui, part.Machines) })
+	q.opts.warnings(part)
+
+	failing := slices.DeleteFunc(slices.Clone(part.Gates), func(g state.GateResult) bool { return g.OK || slices.Contains(q.skipped, g.Name) })
+	if len(failing) > 0 {
+		limit := shortly(time.Duration(l.res.Rollout.GateTimeout))
+		warnf("The cluster isn't healthy: %s", gates.Failing(failing))
+		hintf("We wait up to %s for that before each machine. If this is what you want to fix, go on without that gate with --skip-gate %s", limit, failing[0].Name)
+	}
+
+	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
+		infof("A reinstall moves the machine's pods away, and restarts it. Its data is kept")
+	}
+
+	switch {
+	case q.p.yes && part.Rewritten != "" && !q.rewritten:
+		return errors.New("the branch no longer has the commit that was synced last, so --yes isn't enough. Take a look at thyra plan --diff, and add --rewritten if that's what you want")
+	case q.p.yes:
+		return nil
+	case !q.p.interactive():
+		return errors.New("we need your OK to sync. Run it on a terminal, or pass --yes")
+	}
+
+	letters := "Y/n/d"
+	if part.Rewritten != "" {
+		letters = "y/N/d"
+	}
+
+	for {
+		answer, err := q.p.letter("Go ahead? (d: show the diff)", letters)
+		if err != nil {
+			return err
+		}
+
+		switch answer {
+		case "y":
+			return nil
+		case "n":
+			return errNoOK
+		}
+
+		for _, m := range part.Machines {
+			if m.Diff != "" {
+				ui.print("\n" + styleDiff(ui, m.Diff) + "\n")
+			}
+		}
+	}
+}
+
+// syncProgress shows a sync on a terminal: a line per step, and why it waits.
+type syncProgress struct {
+	at   state.Rollout
+	step *spinner
+	msg  string
+}
+
+// syncSteps are the steps of a sync in words: while it's at it, and when it's done. Those
+// without the latter leave no line.
+var syncSteps = map[string][2]string{
+	state.StepGateBefore: {"Checking the cluster before we change %s", ""},
+	state.StepDrain:      {"Moving the pods away from %s", "The pods have moved away from %s"},
+	state.StepReboot:     {"Installing %s, and restarting it", "%s is installed, and has restarted"},
+	state.StepApply:      {"Giving %s its new config", "%s has its new config"},
+	state.StepSettle:     {"Waiting for %s to be healthy, and stay so", "%s is healthy"},
+	state.StepGateAfter:  {"Checking the cluster", ""},
+}
+
+func (p *syncProgress) watch(ro state.Rollout) {
+	if ro.Node == p.at.Node && ro.Step == p.at.Step && ro.Phase != state.PhaseFailed {
+		return
+	}
+
+	if p.step != nil {
+		if done := syncSteps[p.at.Step][1]; done != "" && ro.Phase != state.PhaseFailed {
+			p.step.succeed(done, p.at.Node)
+		} else {
+			p.step.end()
+		}
+
+		p.step = nil
+	}
+
+	if words, ok := syncSteps[ro.Step]; ok && ro.Phase != state.PhaseFailed {
+		p.msg = fmt.Sprintf(words[0], ro.Node)
+		p.step = begin("%s", p.msg)
+	}
+
+	p.at = ro
+}
+
+// Enabled and the rest make it the sync's log as well: why it waits is shown beside the step,
+// and a warning on a line of its own.
+func (p *syncProgress) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
+
+func (p *syncProgress) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &syncLog{syncProgress: p, attrs: attrs}
+}
+
+func (p *syncProgress) WithGroup(string) slog.Handler { return p }
+
+func (p *syncProgress) Handle(ctx context.Context, r slog.Record) error {
+	return (&syncLog{syncProgress: p}).Handle(ctx, r)
+}
+
+type syncLog struct {
+	*syncProgress
+	attrs []slog.Attr
+}
+
+func (l *syncLog) Handle(ctx context.Context, r slog.Record) error {
+	if r.Level >= slog.LevelWarn {
+		return (&prettyHandler{attrs: l.attrs}).Handle(ctx, r)
+	}
+
+	r.Attrs(func(a slog.Attr) bool {
+		if l.step != nil && slices.Contains([]string{"failing", "why", "err"}, a.Key) {
+			l.step.update("%s: %s", l.msg, a.Value)
+		}
+
+		return true
+	})
+
+	if l.step != nil && r.Message == rollout.TryingNetwork {
+		l.step.update("%s. If we can't reach it on its new network, it goes back to the old one", l.msg)
+	}
+
+	return nil
 }

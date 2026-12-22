@@ -115,6 +115,24 @@ func (g gitRepo) has(path string) bool {
 	return known != "" || fileExists(filepath.Join(g.dir, path))
 }
 
+// uncommitted are the files in path that differ from the last commit, and new ones.
+func (g gitRepo) uncommitted(path string) []string {
+	out, err := g.run("status", "--porcelain", "--no-renames", "--untracked-files=all", "-z", "--", path)
+	if err != nil { // not a checkout: a remote repository
+		return nil
+	}
+
+	var files []string
+
+	// run trims the first line, whose status may start with a space.
+	for _, l := range strings.FieldsFunc(out, func(r rune) bool { return r == 0 }) {
+		_, file, _ := strings.Cut(strings.TrimSpace(l), " ")
+		files = append(files, strings.TrimSpace(file))
+	}
+
+	return files
+}
+
 // stage stages paths, and returns the files in them that a commit would change.
 func (g gitRepo) stage(paths ...string) ([]string, error) {
 	// git add refuses a path that is nowhere, such as one whose removal is staged already.

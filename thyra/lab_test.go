@@ -612,6 +612,38 @@ func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error)
 	return "", !bytes.Equal(m.config, config), nil
 }
 
+func (n *labNode) Config(context.Context) ([]byte, error) {
+	m, err := n.machine()
+	if err != nil {
+		return nil, err
+	}
+
+	return m.config, nil
+}
+
+// Extensions are those that git has for the machine, as if its installer was right.
+func (n *labNode) Extensions(context.Context) ([]string, error) {
+	m, err := n.machine()
+	if err != nil {
+		return nil, err
+	}
+
+	inv, err := render.LoadInventory(filepath.Join(n.l.dir, "machineconfig"))
+	if err != nil {
+		return nil, err
+	}
+
+	listed, _ := inv.Machine(m.name)
+
+	var out []string
+
+	for _, e := range inv.Spec.Talos.SchematicWith(listed.Extensions).Customization.SystemExtensions.OfficialExtensions {
+		out = append(out, e[strings.LastIndex(e, "/")+1:])
+	}
+
+	return out, nil
+}
+
 func (n *labNode) Compare(_ context.Context, config []byte) (render.Change, error) {
 	m, err := n.machine()
 	if err != nil {

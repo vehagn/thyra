@@ -517,7 +517,7 @@ fi
 commit "walkthrough: a sysctl, one for node-1 alone, and a volume"
 before=$(boots)
 run plan
-run sync
+run sync --yes
 [ "$(boots)" = "$before" ] || die "a machine restarted for these changes"
 a1=$(address node-1)
 for a in "${addrs[@]}"; do
@@ -550,14 +550,14 @@ patch() { DOC=$1 yq -i '.spec.patches += [env(DOC)]' "$machines/$last.yaml"; }
 where=$(address "$last")
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "lan", "up": false}'
 commit "walkthrough: a mistake that takes $last off its network"
-if run sync > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
+if run sync --yes > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
 grep "so it went back to the old one. Nothing has changed" "$WALK_DIR/mistake.log" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
 yq -i 'del(.spec.patches[-1])' "$machines/$last.yaml"
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.33/24"}]}'
 # With a LinkConfig, Talos runs DHCP only where a document says so. The networks have one already.
 [ "$WALK_ADDRESSES" = static ] || [ "$WALK_ADVANCED" = start ] || patch '{"apiVersion": "v1alpha1", "kind": "DHCPv4Config", "name": "lan"}'
 commit "walkthrough: an address for $last on its other link"
-run sync
+run sync --yes
 talosctl -n "$where" -e "$where" get addresses -o json | jq -rs '[.[].spec.address] | join(" ")' | grep "10.6.0.33/24" \
   || die "$last has no address on its other link"
 in_cluster "$WALK_NODES"
@@ -604,7 +604,7 @@ if [ "$WALK_ADVANCED" = later ]; then
     kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
     wait_for "pods still reach each other, a Service, and this machine" 120 reach
   fi
-  run sync
+  run sync --yes
   if [ "$WALK_CNI" = flannel ]; then
     kubectl -n kube-system rollout restart daemonset/kube-flannel
     kubectl -n kube-system rollout status daemonset/kube-flannel --timeout=5m
@@ -614,7 +614,7 @@ if [ "$WALK_ADVANCED" = later ]; then
 
   ENDPOINT="https://$shared:6443" yq -i '.spec.endpoint = strenv(ENDPOINT)' "$cluster"
   commit "walkthrough: the control planes' shared address as the endpoint"
-  run sync
+  run sync --yes
   run kubeconfig --out .thyra/kubeconfig
   [ "$(boots)" = "$before" ] || die "a machine restarted for its networks"
   [ "$(jq -n --arg token "$token" '{apiVersion: "authentication.k8s.io/v1", kind: "TokenReview", spec: {$token}}' \
@@ -669,7 +669,7 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   run talos installer
   commit "walkthrough: upgrade to the second installer"
   run plan
-  run sync
+  run sync --yes
   for a in "${addrs[@]}"; do
     sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
     cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
@@ -696,7 +696,7 @@ if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
   commit "walkthrough: binfmt-misc for $last alone"
   run plan
-  run sync
+  run sync --yes
   for f in "$machines"/*.yaml; do
     n=$(basename "$f" .yaml)
     a=$(address "$n")

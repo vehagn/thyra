@@ -54,7 +54,10 @@ type Plan struct {
 	Machines []Machine          `json:"machines,omitempty"`
 	Gates    []state.GateResult `json:"gates,omitempty"`
 	Error    string             `json:"error,omitempty"`
-	At       time.Time          `json:"at"`
+	// Rewritten is why the head doesn't follow the commit that was applied last, for a Planner
+	// that goes on all the same.
+	Rewritten string    `json:"rewritten,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // Machine is one machine's part of the plan.
@@ -71,9 +74,44 @@ type Machine struct {
 	// Extensions are the official extensions its schematic holds: the Cluster's and
 	// its own.
 	Extensions []string `json:"extensions,omitempty"`
+	// Live is what the machine itself answered. Nil: it wasn't asked, and the rest goes by the
+	// state folder's record of the last sync.
+	Live *Live `json:"live,omitempty"`
 
 	render []byte
 	state  state.Machine
+	// recorded are the extensions that the record says it has; nil if it doesn't.
+	recorded []string
+}
+
+// Live is what a machine says of itself.
+type Live struct {
+	// Silent is why it doesn't answer, and Other that another machine has its address.
+	Silent string `json:"silent,omitempty"`
+	Other  bool   `json:"other,omitempty"`
+	// Talos and Kubernetes are the versions it runs.
+	Talos      string `json:"talos,omitempty"`
+	Kubernetes string `json:"kubernetes,omitempty"`
+	// Problem is why it can't be compared to git, although it answers.
+	Problem string `json:"problem,omitempty"`
+}
+
+// Known are the extensions a machine has, by their full names where the record or git knows
+// those: the machine only has the last part (i915, not siderolabs/i915).
+func (m *Machine) Known(running []string) []string {
+	out := []string{}
+
+	for _, e := range running {
+		for _, full := range slices.Concat(m.Extensions, m.recorded) {
+			if full[strings.LastIndex(full, "/")+1:] == e {
+				out = append(out, full)
+
+				break
+			}
+		}
+	}
+
+	return out
 }
 
 // Changes reports whether any machine has something to do.
@@ -87,6 +125,9 @@ type Planner struct {
 	State  state.Dir
 	// Path is the folder in the repository with cluster.yaml (DefaultPath if empty).
 	Path string
+	// Rewritten plans a head that doesn't follow the last applied commit as well: an amended
+	// commit, say. Otherwise that head is refused.
+	Rewritten bool
 	// Checker, if set, gives what evaluates the rollout gates for the plan, and how to let
 	// go of it. It is given the inventory so it can find the control planes.
 	Checker func(*render.Inventory) (*gates.Checker, func(), error)
@@ -109,6 +150,18 @@ func (r *Result) Cleanup() {
 	}
 }
 
+// SetPhase is called when the machines' actions are settled.
+func (r *Result) SetPhase() {
+	switch {
+	case !r.Plan.Changes():
+		r.Plan.Phase = state.PhaseIdle
+	case r.Rollout.Paused:
+		r.Plan.Phase = state.PhasePaused
+	default:
+		r.Plan.Phase = state.PhaseWaitingForSync
+	}
+}
+
 // Make fetches the branch and plans its head. A refused head is a plan in
 // phase refused, not an error; errors are for what couldn't be checked at all.
 func (p *Planner) Make(ctx context.Context) (*Result, error) {
@@ -126,6 +179,10 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 	if head != nil {
 		plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Committed =
 			head, head.Hash, head.Subject, head.Author, head.Committed
+	}
+
+	if errors.Is(err, source.ErrRefused) && p.Rewritten {
+		plan.Rewritten, err = strings.TrimPrefix(err.Error(), source.ErrRefused.Error()+": "), nil
 	}
 
 	if errors.Is(err, source.ErrRefused) {
@@ -203,14 +260,7 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 
 	slices.SortFunc(plan.Machines, func(a, b Machine) int { return strings.Compare(a.Name, b.Name) })
 
-	switch {
-	case !plan.Changes():
-		plan.Phase = state.PhaseIdle
-	case rollout.Paused:
-		plan.Phase = state.PhasePaused
-	default:
-		plan.Phase = state.PhaseWaitingForSync
-	}
+	res.SetPhase()
 
 	if p.Checker != nil {
 		checker, done, err := p.Checker(inv)
@@ -256,10 +306,12 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 
 	old, known := st.Machines[m.Name]
 	if !known {
-		pm.Action, pm.Reasons = ActionInstall, []string{"new machine: its config is served when it enrols"}
+		pm.Action, pm.Reasons = ActionInstall, []string{"not installed yet"}
 
 		return pm, nil
 	}
+
+	pm.recorded = old.Extensions
 
 	// Versions are tuppr's to move (TalosUpgrade, KubernetesUpgrade): in cluster.yaml they
 	// are what new machines install, and the running ones keep theirs. A new schematic or
@@ -269,7 +321,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 	case old.SchematicID != pm.state.SchematicID:
 		pm.Action = ActionUpgrade
 		pm.Reasons = append(pm.Reasons, fmt.Sprintf("schematic %s → %s%s: reinstall at the same Talos version",
-			short(old.SchematicID), short(pm.state.SchematicID), extensionChange(old.Extensions, pm.state.Extensions)))
+			short(old.SchematicID), short(pm.state.SchematicID), inBrackets(ExtensionChange(old.Extensions, pm.state.Extensions))))
 	case old.Installer != "" && render.ImageRepository(old.Installer) != render.ImageRepository(pm.state.Installer):
 		pm.Action = ActionUpgrade
 		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s: reinstall at the same Talos version",
@@ -300,7 +352,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 			return Machine{}, err
 		}
 
-		pm.Diff = diff(m.Name, prev, out.Config)
+		pm.Diff = Diff(m.Name+" (applied)", m.Name+" (planned)", string(prev), string(out.Config))
 		pm.Reasons = append(pm.Reasons, "config changed")
 	}
 
@@ -371,12 +423,13 @@ func (p *Planner) path() string {
 	return p.Path
 }
 
-func diff(name string, a, b []byte) string {
+// Diff is a unified diff of two configs.
+func Diff(from, to, a, b string) string {
 	text, _ := difflib.GetUnifiedDiffString(difflib.UnifiedDiff{
-		A:        difflib.SplitLines(string(a)),
-		B:        difflib.SplitLines(string(b)),
-		FromFile: name + " (applied)",
-		ToFile:   name + " (planned)",
+		A:        difflib.SplitLines(a),
+		B:        difflib.SplitLines(b),
+		FromFile: from,
+		ToFile:   to,
 		Context:  3,
 	})
 
@@ -397,9 +450,9 @@ func short(s string) string {
 	return s
 }
 
-// extensionChange says which extensions a new schematic adds and drops, when the old
-// one's are known: " (+siderolabs/i915 -siderolabs/zfs)".
-func extensionChange(old, now []string) string {
+// ExtensionChange says which extensions a new schematic adds and drops, when the old
+// one's are known: "+siderolabs/i915 -siderolabs/zfs".
+func ExtensionChange(old, now []string) string {
 	if old == nil {
 		return ""
 	}
@@ -422,5 +475,13 @@ func extensionChange(old, now []string) string {
 		return ""
 	}
 
-	return " (" + strings.Join(out, " ") + ")"
+	return strings.Join(out, " ")
+}
+
+func inBrackets(s string) string {
+	if s == "" {
+		return ""
+	}
+
+	return " (" + s + ")"
 }

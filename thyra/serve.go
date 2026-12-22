@@ -75,6 +75,8 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 			return err
 		}
 
+		planner.Rewritten = false // nobody is there to ask
+
 		held := newHeldSecrets()
 		watch := &watcher{planner: planner, interval: *interval, log: log,
 			opts: gitOpts, secrets: held, store: srv.store}

@@ -92,6 +92,8 @@ type Node interface {
 	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
 	// fails half way through a Kubernetes upgrade.
 	KubernetesVersion(ctx context.Context) (string, error)
+	// Config is the live config (os:admin: it holds the cluster's secrets).
+	Config(ctx context.Context) ([]byte, error)
 	// Compare compares config to the live one.
 	Compare(ctx context.Context, config []byte) (render.Change, error)
 	// Apply applies config without a reboot.
@@ -134,6 +136,11 @@ type Runner struct {
 	// Only are the machines to carry the plan out for, by name; empty is every machine. The
 	// others stay as they are, and in the plan.
 	Only []string
+	// SkipGates are gates to leave out this once, by name: one that fails because of the very
+	// machine that a sync would fix, say.
+	SkipGates []string
+	// Watch, if set, is told of every step.
+	Watch func(state.Rollout)
 	// Interval is how often a blocked gate, a drain or a rebooting machine is checked
 	// again. Default 10s.
 	Interval time.Duration
@@ -144,6 +151,9 @@ type Runner struct {
 	// than the Cluster's stops the rollout.
 	Rerender func(machine, kubernetesVersion string) ([]byte, error)
 }
+
+// TryingNetwork is what a Runner logs when a config changes a machine's network.
+const TryingNetwork = "trying its new network: Talos goes back to the old one if Thyra doesn't reach the machine on it"
 
 // InstallerImage is the installer an upgrade boots into, the same one machines install
 // from (render.InstallerImage).
@@ -202,10 +212,21 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 		return ro, r.save(ro)
 	}
 
+	st, err := r.Planner.State.Load()
+	if err != nil {
+		return ro, err
+	}
+
+	if st.Rollout != nil {
+		ro.Drained = st.Rollout.Drained
+	}
+
 	ro.Phase = state.PhaseRunning
 	if err := r.save(ro); err != nil {
 		return ro, err
 	}
+
+	r.release(ctx, ro)
 
 	outcome := plan.Outcome{Skip: map[string]bool{}, Keep: map[string]bool{}}
 
@@ -223,14 +244,16 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 		if err := r.machine(ctx, res, ro, m, configs[m.Name], outcome); err != nil {
 			ro.Phase, ro.Error = state.PhaseFailed, fmt.Sprintf("%s: %v", m.Name, err)
 
-			return ro, r.fail(ro)
+			return ro, r.fail(ctx, ro)
 		}
 	}
+
+	r.release(ctx, ro)
 
 	if err := r.Planner.Record(res, outcome); err != nil {
 		ro.Phase, ro.Error = state.PhaseFailed, "recording the applied commit: "+err.Error()
 
-		return ro, r.fail(ro)
+		return ro, r.fail(ctx, ro)
 	}
 
 	ro.Phase, ro.Node, ro.Step = state.PhaseDone, "", ""
@@ -371,7 +394,7 @@ func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, 
 		return node, node.Apply(ctx, config)
 	}
 
-	log.Info("trying its new network: Talos goes back to the old one if Thyra doesn't reach the machine on it", "address", m.Address)
+	log.Info(TryingNetwork, "address", m.Address)
 
 	next, err := ApplyNetwork(ctx, r.Machines, m, node, config, min(r.interval(), time.Second))
 	if next != nil {
@@ -409,20 +432,59 @@ func (r *Runner) keepKubernetes(ctx context.Context, log *slog.Logger, res *plan
 // ready, if it was before) and uncordons it.
 func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string, readyBefore bool) error {
 	log := r.log().With("machine", m.Name)
-	drainOn := res.Rollout.Drain == nil || *res.Rollout.Drain
-	drained := false
 
-	if drainOn {
-		ro.Step = state.StepDrain
+	if res.Rollout.Drain == nil || *res.Rollout.Drain {
+		// On record before it's true: a run that is killed leaves the node cordoned.
+		ro.Step, ro.Drained = state.StepDrain, m.Name
 		if err := r.save(ro); err != nil {
 			return err
 		}
 
-		var err error
-		if drained, err = r.Drain(ctx, m.Name, time.Duration(res.Rollout.DrainTimeout)); err != nil {
+		drained, err := r.Drain(ctx, m.Name, time.Duration(res.Rollout.DrainTimeout))
+		if !drained {
+			ro.Drained = ""
+		}
+
+		if err != nil {
 			return err
 		}
 	}
+
+	if err := r.reinstall(ctx, log, res, ro, m, node, target); err != nil {
+		return err
+	}
+
+	if readyBefore {
+		if err := r.settle(ctx, log, res, ro, node); err != nil {
+			return err
+		}
+	}
+
+	if ro.Drained != "" {
+		if err := r.uncordon(ctx, m.Name); err != nil {
+			return err
+		}
+
+		ro.Drained = ""
+	}
+
+	return nil
+}
+
+// reinstall has Talos install the machine's installer and boot it, and waits for that. When
+// Talos never got the request, the pods may come back at once.
+func (r *Runner) reinstall(ctx context.Context, log *slog.Logger, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string) (err error) {
+	asked := false
+
+	defer func() {
+		if err == nil || asked || ro.Drained == "" {
+			return
+		}
+
+		if uncordoned := r.Uncordon(ctx, m.Name); uncordoned == nil {
+			ro.Drained = ""
+		}
+	}()
 
 	bootID, err := node.BootID(ctx)
 	if err != nil {
@@ -443,6 +505,8 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	log.Info("upgrading", "image", image, "powercycle", powercycle)
 
+	asked = true
+
 	if err := node.Upgrade(ctx, image, powercycle); err != nil {
 		return fmt.Errorf("upgrade to %s: %w", image, err)
 	}
@@ -453,23 +517,7 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	log.Info("upgraded", "talos", target)
 
-	if err := checkExtensions(ctx, node, m.Extensions); err != nil {
-		return err
-	}
-
-	if readyBefore {
-		if err := r.settle(ctx, log, res, ro, node); err != nil {
-			return err
-		}
-	}
-
-	if drained {
-		if err := r.uncordon(ctx, m.Name); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return checkExtensions(ctx, node, m.Extensions)
 }
 
 // readyFor is how long a changed machine must stay ready; 0 doesn't wait.
@@ -645,9 +693,10 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, step string) error {
 	ro.Step = step
 	deadline := time.Now().Add(time.Duration(res.Rollout.GateTimeout))
+	list := slices.DeleteFunc(slices.Clone(res.Rollout.Gates), func(g gates.Gate) bool { return slices.Contains(r.SkipGates, g.Name) })
 
 	for {
-		ro.Gates = r.Gates.Check(ctx, res.Rollout.Gates)
+		ro.Gates = r.Gates.Check(ctx, list)
 		ok := gates.AllOK(ro.Gates)
 
 		if ok {
@@ -665,7 +714,7 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s: gates still failing after %s: %s", step, time.Duration(res.Rollout.GateTimeout), gates.Failing(ro.Gates))
+			return fmt.Errorf("%s, not every gate passes after %s: %s", when(step), time.Duration(res.Rollout.GateTimeout), gates.Failing(ro.Gates))
 		}
 
 		r.log().Info("waiting for gates", "machine", ro.Node, "step", step, "failing", gates.Failing(ro.Gates))
@@ -676,6 +725,15 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 		case <-time.After(r.interval()):
 		}
 	}
+}
+
+// when says in words when a gate is checked.
+func when(step string) string {
+	if step == state.StepGateAfter {
+		return "after the change"
+	}
+
+	return "before the change"
 }
 
 // save stores the rollout in state.json, leaving the rest of the state as it is.
@@ -690,13 +748,42 @@ func (r *Runner) save(ro *state.Rollout) error {
 	cp.Done = slices.Clone(ro.Done)
 	st.Rollout = &cp
 
+	if r.Watch != nil {
+		r.Watch(cp)
+	}
+
 	return r.Planner.State.Save(st)
 }
 
 // fail saves a failed rollout. The error returned is the rollout's, so the caller can
 // report it; a failure to save is joined to it.
-func (r *Runner) fail(ro *state.Rollout) error {
-	return errors.Join(errors.New(ro.Error), r.save(ro))
+func (r *Runner) fail(ctx context.Context, ro *state.Rollout) error {
+	err := errors.New(ro.Error)
+	if ctx.Err() != nil { // so that whoever stopped it isn't told of a failure
+		err = fmt.Errorf("%w: %s", ctx.Err(), ro.Error)
+	}
+
+	return errors.Join(err, r.save(ro))
+}
+
+// release lets pods run again on a node that an earlier rollout drained, and then didn't get
+// to the end with. When Kubernetes doesn't answer, it's for the next one to try.
+func (r *Runner) release(ctx context.Context, ro *state.Rollout) {
+	if ro.Drained == "" || r.Kube == nil {
+		return
+	}
+
+	log := r.log().With("machine", ro.Drained)
+
+	if err := r.Uncordon(ctx, ro.Drained); err != nil && !errors.Is(err, errNoNode) {
+		log.Warn("still cordoned since an earlier sync drained it, and Kubernetes doesn't answer", "err", err)
+
+		return
+	}
+
+	log.Info("pods can run there again: an earlier sync had drained it")
+
+	ro.Drained = ""
 }
 
 func (r *Runner) log() *slog.Logger {
@@ -729,15 +816,7 @@ func checkExtensions(ctx context.Context, node Node, want []string) error {
 		return fmt.Errorf("its extensions: %w", err)
 	}
 
-	var missing []string
-
-	for _, e := range want {
-		if !slices.Contains(running, e[strings.LastIndex(e, "/")+1:]) {
-			missing = append(missing, e)
-		}
-	}
-
-	if len(missing) > 0 {
+	if missing := missingExtensions(running, want); len(missing) > 0 {
 		return fmt.Errorf("came back without %s (it runs %s): its installer lacks them. "+
 			"thyra talos installer builds it again; then sync again", strings.Join(missing, ", "), orNone(running))
 	}

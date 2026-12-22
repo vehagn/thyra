@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -593,10 +592,6 @@ func (b *bootstrapper) changes(ctx context.Context, names []string) (mine, other
 	}
 	defer res.Cleanup()
 
-	if res.Plan.Phase == state.PhaseRefused {
-		return nil, nil, errors.New(res.Plan.Error)
-	}
-
 	for _, m := range res.Plan.Machines {
 		ours := m.Action == plan.ActionInstall || m.Action == plan.ActionRemove
 
@@ -620,7 +615,7 @@ func (b *bootstrapper) syncOnly(ctx context.Context, machines []string) error {
 	}
 	defer log.Close()
 
-	ro, err := syncHead(ctx, b.opts, env("THYRA_REGISTRY_AUTH", ""), slog.New(slog.NewJSONHandler(log, nil)), machines)
+	ro, err := syncHead(ctx, b.opts, syncOptions{registryAuth: env("THYRA_REGISTRY_AUTH", ""), log: slog.New(slog.NewJSONHandler(log, nil)), machines: machines})
 	if err == nil && ro.Phase != state.PhaseDone {
 		err = fmt.Errorf("the rollout is %s", ro.Phase)
 	}

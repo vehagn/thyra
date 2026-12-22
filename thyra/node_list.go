@@ -7,19 +7,13 @@ import (
 	"io"
 	"os"
 	"slices"
-	"sync"
-	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"github.com/siderolabs/talos/pkg/machinery/role"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/rollout"
-	"github.com/vehagn/thyra/thyra/state"
 )
 
 const nodeListUsage = `usage: thyra node list [--output text|json]
@@ -62,7 +56,10 @@ func cmdNodeList(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
+	s := begin("Asking the machines, and Kubernetes")
 	nodes, err := listNodes(ctx, opts)
+	s.end()
+
 	if err != nil {
 		return err
 	}
@@ -80,7 +77,7 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 	rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"ADDRESS", styleDim}, {"TALOS", styleDim}, {"KUBERNETES", styleDim}, {"NODE", styleDim}, {"SYNC", styleDim}}}
 
 	for _, n := range nodes {
-		talos, node, sync := cell{n.Talos, ""}, cell{n.State, styleOK}, cell{n.Plan, actionStyle(n.Plan)}
+		talos, node, sync := cell{n.Talos, ""}, cell{n.State, styleOK}, cell{actionWords[n.Plan], actionStyle(n.Plan)}
 		if n.Talos == "" {
 			talos = cell{"no answer", styleWarn}
 		}
@@ -93,7 +90,7 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 			sync = cell{"not in git", styleWarn}
 		}
 
-		rows = append(rows, []cell{{n.Name, styleBold}, {dash(n.Role), ""}, {dash(n.Address), ""}, talos, {dash(n.Kubernetes), ""}, node, sync})
+		rows = append(rows, []cell{{n.Name, styleBold}, {dash(roleWords(n.Role)), ""}, {dash(n.Address), ""}, talos, {dash(n.Kubernetes), ""}, node, sync})
 	}
 
 	writeTable(w, stdoutStyle(w), rows)
@@ -102,93 +99,40 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 // listNodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
 // answer, since that is when a list is wanted most.
 func listNodes(ctx context.Context, opts *gitOptions) ([]listedNode, error) {
-	if opts.secrets == "" {
-		return nil, errors.New("we need the cluster's secrets to ask the machines. Run this in your cluster repository, or set --secrets (THYRA_SECRETS)")
+	if err := opts.needSecrets(); err != nil {
+		return nil, err
 	}
 
-	planner, err := opts.planner(ctx)
+	l, err := opts.look(ctx, env("THYRA_REGISTRY_AUTH", ""))
 	if err != nil {
 		return nil, err
 	}
-	defer planner.Source.Close()
+	defer l.Close()
 
-	res, err := planner.Make(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Cleanup()
+	return l.nodes(ctx), nil
+}
 
-	if res.Plan.Phase == state.PhaseRefused {
-		return nil, errors.New(res.Plan.Error)
-	}
+// nodes are the machines as git, they themselves and Kubernetes see them.
+func (l *clusterLook) nodes(ctx context.Context) []listedNode {
+	nodes := make([]listedNode, len(l.res.Plan.Machines))
 
-	nodes := make([]listedNode, len(res.Plan.Machines))
-	for i, m := range res.Plan.Machines {
+	for i, m := range l.res.Plan.Machines {
 		nodes[i] = listedNode{Name: m.Name, Role: m.Role, Address: m.Address, Plan: m.Action}
-	}
 
-	bundle, err := secrets.LoadBundle(opts.secrets)
-	if err != nil {
-		return nil, err
-	}
+		if m.Live != nil {
+			nodes[i].Talos = m.Live.Talos
 
-	machines, kube, err := opts.readers(bundle, res.Inventory)
-	if err != nil {
-		return nil, err
-	}
-
-	askTalos(ctx, machines, res.Inventory, nodes)
-
-	if kube == nil { // before the first control plane there is no endpoint
-		return nodes, nil
-	}
-
-	return askKubernetes(ctx, kube, nodes), nil
-}
-
-// readers reach every machine, and Kubernetes, to ask for what they run.
-func (o *gitOptions) readers(bundle *secrets.Bundle, inv *render.Inventory) (rollout.Machines, kubernetes.Interface, error) {
-	if o.reach != nil {
-		r := o.reach(inv)
-
-		return r.Machines, r.Kube, nil
-	}
-
-	cfg, err := rollout.TalosConfigFor(bundle, "thyra", nil, readTTL, role.Reader)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	kube, _, err := o.kube(bundle, inv.Cluster.Endpoint, readTTL)
-
-	return &rollout.TalosMachines{Config: cfg, Timeout: 5 * time.Second}, kube, err
-}
-
-// askTalos asks every machine for its version, all at once: one that is off costs no more
-// than the wait for itself.
-func askTalos(ctx context.Context, machines rollout.Machines, inv *render.Inventory, nodes []listedNode) {
-	var wg sync.WaitGroup
-
-	for i := range nodes {
-		m, _ := inv.Machine(nodes[i].Name)
-		if m.Address == "" {
-			continue
-		}
-
-		wg.Go(func() {
-			node, version, err := rollout.Reach(ctx, machines, m)
-
-			switch {
-			case err == nil:
-				nodes[i].Talos = version
-				node.Close()
-			case errors.Is(err, rollout.ErrOtherMachine):
-				warnf("%s: %v", m.Name, err)
+			if m.Live.Other {
+				warnf("%s: %s", m.Name, m.Live.Silent)
 			}
-		})
+		}
 	}
 
-	wg.Wait()
+	if l.runner == nil || l.runner.Kube == nil { // before the first control plane there is no endpoint
+		return nodes
+	}
+
+	return askKubernetes(ctx, l.runner.Kube, nodes)
 }
 
 // askKubernetes adds what Kubernetes says of its nodes, and those that git doesn't list.

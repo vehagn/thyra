@@ -83,11 +83,13 @@ type Machine struct {
 
 // Rollout is the progress of a sync: which node, which step, which gates hold it.
 type Rollout struct {
-	Commit  string       `json:"commit"`
-	Phase   string       `json:"state"`
-	Node    string       `json:"node,omitempty"`
-	Step    string       `json:"step,omitempty"`
-	Done    []string     `json:"done,omitempty"`
+	Commit string   `json:"commit"`
+	Phase  string   `json:"state"`
+	Node   string   `json:"node,omitempty"`
+	Step   string   `json:"step,omitempty"`
+	Done   []string `json:"done,omitempty"`
+	// Drained is the node that it cordoned, and that isn't uncordoned yet.
+	Drained string       `json:"drained,omitempty"`
 	Gates   []GateResult `json:"gates,omitempty"`
 	Error   string       `json:"error,omitempty"`
 	Started time.Time    `json:"started,omitzero"`
@@ -269,7 +271,7 @@ func (d Dir) Lock() (unlock func(), err error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 
-		return nil, fmt.Errorf("another sync is running on %s: %w", d, err)
+		return nil, errors.New("another sync is running here. thyra status shows how far it is")
 	}
 
 	return func() {
