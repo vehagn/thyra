@@ -185,12 +185,15 @@ func TestPlan(t *testing.T) {
 func TestPlanGates(t *testing.T) {
 	f := newFixture(t)
 
-	var cps []string
+	var (
+		cps      []string
+		released int
+	)
 
-	f.planner.Checker = func(inv *render.Inventory) *gates.Checker {
+	f.planner.Checker = func(inv *render.Inventory) (*gates.Checker, func(), error) {
 		cps = inv.ControlPlaneAddresses()
 
-		return &gates.Checker{ControlPlanes: cps}
+		return &gates.Checker{ControlPlanes: cps}, func() { released++ }, nil
 	}
 
 	res := f.plan(t)
@@ -201,6 +204,10 @@ func TestPlanGates(t *testing.T) {
 
 	if len(res.Plan.Gates) != 3 || gates.AllOK(res.Plan.Gates) {
 		t.Errorf("gates without access should fail with a reason: %+v", res.Plan.Gates)
+	}
+
+	if released != 1 {
+		t.Errorf("the checker was let go of %d times, want once", released)
 	}
 }
 

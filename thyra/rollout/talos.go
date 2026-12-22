@@ -23,9 +23,14 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 )
 
-// CredentialTTL is how long the certificates a sync mints from the bundle are valid.
-// They are kept in memory only, and Talos can't revoke a client certificate, so short.
+// CredentialTTL is how long the certificates minted from the bundle for one task are
+// valid. They are kept in memory only, and Talos can't revoke a client certificate, so
+// short.
 const CredentialTTL = 2 * time.Hour
+
+// SyncTTL is how long the certificates a sync of n machines mints are valid: it takes them
+// one at a time, and each may wait out the gates' and the drain's timeouts and a reboot.
+func SyncTTL(n int) time.Duration { return CredentialTTL * time.Duration(1+n) }
 
 // AdminTalosConfig mints a short-lived os:admin client certificate from the bundle.
 func AdminTalosConfig(bundle *secrets.Bundle, endpoints []string) (*clientconfig.Config, error) {
@@ -48,13 +53,8 @@ func TalosConfigFor(bundle *secrets.Bundle, context string, endpoints []string, 
 	return clientconfig.NewConfig(context, endpoints, bundle.Certs.OS.Crt, crt), nil
 }
 
-// AdminKubeConfig mints a short-lived cluster-admin client certificate from the bundle's
-// Kubernetes CA, for the API server at endpoint.
-func AdminKubeConfig(bundle *secrets.Bundle, endpoint string) (*rest.Config, error) {
-	return AdminKubeConfigFor(bundle, endpoint, CredentialTTL)
-}
-
-// AdminKubeConfigFor is AdminKubeConfig with a certificate that lasts ttl.
+// AdminKubeConfigFor mints a cluster-admin client certificate that lasts ttl from the
+// bundle's Kubernetes CA, for the API server at endpoint.
 func AdminKubeConfigFor(bundle *secrets.Bundle, endpoint string, ttl time.Duration) (*rest.Config, error) {
 	ca, err := x509.NewCertificateAuthorityFromCertificateAndKey(bundle.Certs.K8s)
 	if err != nil {

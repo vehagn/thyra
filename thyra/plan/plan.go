@@ -87,9 +87,9 @@ type Planner struct {
 	State  state.Dir
 	// Path is the folder in the repository with cluster.yaml (DefaultPath if empty).
 	Path string
-	// Checker, if set, evaluates the rollout gates for the plan. It is given the
-	// inventory so it can find the control planes.
-	Checker func(*render.Inventory) *gates.Checker
+	// Checker, if set, gives what evaluates the rollout gates for the plan, and how to let
+	// go of it. It is given the inventory so it can find the control planes.
+	Checker func(*render.Inventory) (*gates.Checker, func(), error)
 }
 
 // Result is a plan together with what a sync needs to carry it out.
@@ -213,7 +213,13 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 	}
 
 	if p.Checker != nil {
-		plan.Gates = p.Checker(inv).Check(ctx, rollout.Gates)
+		checker, done, err := p.Checker(inv)
+		if err != nil {
+			return err
+		}
+		defer done()
+
+		plan.Gates = checker.Check(ctx, rollout.Gates)
 	}
 
 	return nil

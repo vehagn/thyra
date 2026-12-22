@@ -65,7 +65,7 @@ func TestAdminCredentials(t *testing.T) {
 		t.Errorf("talos roles %v", talos.Subject.Organization)
 	}
 
-	kube, err := AdminKubeConfig(bundle, "https://192.0.2.10:6443")
+	kube, err := AdminKubeConfigFor(bundle, "https://192.0.2.10:6443", CredentialTTL)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -56,6 +56,10 @@ func cmdPlan(args []string) error {
 	}
 	defer planner.Source.Close()
 
+	if err := opts.checkGates(ctx, planner); err != nil {
+		return err
+	}
+
 	res, err := planner.Make(ctx)
 	if err != nil {
 		return err
@@ -122,6 +126,10 @@ func cmdStatus(args []string) error {
 			return err
 		}
 		defer planner.Source.Close()
+
+		if err := opts.checkGates(ctx, planner); err != nil {
+			return err
+		}
 
 		res, err := planner.Make(ctx)
 		if err != nil {

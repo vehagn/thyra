@@ -39,7 +39,6 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		maxEntries   = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
 		interval     = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to read the checkout again")
 		gitOpts      = addGitFlags(fs)
-		secretsFile  = fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle: with it, serve hands machines listed in git their configs and syncs while it runs (THYRA_SECRETS)")
 		registryAuth = registryAuthFlag(fs)
 		hold         = fs.Duration("hold", envDuration("THYRA_HOLD", 12*time.Hour), "how long serve keeps the secrets before it drops them and only records machines (THYRA_HOLD)")
 	)
@@ -81,8 +80,9 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		watch := &watcher{planner: planner, interval: *interval, log: log,
 			opts: gitOpts, secrets: held, store: srv.store}
 
-		if *secretsFile != "" {
-			bundle, docs, err := loadServeSecrets(*secretsFile, *registryAuth)
+		// With the bundle, serve hands machines listed in git their configs, and syncs.
+		if gitOpts.secrets != "" {
+			bundle, docs, err := loadServeSecrets(gitOpts.secrets, *registryAuth)
 			if err != nil {
 				return err
 			}

@@ -183,8 +183,9 @@ func TestCheck(t *testing.T) {
 		map[schema.GroupVersionResource]string{gvr: "CephClusterList"}, ceph)
 
 	c := &Checker{
-		Kube:    fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue), node("node-2", corev1.ConditionFalse)),
-		Dynamic: dyn,
+		ControlPlanes: []string{"192.0.2.11"},
+		Kube:          fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue), node("node-2", corev1.ConditionFalse)),
+		Dynamic:       dyn,
 	}
 
 	cephGate := Gate{Name: "ceph", Type: TypeCondition, APIVersion: "ceph.rook.io/v1", Resource: "cephclusters",

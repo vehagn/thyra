@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"time"
 
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/role"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -22,11 +24,13 @@ import (
 	"github.com/vehagn/thyra/thyra/state"
 )
 
-// gitOptions are the flags that point Thyra at a repository, a state
-// folder, and read-only access to the cluster. serve, plan and status share them.
+// gitOptions are the flags that point Thyra at a repository, a state folder and the
+// cluster.
 type gitOptions struct {
 	repo, branch, path, stateDir string
-	talosconfig, kubeconfig      string
+	// secrets is the bundle Thyra mints its access to the cluster from, when it needs it
+	// and for no longer. talosconfig and kubeconfig, if given, take its place for the gates.
+	secrets, talosconfig, kubeconfig string
 }
 
 func addGitFlags(fs *flag.FlagSet) *gitOptions {
@@ -35,8 +39,9 @@ func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "branch to follow (THYRA_BRANCH)")
 	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "folder in the repository with cluster.yaml (THYRA_PATH)")
 	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "folder for Thyra's state (THYRA_STATE_DIR)")
-	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig with read access (os:reader), for the gates (THYRA_TALOSCONFIG)")
-	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", os.Getenv("KUBECONFIG")), "kubeconfig with read access, for the gates (THYRA_KUBECONFIG)")
+	fs.StringVar(&o.secrets, "secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle: Thyra mints its access to the cluster from it (THYRA_SECRETS)")
+	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "talosconfig for the gates plan and status show (os:reader is enough), in place of access minted from --secrets (THYRA_TALOSCONFIG)")
+	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", ""), "kubeconfig for the gates, and a sync's drains, in place of access minted from --secrets (THYRA_KUBECONFIG; your shell's KUBECONFIG is never used)")
 
 	return o
 }
@@ -60,44 +65,81 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 		return nil, err
 	}
 
-	kube, dyn, err := o.kube()
-	if err != nil {
-		return nil, err
-	}
-
 	src.CacheDir = dir.GitCache()
 
-	return &plan.Planner{
-		Source: src,
-		Path:   o.path,
-		State:  dir,
-		Checker: func(inv *render.Inventory) *gates.Checker {
-			return &gates.Checker{
-				Talos:         o.talos(ctx, inv.ControlPlaneAddresses()),
-				ControlPlanes: inv.ControlPlaneAddresses(),
-				Kube:          kube,
-				Dynamic:       dyn,
-			}
-		},
-	}, nil
+	return &plan.Planner{Source: src, Path: o.path, State: dir}, nil
 }
 
-// talos is a client for the control planes, or nil without a talosconfig. A failure
-// here shows up as a failing etcd gate, not as an error: the cluster may not exist yet.
-func (o *gitOptions) talos(ctx context.Context, endpoints []string) *talosclient.Client {
-	if o.talosconfig == "" || len(endpoints) == 0 {
-		return nil
+// readTTL is how long the certificates plan and status check the gates with are valid.
+const readTTL = 10 * time.Minute
+
+// checkGates makes the planner check the gates too, for plan and status to show: with the
+// talosconfig and kubeconfig given, else with certificates minted from the bundle for each
+// plan. Without either, the gates say so.
+func (o *gitOptions) checkGates(ctx context.Context, planner *plan.Planner) error {
+	var bundle *secrets.Bundle
+
+	if o.secrets != "" {
+		var err error
+		if bundle, err = secrets.LoadBundle(o.secrets); err != nil {
+			return err
+		}
 	}
 
-	c, err := talosclient.New(ctx, talosclient.WithConfigFromFile(o.talosconfig), talosclient.WithEndpoints(endpoints...))
-	if err != nil {
-		return nil
+	planner.Checker = func(inv *render.Inventory) (*gates.Checker, func(), error) {
+		cps := inv.ControlPlaneAddresses()
+
+		talos, err := o.talos(ctx, bundle, cps)
+		if err != nil {
+			return nil, nil, fmt.Errorf("Talos access: %w", err)
+		}
+
+		cleanup := func() {}
+		if talos != nil {
+			cleanup = func() { talos.Close() }
+		}
+
+		kube, dyn, err := o.kube(bundle, inv.Cluster.Endpoint, readTTL)
+		if err != nil {
+			cleanup()
+
+			return nil, nil, fmt.Errorf("Kubernetes access: %w", err)
+		}
+
+		return &gates.Checker{Talos: talos, ControlPlanes: cps, Kube: kube, Dynamic: dyn}, cleanup, nil
 	}
 
-	return c
+	return nil
 }
 
-func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
+// talos is a client for the control planes that only reads: from the talosconfig given,
+// else minted from the bundle. It is nil without either, or without a control plane.
+func (o *gitOptions) talos(ctx context.Context, bundle *secrets.Bundle, endpoints []string) (*talosclient.Client, error) {
+	if len(endpoints) == 0 {
+		return nil, nil
+	}
+
+	access := talosclient.WithConfigFromFile(o.talosconfig)
+
+	if o.talosconfig == "" {
+		if bundle == nil {
+			return nil, nil
+		}
+
+		cfg, err := rollout.TalosConfigFor(bundle, "thyra", endpoints, readTTL, role.Reader)
+		if err != nil {
+			return nil, err
+		}
+
+		access = talosclient.WithConfig(cfg)
+	}
+
+	return talosclient.New(ctx, access, talosclient.WithEndpoints(endpoints...))
+}
+
+// kube is a client for Kubernetes: from the kubeconfig given, else minted from the bundle
+// for ttl. It is nil without either, or before the cluster has an endpoint.
+func (o *gitOptions) kube(bundle *secrets.Bundle, endpoint string, ttl time.Duration) (kubernetes.Interface, dynamic.Interface, error) {
 	var (
 		cfg *rest.Config
 		err error
@@ -106,6 +148,8 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 	switch {
 	case o.kubeconfig != "":
 		cfg, err = clientcmd.BuildConfigFromFlags("", o.kubeconfig)
+	case bundle != nil && endpoint != "":
+		cfg, err = rollout.AdminKubeConfigFor(bundle, endpoint, ttl)
 	default:
 		return nil, nil, nil
 	}
@@ -129,35 +173,22 @@ func (o *gitOptions) kube() (kubernetes.Interface, dynamic.Interface, error) {
 	return kube, dyn, nil
 }
 
-// syncTargets is a runner with admin access minted from the bundle: Talos for every
-// machine, and Kubernetes for the gates and drains unless a kubeconfig is there. The caller sets Planner and Log, and calls cleanup when
-// the sync is over.
+// syncTargets is a runner with admin access minted from the bundle, for as long as the
+// sync may take: Talos for every machine, and Kubernetes for the gates and drains, unless
+// a kubeconfig is given. The caller sets Planner and Log, and calls cleanup when the sync
+// is over.
 func (o *gitOptions) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
 	cps := inv.ControlPlaneAddresses()
+	ttl := rollout.SyncTTL(len(inv.Machines))
 
-	talosCfg, err := rollout.AdminTalosConfig(bundle, cps)
+	talosCfg, err := rollout.TalosConfigFor(bundle, "thyra", cps, ttl, role.Admin)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	kube, dyn, err := o.kube()
+	kube, dyn, err := o.kube(bundle, inv.Cluster.Endpoint, ttl)
 	if err != nil {
 		return nil, nil, err
-	}
-
-	if kube == nil {
-		cfg, err := rollout.AdminKubeConfig(bundle, inv.Cluster.Endpoint)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		if kube, err = kubernetes.NewForConfig(cfg); err != nil {
-			return nil, nil, err
-		}
-
-		if dyn, err = dynamic.NewForConfig(cfg); err != nil {
-			return nil, nil, err
-		}
 	}
 
 	checker := &gates.Checker{ControlPlanes: cps, Kube: kube, Dynamic: dyn}

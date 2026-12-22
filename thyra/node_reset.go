@@ -33,7 +33,6 @@ bundle, and forgotten by this state folder: the next plan installs it again.
 func cmdNodeReset(args []string) error {
 	fs := flag.NewFlagSet("node reset", flag.ContinueOnError)
 	opts := addGitFlags(fs)
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	wipeMode := fs.String("wipe-mode", "all", "which disks to wipe: "+strings.Join(rollout.WipeModes(), ", "))
 	labels := fs.String("system-labels-to-wipe", "", "wipe only these system partitions, comma-separated (STATE,EPHEMERAL keeps Talos installed)")
 	disks := fs.String("user-disks-to-wipe", "", "other disks to wipe, comma-separated (/dev/sdb)")
@@ -78,7 +77,7 @@ func cmdNodeReset(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	c, err := openCluster(ctx, opts, *secretsFile)
+	c, err := openCluster(ctx, opts)
 	if err != nil {
 		return err
 	}

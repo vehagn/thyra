@@ -1012,8 +1012,13 @@ The address Thyra sees is the machine's own when nothing sits in between. Behind
 a proxy, take it from the machine's console or your DHCP server's leases, by the MAC.
 
 `thyra talosconfig --out <file>` and `thyra kubeconfig --out <file>` mint your own access
-again. Like Thyra's, the certificates come from the secrets bundle and can't be revoked,
-so they expire: after 12 hours unless you ask for longer (a week at most).
+again, for `talosctl` and `kubectl`. The certificates come from the secrets bundle and
+can't be revoked, so they expire: after 12 hours unless you ask for longer (a week at most).
+Thyra itself never uses those files, nor your shell's `KUBECONFIG`, which may name another
+cluster. Each command mints its own access from the bundle and keeps it in memory: `thyra
+plan` and `thyra status` for ten minutes, `thyra sync` for as long as it may take. To make
+the gates and drains use a kubeconfig of yours, name it with `--kubeconfig` or
+`THYRA_KUBECONFIG`.
 
 Secure Boot with keys of your own is optional: see [docs/secure-boot.md](docs/secure-boot.md).
 

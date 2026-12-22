@@ -179,6 +179,10 @@ func validate(g *Gate) error {
 	}
 }
 
+// errNoKubernetes is a gate's answer without a client: before the cluster has an endpoint,
+// or on a machine that holds neither of these.
+var errNoKubernetes = errors.New("no Kubernetes access: it comes from the secrets bundle (--secrets) and cluster.yaml's endpoint, or --kubeconfig")
+
 // Checker runs gates. A nil client makes the gates that need it fail with a reason,
 // which is the honest answer before the cluster exists.
 type Checker struct {
@@ -254,8 +258,11 @@ func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 }
 
 func (c *Checker) etcd(ctx context.Context) (string, error) {
-	if c.Talos == nil || len(c.ControlPlanes) == 0 {
-		return "", errors.New("no Talos access (--talosconfig and control-plane addresses in the Machines)")
+	switch {
+	case len(c.ControlPlanes) == 0:
+		return "", errors.New("no control plane has an address in its Machine yet")
+	case c.Talos == nil:
+		return "", errors.New("no Talos access: it comes from the secrets bundle (--secrets), or --talosconfig")
 	}
 
 	resp, err := c.Talos.EtcdStatus(client.WithNodes(ctx, c.ControlPlanes...))
@@ -298,7 +305,7 @@ func (c *Checker) etcd(ctx context.Context) (string, error) {
 
 func (c *Checker) nodes(ctx context.Context) (string, error) {
 	if c.Kube == nil {
-		return "", errors.New("no Kubernetes access (--kubeconfig)")
+		return "", errNoKubernetes
 	}
 
 	list, err := c.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
@@ -337,7 +344,7 @@ func nodeReady(n *corev1.Node) bool {
 
 func (c *Checker) condition(ctx context.Context, g Gate) (string, error) {
 	if c.Dynamic == nil {
-		return "", errors.New("no Kubernetes access (--kubeconfig)")
+		return "", errNoKubernetes
 	}
 
 	gv, err := schema.ParseGroupVersion(g.APIVersion)
@@ -434,7 +441,7 @@ const TupprUpgradingLabel = "tuppr.home-operations.com/upgrading"
 
 func (c *Checker) tuppr(ctx context.Context) (string, error) {
 	if c.Dynamic == nil || c.Kube == nil {
-		return "", errors.New("no Kubernetes access (--kubeconfig)")
+		return "", errNoKubernetes
 	}
 
 	var busy []string

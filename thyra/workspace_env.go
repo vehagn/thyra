@@ -66,6 +66,8 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 	// remote, for Flux.
 	repo := w.Root
 
+	// .thyra/talosconfig and kubeconfig are yours, and expire: Thyra mints its own access
+	// from the secrets bundle, so they are not among its settings.
 	e := map[string]string{
 		"THYRA_DIR":           w.ClusterDir(),
 		"THYRA_REPO":          repo,
@@ -74,8 +76,6 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 		"THYRA_STATE_DIR":     w.File(workspace.StateDir),
 		"THYRA_SECRETS":       existing(w.File(workspace.SecretsBundle)),
 		"THYRA_REGISTRY_AUTH": existing(w.File(workspace.RegistryAuth)),
-		"THYRA_TALOSCONFIG":   existing(w.File(workspace.TalosConfig)),
-		"THYRA_KUBECONFIG":    existing(w.File(workspace.KubeConfig)),
 		"THYRA_URL":           spec.Thyra.URL,
 		"THYRA_LISTEN":        spec.Thyra.Listen,
 	}

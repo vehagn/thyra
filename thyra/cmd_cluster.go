@@ -27,12 +27,12 @@ type clusterCommand struct {
 	res     *plan.Result
 }
 
-func openCluster(ctx context.Context, opts *gitOptions, secretsFile string) (*clusterCommand, error) {
-	if secretsFile == "" {
+func openCluster(ctx context.Context, opts *gitOptions) (*clusterCommand, error) {
+	if opts.secrets == "" {
 		return nil, errors.New("set --secrets (THYRA_SECRETS) (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	}
 
-	bundle, err := secrets.LoadBundle(secretsFile)
+	bundle, err := secrets.LoadBundle(opts.secrets)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,6 @@ func (c *clusterCommand) Close() {
 func cmdEtcdBootstrap(args []string) error {
 	fs := flag.NewFlagSet("etcd bootstrap", flag.ExitOnError)
 	opts := addGitFlags(fs)
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	allowUnreachable := fs.Bool("allow-unreachable", false, "bootstrap although some control planes don't answer (they are not installed yet)")
 	wait := fs.Duration("wait", 5*time.Minute, "how long to keep asking control planes that don't answer (a machine that was just installed is rebooting)")
 
@@ -78,7 +77,7 @@ func cmdEtcdBootstrap(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	c, err := openCluster(ctx, opts, *secretsFile)
+	c, err := openCluster(ctx, opts)
 	if err != nil {
 		return err
 	}
@@ -117,7 +116,6 @@ func cmdEtcdBootstrap(args []string) error {
 func cmdEtcdSnapshot(args []string) error {
 	fs := flag.NewFlagSet("etcd snapshot", flag.ExitOnError)
 	opts := addGitFlags(fs)
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	out := fs.String("out", "", "file to write (default etcd-<cluster>-<time>.snapshot in the current folder)")
 
 	if _, err := parseArgs(fs, args); err != nil {
@@ -127,7 +125,7 @@ func cmdEtcdSnapshot(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
-	c, err := openCluster(ctx, opts, *secretsFile)
+	c, err := openCluster(ctx, opts)
 	if err != nil {
 		return err
 	}

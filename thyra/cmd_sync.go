@@ -20,7 +20,6 @@ func cmdSync(args []string) error {
 	fs := flag.NewFlagSet("sync", flag.ExitOnError)
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
 	registryAuth := registryAuthFlag(fs)
 
 	if _, err := parseArgs(fs, args); err != nil {
@@ -31,11 +30,11 @@ func cmdSync(args []string) error {
 		return err
 	}
 
-	if *secretsFile == "" {
+	if opts.secrets == "" {
 		return errors.New("set --secrets (THYRA_SECRETS): a sync needs the cluster's secrets bundle (in a cluster repository .thyra/ has it: cd into one, or thyra init)")
 	}
 
-	bundle, err := secrets.LoadBundle(*secretsFile)
+	bundle, err := secrets.LoadBundle(opts.secrets)
 	if err != nil {
 		return err
 	}

@@ -148,16 +148,12 @@ func RenderMachine(res *plan.Result, bundle *secrets.Bundle, secretDocs []render
 // folder as it goes, and returns the final rollout; the error says why it stopped.
 func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][]byte) (*state.Rollout, error) {
 	p := res.Plan
-	// Gates are the ones this rollout checked, with admin access; the plan's were checked
-	// with whatever read access it had.
 	ro := &state.Rollout{Commit: p.Hash, Phase: p.Phase, Error: p.Error, Started: now(), Updated: now()}
 
 	switch p.Phase {
 	case state.PhaseRefused:
 		return ro, errors.New(p.Error)
 	case state.PhasePaused:
-		ro.Gates = p.Gates
-
 		return ro, r.save(ro)
 	}
 
