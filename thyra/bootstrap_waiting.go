@@ -138,7 +138,7 @@ func (b *bootstrapper) resume() error {
 	}
 
 	for _, f := range files {
-		docs, err := v1alpha1.DecodeFile(f, v1alpha1.KindMachine, func() *v1alpha1.Machine { return &v1alpha1.Machine{} })
+		doc, err := readMachine(f)
 		if err != nil {
 			return err
 		}
@@ -148,7 +148,7 @@ func (b *bootstrapper) resume() error {
 			return err
 		}
 
-		w := &waitingMachine{doc: docs[0], keys: keys}
+		w := &waitingMachine{doc: doc, keys: keys}
 		b.waiting = append(b.waiting, w)
 
 		// Another machine has its name by now: this one is no longer awaited.
@@ -183,6 +183,20 @@ func (b *bootstrapper) resume() error {
 	}
 
 	return nil
+}
+
+// readMachine reads a file that holds one Machine.
+func readMachine(file string) (*v1alpha1.Machine, error) {
+	docs, err := v1alpha1.DecodeFile(file, v1alpha1.KindMachine, func() *v1alpha1.Machine { return &v1alpha1.Machine{} })
+	if err != nil {
+		return nil, err
+	}
+
+	if len(docs) != 1 {
+		return nil, fmt.Errorf("%s: want one Machine, not %d", file, len(docs))
+	}
+
+	return docs[0], nil
 }
 
 // unsettled are the machines that wait and aren't in machines/ yet: a Machine is written

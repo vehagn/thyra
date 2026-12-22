@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 )
 
 // staticLink is the alias Thyra gives the link a machine's static address is on.
@@ -41,6 +44,9 @@ type staticNet struct {
 	gateway   netip.Addr
 	dns       []netip.Addr
 }
+
+// linkName is the name its patches use for the link.
+func (s *staticNet) linkName() string { return cmp.Or(s.alias, s.aliasName, staticLink) }
 
 // readLease finds the link that holds ip, its MAC, the address's prefix, the default
 // gateway out of that link and the DNS servers the machine uses.
@@ -272,12 +278,11 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		nameservers[i] = address{a.String()}
 	}
 
-	linkName := s.alias
+	linkName := s.linkName()
 
 	var docs []any
 
-	if linkName == "" {
-		linkName = orDefault(s.aliasName, staticLink)
+	if s.alias == "" {
 		docs = append(docs, alias{"v1alpha1", "LinkAliasConfig", linkName, selector{fmt.Sprintf("mac(link.permanent_addr) == %q", s.mac)}})
 	}
 
@@ -299,32 +304,104 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 	return nodes, nil
 }
 
-// isStaticPatch says whether a patch is one staticPatches writes, to be replaced: the
-// link alias it names by MAC, a LinkConfig with addresses, the resolvers.
-func isStaticPatch(n *yaml.Node) bool {
-	var d struct {
-		Kind      string `yaml:"kind"`
-		Name      string `yaml:"name"`
-		Addresses []any  `yaml:"addresses"`
-		Selector  struct {
-			Match string `yaml:"match"`
-		} `yaml:"selector"`
-	}
+// netPatch is what a patch says of a link's name, its addresses or the DNS servers.
+type netPatch struct {
+	Kind      string `yaml:"kind"`
+	Name      string `yaml:"name"`
+	Addresses []struct {
+		Address string `yaml:"address"`
+	} `yaml:"addresses"`
+	Routes []struct {
+		Gateway string `yaml:"gateway"`
+	} `yaml:"routes"`
+	Nameservers []struct {
+		Address string `yaml:"address"`
+	} `yaml:"nameservers"`
+	Selector struct {
+		Match string `yaml:"match"`
+	} `yaml:"selector"`
+}
 
+func readNetPatch(n *yaml.Node) netPatch {
+	var d netPatch
 	if err := n.Decode(&d); err != nil {
-		return false
+		return netPatch{} // some other document, with other fields under these names
 	}
 
-	switch d.Kind {
+	return d
+}
+
+// patchNames are what patches are called: the kind and the name of a document, or the first
+// key of a patch of v1alpha1.
+func patchNames(patches []yaml.Node) []string {
+	names := make([]string, len(patches))
+
+	for i, p := range patches {
+		d := readNetPatch(&p)
+		if names[i] = strings.TrimSpace(d.Kind + " " + d.Name); names[i] == "" && len(p.Content) > 0 {
+			names[i] = p.Content[0].Value
+		}
+	}
+
+	return names
+}
+
+// replaces says whether a patch makes way for this static address: an earlier address on the
+// same link, that link's name by MAC where the address brings its own, and the resolvers.
+func (s *staticNet) replaces(n *yaml.Node) bool {
+	switch d := readNetPatch(n); d.Kind {
 	case "LinkAliasConfig":
-		return d.Name == staticLink && strings.HasPrefix(d.Selector.Match, "mac(")
+		return s.alias == "" && d.Name == s.linkName() && strings.HasPrefix(d.Selector.Match, "mac(")
 	case "LinkConfig":
-		return len(d.Addresses) > 0
+		return d.Name == s.linkName() && len(d.Addresses) > 0
 	case "ResolverConfig":
 		return true
 	}
 
 	return false
+}
+
+// staticOf is the static address a Machine's patches give it, or nil: the one that Thyra
+// reaches it at.
+func staticOf(m *v1alpha1.Machine) *staticNet {
+	if m == nil {
+		return nil
+	}
+
+	var (
+		s   *staticNet
+		dns []netip.Addr
+	)
+
+	for i := range m.Spec.Patches {
+		d := readNetPatch(&m.Spec.Patches[i])
+
+		for _, a := range d.Addresses {
+			if p, err := netip.ParsePrefix(a.Address); err == nil && d.Kind == "LinkConfig" && p.Addr().String() == m.Spec.Address {
+				s = &staticNet{aliasName: d.Name, address: p}
+			}
+		}
+
+		if s != nil && d.Name == s.aliasName {
+			for _, r := range d.Routes {
+				if gw, err := netip.ParseAddr(r.Gateway); err == nil && !s.gateway.IsValid() {
+					s.gateway = gw
+				}
+			}
+		}
+
+		for _, a := range d.Nameservers {
+			if ip, err := netip.ParseAddr(a.Address); err == nil {
+				dns = append(dns, ip)
+			}
+		}
+	}
+
+	if s != nil {
+		s.dns = dns
+	}
+
+	return s
 }
 
 // setMachineStatic writes a static address into a Machine file: its patches (in place of
@@ -363,7 +440,7 @@ func setMachineStatic(file, name string, s staticNet) error {
 		list = spec.Content[len(spec.Content)-1]
 	}
 
-	list.Content = slices.DeleteFunc(list.Content, isStaticPatch)
+	list.Content = slices.DeleteFunc(list.Content, s.replaces)
 	for i := range patches {
 		list.Content = append(list.Content, &patches[i])
 	}

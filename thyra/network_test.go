@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -123,6 +124,49 @@ func TestCheckStatic(t *testing.T) {
 		if err := checkGateway(v, a); (err == nil) != ok {
 			t.Errorf("checkGateway(%q): %v", v, err)
 		}
+	}
+}
+
+// A machine's second static address takes the place of the first alone: its link keeps the name
+// it has by MAC, and the other link its address.
+func TestStaticAddressAgain(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "node-1.yaml")
+	doc := `apiVersion: thyroros.dev/v1alpha1
+kind: Machine
+metadata:
+  name: node-1
+spec:
+  role: controlplane
+  uuid: 00000000-0000-0000-0000-000000000001
+  address: 192.168.1.203
+  patches:
+    - {apiVersion: v1alpha1, kind: LinkAliasConfig, name: lan, selector: {match: mac(link.permanent_addr) == "00:1e:06:00:00:02"}}
+    - {apiVersion: v1alpha1, kind: LinkConfig, name: ceph, addresses: [{address: 10.0.0.1/24}]}
+    - {apiVersion: v1alpha1, kind: LinkConfig, name: lan, addresses: [{address: 192.168.1.203/24}], routes: [{gateway: 192.168.1.1}]}
+    - {apiVersion: v1alpha1, kind: ResolverConfig, nameservers: [{address: 192.168.1.1}]}
+`
+
+	if err := os.WriteFile(file, []byte(doc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	want := staticNet{alias: "lan", mac: "00:1e:06:00:00:02", address: netip.MustParsePrefix("192.168.1.10/24"),
+		gateway: netip.MustParseAddr("192.168.1.254"), dns: []netip.Addr{netip.MustParseAddr("9.9.9.9")}}
+	if err := setMachineStatic(file, "node-1", want); err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := readMachine(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := patchNames(m.Spec.Patches); !slices.Equal(got, []string{"LinkAliasConfig lan", "LinkConfig ceph", "LinkConfig lan", "ResolverConfig"}) {
+		t.Errorf("patches: %q", got)
+	}
+
+	if got := staticOf(m); got == nil || got.address != want.address || got.gateway != want.gateway || !slices.Equal(got.dns, want.dns) {
+		t.Errorf("static address %+v, want %+v", got, want)
 	}
 }
 
