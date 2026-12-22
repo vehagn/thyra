@@ -163,9 +163,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		}
 	}
 
-	_, err := buildInstaller(ctx, w, spec, &t.schematic, o.pushTo)
-
-	return err
+	return buildInstaller(ctx, w, spec, &t.schematic, o.pushTo)
 }
 
 // registerTarget registers one schematic with the Image Factory, which then serves its
@@ -191,26 +189,25 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 }
 
 // buildInstaller builds the installer for s and pushes it to <pushTo, default
-// spec.talos.installer>/<schematic id>, tagged with the Talos version, and signs it. It
-// returns the reference pushed, with its digest.
-func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, pushTo string) (string, error) {
+// spec.talos.installer>/<schematic id>, tagged with the Talos version, and signs it.
+func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, pushTo string) error {
 	base := pushTo
 	if base == "" {
 		base = spec.Talos.Installer
 	}
 
 	if base == "" {
-		return "", errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
+		return errors.New("set spec.talos.installer in cluster.yaml (or --push-to): the repository to push the installer to")
 	}
 
 	id, err := s.ID()
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), s)
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	d := distro.MustGet(spec.Talos.Distribution)
@@ -220,13 +217,14 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		Args: append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
 	}
 
+	what := "installer"
 	if spec.Talos.SecureBoot {
-		b.Kind = imager.SecureBootInstaller
+		b.Kind, what = imager.SecureBootInstaller, "Secure Boot installer"
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("Building the %s for %s %s", b.Kind, d.Title, spec.Talos.Version))
+	file, err := runImager(ctx, b, fmt.Sprintf("the %s for %s %s", what, d.Title, spec.Talos.Version))
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	ref := render.InstallerRepository(base, id) + ":" + spec.Talos.Version
@@ -235,13 +233,13 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 
 	digest, err := imager.Push(ctx, file, ref, registryOptions(w, base)...)
 	if err != nil {
-		sp.fail("Pushing %s", ref)
+		sp.fail("Couldn't push %s", ref)
 
-		return "", fmt.Errorf("push %s: %w", ref, err)
+		return fmt.Errorf("push %s: %w", ref, err)
 	}
 
 	os.RemoveAll(b.Out)
-	sp.succeed("Pushed %s", ui.style(styleBold, ref+"@"+digest))
+	sp.succeed("Pushed %s", ui.style(styleBold, ref))
 
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
@@ -255,7 +253,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		warnf("The machines pull from %s (spec.talos.installer), which must be this same repository, at the address they reach it", spec.Talos.Installer)
 	}
 
-	return ref + "@" + digest, nil
+	return nil
 }
 
 // installerCheck is whether the registry has an installer a plan needs.

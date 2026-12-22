@@ -456,8 +456,8 @@ func askImageOptions(p *prompter, w *workspace.Workspace, o *bootstrapOptions, n
 		}
 
 		if cache {
-			hintf("here is this machine, with podman or docker. For a NAS or another host, give its address:")
-			hintf("%s then writes a folder that runs it there", code("thyra zot bundle"))
+			hintf("Enter runs it on this machine, with podman or docker. For a NAS or another host, type its")
+			hintf("address: %s then writes a folder that runs it there", code("thyra zot bundle"))
 
 			if o.zot, err = p.askValid("Where should it run? (here, or host[:port])", "here", checkZotAddress); err != nil {
 				return err

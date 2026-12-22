@@ -426,7 +426,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		whose = "the shared"
 	}
 
-	file, err := runImager(ctx, b, "Building "+whose+" boot ISO")
+	file, err := runImager(ctx, b, whose+" boot ISO")
 	if err != nil {
 		return "", err
 	}
@@ -683,8 +683,8 @@ func describeAddresses() string {
 	return strings.Join(parts, ", ")
 }
 
-// runImager runs the Talos imager under a spinner. On a terminal its output goes to a
-// log in .thyra/build, shown in part if it fails; elsewhere to standard error.
+// runImager builds what with the Talos imager, under a spinner. On a terminal its output goes
+// to a log in .thyra/build, shown in part if it fails; elsewhere to standard error.
 func runImager(ctx context.Context, b *imager.Build, what string) (string, error) {
 	var logFile string
 
@@ -705,11 +705,11 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 		b.Output = os.Stderr
 	}
 
-	s := begin("%s %s", what, ui.style(styleDim, "(the first time it also pulls "+b.Image()+")"))
+	s := begin("Building %s %s", what, ui.style(styleDim, "(the first time it also pulls "+b.Image()+")"))
 
 	file, err := b.Run(ctx)
 	if err != nil {
-		s.fail("%s", what)
+		s.fail("Couldn't build %s", what)
 
 		if logFile != "" {
 			if data, rerr := os.ReadFile(logFile); rerr == nil {
@@ -725,7 +725,7 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 		return "", err
 	}
 
-	s.succeed("%s", what)
+	s.succeed("Built %s", what)
 
 	if logFile != "" {
 		os.Remove(logFile)
