@@ -186,6 +186,10 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 	}
 
 	steps := []string{"In another terminal, write each ISO to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
+	if b.o.sharedISO {
+		steps[0] = "In another terminal, write the ISO to a boot medium (a USB stick,"
+	}
+
 	for _, f := range flash {
 		steps = append(steps, "  `"+f+"`")
 	}
@@ -350,6 +354,10 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 		warnf("The machine at %s stopped: there is an old install on one of its disks", addr)
 		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk")
 		hintf("with the old install. If it stops again, another disk has one too")
+
+		if len(b.inv.Machines) > 0 { // one of those may have another address on its boot medium
+			hintf("If it is one of the cluster's machines, take the medium out instead, and restart it")
+		}
 	}
 
 	b.stopped = stopped

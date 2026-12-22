@@ -421,7 +421,12 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 
 	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink)
 
-	file, err := runImager(ctx, b, fmt.Sprintf("Building %s's boot ISO", name))
+	whose := name + "'s"
+	if name == sharedToken {
+		whose = "the shared"
+	}
+
+	file, err := runImager(ctx, b, "Building "+whose+" boot ISO")
 	if err != nil {
 		return "", err
 	}
@@ -440,7 +445,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 
 	os.RemoveAll(b.Out)
 	item(out, "gets its config from "+enrolURL)
-	hintf("It contains %s's token, so keep it to yourself", name)
+	hintf("It contains %s token, so keep it to yourself", whose)
 
 	if spec.Talos.SecureBoot {
 		sid, _ := spec.Talos.SchematicID()

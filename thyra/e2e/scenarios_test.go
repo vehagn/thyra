@@ -300,7 +300,7 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 	t.Log("A second thyra etcd bootstrap finds etcd running and leaves it alone")
 
 	out, err := exec.Command(l.thyraBin, args...).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "already bootstrapped") {
+	if err != nil || !strings.Contains(string(out), "started already") {
 		t.Fatalf("second bootstrap said: %s", out)
 	}
 

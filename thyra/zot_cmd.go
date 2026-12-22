@@ -413,16 +413,13 @@ func portFree(ctx context.Context, port string) error {
 		}
 	}
 
-	msg := fmt.Sprintf("port %s is taken here by another program, so zot can't listen there (%v)", port, err)
+	stop := "Stop it: lsof -i :" + port + " shows which one it is"
 	if runtime.GOOS == "darwin" && (port == "5000" || port == "7000") {
-		msg += ". On macOS that is the AirPlay Receiver: turn it off in System Settings > General > " +
-			"AirDrop & Handoff, or give zot another port (thyra zot config --address <host>:5443, " +
-			"then the installer and common/registry-cache.yaml name the new port)"
-	} else {
-		msg += fmt.Sprintf(": stop it, or give zot another port (thyra zot config --address <host>:<port>); lsof -i :%s shows which", port)
+		stop = "On macOS that is the AirPlay Receiver. Turn it off in System Settings > General > AirDrop & Handoff"
 	}
 
-	return errors.New(msg)
+	return fmt.Errorf("another program here uses port %s, so zot can't start (%w). %s. Or give zot another port: "+
+		"thyra zot config --address <host>:<port>, and if the installer is in zot, that port in spec.talos.installer too", port, err, stop)
 }
 
 // zotGet asks zot at address for path with a login, trusting the workspace's CA, and

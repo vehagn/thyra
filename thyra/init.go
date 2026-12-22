@@ -648,7 +648,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 	thyra := w.Context.Spec.Thyra
 	if thyra.TLS != "" && thyra.TLS != v1alpha1.TLSPrivateCA {
-		return fmt.Errorf("spec.thyra.tls %q in %s: Thyra's certificate comes from a private CA only now; set it to %s",
+		return fmt.Errorf("spec.thyra.tls is %q in %s, but Thyra's certificate only comes from a private CA now. Set it to %s",
 			thyra.TLS, w.File(workspace.ContextFile), v1alpha1.TLSPrivateCA)
 	}
 

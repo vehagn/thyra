@@ -64,7 +64,8 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 	return &access{bundle: bundle, inv: inv, ttl: *ttl, out: *out}, nil
 }
 
-func (a *access) write(data []byte) error {
+// write writes a config for tool to the file it was asked for, or prints it.
+func (a *access) write(data []byte, tool string) error {
 	if a.out == "" {
 		_, err := os.Stdout.Write(data)
 
@@ -79,7 +80,7 @@ func (a *access) write(data []byte) error {
 		return err
 	}
 
-	fmt.Fprintf(os.Stderr, "%s: valid until %s\n", a.out, time.Now().Add(a.ttl).Local().Format(time.DateTime))
+	item(a.out, "for "+tool+", valid until "+time.Now().Add(a.ttl).Local().Format("2006-01-02 15:04"))
 	warnTracked(a.out, "admin access to the cluster")
 
 	return nil
@@ -119,7 +120,7 @@ func cmdTalosConfig(args []string) error {
 		return err
 	}
 
-	return a.write(data)
+	return a.write(data, "talosctl")
 }
 
 // cmdKubeConfig mints a cluster-admin kubeconfig for the operator from the secrets bundle.
@@ -149,5 +150,5 @@ func cmdKubeConfig(args []string) error {
 		return err
 	}
 
-	return a.write(data)
+	return a.write(data, "kubectl")
 }

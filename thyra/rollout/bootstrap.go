@@ -15,7 +15,7 @@ import (
 )
 
 // ErrAlreadyBootstrapped means a control plane already has etcd members.
-var ErrAlreadyBootstrapped = errors.New("etcd is already bootstrapped")
+var ErrAlreadyBootstrapped = errors.New("etcd has been started already")
 
 // Bootstrapper starts etcd, once, on the first control plane in machines/ (by file name).
 //
@@ -59,7 +59,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			break
 		}
 
-		b.log().Info("waiting for control planes to answer; if they are not installed yet, stop and bootstrap with --allow-unreachable",
+		b.log().Info("waiting for control planes to answer (if they aren't installed yet: thyra etcd bootstrap --allow-unreachable)",
 			"machines", strings.Join(unreachable, ", "), "until", patience.Format(time.TimeOnly))
 
 		if err := sleep(ctx, b.interval()); err != nil {
@@ -71,13 +71,13 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	case first == nil:
 		return "", fmt.Errorf("no control plane answers (%s)", strings.Join(unreachable, ", "))
 	case len(unreachable) > 0 && !b.AllowUnreachable:
-		verb := "don't"
+		dont, they := "don't", "they aren't"
 		if len(unreachable) == 1 {
-			verb = "doesn't"
+			dont, they = "doesn't", "it isn't"
 		}
 
-		return "", fmt.Errorf("%s %s answer, so it can't be checked that none of them runs etcd already; "+
-			"if they are not installed yet, bootstrap with --allow-unreachable", strings.Join(unreachable, ", "), verb)
+		return "", fmt.Errorf("%s %s answer, and may run etcd already. If %s installed yet: thyra etcd bootstrap --allow-unreachable",
+			strings.Join(unreachable, ", "), dont, they)
 	}
 
 	node, err := b.Machines.Node(ctx, first.Address)
@@ -86,7 +86,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	}
 	defer node.Close()
 
-	b.log().Info("bootstrapping etcd", "machine", first.Name)
+	b.log().Info("starting etcd", "machine", first.Name)
 
 	deadline := time.Now().Add(b.timeout())
 
@@ -97,17 +97,17 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 		case err == nil:
 			return first.Name, b.wait(ctx, node, deadline)
 		case status.Code(err) == codes.AlreadyExists:
-			return "", fmt.Errorf("%w: %s says its etcd data directory is not empty", ErrAlreadyBootstrapped, first.Name)
+			return "", fmt.Errorf("%w: %s has its data", ErrAlreadyBootstrapped, first.Name)
 		}
 
 		// "bootstrap is not available yet", "time is not in sync yet": the machine is
 		// still starting. Unavailable: it answered once its install showed, and then
 		// rebooted (seen in CI).
 		if code := status.Code(err); code != codes.FailedPrecondition && code != codes.Unavailable || time.Now().After(deadline) {
-			return "", fmt.Errorf("bootstrap %s: %w", first.Name, err)
+			return "", fmt.Errorf("couldn't start etcd on %s: %w", first.Name, err)
 		}
 
-		b.log().Info("not ready to bootstrap yet", "machine", first.Name, "err", err)
+		b.log().Info("can't start etcd yet, trying again", "machine", first.Name, "err", err)
 
 		if err := sleep(ctx, b.interval()); err != nil {
 			return "", err
@@ -134,7 +134,7 @@ func (b *Bootstrapper) survey(ctx context.Context, inv *render.Inventory) (first
 
 		switch {
 		case err == nil && len(members) > 0:
-			return nil, nil, false, fmt.Errorf("%w: %s has members %s", ErrAlreadyBootstrapped, m.Name, strings.Join(members, ", "))
+			return nil, nil, false, fmt.Errorf("%w, on %s", ErrAlreadyBootstrapped, strings.Join(members, ", "))
 		case errors.Is(err, ErrNotReachable):
 			unreachable = append(unreachable, m.Name)
 			retry = true
@@ -155,13 +155,11 @@ func (b *Bootstrapper) wait(ctx context.Context, node Node, deadline time.Time) 
 	for {
 		members, err := node.EtcdMembers(ctx)
 		if err == nil && len(members) > 0 {
-			b.log().Info("etcd is up", "members", members)
-
 			return nil
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("bootstrapped, but etcd lists no members after %s: %v", b.timeout(), err)
+			return fmt.Errorf("started etcd, but it has no members after %s: %v", b.timeout(), err)
 		}
 
 		if err := sleep(ctx, b.interval()); err != nil {

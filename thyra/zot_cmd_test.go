@@ -17,7 +17,7 @@ func TestPortFree(t *testing.T) {
 
 	_, port, _ := net.SplitHostPort(l.Addr().String())
 
-	if err := portFree(context.Background(), port); err == nil || !strings.Contains(err.Error(), "taken") {
+	if err := portFree(context.Background(), port); err == nil || !strings.Contains(err.Error(), "another program here uses port") {
 		t.Errorf("a port in use: %v", err)
 	}
 

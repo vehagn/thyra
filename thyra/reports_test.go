@@ -238,5 +238,10 @@ func TestSayStopped(t *testing.T) {
 		if o, r := strings.Count(out.String(), old), strings.Count(out.String(), order); o != step.old || r != step.order {
 			t.Errorf("step %d: said %d and %d times, want %d and %d:\n%s", i, o, r, step.old, step.order, out)
 		}
+
+		// It could be one of the cluster's at an address that Thyra doesn't know it by.
+		if n := strings.Count(out.String(), "If it is one of the cluster's machines, take the medium out"); n != step.old {
+			t.Errorf("step %d: said %d times not to wipe one of the cluster's, want %d:\n%s", i, n, step.old, out)
+		}
 	}
 }

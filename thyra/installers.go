@@ -123,7 +123,11 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 // ensureInstaller builds and pushes one installer of your own, unless the registry has it
 // and rebuild is off.
 func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t installerTarget, o installerOptions) error {
-	section("Installer: %s", t.label())
+	if len(t.extensions) == 0 {
+		section("Installer")
+	} else {
+		section("Installer: %s", t.label())
+	}
 
 	if !o.rebuild {
 		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -139,14 +143,14 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		case err != nil:
 			// The machines install from it: without it, every install would fail later, at
 			// the machines, where it is harder to see why.
-			hint := "check the address and your login, then try again"
+			hint := "Check the address and your login"
 			if inZot(w, spec.Talos.Installer) {
-				hint = "start zot there first (thyra zot bundle <folder> writes what runs it), then try again"
+				hint = "Start zot there first (thyra zot bundle <folder> writes what runs it)"
 			}
 
-			return fmt.Errorf("can't reach %s to put the installer there, and the machines install from it: %s; "+
-				"--allow-unreachable-installer goes on if only the machines reach it and the installer is there already (%w)",
-				registryHost(spec.Talos.Installer), hint, err)
+			return fmt.Errorf("can't reach %s, and the machines install from it (%w). %s, then try again. "+
+				"If only the machines can reach it, and the installer is there already: --allow-unreachable-installer",
+				registryHost(spec.Talos.Installer), err, hint)
 		case ok:
 			okf("The registry has %s", ui.style(styleBold, t.ref))
 
@@ -176,7 +180,7 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 		return fmt.Errorf("the Image Factory says %s schematic is %s, Thyra worked out %s", t.label(), got, t.id)
 	}
 
-	okf("Registered %s schematic %s. Machines install and upgrade from %s", t.label(), t.id[:min(12, len(t.id))], t.ref)
+	okf("The Image Factory builds %s installer: %s", t.label(), ui.style(styleBold, t.ref))
 
 	return nil
 }
