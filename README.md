@@ -895,12 +895,14 @@ patches:
       - address: 192.168.1.1
 ```
 
-Talos runs no DHCP on that link; other links keep theirs. Keep the address out of the
-DHCP server's pool, or reserve it there. `thyra node address <name> [<address>/<prefix>]`
-does the same for a machine already in the cluster: it reads the machine's lease over
-the Talos API, asks, and rewrites its Machine. A commit and `thyra sync` apply it
-without a reboot. A machine that moves to a new address needs the endpoint in
-`cluster.yaml` changed with it when that names the old one.
+Talos then runs DHCP on no link by itself: another link that needs it gets a
+`DHCPv4Config`. Keep the address out of the DHCP server's pool, or reserve it there.
+
+`thyra node address <name>` does the same for a machine already in the cluster: it reads the
+address, gateway and DNS servers that DHCP gave it over the Talos API, asks, and rewrites
+its Machine. A commit and `thyra sync` apply it without a reboot. The address stays the one
+it has, since etcd and Cilium find the machine there: for another one, remove the machine
+and add it again.
 
 #### A registry cache: thyra zot
 

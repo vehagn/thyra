@@ -128,14 +128,6 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		}
 	}
 
-	if !s.gateway.IsValid() && s.address.IsValid() {
-		s.gateway = firstHost(s.address)
-	}
-
-	if len(s.dns) == 0 && s.gateway.IsValid() {
-		s.dns = []netip.Addr{s.gateway}
-	}
-
 	where := ""
 	if l.link != "" {
 		where = fmt.Sprintf(" (On %s, with prefix length)", orDefault(l.alias, l.link))
@@ -148,15 +140,25 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 
 	s.address = netip.MustParsePrefix(strings.TrimSpace(answer))
 
+	return s, s.askGateway(p)
+}
+
+// askGateway asks the gateway and DNS servers that go with the address.
+func (s *staticNet) askGateway(p *prompter) error {
 	if !s.gateway.IsValid() || !s.address.Masked().Contains(s.gateway) {
 		s.gateway = firstHost(s.address)
 	}
 
-	if answer, err = p.askValid("Which gateway?", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
-		return s, err
+	answer, err := p.askValid("Which gateway?", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) })
+	if err != nil {
+		return err
 	}
 
 	s.gateway = netip.MustParseAddr(strings.TrimSpace(answer))
+
+	if len(s.dns) == 0 {
+		s.dns = []netip.Addr{s.gateway}
+	}
 
 	dns := make([]string, len(s.dns))
 	for i, a := range s.dns {
@@ -164,7 +166,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 	}
 
 	if answer, err = p.askValid("Which DNS servers? (Comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
-		return s, err
+		return err
 	}
 
 	s.dns = nil
@@ -172,7 +174,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		s.dns = append(s.dns, netip.MustParseAddr(v))
 	}
 
-	return s, nil
+	return nil
 }
 
 func prefixString(p netip.Prefix) string {
@@ -237,8 +239,8 @@ func checkAddrList(v string) error {
 
 // staticPatches are the Talos documents for a static address: the link named by its MAC
 // (link names differ between kernels and boards; the MAC doesn't), the address and
-// default route on it, and the DNS servers. Talos runs no DHCP on a link configured so;
-// other links keep theirs.
+// default route on it, and the DNS servers. With any LinkConfig, Talos runs DHCP only on
+// links with a DHCPv4Config.
 func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 	type address struct {
 		Address string `yaml:"address"`
@@ -299,7 +301,7 @@ func staticPatches(name string, s staticNet) ([]yaml.Node, error) {
 		}
 	}
 
-	nodes[0].HeadComment = fmt.Sprintf("%s's static address on %s (Talos doesn't run DHCP there), as well as its gateway\nand DNS servers. You can change them with thyra node address %s. Make sure to keep the\naddress out of your DHCP server's pool, or reserve it there.", name, linkName, name)
+	nodes[0].HeadComment = fmt.Sprintf("%s's static address on %s (Talos doesn't run DHCP there), as well as its gateway\nand DNS servers, which you can change with thyra node address %s. Make sure to keep the\naddress out of your DHCP server's pool, or reserve it there.", name, linkName, name)
 
 	return nodes, nil
 }
