@@ -20,15 +20,15 @@ func (b *bootstrapper) commitAndPush(message string) error {
 		}
 	}
 
-	changed, err := b.g.stage(paths...)
+	files, err := b.g.stage(paths...)
 	if err != nil {
 		return err
 	}
 
 	push := !b.o.noPush && b.g.remoteURL() != ""
 
-	if changed {
-		ok, err := b.previewCommit(message, paths)
+	if len(files) > 0 {
+		ok, err := b.previewCommit(message, files)
 		if err != nil {
 			return err
 		}
@@ -38,7 +38,7 @@ func (b *bootstrapper) commitAndPush(message string) error {
 				"Run thyra bootstrap again to commit them", strings.Join(paths, " "))
 		}
 
-		if err := b.g.commitStaged(message); err != nil {
+		if err := b.g.commitStaged(message, files...); err != nil {
 			return err
 		}
 
@@ -121,8 +121,8 @@ func (b *bootstrapper) fluxCanPull() (bool, error) {
 
 // previewCommit shows what the commit would hold and asks whether to make it: d shows
 // the whole diff, then asks again. With --yes, or not on a terminal, it only shows.
-func (b *bootstrapper) previewCommit(message string, paths []string) (bool, error) {
-	summary, err := b.g.stagedSummary(paths...)
+func (b *bootstrapper) previewCommit(message string, files []string) (bool, error) {
+	summary, err := b.g.stagedSummary(files...)
 	if err != nil {
 		return false, err
 	}
@@ -144,7 +144,7 @@ func (b *bootstrapper) previewCommit(message string, paths []string) (bool, erro
 			return answer == "y", err
 		}
 
-		if err := b.g.showStaged(paths...); err != nil {
+		if err := b.g.showStaged(files...); err != nil {
 			return false, err
 		}
 	}

@@ -100,24 +100,19 @@ func (g gitRepo) remoteURL() string {
 	return u
 }
 
-// staged reports whether the index differs from HEAD.
-func (g gitRepo) staged() bool {
-	_, err := g.run("diff", "--cached", "--quiet")
-
-	return err != nil
-}
-
-// stage stages paths and reports whether there is anything to commit.
-func (g gitRepo) stage(paths ...string) (bool, error) {
+// stage stages paths, and returns the files in them that a commit would change.
+func (g gitRepo) stage(paths ...string) ([]string, error) {
 	if _, err := g.run(append([]string{"add", "-A", "--"}, paths...)...); err != nil {
-		return false, err
+		return nil, err
 	}
 
-	return !g.hasCommits() || g.staged(), nil
+	out, err := g.run(append([]string{"diff", "--cached", "--name-only", "--no-renames", "--relative", "-z", "--"}, paths...)...)
+
+	return strings.FieldsFunc(out, func(r rune) bool { return r == 0 }), err
 }
 
-// stagedSummary is what a commit of the index would hold: a file per line, with its
-// lines added and removed and whether it is new or gone.
+// stagedSummary is what a commit of paths would hold: a file per line, with its lines
+// added and removed and whether it is new or gone.
 func (g gitRepo) stagedSummary(paths ...string) (string, error) {
 	if !g.hasCommits() {
 		return g.run(append([]string{"diff", "--cached", "--compact-summary", "--root", "--no-color", "--"}, paths...)...)
@@ -134,24 +129,10 @@ func (g gitRepo) showStaged(paths ...string) error {
 	return cmd.Run()
 }
 
-// commitStaged commits the index. Whether it is signed is up to git's own settings.
-func (g gitRepo) commitStaged(message string) error {
-	return g.interactive("commit", "-q", "-m", message)
-}
-
-// commit stages paths and commits them, if anything changed. It reports
-// whether it committed.
-func (g gitRepo) commit(message string, paths ...string) (bool, error) {
-	changed, err := g.stage(paths...)
-	if err != nil || !changed {
-		return false, err
-	}
-
-	if err := g.commitStaged(message); err != nil {
-		return false, err
-	}
-
-	return true, nil
+// commitStaged commits files as they are staged, and leaves whatever else is staged where it
+// is. Whether the commit is signed is up to git's own settings.
+func (g gitRepo) commitStaged(message string, files ...string) error {
+	return g.interactive(append([]string{"--literal-pathspecs", "commit", "-q", "-m", message, "--"}, files...)...)
 }
 
 // push pushes branch to origin, with the terminal attached for a passphrase or a touch.

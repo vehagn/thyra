@@ -90,6 +90,13 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		}
 	}
 
+	// What you staged yourself stays staged, and out of the commit.
+	run("git", "-C", dir, "add", "other.txt")
+
+	if err := os.MkdirAll(filepath.Join(dir, "clusters", "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
 	w := newTestWorkspace(t, dir, "feature/x")
 	b := &bootstrapper{o: &bootstrapOptions{noPush: true}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
 
@@ -100,6 +107,10 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 
 	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "machineconfig/cluster.yaml") {
 		t.Errorf("committed: %s", files)
+	}
+
+	if staged := run("git", "-C", dir, "diff", "--cached", "--name-only"); staged != "other.txt\n" {
+		t.Errorf("staged after the commit: %q", staged)
 	}
 
 	if commit := run("git", "-C", dir, "cat-file", "commit", "HEAD"); !strings.Contains(commit, "BEGIN SSH SIGNATURE") {
@@ -154,6 +165,23 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	// Nothing new: no commit, no push, no error.
 	if err := b.commitAndPush("again"); err != nil {
 		t.Fatal(err)
+	}
+
+	if got := strings.TrimSpace(run("git", "-C", dir, "rev-parse", "HEAD")); got != head {
+		t.Error("committed without a change of its own")
+	}
+
+	// A file that is gone goes from the commit too.
+	if err := os.Remove(filepath.Join(dir, "machineconfig/cluster.yaml")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := b.commitAndPush("thyra node remove: node-1"); err != nil {
+		t.Fatal(err)
+	}
+
+	if files := run("git", "-C", dir, "ls-tree", "-r", "--name-only", "HEAD"); files != ".gitignore\n" {
+		t.Errorf("left in the commit: %s", files)
 	}
 }
 
