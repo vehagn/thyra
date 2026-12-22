@@ -4,8 +4,8 @@
 # repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
 # add). Next come a later change (thyra sync) and an upgrade to a second signed installer,
 # kept in zot itself. Then the last machine is installed again (thyra node replace), and
-# leaves for good (thyra node remove). In the end one starts from its boot medium though it is
-# installed.
+# leaves for good (thyra node remove). In the end it comes back with an old install on another
+# disk.
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -523,7 +523,7 @@ step "11. Install a machine again: thyra node replace $last --reboot"
 # Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
 # to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
 # file as the VM starts again.
-lab_sudo mv "$firmware.new" "$firmware"
+lab_sudo cp "$firmware.new" "$firmware"
 last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S .; }
 before=$(last_spec)
 start replace node replace "$last" --reboot --yes --timeout 40m
@@ -572,22 +572,20 @@ fi
 grep -qi "not writing $sys: it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
-step "14. A machine starts from its boot medium though Talos is on its disk: Thyra says that it stopped"
-# The VMs' firmware takes an SD card before the disk, so that is what node-1 starts from next.
+step "14. A machine has an old install on another disk: Thyra says that it stopped"
+# The machine that left, new again but for its SD card. That gets the partition table of node-1's
+# disk, which is what Talos knows an install by, and has to be larger than that disk.
+vm_name() { machine "$1" | yq .name; }
+lab_sudo truncate -s 16G "$vms/$(vm_name "$spare")-1.disk"
+lab_sudo dd if="$vms/$(vm_name "$a1")-0.disk" of="$vms/$(vm_name "$spare")-1.disk" bs=1M count=1 conv=notrunc status=none
+lab_sudo cp "$firmware.new" "$firmware"
 start stopped node add extra --yes --shared-iso --timeout 40m
 until_it stopped "== Boot 1 machine"
-talosctl -n "$a1" -e "$a1" reboot --wait=false
-until_it stopped "node-1 started from its boot medium"
+vm "$spare" poweron
+until_it stopped "stopped: there is an old install on one of its disks"
 printf '\003' >&"$keyboard" # Ctrl-C
 wait_for "thyra node add has stopped" 60 is_over stopped
-# Blank again, and it starts from its disk.
-vm "$a1" poweroff
-sd="$vms/$(machine "$a1" | yq .name)-1.disk"
-lab_sudo truncate -s 0 "$sd"
-lab_sudo truncate -s 1G "$sd"
-vm "$a1" poweron
-all_ready() { (cd "$repo" && thyra node list --output json) | jq -e 'all(.[]; .state == "Ready")'; }
-wait_for "node-1 is back, from its disk" 900 all_ready
+vm "$spare" poweroff
 
 step "Done"
 run plan

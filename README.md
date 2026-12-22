@@ -1380,8 +1380,8 @@ report `secureBoot: true` and run the schematic's extension and kernel argument;
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
 upgrade to a second signed installer too. Then `thyra node replace --reboot` installs
 the third machine again, which must come back with the settings it had, and `thyra node
-remove` takes it out. In the end the first machine starts from its boot medium though Talos is
-on its disk, and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
+remove` takes it out. In the end that one comes back with an old install on another disk,
+and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
 runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP,
 and once on HeimdallOS with one control plane and two workers, Cilium and static addresses
