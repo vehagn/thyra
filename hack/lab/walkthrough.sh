@@ -105,7 +105,7 @@ reply() {
       answer=none ;;
     "What should this port be called?"*"[lan]"*) ;;
     "What should this port be called?"*) answer=storage ;;
-    "Keep these settings"* | "Commit it?"* | "Which address should "* | "Gateway"* | "DNS servers"*) ;;
+    "Keep these settings"* | "Commit message"* | "Which address should "* | "Gateway"* | "DNS servers"*) ;;
     "Push "* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.

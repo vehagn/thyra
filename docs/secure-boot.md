@@ -163,7 +163,7 @@ reinstalls each machine at the version it runs:
 
 ```
 thyra talos extensions add lldpd   # edits cluster.yaml, builds and pushes the signed installer
-git commit -am "lldpd" && git push
+git commit -am "feat: add lldpd" && git push
 thyra sync             # plans an upgrade (a reinstall) on every machine, one at a time
 ```
 

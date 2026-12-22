@@ -243,7 +243,7 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		return err
 	}
 
-	if err := b.commitAndPush("cluster " + b.inv.Cluster.Name); err != nil {
+	if err := b.commitCluster(); err != nil {
 		return err
 	}
 

@@ -58,9 +58,11 @@ look through the documents.
 `thyra bootstrap` then goes the rest of the way, saying what it does as it goes:
 
 1. It shows what it is about to commit (each file, new or changed; `d` shows the whole
-   diff), and on your yes commits `machineconfig/` with your git (signed, if you have
-   `commit.gpgsign` on). Then it asks whether to push it now (`--yes` does,
-   `--no-push` doesn't): Thyra here reads this checkout, so the machines need no push;
+   diff) and asks for the commit message. Enter takes the one in brackets, in
+   [conventional commits](https://www.conventionalcommits.org) style
+   (`feat(home): add the cluster's config`), and `n` stops. It commits with your git
+   (signed, if you have `commit.gpgsign` on). Then it asks whether to push it now (`--yes`
+   does, `--no-push` doesn't): Thyra here reads this checkout, so the machines need no push;
    Flux pulls from origin, so before it starts Flux, bootstrap pushes, or asks to, if the
    commit isn't there yet. Thyra follows the branch as it is, so a branch of its own needs
    no pull request.
@@ -101,8 +103,9 @@ look through the documents.
    Last it lists the disks that Talos is about to wipe, and waits for your yes. With `--yes`
    it asks none of this, and stops when a selector doesn't pick exactly one disk.
 5. It adds a `Machine` for each to `machineconfig/machines/`, sets the cluster's endpoint to
-   the first control plane, and commits (and pushes, as in 1). With an installer of your
-   own, it builds and pushes the ones its registry lacks, now that the extensions are known.
+   the first control plane, and commits (asking for the message, and pushing, as in 1).
+   With an installer of your own, it builds and pushes the ones its registry lacks, now that
+   the extensions are known.
 6. It hands each machine its real config, through the API it waits on. Each installs, once,
    and reboots into its disk.
 7. It starts etcd when the control planes are back, and then waits for the workers, whose
@@ -409,7 +412,8 @@ thyra node remove node-3    # take one out for good
 The other machines stay as they are. If git has changes for them too, those wait for a
 `thyra sync`. To change one machine alone, edit its `Machine`, commit, and run
 `thyra sync node-2`. Each of these commands goes on where it was interrupted when you run
-it again. `--yes` asks nothing, and stops where only you can decide.
+it again, and asks for the message of each commit it makes, with one of its own in brackets
+(`chore(home): remove node-3`). `--yes` asks nothing, and stops where only you can decide.
 
 **`thyra node add`** does for new machines what [bootstrap](#getting-started) did for the
 first ones: it builds their boot ISOs, shows the hardware of each that you boot, and asks

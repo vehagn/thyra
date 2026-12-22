@@ -71,7 +71,7 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 		if previous, err = b.takeOut(ctx, name, true); err != nil {
 			return err
 		}
-	} else if !there && b.inHead(name) {
+	} else if !there && b.g.committed(b.machinePath(name)) {
 		if err := b.forgetMachine(ctx, name); err != nil {
 			return err
 		}

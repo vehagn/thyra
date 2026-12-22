@@ -34,7 +34,7 @@ func TestBootstrapNewMachines(t *testing.T) {
 
 	l.wantInstalled()
 
-	if got := strings.Split(strings.TrimSpace(l.git("log", "--format=%s")), "\n"); len(got) != 2 || got[0] != "thyra bootstrap: enrol node-1, node-2" {
+	if got := strings.Split(strings.TrimSpace(l.git("log", "--format=%s")), "\n"); !slices.Equal(got, []string{"feat(home): add node-1 and node-2", "feat(home): add the cluster's config"}) {
 		t.Errorf("commits: %q", got)
 	}
 
@@ -206,6 +206,10 @@ func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
 	}
 
 	l.wantInstalled()
+
+	if got := l.git("log", "-2", "--format=%s"); got != "chore(home): reinstall node-1\nchore(home): update the cluster's config\n" {
+		t.Errorf("commits: %q", got)
+	}
 
 	if d := l.machineDoc("node-1"); d.Address != "192.0.2.150" || !slices.Equal(d.Extensions, []string{"siderolabs/i915"}) {
 		t.Errorf("node-1 is %+v", d)

@@ -4,15 +4,42 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
-// commitAndPush commits what changed in paths, or else in the cluster's folders, and pushes
-// it; what says what this run did. It shows what the commit holds first and, on a terminal
-// without --yes, asks.
-func (b *bootstrapper) commitAndPush(what string, paths ...string) error {
-	message := b.cmd + ": " + what
+// commitMessage is a message for a commit in conventional commits style, with the cluster as
+// its scope.
+func commitMessage(inv *render.Inventory, kind, what string) string {
+	return fmt.Sprintf("%s(%s): %s", kind, inv.Cluster.Name, what)
+}
 
+// listed is names in a commit message: "a, b and c", or how many of what where that gets long.
+func listed(names []string, what string) string {
+	switch last := len(names) - 1; {
+	case last == 0:
+		return names[0]
+	case last > 4:
+		return fmt.Sprintf("%d %s", len(names), what)
+	default:
+		return strings.Join(names[:last], ", ") + " and " + names[last]
+	}
+}
+
+// commitCluster commits what init wrote and you changed: everything but new machines.
+func (b *bootstrapper) commitCluster() error {
+	kind, does := "feat", "add"
+	if b.g.committed(b.w.Path() + "/" + render.ClusterFile) {
+		kind, does = "chore", "update"
+	}
+
+	return b.commitAndPush(commitMessage(b.inv, kind, does+" the cluster's config"))
+}
+
+// commitAndPush commits what changed in paths, or else in the cluster's folders, and pushes
+// it. It shows what the commit holds first and, on a terminal without --yes, asks for its
+// message: Enter takes the one given here.
+func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 	if len(paths) == 0 {
 		paths = []string{b.w.Path(), ".gitignore"}
 
@@ -32,12 +59,11 @@ func (b *bootstrapper) commitAndPush(what string, paths ...string) error {
 	push := !b.o.noPush && b.g.remoteURL() != ""
 
 	if len(files) > 0 {
-		ok, err := b.previewCommit(message, files)
-		if err != nil {
+		if message, err = b.previewCommit(message, files); err != nil {
 			return err
 		}
 
-		if !ok {
+		if message == "" {
 			return fmt.Errorf("stopped, and nothing is committed. The changes are staged (git restore --staged %s undoes that): run %s again to commit them",
 				strings.Join(paths, " "), b.again())
 		}
@@ -123,33 +149,43 @@ func (b *bootstrapper) fluxCanPull() (bool, error) {
 	return true, b.pushBranch()
 }
 
-// previewCommit shows what the commit would hold and asks whether to make it: d shows
-// the whole diff, then asks again. With --yes, or not on a terminal, it only shows.
-func (b *bootstrapper) previewCommit(message string, files []string) (bool, error) {
+// previewCommit shows what the commit would hold and asks for its message, def unless another
+// is typed: d shows the whole diff and asks again, and n makes no commit, which is an empty
+// message. With --yes, or not on a terminal, it only shows.
+func (b *bootstrapper) previewCommit(def string, files []string) (string, error) {
 	summary, err := b.g.stagedSummary(files...)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 
-	infof("the commit %s, on branch %s:", ui.style(styleBold, message), ui.style(styleBold, b.w.Branch()))
+	section("Commit on branch %s", b.w.Branch())
 
 	// git indents each line by one space; run trims the first one's.
 	for _, l := range strings.Split(summary, "\n") {
-		say("       %s", strings.TrimPrefix(l, " "))
+		say("     %s", strings.TrimPrefix(l, " "))
 	}
 
-	if !b.p.interactive() {
-		return true, nil
+	if b.p.interactive() {
+		hintf("Enter takes the message in brackets. Or type your own")
 	}
 
 	for {
-		answer, err := b.p.letter("Commit it? (d: show the diff)", "Y/n/d")
-		if err != nil || answer != "d" {
-			return answer == "y", err
+		answer, err := b.p.ask("Commit message (d: show the diff, n: stop)", def)
+		if err != nil {
+			return "", err
 		}
 
-		if err := b.g.showStaged(files...); err != nil {
-			return false, err
+		switch strings.ToLower(answer) {
+		case "y", "yes":
+			return def, nil
+		case "n", "no":
+			return "", nil
+		case "d", "diff":
+			if err := b.g.showStaged(files...); err != nil {
+				return "", err
+			}
+		default:
+			return answer, nil
 		}
 	}
 }

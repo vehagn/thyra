@@ -343,6 +343,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 	}
 
 	clusterFile := filepath.Join(dir, render.ClusterFile)
+	message := ""
 
 	switch {
 	case len(add) > 0:
@@ -359,6 +360,8 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		if err := addTo(w, before, o.machine, names); err != nil {
 			return err
 		}
+
+		message = commitMessage(before, "feat", "add "+listed(names, "extensions")+prefixed(" to ", o.machine))
 
 		section("What they need")
 
@@ -389,6 +392,8 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		}
 
 		item(relPath(w, file), "without "+strings.Join(names, ", "))
+
+		message = commitMessage(before, "chore", "remove "+listed(names, "extensions")+prefixed(" from ", o.machine))
 
 		for _, n := range names {
 			leftConfig(w, o.machine, n)
@@ -429,7 +434,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 
 	box("Next",
 		"Look it over, then commit it and roll it out:",
-		"  `git add -A && git commit -m \"extensions\"`",
+		"  `git add -A && git commit -m \""+message+"\"`",
 		"  `thyra plan` shows each reinstall, `thyra sync` does them",
 		"A new machine installs its installer when it enrols.")
 

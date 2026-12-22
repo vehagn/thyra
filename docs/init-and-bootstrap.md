@@ -137,9 +137,9 @@ flowchart TD
   roles --> try[render a config for each new machine]
   try -- "a mistake in the documents" --> errtry[[error: fix it]]
   try --> preview
-  preview[/show the files the commit holds;<br/>commit it? d shows the diff/]
-  preview -- no --> stopc[[stop: the changes stay staged]]
-  preview -- yes --> commit
+  preview[/"show the files the commit holds; Commit message?<br/>default feat(cluster): add the cluster's config,<br/>or chore(cluster): update … later; d shows the diff"/]
+  preview -- n --> stopc[[stop: the changes stay staged]]
+  preview -- "Enter, or a message of your own" --> commit
   commit[commit of machineconfig/, bootstrap/, clusters/<br/>and infrastructure/tuppr/]
   commit --> pushq[/Push it to origin now? y/N<br/>--yes pushes; --no-push or no remote: no/]
   pushq --> zot{zot?}
@@ -191,7 +191,7 @@ flowchart TD
   st -- no --> wipe[/the disks Talos wipes, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
   wipe -- p --> again[/each machine's disk again, by number/] --> wipe
   wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun goes on with the machines]]
-  wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit; push? as above]
+  wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit message? push? as above]
   add --> own
   own{Your own installer?}
   own -- "no: the Image Factory's" --> fac[register each schematic<br/>with the Image Factory] --> install

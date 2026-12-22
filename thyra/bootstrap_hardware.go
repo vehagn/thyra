@@ -199,6 +199,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 	section("Config in %s/", b.w.Path())
 
 	docs, names := make([]*v1alpha1.Machine, len(machines)), make([]string, len(machines))
+	kind, does := "chore", "reinstall " // unless one is new
 
 	for i, w := range machines {
 		var err error
@@ -207,6 +208,10 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		}
 
 		names[i] = w.name()
+
+		if !b.g.committed(b.machinePath(names[i])) {
+			kind, does = "feat", "add "
+		}
 	}
 
 	// The endpoint first: with machines and without one, cluster.yaml isn't valid.
@@ -241,7 +246,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		item(file, fmt.Sprintf("%s at %s", roleWords(d.Spec.Role), d.Spec.Address))
 	}
 
-	if err := b.commitAndPush("enrol " + strings.Join(names, ", ")); err != nil {
+	if err := b.commitAndPush(commitMessage(b.inv, kind, does+listed(names, "machines"))); err != nil {
 		return err
 	}
 

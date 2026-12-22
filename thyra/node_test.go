@@ -151,9 +151,12 @@ func TestNodeAdd(t *testing.T) {
 
 	l.switchOn(l.machine("node-2", uuid2, "192.0.2.102"))
 
-	const worker = "" // the default: with two control planes etcd stops when either does
+	const (
+		worker  = "" // the default: with two control planes etcd stops when either does
+		message = "feat(home): node-2, for the attic"
+	)
 
-	if err := l.add([]string{"node-2"}, worker, noExtension, wipe, commitMachines); err != nil {
+	if err := l.add([]string{"node-2"}, worker, noExtension, wipe, message); err != nil {
 		t.Fatal(err)
 	}
 
@@ -165,7 +168,7 @@ func TestNodeAdd(t *testing.T) {
 		t.Error("node-1 got a new config")
 	}
 
-	if got := l.git("log", "-1", "--format=%s"); got != "thyra node add: enrol node-2\n" {
+	if got := l.git("log", "-1", "--format=%s"); got != message+"\n" {
 		t.Errorf("commit %q", got)
 	}
 
@@ -297,7 +300,7 @@ func TestNodeRemove(t *testing.T) {
 	l.wantPlan(map[string]string{"node-1": plan.ActionNone})
 	refused("node-1", "node-1 is the only control plane")
 
-	if got := strings.Split(strings.TrimSpace(l.git("log", "-2", "--format=%s")), "\n"); !slices.Equal(got, []string{"thyra node remove: take out node-2", "thyra node remove: take out node-3"}) {
+	if got := strings.Split(strings.TrimSpace(l.git("log", "-2", "--format=%s")), "\n"); !slices.Equal(got, []string{"chore(home): remove node-2", "chore(home): remove node-3"}) {
 		t.Errorf("commits %q", got)
 	}
 }

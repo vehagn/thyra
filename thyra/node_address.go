@@ -111,7 +111,7 @@ func cmdNodeAddress(args []string) error {
 
 	box("Next",
 		"Look it over, then commit it and apply it:",
-		"  `git commit -am \"machines: "+name+" static\"`",
+		"  `git commit -am \""+commitMessage(inv, "chore", "give "+name+" a static address")+"\"`",
 		"  `thyra sync`",
 		"Talos applies a network change without a reboot.")
 

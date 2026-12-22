@@ -101,6 +101,13 @@ func (g gitRepo) remoteURL() string {
 	return u
 }
 
+// committed reports whether the last commit has a file.
+func (g gitRepo) committed(path string) bool {
+	_, err := g.run("cat-file", "-e", "HEAD:./"+path)
+
+	return err == nil
+}
+
 // has reports whether a file or folder is in the checkout, or was when git last looked.
 func (g gitRepo) has(path string) bool {
 	known, _ := g.run("ls-files", "--", path)

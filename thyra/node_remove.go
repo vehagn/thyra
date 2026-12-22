@@ -75,7 +75,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 	waiting := b.w.File(workspace.WaitingDir, name)
 
 	switch _, listed := b.inv.Machine(name); {
-	case !listed && b.inHead(name): // an earlier run stopped at the commit
+	case !listed && b.g.committed(b.machinePath(name)): // an earlier run stopped at the commit
 		if err := b.forgetMachine(ctx, name); err != nil {
 			return err
 		}
@@ -377,13 +377,6 @@ func (l *leaver) leaveEtcd(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// inHead reports whether git's last commit lists a machine.
-func (b *bootstrapper) inHead(name string) bool {
-	_, err := b.g.run("cat-file", "-e", "HEAD:./"+b.machinePath(name))
-
-	return err == nil
-}
-
 // ownFile is a machine's Machine, from the file that it has to itself.
 func (b *bootstrapper) ownFile(name string) (*v1alpha1.Machine, error) {
 	doc, err := readMachine(machineFile(b.w.ClusterDir(), name))
@@ -402,8 +395,8 @@ func (b *bootstrapper) machinePath(name string) string {
 // forgetMachine commits that a machine is gone, with nothing else in the commit, and has the
 // state folder know.
 func (b *bootstrapper) forgetMachine(ctx context.Context, name string) error {
-	if b.inHead(name) {
-		if err := b.commitAndPush("take out "+name, b.machinePath(name)); err != nil {
+	if file := b.machinePath(name); b.g.committed(file) {
+		if err := b.commitAndPush(commitMessage(b.inv, "chore", "remove "+name), file); err != nil {
 			return err
 		}
 	}
