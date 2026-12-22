@@ -1,5 +1,6 @@
 # A web server on every machine, and a Service for all of them. The walkthrough checks with them
-# that pods reach each other, a Service, and what is outside the cluster.
+# that pods reach each other, a Service, and what is outside the cluster. A second pod on every
+# machine is on the machine's own network.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -30,3 +31,27 @@ spec:
     app: reach
   ports:
     - port: 8080
+---
+# Multus's daemon asks the Kubernetes API from there, at its Service.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: reach-host
+  namespace: kube-system # by default, Talos doesn't let pods elsewhere use a machine's network
+spec:
+  selector:
+    matchLabels:
+      app: reach-host
+  template:
+    metadata:
+      labels:
+        app: reach-host
+    spec:
+      hostNetwork: true
+      terminationGracePeriodSeconds: 1
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: shell
+          image: docker.io/library/busybox:1.37.0
+          command: [sleep, infinity]

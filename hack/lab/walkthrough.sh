@@ -515,8 +515,13 @@ in_cluster "$WALK_NODES"
 
 step "10. Networks: VMs on lan and on VLAN 30, a shared address for the Kubernetes API, and Multus"
 # reach: the pod on each machine reaches those on the others, a Service by its name, and this machine.
+# The one on a machine's own network reaches the Kubernetes API's Service.
 reach() {
-  local pod to ips
+  local pod to ips api
+  api=$(kubectl get service kubernetes -o jsonpath='{.spec.clusterIP}')
+  for pod in $(kubectl -n kube-system get pods -l app=reach-host -o name); do
+    kubectl -n kube-system exec "$pod" -- nc -z -w 5 "$api" 443 || return 1
+  done
   ips=$(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}')
   for pod in $(kubectl get pods -l app=reach -o name); do
     for to in $ips reach; do
@@ -528,11 +533,13 @@ reach() {
 api_at() { kubectl --server "https://$1:6443" get --raw /readyz; }
 kubectl apply -f hack/lab/pods/reach.yaml
 kubectl rollout status daemonset/reach --timeout=5m
+kubectl -n kube-system rollout status daemonset/reach-host --timeout=5m
 wait_for "pods reach each other, a Service, and this machine" 120 reach
 
 if [ "$WALK_NETWORKS" = later ]; then
   names+=("$last")
   before=$(boots)
+  token=$(kubectl exec daemonset/reach -- cat /var/run/secrets/kubernetes.io/serviceaccount/token)
   start networks bootstrap --advanced --nodes "$WALK_NODES"
   finish networks
 
@@ -561,6 +568,10 @@ if [ "$WALK_NETWORKS" = later ]; then
   run sync
   run kubeconfig --out .thyra/kubeconfig
   [ "$(boots)" = "$before" ] || die "a machine restarted for its networks"
+  [ "$(jq -n --arg token "$token" '{apiVersion: "authentication.k8s.io/v1", kind: "TokenReview", spec: {$token}}' \
+    | kubectl create -f - -o jsonpath='{.status.authenticated}')" = true ] || die "the API server turns down the tokens that pods have"
+  note "the API server still accepts a pod's token from before"
+  wait_for "pods still reach each other, a Service, and this machine" 120 reach
 fi
 
 [ "$(yq .spec.endpoint "$cluster")" = "https://$shared:6443" ] || die "cluster.yaml's endpoint isn't the shared address"
