@@ -398,6 +398,17 @@ func TestNodeReplace(t *testing.T) {
 	if is := l.machineDoc("node-2"); !reflect.DeepEqual(is, was) {
 		t.Errorf("its Machine was\n%+v\nand is\n%+v", was, is)
 	}
+
+	// Since then its boot medium got the ISO of its own name.
+	node2.token = l.machine("node-2", testUUID, "").token
+
+	if err := l.replace("node-2", itself, takeOut, commitTakeOut, noExtension, wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	if is := l.machineDoc("node-2"); is.TokenSHA256 != workspace.SHA256(node2.token) {
+		t.Errorf("its Machine has the token hash %s", is.TokenSHA256)
+	}
 }
 
 // The list has what each machine runs, also when one doesn't answer, and a node that git

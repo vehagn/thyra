@@ -210,16 +210,16 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	waiting := begin("waiting for %s to ask for a config %s", strings.Join(missing, ", "), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
 	defer waiting.end()
 
+	// A machine goes by its own token where they share an ISO, too: thyra node flash
+	// --in-place may have given it one of its own since.
 	hashes := map[string]string{} // token hash → machine name
-	if !b.o.sharedISO {
-		for _, n := range missing {
-			t, err := b.w.NodeToken(n)
-			if err != nil {
-				return err
-			}
-
-			hashes[workspace.SHA256(t)] = n
+	for _, n := range missing {
+		t, err := b.w.NodeToken(n)
+		if err != nil {
+			return err
 		}
+
+		hashes[workspace.SHA256(t)] = n
 	}
 
 	shared := ""
@@ -268,10 +268,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 			}
 		}
 
-		if shared != "" && len(sharedSeen) >= len(missing) {
+		unnamed := slices.DeleteFunc(slices.Clone(missing), func(n string) bool { return found[n].UUID != "" })
+		if len(sharedSeen) >= len(unnamed) {
 			sortByAddress(sharedSeen)
 
-			for i, n := range missing {
+			for i, n := range unnamed {
 				found[n] = sharedSeen[i]
 				okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), sharedSeen[i].UUID, sharedSeen[i].RemoteAddr)
 			}
