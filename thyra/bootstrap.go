@@ -38,7 +38,7 @@ be run again after an interruption:
   5. adds a Machine for each to <path>/machines/, commits and pushes
   6. hands each its config, and the machines install
   7. starts etcd, waits for Kubernetes, writes .thyra/talosconfig and .thyra/kubeconfig
-Then Thyra stops. thyra bootstrap again brings more machines, and thyra sync applies changes.
+Then Thyra stops: thyra node add brings more machines, and thyra sync applies changes.
 `
 
 // reviewSettings shows what a bootstrap goes by when .thyra/context.yaml and cluster.yaml
@@ -180,8 +180,8 @@ func cmdBootstrap(args []string) error {
 
 const bootstrapCommand = "thyra bootstrap"
 
-// bootstrapper is one run of thyra bootstrap after init, or of another command made of the
-// same steps.
+// bootstrapper is one run of thyra bootstrap after init, or of thyra node add, which is
+// made of the same steps.
 type bootstrapper struct {
 	o *bootstrapOptions
 	p *prompter
@@ -599,7 +599,7 @@ func (b *bootstrapper) done() {
 		"Your access, for 12 hours (thyra talosconfig|kubeconfig mints more):",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"Later changes: commit, push, `thyra plan`, then `thyra sync`",
-		"More machines: `thyra bootstrap` again asks for them, and enrols only those",
+		"More machines: `thyra node add <name>`, and `thyra node list` shows them",
 	)
 
 	if !b.inv.Spec.Network.Static() {

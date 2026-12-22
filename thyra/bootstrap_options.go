@@ -51,7 +51,7 @@ type bootstrapOptions struct {
 	keyType     string
 	pqc         bool
 
-	// bootstrap only
+	// bootstrap and node add
 	nodes         string
 	controlPlanes int
 	sharedISO     bool
@@ -101,7 +101,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	return fs
 }
 
-// enrolFlags are the flags of a command that brings machines.
+// enrolFlags are the flags of every command that brings machines: thyra bootstrap and node add.
 func enrolFlags(fs *flag.FlagSet, o *bootstrapOptions) {
 	fs.BoolVar(&o.sharedISO, "shared-iso", false, "one ISO, with one token, for every machine; they are named in the order of their addresses")
 	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
