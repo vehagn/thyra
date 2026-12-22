@@ -421,8 +421,9 @@ place. That gets the name, the role, a static address, the classes, the extensio
 patches. It asks which machine that is:
 
 - the same one: once it is wiped it reboots, and starts from its boot medium if that is
-  still in it (`--reboot` answers this in advance). It keeps all that its `Machine` says. If
-  the ISO on that medium is an old one, Thyra tells you before it wipes anything.
+  still in it (`--reboot` answers this in advance). Some firmware goes on trying the wiped
+  disk: then pick the medium in its boot menu. The machine keeps all that its `Machine`
+  says. If the ISO on that medium is an old one, Thyra tells you before it wipes anything.
 - another: the old one switches itself off, and you boot the new one from the ISO of that
   name. It doesn't get the patches that go by the old hardware, such as a link's name by its
   MAC address or a disk by its serial number. Thyra says which those are.

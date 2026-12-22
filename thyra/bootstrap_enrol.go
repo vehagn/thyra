@@ -178,7 +178,8 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 
 	if b.o.reboot { // the machine that node replace has just wiped
 		infof("%s starts from its boot medium by itself, and no disk is touched until you say so", names[0])
-		hintf("if it doesn't, write one and boot it from that: %s", code(strings.Join(flash, ", ")))
+		hintf("if it doesn't, its firmware may still try the wiped disk first: pick the medium in its boot menu,")
+		hintf("or write a new one and boot it from that: %s", code(strings.Join(flash, ", ")))
 
 		return
 	}
