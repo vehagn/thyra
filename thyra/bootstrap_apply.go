@@ -100,9 +100,9 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 
 		if prev, ok := record[name]; ok {
 			if prev != hash {
-				infof("%s changed since it was applied; thyra bootstrap applies a file once, so apply it by hand if you mean to", name)
+				infof("%s has changed since it was applied. Each file is applied once, so apply the change yourself if you want it", name)
 			} else {
-				infof("%s applied already", name)
+				infof("%s is applied already", name)
 			}
 
 			continue
@@ -130,7 +130,7 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 			}
 		}
 
-		okf("applied %s (%d objects)", name, len(objs))
+		okf("Applied %s (%d objects)", name, len(objs))
 
 		for _, obj := range objs {
 			if obj.GetKind() == "Job" && obj.GroupVersionKind().Group == "batch" {
@@ -250,7 +250,7 @@ func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
 	defer cancel()
 
 	if tail := a.jobLog(logCtx, ns, name, 15); tail != "" {
-		hintf("its last lines (kubectl -n %s logs job/%s):", ns, name)
+		hintf("Its last lines (kubectl -n %s logs job/%s):", ns, name)
 		for _, l := range strings.Split(tail, "\n") {
 			ui.line("       " + ui.style(styleDim, l))
 		}

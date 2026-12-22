@@ -75,7 +75,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		for alias, bus := range known {
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
-				warnf("%s has no network port at bus %s, which %s names %s", name, bus, linksFile, alias)
+				warnf("%s has no network port at bus %s, which %s calls %s", name, bus, linksFile, alias)
 
 				continue
 			}
@@ -84,7 +84,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		}
 
 		for kernel, alias := range hw.aliases {
-			okf("%s is %s", kernel, alias)
+			okf("%s is called %s", kernel, alias)
 		}
 
 		return nil
@@ -118,7 +118,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		}
 
 		hw.patches = append(hw.patches, node)
-		warnf("%s has no bus path: %s is named by its MAC, in %s's Machine alone", l.Name, alias, name)
+		warnf("%s has no bus path, so %s goes by its MAC address, on %s only", l.Name, alias, name)
 	}
 
 	if len(common) == 0 {
@@ -144,7 +144,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return err
 	}
 
-	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d port name(s), by bus path", len(common)))
+	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d %s", len(common), plural(len(common), "port name", "port names")))
 
 	return nil
 }
@@ -180,11 +180,11 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 	}
 
 	section("%s's network ports", w.name())
-	hintf("give each a name of your own: your configs then say lan where Talos says %s, and every", cmp.Or(hw.lease.link, "enp1s0"))
-	hintf("machine built like this one has the same names. Enter takes the name in brackets")
+	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
+	hintf("same hardware get the same names. Enter takes the name in brackets")
 
 	if len(hw.report.Links) > 1 {
-		hintf("to see which port is which, pull a cable out or plug one in. Leave the one in that %s reaches Thyra by", w.name())
+		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra")
 
 		// As they are by now: a link takes a few seconds to come up.
 		if now, err := b.lookAgain(ctx, w); err == nil {
@@ -239,7 +239,7 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 
 			if silent == 2 { // a single look may fail for another reason
 				fmt.Fprintln(b.p.out)
-				warnf("%s doesn't answer. If you pulled out the cable that it reaches Thyra by, plug it in again", w.name())
+				warnf("%s doesn't answer. If you pulled out the cable that it reaches Thyra by, plug it back in", w.name())
 				fmt.Fprint(b.p.out, question)
 			}
 
@@ -278,7 +278,7 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 				}
 
 				fmt.Fprintln(b.p.out)
-				okf(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable, which can go back in"}[l.LinkState], l.Name)
+				okf(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable. You can plug it back in"}[l.LinkState], l.Name)
 
 				return l, nil
 			}

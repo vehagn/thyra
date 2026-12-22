@@ -243,10 +243,10 @@ func configureZot(w *workspace.Workspace, address string, extra []string) (strin
 
 	rel, _ := filepath.Rel(w.Root, mirrorsPath)
 
-	item(rel, "every machine pulls through zot at "+addr+", straight from the registry when zot is down")
-	item(".thyra/zot/", "zot's config, logins (admin-password is yours) and certificate from .thyra/ca")
+	item(rel, "the machines pull through zot at "+addr+", or straight from the registries if it is down")
+	item(".thyra/zot/", "zot's config, certificate and logins (yours is in admin-password)")
 	item(".thyra/"+workspace.RegistryAuth, "zot's read-only login for the machines")
-	infof("caches %s", strings.Join(hosts, ", "))
+	infof("It caches %s", strings.Join(hosts, ", "))
 
 	return addr, nil
 }
@@ -342,7 +342,7 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 		return err
 	}
 
-	s := begin("starting zot (%s, container %s)", engine, name)
+	s := begin("Starting zot (%s, container %s)", engine, name)
 
 	run := []string{
 		"run", "-d", "--name", name, "--restart", "unless-stopped",
@@ -389,8 +389,8 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 		}
 	}
 
-	s.succeed("zot answers at %s; the machines reach it at %s", local, w.Context.Spec.Zot.Address)
-	hintf("it keeps running, also after a restart, until %s", code("thyra zot down"))
+	s.succeed("zot runs at %s, and the machines reach it at %s", local, w.Context.Spec.Zot.Address)
+	hintf("It keeps running, also after a restart, until you run %s", code("thyra zot down"))
 
 	return nil
 }

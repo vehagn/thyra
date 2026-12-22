@@ -184,15 +184,15 @@ func saveRegistryLogin(file, host, user, password string) error {
 // askRegistryLogin asks for a read-only login for host and keeps it.
 func askRegistryLogin(p *prompter, file, host string) error {
 	if host == "ghcr.io" {
-		hintf("for ghcr.io: your GitHub user name, and a classic token with only read:packages")
+		hintf("For ghcr.io: your GitHub user name, and a classic token with only read:packages")
 	}
 
-	user, err := p.ask("User name the machines pull from "+host+" with", "")
+	user, err := p.ask("Which user name do the machines use for "+host+"?", "")
 	if err != nil {
 		return err
 	}
 
-	token, err := p.secret("Its password or read-only token")
+	token, err := p.secret("Its password, or a read-only token")
 	if err != nil {
 		return err
 	}
@@ -200,7 +200,7 @@ func askRegistryLogin(p *prompter, file, host string) error {
 	defer func() { token = "" }()
 
 	if user == "" || token == "" {
-		infof("no login kept for %s", host)
+		infof("No login saved for %s", host)
 
 		return nil
 	}
@@ -209,7 +209,7 @@ func askRegistryLogin(p *prompter, file, host string) error {
 		return err
 	}
 
-	item(file, "the machines' login for "+host+"; kept with the secrets bundle, never in git")
+	item(file, "the machines' login for "+host+". Git ignores it")
 
 	return nil
 }

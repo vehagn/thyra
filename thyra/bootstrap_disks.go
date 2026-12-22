@@ -14,11 +14,12 @@ import (
 
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
 // errInstallDisk stops bootstrap before a machine gets a config whose install selector
 // picks no disk, or more than one: Talos would take the first by kernel name and wipe it.
-var errInstallDisk = errors.New("the install disk selector must pick exactly one disk")
+var errInstallDisk = errors.New("the install disk selector must match exactly one disk")
 
 const installFile = "common/install.yaml"
 
@@ -68,27 +69,30 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 		return err
 	}
 
+	disks := w.hw.report.Disks
+
 	if len(matched) == 1 && !again {
 		w.hw.disk = matched[0]
-		okf("it installs on %s, which %s picks", ui.style(styleBold, matched[0].ID), expr)
+		showDisks(disks)
+		okf("Installs on %s, the only disk that matches %s", ui.style(styleBold, matched[0].ID), expr)
 
 		return nil
 	}
 
-	disks := w.hw.report.Disks
-
-	picks := "none of its disks"
+	found := "No disk matches"
 	if len(matched) > 1 {
-		picks = fmt.Sprintf("%d of its disks", len(matched))
+		found = fmt.Sprintf("%d disks match", len(matched))
 	}
 
 	if !b.p.interactive() {
-		return fmt.Errorf("%w: on %s, %s picks %s. Nothing is wiped: make it pick one in %s/%s, or run %s without --yes and pick the disk",
-			errInstallDisk, w.name(), expr, picks, b.w.Path(), installFile, b.again())
+		showDisks(disks)
+
+		return fmt.Errorf("%w. %s %s on %s, and nothing is wiped. Change it in %s/%s, or run %s without --yes and pick the disk",
+			errInstallDisk, found, expr, w.name(), b.w.Path(), installFile, b.again())
 	}
 
-	if len(matched) != 1 {
-		warnf("its install selector, %s, picks %s", expr, picks)
+	if len(matched) != 1 && expr != scaffold.DefaultInstallDisk {
+		warnf("%s the install selector, %s", found, expr)
 	}
 
 	options := make([]choice, len(disks))

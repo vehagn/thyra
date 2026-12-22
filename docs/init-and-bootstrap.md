@@ -49,59 +49,59 @@ flowchart TD
   keysq --> known{Machines in machines/?}
   known -- none --> aside
   known -- "yes: they may still run the cluster" --> sure[/Start over? y/N<br/>it wipes no machine; thyra node reset does,<br/>while thyra still knows it/]
-  sure -- no --> errsure[[error: everything is as it was]]
+  sure -- no --> errsure[[stopped, and nothing has changed]]
   sure -- yes --> aside
   aside[stop zot, and move what is here to .thyra.reset-time/:<br/>.thyra/ but for the keys, machineconfig/, bootstrap/,<br/>and what init wrote for Flux] --> ctx
 
   ctx{.thyra/context.yaml?}
   ctx -- "yes: kept<br/>(--thyra-url, ... warned as changing nothing)" --> new
-  ctx -- no --> url[/Where machines reach Thyra<br/>default https://this machine:8443/]
+  ctx -- no --> url[/Which address can the machines reach Thyra at?<br/>default https://this machine:8443/]
   url -- "not https://host:port" --> url
   url --> wctx[write .thyra/context.yaml,<br/>git-ignore .thyra/]
   wctx --> new
 
   new{A new cluster?}
   new -- "no: its settings were kept<br/>(--name, --zot, ... warned as changing nothing)" --> sec
-  new -- yes --> name[/The cluster's name<br/>default: the folder's/]
+  new -- yes --> name[/What should the cluster be called?<br/>default: the folder's name/]
   name -- "not a-z, 0-9, -" --> name
   name --> dist[/Which distribution? 1. heimdallos default, 2. talos<br/>a number or a name; heimdallos: its own version and extensions release/]
   dist -- "neither" --> dist
   dist --> cni[/Which CNI? 1. cilium default, 2. flannel<br/>cilium: bootstrap/ installs it, no kube-proxy/]
-  cni --> addr[/How do the machines get their addresses? 1. dhcp default, 2. static<br/>static: bootstrap asks each one before it installs/]
+  cni --> addr[/How should the machines get their addresses? 1. dhcp default, 2. static<br/>static: bootstrap asks each one before it installs/]
   addr --> adv1{--advanced?}
   adv1 -- no --> sb
   adv1 -- yes --> advv[/Talos version, extensions release HeimdallOS,<br/>Kubernetes version, 1. amd64 or 2. arm64<br/>versions with or without v/]
   advv -- "not a release" --> advv
-  advv --> sb[/Secure Boot with your own keys? y/N/]
+  advv --> sb[/Use Secure Boot with your own keys? y/N/]
   sb --> pqcv{Talos 1.15 or later,<br/>and no Talos bundle yet?}
   pqcv -- no --> hasz
-  pqcv -- yes --> pqq[/A post-quantum Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
+  pqcv -- yes --> pqq[/Use post-quantum certificates for the Talos API? Y/n<br/>its CA and certificates ML-DSA-65/]
   pqq --> hasz{zot in .thyra,<br/>or --zot?}
   hasz -- yes --> inst
-  hasz -- no --> zq[/Run a registry cache, zot?<br/>default: yes with Secure Boot or HeimdallOS/]
+  hasz -- no --> zq[/Run a registry cache, zot, for the machines?<br/>default: yes with Secure Boot or HeimdallOS/]
   zq -- no --> inst
-  zq -- yes --> zw[/Where the machines reach it:<br/>here, or host:port/]
+  zq -- yes --> zw[/Where should it run?<br/>here, or host:port/]
   zw -- bad host or port --> zw
   zw --> inst
 
   inst{Secure Boot or HeimdallOS,<br/>and no --installer?}
   inst -- no --> instset
-  inst -- yes --> repo[/Installer repository, no tag<br/>default zot/talos/installer with a cache,<br/>zot/heimdallos/installer for HeimdallOS/]
+  inst -- yes --> repo[/Which repository should the installer go to? no tag<br/>default zot/talos/installer with a cache,<br/>zot/heimdallos/installer for HeimdallOS/]
   repo -- "a tag, a scheme, not a repository" --> repo
   repo --> instset
 
   instset{Which installer?}
   instset -- "none: the Image Factory's" --> flux
   instset -- "in zot" --> inzot[thyra pushes with zot's admin login,<br/>the machines pull with theirs] --> flux
-  instset -- "another registry" --> priv[/Is it private? Login for the machines?/]
-  priv -- yes --> login[/User and read-only token<br/>.thyra/registry-auth.yaml/] --> pushchk
+  instset -- "another registry" --> priv[/Is that repository private?/]
+  priv -- yes --> login[/The machines' user name and read-only token<br/>.thyra/registry-auth.yaml/] --> pushchk
   priv -- no --> pushchk[check that you can push;<br/>warn if not]
   pushchk --> flux
 
   flux{Is the repository's<br/>remote URL known?}
   flux -- no --> tq
-  flux -- yes --> fq[/Flux Operator and a FluxInstance? y/N/]
-  fq --> tq[/tuppr for Talos and Kubernetes upgrades? Y/n/]
+  flux -- yes --> fq[/Add the Flux Operator and a FluxInstance? y/N/]
+  fq --> tq[/Let tuppr upgrade Talos and Kubernetes? Y/n/]
   tq --> adv2{--advanced?}
   adv2 -- no --> write
   adv2 -- yes --> advm[/NTP servers, comma-separated<br/>Install disk: 1. pick it from each machine's own disks,<br/>once bootstrap has read them default, 2. a Talos CEL disk selector<br/>Control planes run workloads? Y/n<br/>CA key type: 1. ecdsa-p384, 2. ecdsa-p256, if no CA yet/]
@@ -131,7 +131,7 @@ flowchart TD
   nodes -- "not 1 to 64, or a bad or repeated name" --> nodes
   nodes --> rolec{New machines, fewer than 3 control<br/>planes, and more than one machine in all?}
   rolec -- "no: the lone machine is a control plane,<br/>a fourth or later one a worker" --> roles
-  rolec -- yes --> roleq[/Control planes in all, counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
+  rolec -- yes --> roleq[/How many control planes in total? counting machines you add later<br/>--controlplanes; default 3 from three machines on, else 1/]
   roleq -- "even, or fewer than there are" --> roleq
   roleq --> roles[say each new machine's role:<br/>it keeps it until it is reinstalled]
   roles --> try[render a config for each new machine]
@@ -167,7 +167,7 @@ flowchart TD
   meet --> hw[read each machine's hardware over its Talos API and show it:<br/>system, CPU, memory, Secure Boot, disks and what is on them, network ports]
   hw --> dk{Does its install selector<br/>pick exactly one disk?}
   dk -- yes --> lk
-  dk -- "no, with --yes" --> errdk[[error: every disk as it was]]
+  dk -- "no, with --yes" --> errdk[[error: no disk has been touched]]
   dk -- no --> dkp[/Install on which disk? a number<br/>selector by model, else bus path, into common/install.yaml;<br/>into its Machine where it differs from the others/]
   dkp --> lk
   lk{common/links.yaml?}
@@ -190,7 +190,7 @@ flowchart TD
   sta --> wipe
   st -- no --> wipe[/the disks Talos wipes, one line for each machine:<br/>Wipe them? y/N/p; --yes: yes/]
   wipe -- p --> again[/each machine's disk again, by number/] --> wipe
-  wipe -- no --> stopw[[stop: every disk as it was;<br/>a rerun goes on with the machines]]
+  wipe -- no --> stopw[[stop: no disk has been touched;<br/>a rerun goes on with the machines]]
   wipe -- yes --> add[machines/name.yaml for each, with its role and all of that;<br/>endpoint = the first control plane;<br/>commit; push? as above]
   add --> own
   own{Your own installer?}

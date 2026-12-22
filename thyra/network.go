@@ -138,10 +138,10 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 
 	where := ""
 	if l.link != "" {
-		where = fmt.Sprintf(" (on %s, %s)", orDefault(l.alias, l.link), l.mac)
+		where = fmt.Sprintf(" (On %s, with prefix length)", orDefault(l.alias, l.link))
 	}
 
-	answer, err := p.askValid(fmt.Sprintf("Static address for %s%s, with its prefix length", name, where), prefixString(s.address), checkHostPrefix)
+	answer, err := p.askValid(fmt.Sprintf("Which address should %s have?%s", name, where), prefixString(s.address), checkHostPrefix)
 	if err != nil {
 		return s, err
 	}
@@ -152,7 +152,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		s.gateway = firstHost(s.address)
 	}
 
-	if answer, err = p.askValid("Its gateway", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
+	if answer, err = p.askValid("Gateway", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) }); err != nil {
 		return s, err
 	}
 
@@ -163,7 +163,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		dns[i] = a.String()
 	}
 
-	if answer, err = p.askValid("Its DNS servers (comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
+	if answer, err = p.askValid("DNS servers (comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
 		return s, err
 	}
 

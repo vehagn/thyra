@@ -157,7 +157,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 			return nil, err
 		}
 
-		infof("%s is in %s, but isn't installed: it is asked about like a new machine, and keeps what is settled there", m.Name, b.machinePath(m.Name))
+		infof("%s is in %s, but isn't installed. It is set up like a new machine, with the settings it has there", m.Name, b.machinePath(m.Name))
 
 		if !named {
 			names = append(names, m.Name)
@@ -296,12 +296,12 @@ func (b *bootstrapper) resume() error {
 		names[i] = w.name()
 	}
 
-	ok, err := b.p.yesNo(fmt.Sprintf("From an earlier run, waiting for their install disk to be settled: %s. Go on with them?", strings.Join(names, ", ")), true)
+	ok, err := b.p.yesNo(fmt.Sprintf("Go on with %s from the last run? (Booted, but not installed yet)", strings.Join(names, ", ")), true)
 	if err != nil || ok {
 		return err
 	}
 
-	hintf("switch them off and on, and they ask for a config again")
+	hintf("Turn them off and on, and Thyra finds them again")
 
 	for _, w := range open {
 		if err := b.turnAway(w); err != nil {
@@ -478,7 +478,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 	}
 
 	for _, w := range machines {
-		err := poll(ctx, w.name()+" answers from its boot medium", b.o.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+		err := poll(ctx, w.name()+" answers", b.o.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
 			if err := b.answer(); err != nil {
 				return false, err
 			}
@@ -493,8 +493,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 			return true, nil
 		})
 		if err != nil {
-			return fmt.Errorf("%w (%s runs it again, and %s goes on waiting; switched off and on, it asks for a config again)",
-				err, code(b.again()), w.name())
+			return fmt.Errorf("%w. Run %s again to go on with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
 		}
 	}
 
@@ -544,7 +543,7 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 			if st.Phase == runtimeres.UnattendedInstallPhaseFailed && st.Error != failure {
 				failure = st.Error
 				warnf("%s couldn't install: %s", m.Name, failure)
-				hintf("Talos goes on trying if it hasn't touched the disk yet. Otherwise switch the machine off and on")
+				hintf("Talos tries again by itself if it hasn't touched the disk yet. If not, turn the machine off and on")
 			}
 
 			return st.Phase == runtimeres.UnattendedInstallPhaseInstalled, errors.New(st.Phase.String() + prefixed(": ", st.Error))
@@ -609,7 +608,7 @@ func (b *bootstrapper) handOver(ctx context.Context) {
 			if w.notGiven = b.apply(ctx, w.keys, w.doc.Spec.Address, config); w.notGiven == nil {
 				w.given = true
 
-				okf("%s has its config, and installs", w.name())
+				okf("%s has its config and is installing", w.name())
 			}
 		})
 	}

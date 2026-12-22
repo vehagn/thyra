@@ -97,15 +97,15 @@ func TestSettleRoles(t *testing.T) {
 		want     map[string]string
 		says     string
 	}{
-		{"one machine", nil, "a", 0, "", map[string]string{"a": cp}, "a is a control plane"},
-		{"three", nil, "a,b,c", 0, "\n", map[string]string{"a": cp, "b": cp, "c": cp}, "a, b, c are control planes"},
-		{"three, one control plane", nil, "a,b,c", 0, "1\n", map[string]string{"a": cp, "b": worker, "c": worker}, "b, c are workers"},
-		{"a second one", map[string]string{"a": cp}, "b", 0, "\n", map[string]string{"b": worker}, "b is a worker"},
+		{"one machine", nil, "a", 0, "", map[string]string{"a": cp}, "a will be a control plane"},
+		{"three", nil, "a,b,c", 0, "\n", map[string]string{"a": cp, "b": cp, "c": cp}, "a, b, c will be control planes"},
+		{"three, one control plane", nil, "a,b,c", 0, "1\n", map[string]string{"a": cp, "b": worker, "c": worker}, "b, c will be workers"},
+		{"a second one", map[string]string{"a": cp}, "b", 0, "\n", map[string]string{"b": worker}, "b will be a worker"},
 		{"a second of three to come", map[string]string{"a": cp}, "b", 0, "2\n3\n", map[string]string{"b": cp}, "add a third soon"},
-		{"the third", map[string]string{"a": cp, "b": cp}, "c", 0, "\n", map[string]string{"c": cp}, "c is a control plane"},
-		{"enough already", map[string]string{"a": cp, "b": cp, "c": cp}, "d", 0, "", map[string]string{"d": worker}, "d is a worker"},
-		{"two by flag", nil, "a,b", 2, "", map[string]string{"a": cp, "b": cp}, "2 control planes stop when either does"},
-		{"one in git, one new", map[string]string{"a": cp}, "a,b", 1, "", map[string]string{"b": worker}, "b is a worker"},
+		{"the third", map[string]string{"a": cp, "b": cp}, "c", 0, "\n", map[string]string{"c": cp}, "c will be a control plane"},
+		{"enough already", map[string]string{"a": cp, "b": cp, "c": cp}, "d", 0, "", map[string]string{"d": worker}, "d will be a worker"},
+		{"two by flag", nil, "a,b", 2, "", map[string]string{"a": cp, "b": cp}, "the cluster stops when one of them does"},
+		{"one in git, one new", map[string]string{"a": cp}, "a,b", 1, "", map[string]string{"b": worker}, "b will be a worker"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			out := captureUI(t)

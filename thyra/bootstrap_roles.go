@@ -26,9 +26,9 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 		have[i] = m.Name
 	}
 
-	question, def := "How many machines, or their names (comma-separated)", "1"
+	question, def := "How many machines? (Or their names, comma-separated)", "1"
 	if len(have) > 0 {
-		question, def = "How many more machines, or their names (comma-separated)", "0"
+		question, def = "How many more machines? (Or their names, comma-separated)", "0"
 	}
 
 	read := func(s string) ([]string, error) {
@@ -116,12 +116,12 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	// A lone machine is a control plane, and three are enough: between those is a choice.
 	if b.o.controlPlanes == 0 && have < 3 && machines+len(added) > 1 {
-		hintf("control planes run etcd, which goes on while most of them do: 3 survive losing one, 1 none.")
-		hintf("A machine keeps its role until it is reinstalled; the ones that aren't control planes are workers.")
+		hintf("Control planes run etcd, which needs most of them to be up: with 3 you can lose one, with 1 none.")
+		hintf("The other machines become workers. A machine keeps its role until it is reinstalled")
 
 		def := have + newControlPlanes(have, machines, len(added), 0)
 
-		answer, err := b.p.askValid("Control planes in all, counting machines you add later", strconv.Itoa(def), func(s string) error {
+		answer, err := b.p.askValid("How many control planes in total? (Count the machines you will add later, too)", strconv.Itoa(def), func(s string) error {
 			return checkControlPlanes(s, have)
 		})
 		if err != nil {
@@ -146,9 +146,9 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	switch total := have + add; {
 	case total == 2:
-		warnf("2 control planes stop when either does, which is worse than 1: add a third soon")
+		warnf("With 2 control planes, the cluster stops when one of them does. That is worse than having 1: add a third soon")
 	case total%2 == 0:
-		warnf("%d control planes survive losing %d, as %d do: an odd number is better", total, (total-1)/2, total-1)
+		warnf("With %d control planes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
 	}
 
 	return nil
@@ -158,9 +158,9 @@ func sayRole(names []string, one, many string) {
 	switch len(names) {
 	case 0:
 	case 1:
-		okf("%s is %s", ui.style(styleBold, names[0]), one)
+		okf("%s will be %s", ui.style(styleBold, names[0]), one)
 	default:
-		okf("%s are %s", ui.style(styleBold, strings.Join(names, ", ")), many)
+		okf("%s will be %s", ui.style(styleBold, strings.Join(names, ", ")), many)
 	}
 }
 
@@ -173,11 +173,11 @@ func checkControlPlanes(s string, have int) error {
 	case err != nil || n < 1:
 		return errors.New("want a number: 1, 3 or 5")
 	case n < have:
-		return fmt.Errorf("there are %d already, and a control plane becomes a worker only by a reinstall", have)
+		return fmt.Errorf("there are %d already, and a control plane only becomes a worker when it is reinstalled", have)
 	case n == 2:
-		return errors.New("2 control planes stop when either does, which is worse than 1: 1 or 3")
+		return errors.New("with 2 control planes, the cluster stops when one of them does: choose 1 or 3")
 	case n%2 == 0:
-		return fmt.Errorf("%d control planes survive losing %d, as %d do: %d or %d", n, (n-1)/2, n-1, n-1, n+1)
+		return fmt.Errorf("with %d control planes you can lose %d, the same as with %d: choose %d or %d", n, (n-1)/2, n-1, n-1, n+1)
 	}
 
 	return nil

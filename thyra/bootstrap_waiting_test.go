@@ -75,7 +75,7 @@ func TestBootstrapGoesOnWithWaitingMachines(t *testing.T) {
 	names := []string{"node-1", "node-2"}
 
 	_, err := l.run(names, commitCluster, theKingston, fromTheList, nameCeph, nameLAN, everyExtension, noWatchdog, "n")
-	if err == nil || !strings.Contains(err.Error(), "every disk as it was") {
+	if err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
 		t.Fatalf("err %v", err)
 	}
 
@@ -189,7 +189,7 @@ func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
 	m.dhcp = "192.0.2.150" // its lease is another one now
 	l.restart(m)
 
-	if _, err := l.run(nil, theKingston, noExtension, noWatchdog, "n"); err == nil || !strings.Contains(err.Error(), "every disk as it was") {
+	if _, err := l.run(nil, theKingston, noExtension, noWatchdog, "n"); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
 		t.Fatalf("without a yes: %v", err)
 	}
 

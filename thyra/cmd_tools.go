@@ -389,7 +389,7 @@ func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 	have, err := os.ReadFile(path + ".inputs")
 	if errors.Is(err, os.ErrNotExist) {
 		// Built before thyra noted its inputs: kept, as it may well be on a boot medium.
-		hintf("%s was built by an older thyra, which noted nothing to check it by: delete it if Thyra's URL, CA, the token or the keys changed since", filepath.Base(path))
+		hintf("%s is from an older Thyra, so it can't be checked. Delete it if Thyra's URL, the CA, the token or the keys have changed since", filepath.Base(path))
 
 		return true, nil
 	}
@@ -411,7 +411,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		out = isoPath(w, name, spec.Talos.Version)
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("building %s's boot ISO", name))
+	file, err := runImager(ctx, b, fmt.Sprintf("Building %s's boot ISO", name))
 	if err != nil {
 		return "", err
 	}
@@ -429,12 +429,12 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	os.RemoveAll(b.Out)
-	item(out, "fetches its config from "+enrolURL)
-	hintf("it holds %s's token: keep it to yourself", name)
+	item(out, "gets its config from "+enrolURL)
+	hintf("It contains %s's token, so keep it to yourself", name)
 
 	if spec.Talos.SecureBoot {
 		sid, _ := spec.Talos.SchematicID()
-		hintf("Secure Boot: it enrols our keys while the firmware is in setup mode. Machines install %s",
+		hintf("Secure Boot: it enrols your keys if the firmware is in setup mode. The machines install %s",
 			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.Talos.Version}))
 	}
 
@@ -534,7 +534,7 @@ func cmdCA(args []string) error {
 	}
 
 	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && *keyType != "" && have != kt {
-		warnf("--key-type changed nothing: the CA in .thyra/ca has an %s key, and boot media trust it", have)
+		warnf("Ignored --key-type: the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
 	}
 
 	if err := keys.PrivateCA(w.File(workspace.CADir), kt, names...); err != nil {
@@ -690,7 +690,7 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 		b.Output = os.Stderr
 	}
 
-	s := begin("%s %s", what, ui.style(styleDim, "(the imager, "+b.Image()+", is pulled the first time)"))
+	s := begin("%s %s", what, ui.style(styleDim, "(the first time it also pulls "+b.Image()+")"))
 
 	file, err := b.Run(ctx)
 	if err != nil {

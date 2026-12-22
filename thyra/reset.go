@@ -88,7 +88,7 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		return err
 	}
 
-	question, keep := "Keep these settings, or start over", choice{"keep", "go on with them (to change one, stop with Ctrl-C and edit its file)"}
+	question, keep := "Keep these settings, or start over?", choice{"keep", "go on with these settings (to change one, press Ctrl-C and edit its file)"}
 
 	inv, broken := render.LoadInventory(w.ClusterDir())
 
@@ -99,11 +99,11 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		return broken
 	default:
 		warnf("%v", broken)
-		question, keep = "Stop here, or start over", choice{"stop", "to mend that first"}
+		question, keep = "Stop here, or start over?", choice{"stop", "to fix that first"}
 	}
 
 	pick, err := p.choose(question, []choice{
-		keep, {"restart", "answer every question again; what is here moves aside, and you are asked whether the keys stay"},
+		keep, {"restart", "answer all the questions again. The old files are moved aside, and you can keep the keys"},
 	}, keep.name)
 	if err != nil {
 		return err
@@ -165,13 +165,13 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 	}
 
 	aside := workspace.DirName + ".reset-" + time.Now().Format("20060102-150405")
-	infof("these move to %s/, which git ignores: %s", aside, what)
+	infof("These files will be moved to %s/, which git ignores: %s", aside, what)
 
 	machines := enrolledMachines(w)
 	forgets := len(machines) > 0 && (r.documents || !keep)
 
 	if forgets {
-		warnf("%s may still run this cluster. Starting over leaves a machine as it is, and forgets it", strings.Join(machines, ", "))
+		warnf("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
 
 		if w.Has(workspace.SecretsBundle) {
 			name := "<name>"
@@ -179,7 +179,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 				name = machines[0]
 			}
 
-			hintf("to use one again, wipe it first, while thyra still knows it: %s", code("thyra node reset "+name+" --graceful=false --reboot"))
+			hintf("To use a machine again, wipe it first, while Thyra still knows it: %s", code("thyra node reset "+name+" --graceful=false --reboot"))
 		}
 	}
 
@@ -190,7 +190,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 		}
 
 		if !ok {
-			return errors.New("not started over: everything is as it was")
+			return errors.New("stopped, and nothing has changed")
 		}
 	}
 
@@ -205,7 +205,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 		return err
 	}
 
-	okf("%s/ has what was here; delete it once you are sure", aside)
+	okf("The old files are in %s/. Delete it once you don't need them any more", aside)
 
 	// They run from their boot media with keys that nothing here has any more.
 	if waiting, _ := os.ReadDir(filepath.Join(w.Root, aside, workspace.DirName, workspace.WaitingDir)); len(waiting) > 0 {
@@ -214,7 +214,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 			names[i] = d.Name()
 		}
 
-		hintf("%s waited for an install disk: switched off and on, a machine asks for a config again", strings.Join(names, ", "))
+		hintf("Booted, but not installed yet: %s. Turn them off and on, and Thyra finds them again", strings.Join(names, ", "))
 	}
 
 	return nil
@@ -229,9 +229,9 @@ func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
 	var lost []string
 
 	for _, k := range [][2]string{
-		{workspace.SecretsBundle, "Talos secrets: a cluster that runs with the old ones is out of reach, for thyra, talosctl and kubectl. Its machines can only be wiped from their boot media, and installed again"},
-		{workspace.SecureBootDir, "Secure Boot keys: a machine whose firmware has the old ones enrolled boots nothing signed with new ones, until you enrol those there"},
-		{workspace.NodesDir, "private CA and tokens: boot media written so far stop working. They are built again, and you flash them again"},
+		{workspace.SecretsBundle, "The cluster's keys: you can't reach a cluster that has the old ones any more, only wipe it from the boot media"},
+		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there"},
+		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working. Thyra builds new ISOs for you to write"},
 	} {
 		if w.Has(k[0]) {
 			lost = append(lost, k[1])
@@ -242,7 +242,7 @@ func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
 		return true, nil
 	}
 
-	warnf("what new keys mean:")
+	warnf("If you replace the keys:")
 
 	for _, l := range lost {
 		say("     · %s", l)
@@ -336,12 +336,12 @@ func stopZot(w *workspace.Workspace) {
 	}
 
 	if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
-		warnf("zot (container %s) still runs: %v %s", name, err, strings.TrimSpace(string(out)))
+		warnf("Couldn't stop zot (container %s): %v %s", name, err, strings.TrimSpace(string(out)))
 
 		return
 	}
 
-	okf("stopped zot (container %s)", name)
+	okf("Stopped zot (container %s)", name)
 }
 
 // ignoreResets keeps the folders reset moves .thyra/ to out of git.

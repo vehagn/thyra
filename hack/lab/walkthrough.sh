@@ -105,7 +105,7 @@ reply() {
       answer=none ;;
     "What should this port be called?"*"[lan]"*) ;;
     "What should this port be called?"*) answer=storage ;;
-    "Keep these settings"* | "Commit it?"* | "Static address for "* | "Its "*) ;;
+    "Keep these settings"* | "Commit it?"* | "Which address should "* | "Gateway"* | "DNS servers"*) ;;
     "Push "* | "Wipe them?"*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.
@@ -123,7 +123,7 @@ machine() { lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | se
 pull() {
   local state=on ip
   [ "$1" = in ] || state=off
-  ip=$(sed -n 's/.*node-1 asked: .* seen from \([0-9.]*\).*/\1/p' "$WALK_DIR/bootstrap.log")
+  ip=$(sed -n 's/.*Found node-1 at \([0-9.]*\).*/\1/p' "$WALK_DIR/bootstrap.log")
   # shellcheck disable=SC2016 # Perl's own variables
   lab_sudo perl -MIO::Socket::UNIX -e 'my $m = IO::Socket::UNIX->new(shift) or die "$!\n";
     print $m "@ARGV\n"; $m->shutdown(1); my @said = <$m>; die @said if grep { /^Error/ } @said' \
@@ -357,7 +357,7 @@ settled bootstrap "${names[@]}"
 served "$first"
 # What came of the questions.
 said() { grep -q "$1" "$WALK_DIR/bootstrap.log" || die "thyra bootstrap didn't say '$1'"; }
-said "none of its disks"
+said "Install on which disk?"
 said "at switch.example.com (Ethernet test port)"
 if [ "$WALK_CABLE" = net0 ]; then said "node-1 answers again. It reaches Thyra by"; else said "has lost its cable"; fi
 grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || die "common/install.yaml doesn't pick the disk that was asked about"
@@ -384,7 +384,7 @@ done
 if [ "$WALK_ADDRESSES" = static ]; then
   # Static addresses: each lease was read from Talos while the machine waited (no guess), and
   # each Machine names its link by MAC, with the address, gateway and DNS.
-  ! grep -q "couldn't read .*'s network" "$WALK_DIR"/{bootstrap,add}.log || die "Thyra couldn't read a waiting machine's lease"
+  ! grep -q "Couldn't read .*'s network" "$WALK_DIR"/{bootstrap,add}.log || die "Thyra couldn't read a waiting machine's lease"
   for f in "$machines"/*.yaml; do
     [ "$(yq '[.spec.patches[] | select(.kind == "LinkConfig" and .name == "lan")] | length' "$f")" = 1 ] \
       && [ "$(yq '.spec.patches[] | select(.kind == "LinkConfig") | .routes[0].gateway' "$f")" = "$LAB_GATEWAY" ] \

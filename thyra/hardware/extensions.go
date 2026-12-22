@@ -69,9 +69,9 @@ func (r *Report) Hints() []Hint {
 
 	switch r.CPU.Vendor {
 	case "GenuineIntel":
-		add("siderolabs/intel-ucode", "an Intel CPU: microcode updates")
+		add("siderolabs/intel-ucode", "the Intel CPU's microcode")
 	case "AuthenticAMD":
-		add("siderolabs/amd-ucode", "an AMD CPU: microcode updates")
+		add("siderolabs/amd-ucode", "the AMD CPU's microcode")
 	}
 
 	for _, p := range r.PCI {
@@ -86,7 +86,7 @@ func (r *Report) Hints() []Hint {
 
 		if exts, ok := driverExtensions[p.Driver]; ok {
 			for _, e := range exts {
-				add(e, p.Address+" "+what+" (driver "+p.Driver+")")
+				add(e, what+", at "+p.Address)
 			}
 
 			continue
@@ -94,7 +94,7 @@ func (r *Report) Hints() []Hint {
 
 		if v, ok := vendorExtensions[p.VendorID]; ok && p.Driver == "" && strings.HasPrefix(p.ClassID, v.class) {
 			for _, e := range v.ext {
-				add(e, p.Address+" "+what+": "+v.what)
+				add(e, v.what+", at "+p.Address)
 			}
 		}
 	}
@@ -102,7 +102,7 @@ func (r *Report) Hints() []Hint {
 	// A NIC's driver shows on its link too, also where the PCI list lacks it.
 	for _, l := range r.Links {
 		for _, e := range driverExtensions[l.Driver] {
-			add(e, l.Name+" "+strings.TrimSpace(l.Vendor+" "+l.Product)+" (driver "+l.Driver+")")
+			add(e, "network port "+l.Name+", with driver "+l.Driver)
 		}
 	}
 

@@ -61,7 +61,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 	}
 
 	section("Hardware")
-	hintf("the machines run from their boot media, and wait with their disks untouched until you say where they install")
+	hintf("The machines run from their boot media for now. No disk is touched until you have picked the one to install on")
 
 	if err := b.meet(ctx, machines); err != nil {
 		return err
@@ -91,14 +91,9 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 	return nil
 }
 
+// showHardware shows a machine's hardware but for its disks, which pickInstallDisk lists.
 func showHardware(hw *machineHardware) {
 	r := hw.report
-
-	row := func(k, v string) {
-		if v != "" {
-			say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-11s", k)), v)
-		}
-	}
 
 	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+orDefault(prefixed(", BIOS ", r.System.BIOS.Version), "")))
 
@@ -110,15 +105,12 @@ func showHardware(hw *machineHardware) {
 	row("CPU", cpu)
 
 	if r.Memory.Total != "" {
-		row("memory", fmt.Sprintf("%s in %d module(s)", r.Memory.Total, len(r.Memory.Modules)))
+		n := len(r.Memory.Modules)
+		row("memory", fmt.Sprintf("%s in %d %s", r.Memory.Total, n, plural(n, "module", "modules")))
 	}
 
 	if sb := r.Firmware.SecureBoot; sb != nil {
 		row("Secure Boot", map[bool]string{true: "on", false: "off"}[*sb])
-	}
-
-	for i, d := range r.Disks {
-		row(map[bool]string{true: "disks", false: ""}[i == 0], fmt.Sprintf("%d. %s", i+1, hardware.DescribeDisk(d)))
 	}
 
 	for i, l := range r.Links {
@@ -126,7 +118,19 @@ func showHardware(hw *machineHardware) {
 	}
 
 	for _, n := range r.Notes {
-		hintf("couldn't read %s", n)
+		hintf("Couldn't read %s", n)
+	}
+}
+
+func showDisks(disks []hardware.Disk) {
+	for i, d := range disks {
+		row(map[bool]string{true: "disks", false: ""}[i == 0], hardware.DescribeDisk(d))
+	}
+}
+
+func row(k, v string) {
+	if v != "" {
+		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-11s", k)), v)
 	}
 }
 
@@ -142,7 +146,7 @@ func prefixed(p, s string) string {
 // and asks for a yes. Without one every disk stays as it is.
 func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 	for {
-		section("Talos wipes these disks and installs on them")
+		section("These disks will be wiped, and Talos installed on them")
 
 		for _, w := range machines {
 			expr, matched, err := b.installDisks(w)
@@ -151,10 +155,10 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			}
 
 			if len(matched) != 1 {
-				return fmt.Errorf("%w: on %s, %s picks %d", errInstallDisk, w.name(), expr, len(matched))
+				return fmt.Errorf("%w: on %s, %s matches %d", errInstallDisk, w.name(), expr, len(matched))
 			}
 
-			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, w.doc.Spec.Role))
+			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, roleWords(w.doc.Spec.Role)))
 		}
 
 		if b.p.yes {
@@ -171,7 +175,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 		case answer == "y":
 			return nil
 		case answer == "n":
-			return errors.New("stopped, with every disk as it was. The machines go on waiting: " + b.again() + " again goes on with them")
+			return errors.New("stopped. No disk has been touched, and the machines go on waiting: run " + b.again() + " again to go on")
 		}
 
 		// None is settled now, so the first pick can go into common/install.yaml again.
@@ -192,7 +196,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 // writeMachines writes a Machine for each, with all that is settled, sets the endpoint to
 // the first control plane's address if there is none, and commits.
 func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
-	section("Machines in %s/machines", b.w.Path())
+	section("Config in %s/", b.w.Path())
 
 	docs, names := make([]*v1alpha1.Machine, len(machines)), make([]string, len(machines))
 
@@ -219,7 +223,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 				return err
 			}
 
-			item(render.ClusterFile, "endpoint "+endpoint+" (the first control plane; put a VIP here later)")
+			item(render.ClusterFile, "endpoint "+endpoint+", the first control plane")
 		}
 	}
 
@@ -234,7 +238,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 			return err
 		}
 
-		item(file, fmt.Sprintf("%s at %s", d.Spec.Role, d.Spec.Address))
+		item(file, fmt.Sprintf("%s at %s", roleWords(d.Spec.Role), d.Spec.Address))
 	}
 
 	if err := b.commitAndPush("enrol " + strings.Join(names, ", ")); err != nil {
@@ -286,14 +290,19 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	section("System extensions")
-	hintf("the hardware wants these, which the schematic in cluster.yaml lacks:")
+	say("     Based on the detected hardware, we suggest adding these system extensions:")
 
 	for _, e := range order {
-		say("     %s  %s", e, ui.style(styleDim, "("+strings.Join(who[e], ", ")+": "+why[e]+")"))
+		of := ""
+		if len(machines) > 1 {
+			of = " (" + strings.Join(who[e], ", ") + ")"
+		}
+
+		say("     · %s  %s", ui.style(styleBold, e), ui.style(styleDim, "for "+why[e]+of))
 	}
 
 	if !b.p.interactive() {
-		hintf("thyra talos extensions add <name> adds one for every machine, with --machine <name> for one")
+		hintf("Add one with %s (for one machine only: --machine <name>)", code("thyra talos extensions add <name>"))
 
 		return nil
 	}
@@ -307,7 +316,12 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	if len(every) > 0 {
-		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for every machine (cluster.yaml)?", strings.Join(every, ", ")), true)
+		them := strings.Join(every, ", ")
+		if len(every) == len(order) {
+			them = plural(len(every), "it", "them")
+		}
+
+		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for every machine?", them), true)
 		if err != nil {
 			return err
 		}
@@ -339,7 +353,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 			continue
 		}
 
-		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s alone? It gets an installer of its own", strings.Join(own, ", "), w.name()), true)
+		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name()), true)
 		if err != nil {
 			return err
 		}
@@ -396,6 +410,14 @@ timeout: 1m
 	item(filepath.Join(b.w.Path(), watchdogFile), "wdat_wdt, iTCO_wdt, /dev/watchdog0, 1m")
 
 	return nil
+}
+
+func roleWords(role string) string {
+	if role == v1alpha1.RoleControlPlane {
+		return "control plane"
+	}
+
+	return role
 }
 
 func sortedKeys[V any](m map[string]V) []string {

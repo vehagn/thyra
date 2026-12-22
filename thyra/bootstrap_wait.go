@@ -31,7 +31,7 @@ var errStop = errors.New("giving up")
 func poll(ctx context.Context, what string, timeout, interval time.Duration, check func(context.Context) (bool, error)) error {
 	deadline := time.Now().Add(timeout)
 	last := ""
-	s := begin("%s %s", ui.style(styleDim, "waiting:"), what)
+	s := begin("%s %s", ui.style(styleDim, "Waiting:"), what)
 
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -52,13 +52,13 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 
 		if err != nil && err.Error() != last {
 			last = err.Error()
-			s.update("%s %s %s", ui.style(styleDim, "waiting:"), what, ui.style(styleDim, "("+truncate(last, 60)+")"))
+			s.update("%s %s %s", ui.style(styleDim, "Waiting:"), what, ui.style(styleDim, "("+truncate(last, 60)+")"))
 		}
 
 		if time.Now().After(deadline) {
 			s.fail("%s", what)
 
-			return fmt.Errorf("gave up waiting for %s after %s: %s", what, timeout, orDefault(last, "not yet"))
+			return fmt.Errorf("gave up after %s, waiting for this: %s (%s)", shortly(timeout), what, orDefault(last, "not yet"))
 		}
 
 		select {
@@ -86,12 +86,12 @@ func adminKube(bundle *secrets.Bundle, inv *render.Inventory) (kubernetes.Interf
 // waitNodes waits until Kubernetes answers and has a node for each machine named: a Ready
 // one, if ready.
 func waitNodes(ctx context.Context, kube kubernetes.Interface, machines []string, ready bool, timeout time.Duration) error {
-	what := "in Kubernetes: "
+	what := plural(len(machines), "has", "have") + " joined Kubernetes"
 	if ready {
-		what = "Ready in Kubernetes: "
+		what = plural(len(machines), "is", "are") + " Ready in Kubernetes"
 	}
 
-	return poll(ctx, what+strings.Join(machines, ", "), timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+	return poll(ctx, strings.Join(machines, ", ")+" "+what, timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
 		nodes, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 		if err != nil {
 			return false, err

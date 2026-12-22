@@ -16,14 +16,14 @@ func askAdvancedVersions(p *prompter, o *bootstrapOptions) error {
 		return nil
 	}
 
-	hintf("advanced: Enter keeps the default in [ ]")
+	hintf("Advanced questions. Enter takes the value in brackets")
 
 	var err error
 
 	d := distro.MustGet(o.distribution)
 
 	if !o.set["talos-version"] {
-		if o.talosVersion, err = p.askValid(d.Title+" version", o.talosVersion, checkVersion); err != nil {
+		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkVersion); err != nil {
 			return err
 		}
 
@@ -31,9 +31,9 @@ func askAdvancedVersions(p *prompter, o *bootstrapOptions) error {
 	}
 
 	if o.distribution == distro.HeimdallOS && !o.set["extensions-version"] {
-		hintf("its official extensions come from a siderolabs/extensions release built for its kernel")
+		hintf("System extensions come from the siderolabs/extensions release that fits its kernel")
 
-		if o.extensions, err = p.askValid("siderolabs/extensions release", o.extensions, checkVersion); err != nil {
+		if o.extensions, err = p.askValid("Which siderolabs/extensions release?", o.extensions, checkVersion); err != nil {
 			return err
 		}
 
@@ -41,7 +41,7 @@ func askAdvancedVersions(p *prompter, o *bootstrapOptions) error {
 	}
 
 	if !o.set["kubernetes-version"] {
-		if o.kubeVersion, err = p.askValid("Kubernetes version new machines get", withV(o.kubeVersion), checkVersion); err != nil {
+		if o.kubeVersion, err = p.askValid("Which Kubernetes version? (For new machines)", withV(o.kubeVersion), checkVersion); err != nil {
 			return err
 		}
 
@@ -51,10 +51,10 @@ func askAdvancedVersions(p *prompter, o *bootstrapOptions) error {
 	if !o.set["arch"] {
 		arm := "arm64 machines"
 		if o.distribution == distro.HeimdallOS {
-			arm += " (HeimdallOS builds amd64 only so far)"
+			arm += " (HeimdallOS only has amd64 so far)"
 		}
 
-		if o.arch, err = p.choose("Which architecture", []choice{
+		if o.arch, err = p.choose("Which architecture?", []choice{
 			{"amd64", "x86-64 machines"},
 			{"arm64", arm},
 		}, o.arch); err != nil {
@@ -75,35 +75,33 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 	var err error
 
 	if !o.set["ntp"] {
-		hintf("NTP: a server on your own network answers sooner, if there is one")
-
-		if o.ntp, err = p.askValid("NTP servers, comma-separated", o.ntp, checkNTP); err != nil {
+		if o.ntp, err = p.askValid("Which NTP servers? (Comma-separated. One on your own network is best)", o.ntp, checkNTP); err != nil {
 			return err
 		}
 	}
 
 	if !o.set["install-disk"] {
-		how, err := p.choose("Which disk do the machines install on", []choice{
-			{"pick", "one of its own, which bootstrap lists before it touches any; a machine with a single NVMe disk gets that one unasked"},
-			{"selector", "the one that a Talos disk selector of yours matches"},
+		how, err := p.choose("How should the install disk be chosen?", []choice{
+			{"pick", "you pick it from each machine's own list during bootstrap. A machine with one NVMe disk uses that without asking"},
+			{"selector", "by a Talos disk selector that you write now"},
 		}, "pick")
 		if err != nil {
 			return err
 		}
 
 		if how == "selector" {
-			hintf("the install disk is wiped: match only the OS disk, never the boot medium or data disks,")
-			hintf(`e.g. disk.transport == "nvme" && disk.size < 300u * GB; %s lists a machine's disks`,
+			hintf("The disk it matches will be wiped, so it must not match the boot medium or a data disk")
+			hintf(`Example: disk.transport == "nvme" && disk.size < 300u * GB. %s lists a machine's disks`,
 				code("thyra hardware report"))
 
-			if o.installDisk, err = p.askValid("Install disk, a Talos disk selector", o.installDisk, checkDiskSelector); err != nil {
+			if o.installDisk, err = p.askValid("Which disk selector?", o.installDisk, checkDiskSelector); err != nil {
 				return err
 			}
 		}
 	}
 
 	if !o.set["control-plane-workloads"] {
-		if o.cpWorkloads, err = p.yesNo("Let control planes run ordinary pods too? Suits a small cluster", o.cpWorkloads); err != nil {
+		if o.cpWorkloads, err = p.yesNo("Let control planes run ordinary pods too? (Good for a small cluster)", o.cpWorkloads); err != nil {
 			return err
 		}
 	}
@@ -114,9 +112,9 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 			def = o.keyType
 		}
 
-		if o.keyType, err = p.choose("Key type of the private CA, for Thyra's and zot's certificates", []choice{
-			{string(keys.ECDSAP384), "ECDSA P-384, as Talos makes its own CAs"},
-			{string(keys.ECDSAP256), "ECDSA P-256, for clients that lack P-384"},
+		if o.keyType, err = p.choose("Which key type for the private CA? (It signs Thyra's and zot's certificates)", []choice{
+			{string(keys.ECDSAP384), "ECDSA P-384, as Talos uses"},
+			{string(keys.ECDSAP256), "ECDSA P-256, for clients that don't support P-384"},
 		}, def); err != nil {
 			return err
 		}

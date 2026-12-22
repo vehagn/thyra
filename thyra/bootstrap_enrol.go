@@ -50,13 +50,13 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		}
 
 		if current {
-			okf("%s is there %s", path, ui.style(styleDim, "(delete it to build it again)"))
+			okf("Using the existing %s %s", path, ui.style(styleDim, "(delete it to build it again)"))
 
 			continue
 		}
 
 		if _, err := os.Stat(path); err == nil {
-			infof("%s was built with other settings (URL, CA, token, schematic or keys): building it again; flash the new one", filepath.Base(path))
+			infof("%s was built with other settings, so it is built again. Write the new one to the boot medium", filepath.Base(path))
 		}
 
 		if _, err := buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path); err != nil {
@@ -72,7 +72,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 // them, and what git has for other machines is left to thyra sync.
 func (b *bootstrapper) startThyra(ctx context.Context) error {
 	if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
-		okf("Thyra answers at %s already: using it", b.client.base)
+		okf("Using the Thyra that runs at %s already", b.client.base)
 
 		return nil
 	}
@@ -118,8 +118,8 @@ func (b *bootstrapper) startThyra(ctx context.Context) error {
 
 	b.stopThyra = stop
 
-	okf("Thyra runs here until %s ends, at %s", b.cmd, ui.style(styleBold, b.w.Context.Spec.Thyra.URL))
-	hintf("its log: %s", log.Name())
+	okf("Thyra runs at %s until %s ends", ui.style(styleBold, b.w.Context.Spec.Thyra.URL), b.cmd)
+	hintf("Its log: %s", log.Name())
 
 	return nil
 }
@@ -178,19 +178,21 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 
 	// The machine that node replace has just wiped, or those that come back.
 	if b.o.reboot || !slices.ContainsFunc(names, func(n string) bool { return b.back[n] == nil }) {
-		infof("%s: the boot medium from before will do, and no disk is touched until you say so", strings.Join(names, ", "))
-		hintf("if it isn't the one that starts, the firmware may still try the wiped disk first: pick the medium in the")
-		hintf("boot menu, or write a new one and boot from that: %s", code(strings.Join(flash, ", ")))
+		infof("Boot %s from the same boot medium as before. No disk is touched until you have picked one", strings.Join(names, ", "))
+		hintf("If a machine doesn't start from it, the firmware may still try the wiped disk first: pick the medium")
+		hintf("in its boot menu. To write a new one: %s", code(strings.Join(flash, ", ")))
 
 		return
 	}
 
-	steps := []string{"In another terminal, write each to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
+	steps := []string{"In another terminal, write each ISO to its boot medium (a USB stick,", "an SD card, an eMMC in an adapter):"}
 	for _, f := range flash {
 		steps = append(steps, "  `"+f+"`")
 	}
 
-	steps = append(steps, "Then boot each machine from it, with the empty install disk", "before it in the boot order. No disk is touched until you say", "which one Talos installs on.")
+	steps = append(steps, "Then boot each machine from it. In the firmware's boot order, put the",
+		"disk you want to install on first: as long as that is empty, the machine",
+		"starts from the boot medium. No disk is touched until you have picked one.")
 	box("Your turn", steps...)
 }
 
@@ -199,16 +201,18 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[string]string) error {
 	missing := b.missing(names)
 	if len(missing) == 0 {
-		okf("no new machine to wait for")
+		okf("No new machines to wait for")
 
 		return nil
 	}
 
-	section("Boot %d machine(s) from the boot media", len(missing))
+	section("Boot %d %s", len(missing), plural(len(missing), "machine", "machines"))
 
 	b.sayBoot(missing, isos)
 
-	waiting := begin("waiting for %s to ask for a config %s", strings.Join(missing, ", "), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
+	limit := ui.style(styleDim, "(up to "+shortly(b.o.timeout)+")")
+
+	waiting := begin("Waiting for %s to boot %s", strings.Join(missing, ", "), limit)
 	defer waiting.end()
 
 	// A machine goes by its own token where they share an ISO, too: thyra node flash
@@ -271,11 +275,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 			case n != "":
 				if found[n].UUID == "" {
 					found[n] = m
-					okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), m.UUID, m.RemoteAddr)
+					sayFound(n, m)
 				}
 			case !seen[m.UUID]:
 				seen[m.UUID] = true
-				warnf("%s (seen from %s) has another token than the machines awaited here: left alone", m.UUID, m.RemoteAddr)
+				warnf("Ignored a machine at %s (UUID %s): its boot medium isn't for one of these machines", m.RemoteAddr, m.UUID)
 			}
 		}
 
@@ -285,20 +289,18 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 
 			for i, n := range unnamed {
 				found[n] = sharedSeen[i]
-				okf("%s asked: uuid %s, seen from %s", ui.style(styleBold, n), sharedSeen[i].UUID, sharedSeen[i].RemoteAddr)
+				sayFound(n, sharedSeen[i])
 			}
 		}
 
 		if len(found) == len(missing) {
-			waiting.succeed("all %d machine(s) asked", len(missing))
-
 			break
 		}
 
-		waiting.update("waiting for the machines to ask for a config: %d of %d %s", len(found), len(missing), ui.style(styleDim, "(up to "+b.o.timeout.String()+")"))
+		waiting.update("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit)
 
 		if silent := time.Since(start); silent > b.o.timeout {
-			return fmt.Errorf("gave up after %s: %d of %d machines showed up (%s again goes on waiting)", b.o.timeout, len(found), len(missing), b.again())
+			return fmt.Errorf("gave up after %s: no sign of %s. Run %s again to go on waiting", shortly(b.o.timeout), strings.Join(unnamed, ", "), b.again())
 		} else if silent > 2*time.Minute && !explained {
 			explained = true
 
@@ -324,11 +326,27 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 // explainSilence says why a machine that is on may not have asked. Thyra can't know: one that
 // an old install stops does nothing on the network, and only its screen says so.
 func (b *bootstrapper) explainSilence(names []string) {
-	warnf("nothing from %s yet. If it is on, its own screen says why:", strings.Join(names, ", "))
-	hintf("\"already installed to disk\": an old install stops it. Restart it, and choose Reset system disk in")
-	hintf("the boot menu, which waits 10 seconds: that wipes the disk with the old install. If it stops again,")
-	hintf("another disk has one too")
-	hintf("\"failed to download config\": it doesn't reach %s. Check its cable, and the firewall here", b.w.Context.Spec.Thyra.URL)
+	warnf("Nothing from %s yet. If it is turned on, look at its screen. If that says:", strings.Join(names, ", "))
+	hintf("\"already installed to disk\": there is an old install on one of its disks, which stops it. Restart it,")
+	hintf("and pick Reset system disk in the boot menu (it waits 10 seconds). That wipes the disk with the old")
+	hintf("install. If it stops again, another disk has one too")
+	hintf("\"failed to download config\": it can't reach %s. Check its cable, and the firewall here", b.w.Context.Spec.Thyra.URL)
+}
+
+func sayFound(name string, m Machine) {
+	okf("Found %s at %s %s", ui.style(styleBold, name), m.RemoteAddr, ui.style(styleDim, "(UUID "+m.UUID+")"))
+}
+
+// shortly is a duration without its zeros: 1h, not 1h0m0s.
+func shortly(d time.Duration) string {
+	s := d.String()
+	for _, z := range []string{"m0s", "h0m"} {
+		if strings.HasSuffix(s, z) {
+			s = s[:len(s)-2]
+		}
+	}
+
+	return s
 }
 
 func (b *bootstrapper) pending() ([]Machine, error) {
@@ -394,18 +412,18 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 
 		if !said {
 			section("Static addresses")
-			hintf("reserve each in your DHCP server, or pick one outside its pool")
+			hintf("Pick addresses that your DHCP server doesn't hand out, or reserve them there")
 
 			said = true
 		}
 
 		switch {
 		case l.link == "":
-			warnf("couldn't read %s's network: give it one later with %s", w.name(), code("thyra node address "+w.name()))
+			warnf("Couldn't read %s's network. Give it a static address later, with %s", w.name(), code("thyra node address "+w.name()))
 
 			continue
 		case l.mac == "":
-			warnf("%s: no MAC to name its link by: write its patches by hand (machines/README.md)", w.name())
+			warnf("%s's network port has no MAC address to go by. Write its address into its file by hand (machines/README.md)", w.name())
 
 			continue
 		}
@@ -434,7 +452,7 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 		}
 
 		if old != nil {
-			okf("%s takes over %s, on %s", w.name(), s.address, l.link)
+			okf("%s takes over %s on %s", w.name(), s.address, l.link)
 		}
 
 		w.hw.static, w.hw.address, prev = &s, s.address.Addr().String(), &s

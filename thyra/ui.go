@@ -138,7 +138,7 @@ func fileTree(files []string) {
 
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "   %s wrote %d %s\n", ui.style(styleOK, "✓"), len(files), noun)
+	fmt.Fprintf(&b, "   %s Wrote %d %s\n", ui.style(styleOK, "✓"), len(files), noun)
 	writeTree(&b, buildTree(files), "     ")
 	ui.print(b.String())
 }

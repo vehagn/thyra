@@ -93,21 +93,21 @@ func cmdEtcdBootstrap(args []string) error {
 		Machines:         &rollout.TalosMachines{Config: cfg},
 		AllowUnreachable: *allowUnreachable,
 		Wait:             *wait,
-		Log:              slog.New(slog.NewTextHandler(os.Stderr, nil)),
+		Log:              slog.New(logHandler()),
 	}
 
 	name, err := b.Bootstrap(ctx, c.res.Inventory)
 
 	switch {
 	case errors.Is(err, rollout.ErrAlreadyBootstrapped):
-		fmt.Println(err)
+		okf("%v", err)
 
 		return nil
 	case err != nil:
 		return err
 	}
 
-	fmt.Printf("etcd bootstrapped on %s; the other control planes join by themselves\n", name)
+	okf("etcd runs on %s. Other control planes join it by themselves", name)
 
 	return nil
 }

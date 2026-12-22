@@ -268,7 +268,7 @@ func TestNodeRemove(t *testing.T) {
 	l.wantInstalled()
 
 	// node-3, which runs. The commit waits for the next run.
-	refused("node-3", "stopped before committing", "y", "n")
+	refused("node-3", "nothing is committed", "y", "n")
 
 	if want := (&rollout.ResetOptions{WipeMode: "all", Graceful: true}); !reflect.DeepEqual(node3.reset, want) {
 		t.Errorf("node-3 was reset with %+v, want %+v", node3.reset, want)
@@ -337,7 +337,7 @@ func TestNodeReplace(t *testing.T) {
 
 	l.next = []*bootedMachine{l.machine("node-2", testUUID, "192.0.2.150")}
 
-	if err := l.replace("node-2", another, takeOut, commitTakeOut, noExtension, "n"); err == nil || !strings.Contains(err.Error(), "every disk as it was") {
+	if err := l.replace("node-2", another, takeOut, commitTakeOut, noExtension, "n"); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
 		t.Fatalf("without a yes: %v", err)
 	}
 

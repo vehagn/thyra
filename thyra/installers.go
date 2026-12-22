@@ -123,7 +123,7 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 // ensureInstaller builds and pushes one installer of your own, unless the registry has it
 // and rebuild is off.
 func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t installerTarget, o installerOptions) error {
-	section("Installer, %s", t.label())
+	section("Installer: %s", t.label())
 
 	if !o.rebuild {
 		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -133,7 +133,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 		switch {
 		case err != nil && o.unreachable:
-			warnf("can't reach %s from here (%v): the machines must find %s there", registryHost(spec.Talos.Installer), err, t.ref)
+			warnf("Can't reach %s from here (%v). The machines must find %s there", registryHost(spec.Talos.Installer), err, t.ref)
 
 			return nil
 		case err != nil:
@@ -148,7 +148,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 				"--allow-unreachable-installer goes on if only the machines reach it and the installer is there already (%w)",
 				registryHost(spec.Talos.Installer), hint, err)
 		case ok:
-			okf("the registry has %s", ui.style(styleBold, t.ref))
+			okf("The registry has %s", ui.style(styleBold, t.ref))
 
 			return nil
 		}
@@ -169,14 +169,14 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 
 	got, err := registerSchematic(ctx, factory, &t.schematic)
 	if err != nil {
-		return fmt.Errorf("register %s schematic with the Image Factory: %w", t.label(), err)
+		return fmt.Errorf("Thyra couldn't register %s schematic with the Image Factory: %w", t.label(), err)
 	}
 
 	if got != t.id {
 		return fmt.Errorf("the Image Factory says %s schematic is %s, Thyra worked out %s", t.label(), got, t.id)
 	}
 
-	okf("registered %s schematic %s: machines install and upgrade from %s", t.label(), t.id[:min(12, len(t.id))], t.ref)
+	okf("Registered %s schematic %s. Machines install and upgrade from %s", t.label(), t.id[:min(12, len(t.id))], t.ref)
 
 	return nil
 }
@@ -215,27 +215,27 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		b.Kind = imager.SecureBootInstaller
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("building the %s for %s %s", b.Kind, d.Title, spec.Talos.Version))
+	file, err := runImager(ctx, b, fmt.Sprintf("Building the %s for %s %s", b.Kind, d.Title, spec.Talos.Version))
 	if err != nil {
 		return "", err
 	}
 
 	ref := render.InstallerRepository(base, id) + ":" + spec.Talos.Version
 
-	sp := begin("pushing %s", ref)
+	sp := begin("Pushing %s", ref)
 
 	digest, err := imager.Push(ctx, file, ref, registryOptions(w, base)...)
 	if err != nil {
-		sp.fail("pushing %s", ref)
+		sp.fail("Pushing %s", ref)
 
 		return "", fmt.Errorf("push %s: %w", ref, err)
 	}
 
 	os.RemoveAll(b.Out)
-	sp.succeed("pushed %s", ui.style(styleBold, ref+"@"+digest))
+	sp.succeed("Pushed %s", ui.style(styleBold, ref+"@"+digest))
 
 	if spec.Talos.Installer != base {
-		warnf("spec.talos.installer is %q: machines pull from there, so it must name this same repository as they reach it", spec.Talos.Installer)
+		warnf("The machines pull from %s (spec.talos.installer), which must be this same repository, at the address they reach it", spec.Talos.Installer)
 	}
 
 	return ref + "@" + digest, nil
