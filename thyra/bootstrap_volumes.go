@@ -399,8 +399,8 @@ func checkSize(v string, least, left uint64, disk string) (uint64, error) {
 
 const volumesHead = `# The machines' partitions, as you answered in thyra bootstrap --advanced. These are plain Talos
 # documents. To add a volume, add it here, commit it, and run thyra sync. Talos then makes it where
-# there's free space, and doesn't wipe anything for it. How much Talos gets itself is settled when a
-# machine is installed.
+# there's free space. Note that it takes a disk with an old MBR partition table for an empty one. How
+# much Talos gets itself is settled when a machine is installed.
 `
 
 // write writes the documents, if there are any, and says who gets what.
@@ -557,8 +557,8 @@ func (b *bootstrapper) goWithout(w *waitingMachine, v hardware.Volume) error {
 	return nil
 }
 
-// wipeDisks wipes the disks that volumes need, while the machines still wait: Talos makes a volume
-// only where there's free space, and wipes nothing for it.
+// wipeDisks wipes the disks that volumes need, while the machines still wait: Talos only makes a
+// volume where it sees free space.
 func (b *bootstrapper) wipeDisks(ctx context.Context, machines []*waitingMachine) error {
 	for _, w := range machines {
 		if len(w.hw.wipe) == 0 {

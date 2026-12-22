@@ -172,12 +172,18 @@ func diskContents(ctx context.Context, st state.State) (map[string]contents, err
 		return nil, err
 	}
 
-	out, tables := map[string]contents{}, map[string]string{}
+	devices, err := safe.StateListAll[*block.Device](ctx, st)
+	if err != nil {
+		return nil, err
+	}
+
+	out, tables, found := map[string]contents{}, map[string]string{}, map[string]bool{}
 
 	for v := range volumes.All() {
 		s := v.TypedSpec()
 		id, what := cmp.Or(s.Parent, v.Metadata().ID()), cmp.Or(s.PartitionLabel, s.Name)
 		disk := out[id]
+		found[v.Metadata().ID()] = true
 
 		switch {
 		case s.Parent != "":
@@ -197,6 +203,15 @@ func diskContents(ctx context.Context, st state.State) (map[string]contents, err
 		if tables[id] == "" && disk.used > 0 {
 			disk.full = true
 			out[id] = disk
+		}
+	}
+
+	// Talos may take a disk with an MBR for an empty one. The kernel knows its partitions.
+	for d := range devices.All() {
+		if s := d.TypedSpec(); s.Type == block.DeviceTypePartition && s.Parent != "" && !found[d.Metadata().ID()] {
+			disk := out[s.Parent]
+			disk.holds, disk.full = append(disk.holds, cmp.Or(s.PartitionName, "an unknown partition")), true
+			out[s.Parent] = disk
 		}
 	}
 
