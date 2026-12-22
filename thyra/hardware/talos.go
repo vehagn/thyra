@@ -126,6 +126,16 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 		})
 	}
 
+	if heard, err := safe.StateListAll[*network.LLDPNeighborStatus](ctx, st); err == nil { // not before Talos 1.15
+		for n := range heard.All() {
+			if i := slices.IndexFunc(r.Links, func(l Link) bool { return l.Name == n.Metadata().ID() }); i >= 0 {
+				for _, s := range n.TypedSpec().Neighbors {
+					r.Links[i].Neighbours = append(r.Links[i].Neighbours, fmt.Sprintf("%s (%s)", cmp.Or(s.SystemName, s.ChassisID), cmp.Or(s.PortDescription, s.PortID)))
+				}
+			}
+		}
+	}
+
 	slices.SortFunc(r.Links, func(a, b Link) int { return strings.Compare(a.Name, b.Name) })
 
 	return r, nil

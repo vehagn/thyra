@@ -75,7 +75,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 			return err
 		}
 
-		if err := b.nameLinks(w.name(), w.hw); err != nil {
+		if err := b.nameLinks(ctx, w); err != nil {
 			return err
 		}
 	}

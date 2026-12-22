@@ -79,7 +79,12 @@ look through the documents.
      model, so it holds for every machine built the same. When it doesn't hold for all of
      them, it goes into the `Machine` of the one that differs.
    - on the first machine, names for the links (`lan`, `ceph`): `LinkAliasConfig`s by PCI
-     bus path in `common/links.yaml`.
+     bus path in `common/links.yaml`. A port doesn't say which link it is, so where there
+     are several you can pull a cable out or plug one in: bootstrap says which link that
+     was, and asks its name. Leave the one in that the machine reaches Thyra by. If you do
+     pull that one, the machine stops answering until you plug it in again. Enter goes
+     through the list instead. It shows the switch and port each link is at, if the switch
+     announces itself (LLDP, with Talos 1.15 and later).
    - whether to add the system extensions the hardware wants and the schematic lacks (CPU
      microcode, `i915` for an Intel GPU, NIC firmware). One that every machine of a new
      cluster wants goes to `cluster.yaml`, one that only some want to their `Machine`'s

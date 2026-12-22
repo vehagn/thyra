@@ -83,6 +83,10 @@ func h5(t *testing.T) state.State {
 		must(st.Create(ctx, r))
 	}
 
+	heard := network.NewLLDPNeighborStatus(network.NamespaceName, "enp1s0")
+	heard.TypedSpec().Neighbors = []network.LLDPNeighborSpec{{ChassisID: "02:00:00:00:00:01", SystemName: "storage-switch", PortID: "0/3", PortDescription: "Port 3"}}
+	must(st.Create(ctx, heard))
+
 	lo := network.NewLinkStatus(network.NamespaceName, "lo")
 	lo.TypedSpec().Type = nethelpers.LinkLoopbck
 	must(st.Create(ctx, lo))
@@ -109,6 +113,10 @@ func TestFromTalosHints(t *testing.T) {
 		if got := hardware.DescribeDisk(rep.Disks[i]); got != want {
 			t.Errorf("disk %d: %q, want %q", i+1, got, want)
 		}
+	}
+
+	if got, want := describeLink(rep.Links[0], false), "enp1s0  00:1e:06:45:e4:93, bus 0000:01:00.0, r8169, 10G, at storage-switch (Port 3)"; got != want {
+		t.Errorf("link %q, want %q", got, want)
 	}
 
 	var got []string
@@ -139,7 +147,10 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 	}
 
 	b := &bootstrapper{w: newTestWorkspace(t, dir, "main"),
-		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}}
+		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true},
+		look: func(context.Context, *secrets.Bundle, string, string) (*machineHardware, error) {
+			return h5Hardware(t), nil
+		}}
 
 	if err := b.reload(); err != nil {
 		t.Fatal(err)
@@ -148,22 +159,28 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 	return b
 }
 
-// waitingH5 is an H5 that waits, with its hardware read.
-func (b *bootstrapper) waitingH5(t *testing.T, name, role string) *waitingMachine {
+// h5Hardware is what bootstrap reads from an H5, which reached Thyra by enp2s0.
+func h5Hardware(t *testing.T) *machineHardware {
 	t.Helper()
 
-	rep, err := hardware.FromTalos(context.Background(), h5(t), name)
+	rep, err := hardware.FromTalos(context.Background(), h5(t), "h5")
 	if err != nil {
 		t.Fatal(err)
 	}
+
+	return &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}}
+}
+
+// waitingH5 is an H5 that waits, with its hardware read.
+func (b *bootstrapper) waitingH5(t *testing.T, name, role string) *waitingMachine {
+	t.Helper()
 
 	keys, err := throwaway()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	w := &waitingMachine{keys: keys, doc: v1alpha1.NewMachine(name, v1alpha1.MachineSpec{Role: role, UUID: name}),
-		hw: &machineHardware{report: rep, aliases: map[string]string{}, lease: lease{link: "enp2s0"}}}
+	w := &waitingMachine{keys: keys, doc: v1alpha1.NewMachine(name, v1alpha1.MachineSpec{Role: role, UUID: name}), hw: h5Hardware(t)}
 	b.waiting = append(b.waiting, w)
 
 	return w
@@ -184,16 +201,16 @@ func (b *bootstrapper) read(t *testing.T, file string) string {
 // config that installs on the Kingston alone, on every machine built the same.
 func TestHardwareStepAsks(t *testing.T) {
 	// The default selector picks both NVMe drives: 9 is no disk and Enter none, 3 the
-	// Kingston (after mmcblk0 and nvme0n1). Then enp1s0 "ceph", enp2s0 the default (lan,
-	// since it reached Thyra).
-	b := testHome(t, "9\n\n3\nceph\n\n")
+	// Kingston (after mmcblk0 and nvme0n1). Then the links from the list: enp1s0 "ceph",
+	// enp2s0 the default (lan, since it reached Thyra).
+	b := testHome(t, "9\n\n3\n\nceph\n\n")
 
 	w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
 	if err := b.pickInstallDisk(w, false); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := b.nameLinks("hilbert", w.hw); err != nil {
+	if err := b.nameLinks(context.Background(), w); err != nil {
 		t.Fatal(err)
 	}
 
@@ -218,7 +235,7 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Errorf("germain: %+v, %v", next.hw.disk, err)
 	}
 
-	if err := b.nameLinks("germain", next.hw); err != nil || next.hw.aliases["enp2s0"] != "lan" {
+	if err := b.nameLinks(context.Background(), next); err != nil || next.hw.aliases["enp2s0"] != "lan" {
 		t.Errorf("germain: %v, %v", next.hw.aliases, err)
 	}
 

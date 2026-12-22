@@ -151,7 +151,7 @@ func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
 	t.Helper()
 
 	l := newLab(t, static, count)
-	answers := []string{commitCluster, theKingston, nameCeph, nameLAN, noExtension, noWatchdog}
+	answers := []string{commitCluster, theKingston, fromTheList, nameCeph, nameLAN, noExtension, noWatchdog}
 
 	names := make([]string, count)
 	for i := range names {
@@ -604,6 +604,7 @@ func (l *lab) wantInstalled() {
 const (
 	commitCluster  = "y"
 	theKingston    = "3" // after mmcblk0 and nvme0n1
+	fromTheList    = ""  // no cable is pulled
 	nameCeph       = "ceph"
 	nameLAN        = "" // the default for the link that reached Thyra
 	everyExtension = "y"

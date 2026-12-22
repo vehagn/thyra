@@ -223,6 +223,9 @@ type Link struct {
 	LinkState        bool   `yaml:"link_state" json:"link_state"`
 	SpeedMegabits    int64  `yaml:"speed_megabits,omitempty" json:"speed_megabits,omitempty"`
 	Duplex           string `yaml:"duplex,omitempty" json:"duplex,omitempty"`
+	// Neighbours are the switch and port at the other end of its cable, if that announces
+	// itself (LLDP). Only Talos listens for it, since 1.15.
+	Neighbours []string `yaml:"neighbours,omitempty" json:"neighbours,omitempty"`
 }
 
 // PCI is one PCI device: what it is, and the kernel driver this Linux bound to it.

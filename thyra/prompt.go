@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"golang.org/x/term"
 )
@@ -24,6 +25,14 @@ type prompter struct {
 	out io.Writer
 	// tty makes in count as a terminal, for tests.
 	tty bool
+	// typing is the read of a line that lineWithin didn't wait for: the next question's answer.
+	typing chan typed
+}
+
+// typed is a line from standard input.
+type typed struct {
+	line string
+	err  error
 }
 
 func newPrompter(yes bool) *prompter {
@@ -36,30 +45,38 @@ var errInterrupted = errors.New("interrupted")
 // readLine reads an answer, or ends with errInterrupted on Ctrl-C. A command's own signal
 // context catches SIGINT too, so without this the read would wait for Enter.
 func (p *prompter) readLine() (string, error) {
-	type answer struct {
-		line string
-		err  error
-	}
+	line, _, err := p.lineWithin(nil)
 
+	return line, err
+}
+
+// lineWithin is readLine until limit: ok is false when nothing was typed by then.
+func (p *prompter) lineWithin(limit <-chan time.Time) (line string, ok bool, err error) {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 
 	defer signal.Stop(sig)
 
-	got := make(chan answer, 1)
+	if p.typing == nil {
+		p.typing = make(chan typed, 1)
 
-	go func() {
-		line, err := p.in.ReadString('\n')
-		got <- answer{line, err}
-	}()
+		go func(to chan<- typed) {
+			line, err := p.in.ReadString('\n')
+			to <- typed{line, err}
+		}(p.typing)
+	}
 
 	select {
-	case a := <-got:
-		return a.line, a.err
+	case a := <-p.typing:
+		p.typing = nil
+
+		return a.line, true, a.err
+	case <-limit:
+		return "", false, nil
 	case <-sig:
 		fmt.Fprintln(p.out)
 
-		return "", errInterrupted
+		return "", false, errInterrupted
 	}
 }
 

@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v4"
 
@@ -25,10 +29,15 @@ func describeLink(l hardware.Link, reached bool) string {
 		s += ", " + l.Driver
 	}
 
-	if sp := l.Speed(); sp != "" {
+	switch sp := l.Speed(); {
+	case sp != "":
 		s += ", " + sp
-	} else {
+	case !l.LinkState:
 		s += ", no cable"
+	}
+
+	if len(l.Neighbours) > 0 {
+		s += ", at " + strings.Join(l.Neighbours, " and ")
 	}
 
 	if reached {
@@ -65,26 +74,24 @@ func checkAlias(v string, taken []string) error {
 // machine built the same: LinkAliasConfig documents by bus path in common/links.yaml,
 // asked on the first machine. A link without a bus path is named by its MAC, for this
 // machine alone.
-func (b *bootstrapper) nameLinks(name string, hw *machineHardware) error {
-	file := filepath.Join(b.w.ClusterDir(), linksFile)
+func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
+	name, hw, file := w.name(), w.hw, filepath.Join(b.w.ClusterDir(), linksFile)
 
 	known, err := readLinkAliases(file)
 	if err != nil {
 		return err
 	}
 
-	links := hw.report.Links
-
 	if len(known) > 0 {
 		for alias, bus := range known {
-			i := slices.IndexFunc(links, func(l hardware.Link) bool { return l.BusPath == bus })
+			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
 				warnf("%s has no link at bus %s, which %s names %s", name, bus, linksFile, alias)
 
 				continue
 			}
 
-			hw.aliases[links[i].Name] = alias
+			hw.aliases[hw.report.Links[i].Name] = alias
 		}
 
 		for kernel, alias := range hw.aliases {
@@ -94,37 +101,21 @@ func (b *bootstrapper) nameLinks(name string, hw *machineHardware) error {
 		return nil
 	}
 
-	if len(links) == 0 || !b.p.interactive() {
+	if len(hw.report.Links) == 0 || !b.p.interactive() {
 		return nil
 	}
 
-	hintf("name the links, as every machine like this one will have them (lan, ceph); empty keeps Talos's name")
+	if err := b.askLinkNames(ctx, w); err != nil {
+		return err
+	}
 
-	var (
-		taken  []string
-		common []hardware.Link
-	)
+	var common []hardware.Link
 
-	for _, l := range links {
-		def := ""
-		if l.Name == hw.lease.link && !slices.Contains(taken, "lan") {
-			def = "lan"
-		}
-
-		answer, err := b.p.askValid("Name for "+describeLink(l, l.Name == hw.lease.link), def, func(v string) error {
-			return checkAlias(strings.TrimSpace(v), taken)
-		})
-		if err != nil {
-			return err
-		}
-
-		alias := strings.TrimSpace(answer)
+	for _, l := range hw.report.Links {
+		alias := hw.aliases[l.Name]
 		if alias == "" {
 			continue
 		}
-
-		taken = append(taken, alias)
-		hw.aliases[l.Name] = alias
 
 		if l.BusPath != "" {
 			common = append(common, l)
@@ -167,6 +158,152 @@ func (b *bootstrapper) nameLinks(name string, hw *machineHardware) error {
 	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d link name(s), by bus path", len(common)))
 
 	return nil
+}
+
+// askLinkNames asks what to call each link. The ports on a machine don't say which link they
+// are, so as long as more than one is left, you can pull a cable out or plug one in, and are
+// asked about that link next.
+func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) error {
+	hw, asked := w.hw, map[string]bool{}
+
+	ask := func(l hardware.Link) error {
+		asked[l.Name] = true
+
+		taken, def := slices.Collect(maps.Values(hw.aliases)), ""
+		if l.Name == hw.lease.link && !slices.Contains(taken, "lan") {
+			def = "lan"
+		}
+
+		answer, err := b.p.askValid("Name for "+describeLink(l, l.Name == hw.lease.link), def, func(v string) error {
+			return checkAlias(strings.TrimSpace(v), taken)
+		})
+
+		if alias := strings.TrimSpace(answer); err == nil && alias != "" {
+			hw.aliases[l.Name] = alias
+		}
+
+		return err
+	}
+
+	hintf("name the links, as every machine like this one will have them (lan, ceph); empty keeps Talos's name")
+
+	if len(hw.report.Links) > 1 {
+		hintf("to see which port is which, pull a cable out or plug one in, but leave the one in that %s reaches Thyra by", w.name())
+
+		// As they are by now: a link takes a few seconds to come up.
+		if now, err := b.lookAgain(ctx, w); err == nil {
+			hw.report.Links = now.report.Links
+		}
+	}
+
+	for len(hw.report.Links)-len(asked) > 1 {
+		l, err := b.nextCable(ctx, w, asked)
+		if err != nil {
+			return err
+		}
+
+		if l == nil {
+			break
+		}
+
+		if err := ask(*l); err != nil {
+			return err
+		}
+	}
+
+	for _, l := range hw.report.Links {
+		if asked[l.Name] {
+			continue
+		}
+
+		if err := ask(l); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// nextCable waits until a cable is pulled out of a link that wasn't asked about yet, or
+// plugged in there, and returns that link. It is nil once you press Enter instead.
+func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked map[string]bool) (*hardware.Link, error) {
+	question := promptLine("Pull a cable out, or plug one in", "Enter: name them from the list")
+	links, silent := w.hw.report.Links, 0
+
+	fmt.Fprint(b.p.out, question)
+
+	for {
+		now, err := b.lookAgain(ctx, w)
+
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case err != nil:
+			silent++
+
+			if silent == 2 { // a single look may fail for another reason
+				fmt.Fprintln(b.p.out)
+				warnf("%s doesn't answer. If you pulled out the cable that it reaches Thyra by, plug it in again", w.name())
+				fmt.Fprint(b.p.out, question)
+			}
+
+			if silent > 1 { // it asks for a config again if it was switched off
+				_ = b.answer()
+			}
+		case silent > 1:
+			silent = 0
+
+			fmt.Fprintln(b.p.out)
+
+			if i := slices.IndexFunc(links, func(l hardware.Link) bool { return l.Name == w.hw.lease.link }); i >= 0 && !asked[links[i].Name] {
+				okf("%s answers again. It reaches Thyra by %s", w.name(), links[i].Name)
+
+				return &links[i], nil
+			}
+
+			okf("%s answers again", w.name())
+			fmt.Fprint(b.p.out, question)
+		default:
+			silent = 0
+
+			for i := range links {
+				l := &links[i]
+
+				j := slices.IndexFunc(now.report.Links, func(x hardware.Link) bool { return x.Name == l.Name })
+				if j < 0 {
+					continue
+				}
+
+				had := l.LinkState
+				*l = now.report.Links[j]
+
+				if l.LinkState == had || asked[l.Name] {
+					continue
+				}
+
+				fmt.Fprintln(b.p.out)
+				okf(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable, which can go back in"}[l.LinkState], l.Name)
+
+				return l, nil
+			}
+		}
+
+		if _, answered, err := b.p.lineWithin(time.After(500 * time.Millisecond)); answered || err != nil {
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+
+			return nil, err
+		}
+	}
+}
+
+// lookAgain reads a machine's hardware once more. One that answers does so at once.
+func (b *bootstrapper) lookAgain(ctx context.Context, w *waitingMachine) (*machineHardware, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+
+	return b.look(ctx, w.keys, w.name(), w.doc.Spec.Address)
 }
 
 var aliasBusPath = regexp.MustCompile(`(?s)name:\s*(\S+)\s*\nselector:\s*\n\s+match:\s*link\.bus_path == "([^"]+)"`)
