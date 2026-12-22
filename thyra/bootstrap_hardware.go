@@ -40,6 +40,9 @@ type machineHardware struct {
 	extensions []string
 	// patches are more Talos documents that only it gets.
 	patches []yaml.Node
+	// before are all the patches it had when the same machine is installed again: with those
+	// for its static address, and in the order they had.
+	before []yaml.Node
 	// static is the address it gets by documents of its own, and address where it is once
 	// it is installed, if that isn't where it waits.
 	static  *staticNet

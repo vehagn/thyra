@@ -56,6 +56,10 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		return &doc, nil
 	}
 
+	if w.hw.before != nil {
+		doc.Spec.Patches = w.hw.before
+	}
+
 	doc.Spec.Extensions = slices.Concat(doc.Spec.Extensions, w.hw.extensions)
 	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.patches)
 

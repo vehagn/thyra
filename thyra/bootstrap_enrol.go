@@ -358,13 +358,7 @@ func (b *bootstrapper) staticAddresses(machines []*waitingMachine) error {
 
 		switch {
 		case old != nil && previous.Spec.UUID == w.doc.Spec.UUID: // the same machine, on the same link
-			w.hw.address = previous.Spec.Address
-
-			for _, doc := range previous.Spec.Patches {
-				if old.replaces(&doc) {
-					w.hw.patches = append(w.hw.patches, doc)
-				}
-			}
+			w.hw.address, w.hw.before = previous.Spec.Address, previous.Spec.Patches
 
 			continue
 		case old == nil && !b.inv.Spec.Network.Static():

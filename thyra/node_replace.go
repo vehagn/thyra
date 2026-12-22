@@ -190,6 +190,10 @@ func ofHardware(p *yaml.Node, m *v1alpha1.Machine) bool {
 // sayInherited shows what the new machine takes over, and what it doesn't.
 func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 	m := v1alpha1.NewMachine(previous.Metadata.Name, v1alpha1.MachineSpec{})
+	if b.o.reboot { // the same machine
+		m.Spec.UUID = previous.Spec.UUID
+	}
+
 	left := inherit(m, previous)
 
 	section("The machine in its place")

@@ -361,14 +361,16 @@ func TestNodeReplace(t *testing.T) {
 
 	check(testUUID, 3) // the sysctl, the static address and the DNS servers
 
-	// The same machine once more: it keeps what its Machine says of that link beside the
-	// address too. Its boot medium is one that every machine shares.
+	// The same machine once more: its Machine comes back as it was, with what that says of the
+	// link beside the address too. Its boot medium is one that every machine shares.
 	shared := l.machine(sharedToken, testUUID, "")
 	l.edit(file, workspace.SHA256(node2.token), workspace.SHA256(shared.token))
 	l.edit(file, "      routes:\n", "      mtu: 9000\n      routes:\n")
+	l.edit(file, "      kind: ResolverConfig\n", "      kind: WatchdogTimerConfig\n      device: /dev/watchdog0\n    - apiVersion: v1alpha1\n      kind: ResolverConfig\n")
 	l.git("commit", "-qam", "jumbo frames for node-2")
 
 	node2.token = shared.token
+	was := l.machineDoc("node-2")
 
 	if err := l.replace("node-2", itself, takeOut, commitTakeOut, noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)
@@ -378,7 +380,11 @@ func TestNodeReplace(t *testing.T) {
 		t.Errorf("it was reset with %+v, want a reboot, and runs with\n%s", node2.reset, node2.config)
 	}
 
-	check(testUUID, 3)
+	check(testUUID, 4)
+
+	if is := l.machineDoc("node-2"); !reflect.DeepEqual(is, was) {
+		t.Errorf("its Machine was\n%+v\nand is\n%+v", was, is)
+	}
 }
 
 // The list has what each machine runs, also when one doesn't answer, and a node that git
