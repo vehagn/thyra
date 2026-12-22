@@ -219,8 +219,7 @@ the previous boot entry, and the rollout stops there.
 ## Etcd: starting it, and snapshots
 
 `thyra etcd bootstrap` starts etcd on the first control plane in `machines/` (by file
-name). Bootstrapping
-twice starts a second etcd cluster, so it is careful about it. It asks every control plane
+name). Bootstrapping twice starts a second etcd cluster, so it is careful about it. It asks every control plane
 for etcd members first and stops if any has some. A control plane that doesn't answer
 could be running etcd already, so it keeps asking for `--wait` (5 minutes by default: a
 machine that was just installed is still rebooting) and then stops, unless
@@ -236,6 +235,11 @@ ignores, unless `--out` names another file. Copy it off your machine yourself.
 thyra etcd bootstrap                # once; thyra bootstrap runs it for you
 thyra etcd snapshot                 # .thyra/snapshots/etcd-<cluster>-<time>.snapshot
 ```
+
+Thyra has no command to restore one. That's done with `talosctl bootstrap --recover-from`, on control
+planes with an empty etcd, as in Talos's own
+[disaster recovery guide](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery).
+We haven't tried it on a cluster that Thyra set up.
 
 ## Rendering
 
