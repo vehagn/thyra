@@ -116,14 +116,18 @@ reply() {
   heard=$((heard + $(wc -c < "$new")))
   [ "$answer" = none ] || printf '%s\n' "$answer" >&"$keyboard"
 }
-# pull <in|out>: the first machine's cable WALK_CABLE, through its QEMU monitor.
+# machine <address>: what talosctl knows of a VM.
+machine() { lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM))'; }
+# pull <in|out>: node-1's cable WALK_CABLE, through its QEMU monitor. Which VM node-1 is, only
+# its address says: talosctl lists them in the order they came up, and leaves the last one off.
 pull() {
-  local state=on
+  local state=on ip
   [ "$1" = in ] || state=off
+  ip=$(sed -n 's/.*node-1 asked: .* seen from \([0-9.]*\).*/\1/p' "$WALK_DIR/bootstrap.log")
   # shellcheck disable=SC2016 # Perl's own variables
   lab_sudo perl -MIO::Socket::UNIX -e 'my $m = IO::Socket::UNIX->new(shift) or die "$!\n";
     print $m "@ARGV\n"; $m->shutdown(1); my @said = <$m>; die @said if grep { /^Error/ } @said' \
-    "$vms/$WALK_NAME-controlplane-1.monitor" set_link "$WALK_CABLE" "$state" || die "node-1's QEMU doesn't pull its cable"
+    "$vms/$(machine "$ip" | yq .name).monitor" set_link "$WALK_CABLE" "$state" || die "node-1's QEMU doesn't pull its cable"
   note "node-1: the cable of $WALK_CABLE is $1"
 }
 is_over() { [ -f "$WALK_DIR/$1.exit" ]; }
@@ -160,7 +164,7 @@ finish() {
 # vm <address> <poweron|poweroff>: the power button of a VM, which its launcher has.
 vm() {
   local node
-  node=$(lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM))')
+  node=$(machine "$1")
   curl -fsS --retry 10 --retry-connrefused -X POST "http://$LAB_GATEWAY:$(yq .apiport <<< "$node")/$2"
   # The launcher leaves the VM's TPM running, with its state locked for the one after it.
   [ "$2" != poweroff ] || lab_sudo pkill -F "$(yq .tpmstatedir <<< "$node")/swtpm.pid" 2> /dev/null || true
