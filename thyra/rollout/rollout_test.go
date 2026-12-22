@@ -60,6 +60,9 @@ type fakeMachines struct {
 	extensions map[string][]string
 	// uuids are, per address, the UUID of the machine there; empty as for one without.
 	uuids map[string]string
+	// reverts takes back a config that is tried, unless stuck.
+	reverts *time.Timer
+	stuck   bool
 }
 
 func (f *fakeMachines) Node(_ context.Context, addr string) (Node, error) {
@@ -122,11 +125,60 @@ func liveKubernetes(live []byte) (string, error) {
 	return render.KubernetesVersion(cfg)
 }
 
+func (n *fakeNode) NetworkChanges(_ context.Context, cfg []byte) (bool, error) {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	changes, err := render.NetworkChanges(n.f.live[n.addr], cfg)
+
+	return err == nil && changes, nil // an error: a stand-in, not a config
+}
+
+// Try moves the machine to the static address in cfg, if it has one.
+func (n *fakeNode) Try(_ context.Context, cfg []byte, revert time.Duration) error {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	*n.f.events = append(*n.f.events, "try "+n.addr)
+
+	next, err := configloader.NewFromBytes(cfg)
+	if err != nil {
+		return err
+	}
+
+	to, old := n.addr, n.f.live[n.addr]
+
+	for _, l := range next.NetworkCommonLinkConfigs() {
+		for _, a := range l.Addresses() {
+			to = a.Address().Addr().String()
+		}
+	}
+
+	delete(n.f.live, n.addr)
+	n.f.live[to] = cfg
+
+	if !n.f.stuck {
+		n.f.reverts = time.AfterFunc(revert, func() {
+			n.f.mu.Lock()
+			defer n.f.mu.Unlock()
+
+			delete(n.f.live, to)
+			n.f.live[n.addr] = old
+		})
+	}
+
+	return nil
+}
+
 func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
 
 	*n.f.events = append(*n.f.events, "apply "+n.addr)
+
+	if n.f.reverts != nil {
+		n.f.reverts.Stop()
+	}
 
 	if n.addr == n.f.failOn {
 		return errors.New("boom")

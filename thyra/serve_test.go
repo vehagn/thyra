@@ -68,6 +68,12 @@ func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
 	return render.KubernetesVersion(cfg)
 }
 
+func (n *fakeNode) NetworkChanges(context.Context, []byte) (bool, error) { return false, nil }
+
+func (n *fakeNode) Try(context.Context, []byte, time.Duration) error {
+	return errors.New("no tries here")
+}
+
 func (n *fakeNode) Apply(_ context.Context, cfg []byte) error {
 	n.f.live[n.addr] = cfg
 

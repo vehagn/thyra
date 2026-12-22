@@ -2,10 +2,10 @@
 # just lab walkthrough: set up a whole cluster the way the README tells a new user to,
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
 # repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
-# add). Next come a later change (thyra sync) and an upgrade to a second signed installer,
-# kept in zot itself. Then the last machine is installed again (thyra node replace), and
-# leaves for good (thyra node remove). In the end it comes back with an old install on another
-# disk.
+# add). Next come later changes (thyra sync), a mistake in a machine's network among them,
+# and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
+# installed again (thyra node replace), and leaves for good (thyra node remove). In the end
+# it comes back with an old install on another disk.
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -312,7 +312,7 @@ mkdir -p "$WALK_DIR/talosctl"
   --disk-driver virtio --disk 10240 \
   --extra-disks 1 --extra-disks-on-controlplanes --extra-disks-size 1024 --extra-disks-drivers mmc)
 # talosctl starts every VM at once. The last one is off again before its firmware is through.
-# What that remembers now, next to nothing, is kept for step 11.
+# What that remembers now, next to nothing, is kept for step 12.
 spare=$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].ips[0]')
 firmware="$vms/$(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[-1].name')-flash1.img"
 vm "$spare" poweroff
@@ -466,8 +466,26 @@ for a in "${addrs[@]}"; do
 done
 note "every node has the new value; node-1 alone has its own patch"
 
+step "9. A change to $last's network, with a mistake first: it goes back by itself"
+# patch <document>: one more in its Machine.
+patch() { DOC=$1 yq -i '.spec.patches += [env(DOC)]' "$machines/$last.yaml"; }
+where=$(address "$last")
+patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "lan", "up": false}'
+commit "walkthrough: a mistake that takes $last off its network"
+if run sync > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
+grep "so it went back to the old one. Nothing has changed" "$WALK_DIR/mistake.log" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
+yq -i 'del(.spec.patches[-1])' "$machines/$last.yaml"
+patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.3/24"}]}'
+# With a LinkConfig, Talos runs DHCP only where a document says so.
+[ "$WALK_ADDRESSES" = static ] || patch '{"apiVersion": "v1alpha1", "kind": "DHCPv4Config", "name": "lan"}'
+commit "walkthrough: an address for $last on its other link"
+run sync
+talosctl -n "$where" -e "$where" get addresses -o json | jq -rs '[.[].spec.address] | join(" ")' | grep "10.6.0.3/24" \
+  || die "$last has no address on its other link"
+in_cluster "$WALK_NODES"
+
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "9. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
+  step "10. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
   # This one lives in zot itself, as thyra init offers with a cache: thyra pushes it with
   # zot's admin login, the machines pull it with theirs.
   installer2="$LAB_GATEWAY:$zot_port/talos/installer-2"
@@ -497,7 +515,7 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
 fi
 
 if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "10. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
+  step "11. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
   run talos extensions add binfmt-misc --machine "$last" --yes
   [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
@@ -519,7 +537,7 @@ if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
   note "$last alone runs binfmt-misc, from an installer of its own"
 fi
 
-step "11. Install a machine again: thyra node replace $last --reboot"
+step "12. Install a machine again: thyra node replace $last --reboot"
 # Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
 # to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
 # file as the VM starts again.
@@ -536,7 +554,7 @@ booted "$spare"
 [ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
 note "$last is back, with the settings it had"
 
-step "12. A machine leaves for good: thyra node remove $last"
+step "13. A machine leaves for good: thyra node remove $last"
 # DHCP may have given its address to another machine by then, which mustn't go in its place.
 OTHER=$(address "node-$first") yq -i '.spec.address = strenv(OTHER)' "$machines/$last.yaml"
 if run node remove "$last" --yes > "$WALK_DIR/moved.log" 2>&1; then
@@ -552,7 +570,7 @@ in_cluster "$first"
 [ "$(cd "$repo" && git status --porcelain && git rev-parse HEAD)" = "$(cd "$repo" && git rev-parse origin/main)" ] \
   || die "thyra node remove left something uncommitted, or not pushed"
 
-step "13. Rewrite a boot medium in place: thyra node flash --in-place"
+step "14. Rewrite a boot medium in place: thyra node flash --in-place"
 note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
 mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
 [ -n "$mmc" ] || die "node-1 has no mmc disk"
@@ -572,7 +590,7 @@ fi
 grep -qi "we won't write to $sys, since it has Talos" "$WALK_DIR/flash-refused.log" || { cat "$WALK_DIR/flash-refused.log"; die "the refusal didn't say why"; }
 note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 
-step "14. A machine has an old install on another disk: Thyra says that it stopped"
+step "15. A machine has an old install on another disk: Thyra says that it stopped"
 # The machine that left, new again but for its SD card. That gets the partition table of node-1's
 # disk, which is what Talos knows an install by, and has to be larger than that disk.
 vm_name() { machine "$1" | yq .name; }

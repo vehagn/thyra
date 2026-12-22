@@ -20,6 +20,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/role"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/client-go/rest"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -188,6 +189,38 @@ func (n *talosNode) Apply(ctx context.Context, config []byte) error {
 	_, err := n.c.ApplyConfiguration(ctx, &machineapi.ApplyConfigurationRequest{
 		Data: config,
 		Mode: machineapi.ApplyConfigurationRequest_NO_REBOOT,
+	})
+
+	return err
+}
+
+func (n *talosNode) NetworkChanges(ctx context.Context, config []byte) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.State(), configres.ActiveID)
+	if err != nil {
+		return false, fmt.Errorf("reading the live config: %w", err)
+	}
+
+	live, err := mc.Provider().Bytes()
+	if err != nil {
+		return false, err
+	}
+
+	return render.NetworkChanges(live, config)
+}
+
+// Try doesn't wait long for the answer: the change may take the machine off the address it
+// was asked at.
+func (n *talosNode) Try(ctx context.Context, config []byte, revert time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	_, err := n.c.ApplyConfiguration(ctx, &machineapi.ApplyConfigurationRequest{
+		Data:           config,
+		Mode:           machineapi.ApplyConfigurationRequest_TRY,
+		TryModeTimeout: durationpb.New(revert),
 	})
 
 	return err

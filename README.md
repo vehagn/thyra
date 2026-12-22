@@ -1020,6 +1020,11 @@ restarts into a crash loop, stops the rollout there. A machine that wasn't ready
 the change isn't waited for, and the gates still are. The idea and the static pod check
 come from [topf](https://github.com/postfinance/topf)'s stabilisation.
 
+A change to a machine's network, its firewall rules included, is tried first. The machine
+keeps it once Thyra has reached it there for ten seconds in a row. If Thyra can't, Talos goes
+back to the old network by itself after a minute, and the rollout stops: a mistake in a
+network document cuts no machine off.
+
 `rebootMode: powercycle` makes a reinstall reboot through the firmware instead of Talos's
 default (a kexec where it can), for hardware that misbehaves after a kexec.
 
@@ -1381,7 +1386,8 @@ install disk among it, and pulls a cable to tell the NICs apart. A third machine
 named the disk it wipes, and each must have installed once. Then every node must
 report `secureBoot: true` and run the schematic's extension and kernel argument; a second
 `thyra bootstrap` must change nothing; a sysctl must roll out with `thyra sync`, and an
-upgrade to a second signed installer too. Then `thyra node replace --reboot` installs
+upgrade to a second signed installer too. A machine that a network document cuts off must
+come back by itself. Then `thyra node replace --reboot` installs
 the third machine again, which must come back with the settings it had, and `thyra node
 remove` takes it out. In the end that one comes back with an old install on another disk,
 and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,

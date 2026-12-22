@@ -3,9 +3,10 @@
 //
 // Talos 1.14 applies every config change without a reboot: the AUTO mode resolves to
 // NO_REBOOT, and the REBOOT mode is refused on an installed machine. So an apply needs no
-// drain. What it can still do is break a node (a bad network document, say), which is
-// what the gates are for: they must pass before each machine changes and again after,
-// and the rollout stops at the first machine that leaves them failing.
+// drain. What it can still do is break a node, which is what the gates are for: they must
+// pass before each machine changes and again after, and the rollout stops at the first
+// machine that leaves them failing. A change to a machine's network is tried first
+// (ApplyNetwork), since a mistake there would cut the machine off for good.
 //
 // An upgrade (a new Talos version or schematic) reboots: the node is cordoned and
 // drained through the Eviction API, upgraded with the installer image, waited for until
@@ -91,8 +92,13 @@ type Node interface {
 	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
 	// fails half way through a Kubernetes upgrade.
 	KubernetesVersion(ctx context.Context) (string, error)
+	// NetworkChanges reports whether config gives the machine another network.
+	NetworkChanges(ctx context.Context, config []byte) (bool, error)
 	// Apply applies config without a reboot.
 	Apply(ctx context.Context, config []byte) error
+	// Try applies config for a while: after revert the machine goes back to the one it had
+	// by itself, unless Apply comes first.
+	Try(ctx context.Context, config []byte, revert time.Duration) error
 	// BootID changes with every boot.
 	BootID(ctx context.Context) (string, error)
 	// Upgrade installs image and reboots into it, through the firmware if powercycle. It
@@ -264,7 +270,8 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	case err != nil:
 		return err
 	}
-	defer node.Close()
+
+	defer func() { node.Close() }()
 
 	// Talos and Kubernetes versions are tuppr's to move. Thyra reinstalls only for a new
 	// schematic or installer, at the version the machine runs, so the two agree first.
@@ -323,7 +330,7 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 			return err
 		}
 
-		if err := node.Apply(ctx, config); err != nil {
+		if node, err = r.apply(ctx, log, listed, node, config); err != nil {
 			return fmt.Errorf("apply: %w", err)
 		}
 
@@ -348,6 +355,28 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	ro.Done = append(ro.Done, m.Name)
 
 	return r.save(ro)
+}
+
+// apply gives a machine its config, and returns the connection to it from then on.
+func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, node Node, config []byte) (Node, error) {
+	network, err := node.NetworkChanges(ctx, config)
+	if err != nil {
+		return node, err
+	}
+
+	if !network {
+		return node, node.Apply(ctx, config)
+	}
+
+	log.Info("trying its new network: Talos goes back to the old one if Thyra doesn't reach the machine on it", "address", m.Address)
+
+	next, err := ApplyNetwork(ctx, r.Machines, m, node, config, min(r.interval(), time.Second))
+	if next != nil {
+		node.Close()
+		node = next
+	}
+
+	return node, err
 }
 
 // keepKubernetes renders the machine again for the Kubernetes version it runs, if that
