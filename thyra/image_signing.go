@@ -29,12 +29,12 @@ func signImage(ctx context.Context, w *workspace.Workspace, ref string) error {
 	}
 
 	if made {
-		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key that signs your installers; "+keys.ImageSigningPub+" checks them")
+		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key that signs your installers, and "+keys.ImageSigningPub+", which checks them. Back it up")
 	}
 
 	if inZot(w, ref) {
 		if err := trustInZot(ctx, w, &key.PublicKey); err != nil {
-			warnf("zot doesn't know the key yet, so its web UI can't say whose signature it is: %v", err)
+			warnf("zot's web UI can't say whose signature it is yet: %v", err)
 		}
 	}
 
@@ -89,7 +89,7 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 		return nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		// A zot from before thyra had it check signatures.
-		return fmt.Errorf("it runs with older settings: %s renews them, then %s", code("thyra zot up"), code("thyra talos sign"))
+		return fmt.Errorf("zot runs with older settings. Run %s, then %s", code("thyra zot up"), code("thyra talos sign"))
 	default:
 		return fmt.Errorf("zot answered %s", resp.Status)
 	}
@@ -157,7 +157,7 @@ func cmdSign(args []string) error {
 			return fmt.Errorf("sign %s: %w", ref, err)
 		}
 
-		okf("signed %s", ui.style(styleBold, ref))
+		okf("Signed %s", ui.style(styleBold, ref))
 	}
 
 	if missing > 0 {

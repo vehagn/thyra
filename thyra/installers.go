@@ -156,7 +156,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
 			if signed, err := signedHere(askCtx, w, t.ref, registryOptions(w, spec.Talos.Installer)...); err == nil && !signed {
-				hintf("it isn't signed with your key; %s signs it", code("thyra talos sign"))
+				hintf("It isn't signed with your key. %s signs it", code("thyra talos sign"))
 			}
 
 			return nil
@@ -246,9 +246,9 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
 	if err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
-		warnf("the installer is there, but not signed (%v): %s tries again", err, code("thyra talos sign"))
+		warnf("Couldn't sign it (%v). %s tries again", err, code("thyra talos sign"))
 	} else {
-		okf("signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
+		okf("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
 	}
 
 	if spec.Talos.Installer != base {
