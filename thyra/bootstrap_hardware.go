@@ -50,6 +50,11 @@ type machineHardware struct {
 	address string
 	// links are what it alone has on the links that every machine gets from common/.
 	links []yaml.Node
+	// wipe are the disks to wipe beside the one it installs on, and keep those that you said no
+	// to. without leaves out the volumes that it has no room for.
+	wipe    []wipedDisk
+	keep    []string
+	without []yaml.Node
 }
 
 // main is the address that Thyra reaches the machine at once it has its own network.
@@ -84,7 +89,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		section("%s's hardware", w.name())
 		showHardware(w.hw)
 
-		if err := b.pickInstallDisk(w, false); err != nil {
+		if err := b.settleDisks(w, len(b.inv.Machines)+i == 0, false); err != nil {
 			return err
 		}
 
@@ -98,7 +103,8 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 	}
 
 	for _, step := range []func([]*waitingMachine) error{
-		b.suggestExtensions, b.suggestWatchdog, b.confirmInstalls, b.writeMachines,
+		b.suggestExtensions, b.suggestWatchdog, b.confirmInstalls,
+		func(machines []*waitingMachine) error { return b.wipeDisks(ctx, machines) }, b.writeMachines,
 	} {
 		if err := step(machines); err != nil {
 			return err
@@ -159,7 +165,12 @@ func prefixed(p, s string) string {
 // and asks for a yes. Without one every disk stays as it is.
 func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 	for {
-		section("%s", plural(len(machines), "This disk will be wiped before Talos is installed on it", "These disks will be wiped before Talos is installed on them"))
+		n := len(machines)
+		for _, w := range machines {
+			n += len(w.hw.wipe)
+		}
+
+		section("%s", plural(n, "This disk will be wiped before Talos is installed on it", "These disks will be wiped before Talos is installed"))
 
 		for _, w := range machines {
 			expr, matched, err := b.installDisks(w)
@@ -172,6 +183,10 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			}
 
 			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, roleWords(w.doc.Spec.Role)))
+
+			for _, x := range w.hw.wipe {
+				say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(x.disk), ui.style(styleDim, "for "+x.volume))
+			}
 		}
 
 		if b.p.yes {
@@ -182,7 +197,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			return errors.New("we need your OK before we wipe anything. Run it on a terminal, or pass --yes")
 		}
 
-		switch answer, err := b.p.letter(plural(len(machines), "Wipe it? (p: pick the disk again)", "Wipe them? (p: pick the disks again)"), "y/N/p"); {
+		switch answer, err := b.p.letter(plural(n, "Wipe it? (p: pick the disk again)", "Wipe them? (p: pick the disks again)"), "y/N/p"); {
 		case err != nil:
 			return err
 		case answer == "y":
@@ -197,10 +212,10 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			w.hw.disk = hardware.Disk{}
 		}
 
-		for _, w := range machines {
+		for i, w := range machines {
 			section("%s's disks", w.name())
 
-			if err := b.pickInstallDisk(w, true); err != nil {
+			if err := b.settleDisks(w, len(b.inv.Machines)+i == 0, true); err != nil {
 				return err
 			}
 		}

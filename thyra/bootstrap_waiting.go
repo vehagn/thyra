@@ -68,7 +68,7 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
 	}
 
-	doc.Spec.Patches = append(doc.Spec.Patches, w.hw.links...)
+	doc.Spec.Patches = slices.Concat(doc.Spec.Patches, w.hw.without, w.hw.links)
 
 	if s := w.hw.static; s != nil {
 		patches, err := staticPatches(w.name(), *s)
@@ -565,6 +565,12 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 		})
 		if err != nil {
 			return err
+		}
+
+		if w != nil {
+			if err := b.checkVolumes(ctx, bundle, m, b.offers[m.UUID].config); err != nil {
+				return err
+			}
 		}
 
 		if err := b.forget(w); err != nil {

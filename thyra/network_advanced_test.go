@@ -92,8 +92,8 @@ func TestNetworks(t *testing.T) {
 
 	w := newTestWorkspace(t, l.dir, "main")
 
-	if err := askForNetworks(&prompter{in: bufio.NewReader(strings.NewReader("y\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || networksSettled(w) {
-		t.Fatalf("settled: %v, %v", networksSettled(w), err)
+	if err := askForLater(&prompter{in: bufio.NewReader(strings.NewReader("y\nn\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, networksFile) {
+		t.Fatalf("settled: %v, %v", settled(w, networksFile), err)
 	}
 
 	answers := slices.Concat([]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}, theNetworks,
@@ -220,7 +220,7 @@ func TestNetworksAreTried(t *testing.T) {
 	l := newLab(t, true, 1)
 
 	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(
-		[]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph},
+		[]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph},
 		[]string{"198.51.100.11/24", "", ""}, []string{"", "nobody", "7", "guests", "", "", "", "", "", ""}, // Thyra can't reach that subnet
 		[]string{"192.0.2.11/24", "", ""}, theNetworks, []string{""},
 		[]string{noExtension, noWatchdog, "n"})...)
@@ -244,7 +244,7 @@ func TestNetworksAreTried(t *testing.T) {
 func TestNetworksWithoutMachines(t *testing.T) {
 	l := newLab(t, false, 1)
 
-	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}, theNetworks,
+	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph}, theNetworks,
 		[]string{"", noExtension, noWatchdog, wipe, commitMachines})...)
 	b.o.advanced = true
 

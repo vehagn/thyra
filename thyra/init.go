@@ -56,7 +56,7 @@ func cmdInit(args []string) error {
 		return err
 	}
 
-	if err := askForNetworks(p, w, &o); err != nil {
+	if err := askForLater(p, w, &o); err != nil {
 		return err
 	}
 
@@ -126,8 +126,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		}
 	}
 
-	if networksSettled(w) {
-		ignoredFlags(o, w.Path()+"/"+networksFile+" is there already. Edit it instead", "advanced")
+	for _, x := range afterBoot {
+		if o.explicit["advanced"] && settled(w, x.file) {
+			infof("We don't ask about %s, since %s/%s is already there. Edit that instead", x.about, w.Path(), x.file)
+		}
 	}
 
 	inv, err := render.LoadInventory(w.ClusterDir())

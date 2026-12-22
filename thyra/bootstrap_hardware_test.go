@@ -56,9 +56,9 @@ func h5(t *testing.T) state.State {
 	must(st.Create(ctx, cpu))
 
 	for id, spec := range map[string]block.DiskSpec{
-		"nvme0n1": {Transport: "nvme", Model: "Micron_7450_MTFDKBA480TFR", PrettySize: "480 GB"},
-		"nvme1n1": {Transport: "nvme", Model: "KINGSTON SEDC2000BYM8240G", PrettySize: "240 GB"},
-		"mmcblk0": {Transport: "mmc", PrettySize: "58 GB"},
+		"nvme0n1": {Transport: "nvme", Model: "Micron_7450_MTFDKBA480TFR", Size: 480103981056, PrettySize: "480 GB"},
+		"nvme1n1": {Transport: "nvme", Model: "KINGSTON SEDC2000BYM8240G", Size: 240057409536, PrettySize: "240 GB"},
+		"mmcblk0": {Transport: "mmc", Size: 58072236032, PrettySize: "58 GB"},
 	} {
 		d := block.NewDisk(block.NamespaceName, id)
 		*d.TypedSpec() = spec
@@ -68,8 +68,8 @@ func h5(t *testing.T) state.State {
 	for id, spec := range map[string]block.DiscoveredVolumeSpec{
 		"nvme0n1":   {Name: "bluestore"},
 		"nvme1n1":   {Name: "gpt"},
-		"nvme1n1p1": {Parent: "nvme1n1", Name: "vfat", PartitionLabel: "EFI"},
-		"nvme1n1p2": {Parent: "nvme1n1", Name: "ext4"},
+		"nvme1n1p1": {Parent: "nvme1n1", Name: "vfat", PartitionLabel: "EFI", Size: 1 << 30},
+		"nvme1n1p2": {Parent: "nvme1n1", Name: "ext4", Size: 200 << 30},
 		"mmcblk0":   {Name: "iso9660"},
 	} {
 		v := block.NewDiscoveredVolume(block.NamespaceName, id)
@@ -153,7 +153,7 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 		t.Fatal(err)
 	}
 
-	b := &bootstrapper{w: newTestWorkspace(t, dir, "main"),
+	b := &bootstrapper{w: newTestWorkspace(t, dir, "main"), o: &bootstrapOptions{timeout: time.Second},
 		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true},
 		look: func(context.Context, *secrets.Bundle, string, string) (*machineHardware, error) {
 			return h5Hardware(t), nil

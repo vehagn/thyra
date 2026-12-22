@@ -204,11 +204,13 @@ func withoutMAC(p yaml.Node) (yaml.Node, bool) {
 var hardwareFields = []string{"mac(", "hardware_addr", "permanent_addr", ".serial", ".wwid", ".uuid"}
 
 // ofHardware reports whether a patch only fits the machine it was written for: it picks the
-// install disk, or names something by its MAC address, its serial number or the like.
+// install disk, leaves out a volume that its disks had no room for, or names something by its MAC
+// address, its serial number or the like.
 func ofHardware(p *yaml.Node, m *v1alpha1.Machine) bool {
+	d := readNetPatch(p)
 	text, err := v1alpha1.Marshal(p)
 
-	return readNetPatch(p).Kind == "UnattendedInstallConfig" || err == nil && slices.ContainsFunc(slices.Concat(hardwareFields, []string{m.Spec.MAC, m.Spec.Serial, m.Spec.UUID}), func(s string) bool {
+	return d.Kind == "UnattendedInstallConfig" || d.Patch == "delete" && strings.HasSuffix(d.Kind, "VolumeConfig") || err == nil && slices.ContainsFunc(slices.Concat(hardwareFields, []string{m.Spec.MAC, m.Spec.Serial, m.Spec.UUID}), func(s string) bool {
 		return s != "" && strings.Contains(string(text), s)
 	})
 }
