@@ -92,8 +92,8 @@ type Node interface {
 	// KubernetesVersion is the Kubernetes version the live config runs, with a v. It
 	// fails half way through a Kubernetes upgrade.
 	KubernetesVersion(ctx context.Context) (string, error)
-	// NetworkChanges reports whether config gives the machine another network.
-	NetworkChanges(ctx context.Context, config []byte) (bool, error)
+	// Compare compares config to the live one.
+	Compare(ctx context.Context, config []byte) (render.Change, error)
 	// Apply applies config without a reboot.
 	Apply(ctx context.Context, config []byte) error
 	// Try applies config for a while: after revert the machine goes back to the one it had
@@ -359,12 +359,15 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 // apply gives a machine its config, and returns the connection to it from then on.
 func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, node Node, config []byte) (Node, error) {
-	network, err := node.NetworkChanges(ctx, config)
-	if err != nil {
-		return node, err
-	}
+	change, err := node.Compare(ctx, config)
 
-	if !network {
+	switch {
+	case err != nil:
+		return node, err
+	case change.Issuer != "":
+		return node, fmt.Errorf("the cluster's pods have tokens from %s, and with this config, the API server would turn those down for up to an hour. "+
+			"To keep them valid, name it as the issuer in controlplane/issuer.yaml (see Moving the endpoint in the README), commit that, and run thyra sync again", change.Issuer)
+	case !change.Network:
 		return node, node.Apply(ctx, config)
 	}
 

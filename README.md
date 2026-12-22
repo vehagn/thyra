@@ -438,9 +438,9 @@ choice.
 
 **`thyra node remove`** first checks that the cluster can do without the machine, and asks you to
 confirm. The only control plane has to stay, and so does the one whose own address is the
-cluster's endpoint. The machine is then drained, leaves etcd, wipes its system disk, and turns
-itself off. Lastly, we remove its Kubernetes node, as well as its `Machine` in git, in a commit of
-its own. Data on its other disks is kept.
+cluster's endpoint, until you [move that](#moving-the-endpoint). The machine is then drained,
+leaves etcd, wipes its system disk, and turns itself off. Lastly, we remove its Kubernetes node, as
+well as its `Machine` in git, in a commit of its own. Data on its other disks is kept.
 
 **`thyra node replace`** takes a machine out in the same way, and waits for the one that takes its
 place. That one gets the same name, role, static address, classes, extensions, and patches. We ask
@@ -914,6 +914,24 @@ writes it into the machine's file. Next, commit that and run `thyra sync`, which
 network without a reboot. The machine keeps its address, since etcd and Cilium find it there.
 To give it another one, remove the machine and add it again.
 
+#### Moving the endpoint
+
+The cluster's endpoint is also the issuer of the tokens that pods get for the Kubernetes API, and
+the API server only accepts tokens from its own issuer. If you change `endpoint` once the cluster
+is up and running, it turns down the tokens that pods already have until they're renewed, which
+takes up to an hour. Cilium, Flux, and everything else that talks to Kubernetes is cut off until
+then. To avoid this, keep the old endpoint as the issuer in `controlplane/issuer.yaml`:
+
+```yaml
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+issuer:
+  issuerURL: https://192.168.1.203:6443 # the endpoint so far
+```
+
+It's only a name, so nothing has to answer there any more. Commit it together with the new
+endpoint, and run `thyra sync`. If it's missing, `thyra sync` stops before it changes anything.
+
 #### Networks: VLANs, bridges for VMs, and subnets
 
 By default, Talos runs DHCP on every port, and uses 10.244.0.0/16 for pods and 10.96.0.0/12
@@ -944,6 +962,7 @@ The result is plain Talos documents. To change them later, edit them, commit, an
 | `common/networks.yaml` | the VLANs, a bridge `br-<name>` for each network that VMs can join, the ports that use DHCP, the subnet that Kubernetes uses, as well as the subnets for pods and services |
 | `controlplane/etcd.yaml` | the subnet that etcd uses |
 | `controlplane/vip.yaml` | the address that the control planes share |
+| `controlplane/issuer.yaml` | the endpoint so far, if the cluster is already up and running, so that its pods' tokens stay valid when that [moves](#moving-the-endpoint) to the shared address |
 | `machines/<name>.yaml` | the machine's own addresses, as well as the MAC address that a bridge takes from its port, so that the machine keeps its DHCP lease |
 | `bootstrap/10-cilium.yaml` | the values that Cilium needs to leave Multus and the VMs' VLANs alone, and to find the machine's address on a bridge |
 
@@ -1478,9 +1497,9 @@ upgrade to a second signed installer too. A machine that a network document cuts
 come back by itself. With `thyra bootstrap --advanced`, VMs can join `lan` and VLAN 30, and the
 control planes share an address for the Kubernetes API. A pod in place of a VM joins both
 networks through Multus, and has to answer there, while the pods on all machines still reach
-each other and what is outside the cluster. Then `thyra node replace --reboot` installs
-the third machine again, which must come back with the settings it had, and `thyra node
-remove` takes it out. In the end that one comes back with an old install on another disk,
+each other, the Kubernetes API, and what is outside the cluster. Then `thyra node replace
+--reboot` installs the third machine again, which must come back with the settings it had, and
+`thyra node remove` takes it out. In the end that one comes back with an old install on another disk,
 and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI
 runs it next to the lab: once on Talos Linux with three control planes, Flannel and DHCP, and

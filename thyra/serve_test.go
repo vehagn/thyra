@@ -68,7 +68,9 @@ func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
 	return render.KubernetesVersion(cfg)
 }
 
-func (n *fakeNode) NetworkChanges(context.Context, []byte) (bool, error) { return false, nil }
+func (n *fakeNode) Compare(context.Context, []byte) (render.Change, error) {
+	return render.Change{}, nil
+}
 
 func (n *fakeNode) Try(context.Context, []byte, time.Duration) error {
 	return errors.New("no tries here")

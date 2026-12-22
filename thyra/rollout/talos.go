@@ -194,21 +194,21 @@ func (n *talosNode) Apply(ctx context.Context, config []byte) error {
 	return err
 }
 
-func (n *talosNode) NetworkChanges(ctx context.Context, config []byte) (bool, error) {
+func (n *talosNode) Compare(ctx context.Context, config []byte) (render.Change, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
 	mc, err := safe.StateGetByID[*configres.MachineConfig](ctx, n.c.State(), configres.ActiveID)
 	if err != nil {
-		return false, fmt.Errorf("reading the live config: %w", err)
+		return render.Change{}, fmt.Errorf("reading the live config: %w", err)
 	}
 
 	live, err := mc.Provider().Bytes()
 	if err != nil {
-		return false, err
+		return render.Change{}, err
 	}
 
-	return render.NetworkChanges(live, config)
+	return render.Compare(live, config)
 }
 
 // Try doesn't wait long for the answer: the change may take the machine off the address it

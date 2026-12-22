@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -22,11 +23,12 @@ import (
 )
 
 // Files with the machines' networks, in the cluster's folder. What only control planes get of
-// them is in the last two.
+// them is in the last three.
 const (
 	networksFile = "common/networks.yaml"
 	etcdFile     = "controlplane/etcd.yaml"
 	vipFile      = "controlplane/vip.yaml"
+	issuerFile   = "controlplane/issuer.yaml"
 )
 
 // bridgePrefix is what the bridge that VMs join a network by has before the network's name.
@@ -42,6 +44,8 @@ type networks struct {
 
 	// running: the cluster runs already, so its pods and services stay where they are.
 	running bool
+	// issuer is the endpoint that a running cluster's pods have tokens from.
+	issuer string
 }
 
 // clusterNetwork is a network that every machine has: a link of its own, or a VLAN on one.
@@ -222,7 +226,8 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 }
 
 // now reads what the config of a machine says of the networks so far: the address that the
-// control planes share, if they do, and where the pods and services of a running cluster are.
+// control planes share, if they do, and for a running cluster where its pods and services are,
+// and the endpoint that its pods have tokens from.
 func (n *networks) now(b *bootstrapper, w *waitingMachine) (shared string, err error) {
 	cfg, err := b.config(w)
 	if err != nil {
@@ -235,8 +240,16 @@ func (n *networks) now(b *bootstrapper, w *waitingMachine) (shared string, err e
 		}
 	}
 
-	if k := cfg.K8sNetworkConfig(); n.running && k != nil {
+	if !n.running {
+		return shared, nil
+	}
+
+	if k := cfg.K8sNetworkConfig(); k != nil {
 		n.pods, n.services = firstIPv4(k.PodCIDRs()), firstIPv4(k.ServiceCIDRs())
+	}
+
+	if s, ok := cfg.K8sServiceAccountConfig().(*k8s.KubeServiceAccountConfigV1Alpha1); ok && s.IssuerURL() == b.inv.Cluster.Endpoint {
+		n.issuer = s.IssuerURL()
 	}
 
 	return shared, nil
@@ -614,6 +627,14 @@ func (n *networks) keep(b *bootstrapper) error {
 			"# One of them has it at a time, and another takes over when that one stops.\napiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: %s\nlink: %s\n",
 			n.vip, lan.link()), n.vip.String()+" on "+lan.link()); err != nil {
 			return err
+		}
+
+		if n.issuer != "" {
+			if err := write(issuerFile, fmt.Sprintf("# The cluster's pods have tokens from this endpoint. If the endpoint in cluster.yaml changes, the\n"+
+				"# API server only accepts them as long as this one is named here.\napiVersion: v1alpha1\nkind: KubeServiceAccountConfig\nissuer:\n  issuerURL: %s\n",
+				n.issuer), "keeps the pods' tokens valid when the endpoint changes"); err != nil {
+				return err
+			}
 		}
 
 		if !n.running { // else Thyra wouldn't reach Kubernetes until a control plane has it (next)

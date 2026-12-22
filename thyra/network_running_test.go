@@ -128,6 +128,7 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 	l.git("commit", "-qam", "the shared address")
 	l.sync()
 	l.wantPlan(map[string]string{"node-1": "none", "node-2": "none"})
+	wantText(t, string(l.machines[0].config), "endpoint: https://192.0.2.9:6443\n", "issuerURL: https://192.0.2.101:6443\n") // which the pods' tokens are from
 
 	// Again: nothing to ask, and a new machine only for its own address.
 	if _, err := l.askNetworks(); err != nil {

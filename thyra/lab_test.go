@@ -539,13 +539,13 @@ func (n *labNode) DryRun(_ context.Context, config []byte) (string, bool, error)
 	return "", !bytes.Equal(m.config, config), nil
 }
 
-func (n *labNode) NetworkChanges(_ context.Context, config []byte) (bool, error) {
+func (n *labNode) Compare(_ context.Context, config []byte) (render.Change, error) {
 	m, err := n.machine()
 	if err != nil {
-		return false, err
+		return render.Change{}, err
 	}
 
-	return render.NetworkChanges(m.config, config)
+	return render.Compare(m.config, config)
 }
 
 func (n *labNode) Apply(_ context.Context, config []byte) error {

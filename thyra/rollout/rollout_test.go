@@ -125,13 +125,16 @@ func liveKubernetes(live []byte) (string, error) {
 	return render.KubernetesVersion(cfg)
 }
 
-func (n *fakeNode) NetworkChanges(_ context.Context, cfg []byte) (bool, error) {
+func (n *fakeNode) Compare(_ context.Context, cfg []byte) (render.Change, error) {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
 
-	changes, err := render.NetworkChanges(n.f.live[n.addr], cfg)
+	change, err := render.Compare(n.f.live[n.addr], cfg)
+	if err != nil {
+		return render.Change{}, nil //nolint:nilerr // a stand-in, not a config
+	}
 
-	return err == nil && changes, nil // an error: a stand-in, not a config
+	return change, nil
 }
 
 // Try moves the machine to the static address in cfg, if it has one.
@@ -922,3 +925,29 @@ func TestPowercycleNoWait(t *testing.T) {
 
 // emptySchematic is the ID of the schematic with nothing in it.
 const emptySchematic = "376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba"
+
+// A new endpoint changes the issuer that the API server accepts tokens from. A sync stops
+// before it locks the cluster's pods out, and goes on once the old one is still named.
+func TestEndpointMoves(t *testing.T) {
+	f := newFixture(t, map[string]string{testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.15.0")})
+	f.machines.live["192.0.2.11"] = nil
+	f.machines.live["192.0.2.12"] = nil
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	f.events = nil
+	f.repo.Commit("another endpoint", map[string]string{testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.9:6443", "v1.15.0")})
+
+	ro, _, err := f.sync(t)
+	if err == nil || !strings.Contains(ro.Error, "node-1: apply: the cluster's pods have tokens from https://192.0.2.10:6443") || !slices.Equal(f.events, []string{"gates"}) {
+		t.Fatalf("the pods' tokens: %v, rollout %+v: %v", f.events, ro, err)
+	}
+
+	f.repo.Commit("keep the issuer", map[string]string{"machineconfig/controlplane/issuer.yaml": "apiVersion: v1alpha1\nkind: KubeServiceAccountConfig\nissuer:\n  issuerURL: https://192.0.2.10:6443\n"})
+
+	if ro, _, err := f.sync(t); err != nil || !slices.Equal(ro.Done, []string{"node-1", "node-2"}) {
+		t.Fatalf("with the old issuer: rollout %+v: %v", ro, err)
+	}
+}

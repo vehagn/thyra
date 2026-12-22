@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
-	"slices"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
@@ -102,49 +101,6 @@ func (r *Renderer) Waiting(cluster Cluster, m Machine, network bool) (*Result, e
 	}
 
 	return &Result{Config: data, TalosConfig: bare.TalosConfig}, nil
-}
-
-// NetworkChanges reports whether next gives a machine that runs with the config live another
-// network: its links, addresses, DNS and the like.
-func NetworkChanges(live, next []byte) (bool, error) {
-	was, err := networkPart(live)
-	if err != nil {
-		return false, err
-	}
-
-	will, err := networkPart(next)
-
-	return !slices.Equal(was, will), err
-}
-
-func networkPart(data []byte) ([]string, error) {
-	cfg, err := configloader.NewFromBytes(data)
-	if err != nil {
-		return nil, err
-	}
-
-	docs := []config.Document{withNetwork(&v1alpha1.Config{MachineConfig: &v1alpha1.MachineConfig{}}, cfg.RawV1Alpha1(), true)}
-
-	for _, d := range cfg.Documents() {
-		if inNetwork(d) {
-			docs = append(docs, d)
-		}
-	}
-
-	parts := make([]string, len(docs))
-
-	for i, d := range docs {
-		text, err := encoder.NewEncoder(d, encoder.WithComments(encoder.CommentsDisabled)).Encode()
-		if err != nil {
-			return nil, err
-		}
-
-		parts[i] = string(text)
-	}
-
-	slices.Sort(parts)
-
-	return parts, nil
 }
 
 // withNetwork is base with the time settings of own's v1alpha1 document, and with network

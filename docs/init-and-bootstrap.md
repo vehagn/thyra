@@ -145,7 +145,7 @@ flowchart TD
   runa -- yes --> runl[read each machine's ports and addresses over its Talos API;<br/>common/links.yaml? as below]
   runl -- "one doesn't answer, or is another machine" --> errrun[[error: nothing has changed]]
   runl --> runn[/The questions about networks below, but for the pod and service subnets<br/>and the network of Kubernetes and etcd; each machine's address on each/]
-  runn --> runc[the same files, but for the endpoint; each machine's own part into its Machine;<br/>commit message? push? as below. Say what is left to do: Cilium's values,<br/>thyra sync, then the shared address as the endpoint]
+  runn --> runc[the same files, with controlplane/issuer.yaml in place of the endpoint<br/>so that the pods' tokens stay valid; each machine's own part into its Machine;<br/>commit message? push? as below. Say what is left to do: Cilium's values,<br/>thyra sync, then the shared address as the endpoint]
   runc --> runm{New machines?}
   runm -- yes --> try
   runm -- no --> runend([stop: the machines change with thyra sync])
