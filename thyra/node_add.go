@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vehagn/thyra/thyra/gates"
@@ -31,41 +31,37 @@ configs. Once it's done, they should all be Ready, with any new control planes i
 The other machines are left alone, though changes you've committed for them still wait for
 thyra sync. If it's interrupted, you can run it again to continue.`
 
-func cmdNodeAdd(args []string) error {
+func cmdNodeAdd(fs *flag.FlagSet) run {
 	var o bootstrapOptions
 
-	fs := flag.NewFlagSet("node add", flag.ContinueOnError)
 	controlPlanesFlag(fs, &o)
 	class := fs.String("class", "", "the type of the new machines, i.e. a folder in classes/ with the settings they get on top of the others' (several with commas). We ask if you leave this out, and with --yes they get the same settings as the others")
 	enrolFlags(fs, &o)
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
-	names, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
+	return func(ctx context.Context, names []string) error {
+		if len(names) == 0 {
+			return missing("a name for each new machine", nodeAddUsage)
+		}
 
-	if len(names) == 0 {
-		return missing("a name for each new machine", nodeAddUsage)
-	}
+		if err := checkNames(names, nil); err != nil {
+			return err
+		}
 
-	if err := checkNames(names, nil); err != nil {
-		return err
-	}
+		line := names // to run it again
+		if *class != "" {
+			o.classes, line = strings.Split(*class, ","), append(slices.Clone(names), "--class", *class)
+		}
 
-	line := names // to run it again
-	if *class != "" {
-		o.classes, line = strings.Split(*class, ","), append(slices.Clone(names), "--class", *class)
+		return onCluster(ctx, &o, "thyra node add", line, func(ctx context.Context, b *bootstrapper) error {
+			return b.add(ctx, names)
+		})
 	}
-
-	return onCluster(&o, "thyra node add", line, func(ctx context.Context, b *bootstrapper) error {
-		return b.add(ctx, names)
-	})
 }
 
 // onCluster runs one of the node commands on the workspace's cluster.
-func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
-	w, err := needWorkspace()
+func onCluster(ctx context.Context, o *bootstrapOptions, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
+	w, err := workspace.Find(".")
 	if err != nil {
 		return err
 	}
@@ -73,9 +69,6 @@ func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.
 	if err := canCommit(w.Root); err != nil {
 		return err
 	}
-
-	ctx, stop := signalContext()
-	defer stop()
 
 	b := newBootstrapper(w, newPrompter(o.yes), o, cmd, args...)
 	defer func() { b.stopThyra() }()

@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
@@ -34,43 +36,35 @@ do that yourself once you don't need it any more. The machines aren't touched.
   · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
     Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
 
-func cmdReset(args []string) error {
-	fs := flag.NewFlagSet("reset", flag.ContinueOnError)
+func cmdReset(fs *flag.FlagSet) runIn {
 	documents := fs.Bool("scaffold", false, "also move the Talos documents (machineconfig/), bootstrap/, and what init wrote for Flux")
 	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (we ask if you leave this out, and with --yes they're kept)")
 	yes := fs.Bool("yes", false, "don't ask")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	p := newPrompter(*yes)
-	if !p.yes && !p.interactive() {
-		return errors.New("we need your OK to start over. Run it on a terminal, or pass --yes")
-	}
-
-	r := restart{documents: *documents, ask: true}
-
-	fs.Visit(func(f *flag.Flag) {
-		if f.Name == "keep-keys" {
-			r.keepKeys = keepKeys
+	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
+		p := newPrompter(*yes)
+		if !p.yes && !p.interactive() {
+			return errors.New("we need your OK to start over. Run it on a terminal, or pass --yes")
 		}
-	})
 
-	section("Reset %s", w.Root)
+		r := restart{documents: *documents, ask: true}
 
-	if err := r.run(p, w); err != nil {
-		return err
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "keep-keys" {
+				r.keepKeys = keepKeys
+			}
+		})
+
+		section("Reset %s", w.Root)
+
+		if err := r.run(p, w); err != nil {
+			return err
+		}
+
+		box("Next", "Run `thyra init` or `thyra bootstrap` to start again")
+
+		return nil
 	}
-
-	box("Next", "Run `thyra init` or `thyra bootstrap` to start again")
-
-	return nil
 }
 
 // keepOrRestart shows the settings of a cluster that is set up here already, and asks

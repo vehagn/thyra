@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -87,7 +88,7 @@ func TestBackupAndRestore(t *testing.T) {
 		}
 	}
 
-	if err := os.Chmod(filepath.Join(dir, "admin-token"), 0o640); err != nil {
+	if err := os.Chmod(filepath.Join(dir, workspace.CADir, keys.CAKey), 0o640); err != nil {
 		t.Fatal(err)
 	}
 
@@ -162,8 +163,8 @@ func TestBackupAndRestore(t *testing.T) {
 		}
 	}
 
-	if st, err := os.Stat(filepath.Join(clone, workspace.DirName, "admin-token")); err != nil || st.Mode().Perm() != 0o640 {
-		t.Errorf("admin-token: %v %v", st.Mode(), err)
+	if st, err := os.Stat(filepath.Join(clone, workspace.DirName, workspace.CADir, keys.CAKey)); err != nil || st.Mode().Perm() != 0o640 {
+		t.Errorf("ca.key: %v %v", st.Mode(), err)
 	}
 
 	if st, err := os.Stat(filepath.Join(clone, workspace.DirName)); err != nil || st.Mode().Perm() != 0o700 {

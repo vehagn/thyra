@@ -12,7 +12,6 @@
 package schematic
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 
@@ -97,21 +96,6 @@ type DiskImageCustomization struct {
 	//
 	// Defaults to 512 if not set.
 	SectorSize uint `yaml:"sectorSize,omitempty"`
-}
-
-// Unmarshal reads a schematic, refusing fields the Image Factory doesn't know, since
-// they would change nothing there but would change the ID here.
-func Unmarshal(data []byte) (*Schematic, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-
-	var cfg Schematic
-
-	if err := dec.Decode(&cfg); err != nil {
-		return nil, err
-	}
-
-	return &cfg, nil
 }
 
 // Marshal is the schematic's canonical text, as the Image Factory stores it.

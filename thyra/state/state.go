@@ -22,11 +22,10 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-// Rollout states, as GET /v1/rollout and thyra status report them (the "state" field).
+// Rollout states, as thyra status reports them (the "state" field).
 const (
 	PhaseIdle           = "idle"             // the cluster matches the last applied commit
-	PhaseWaitingForSync = "waiting_for_sync" // a verified commit has changes; a sync applies them
-	PhaseRefused        = "refused"          // the branch head does not follow the applied commit
+	PhaseWaitingForSync = "waiting_for_sync" // the last commit has changes; a sync applies them
 	PhasePaused         = "paused"           // machineconfig/rollout.yaml says paused: true
 	PhaseRunning        = "running"
 	PhaseBlocked        = "blocked" // waiting on a gate
@@ -113,7 +112,7 @@ var namePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 // cluster layout, even without keys.
 func Open(path string) (Dir, error) {
 	if path == "" {
-		return "", errors.New("no state folder (--state-dir)")
+		return "", errors.New("no state folder")
 	}
 
 	if err := os.MkdirAll(filepath.Join(path, "renders"), 0o700); err != nil {
@@ -122,9 +121,6 @@ func Open(path string) (Dir, error) {
 
 	return Dir(path), nil
 }
-
-// GitCache is where the bare clone of the watched repository lives.
-func (d Dir) GitCache() string { return filepath.Join(string(d), "git") }
 
 // Load reads state.json. A missing file is an empty state: nothing applied yet.
 func (d Dir) Load() (*State, error) {

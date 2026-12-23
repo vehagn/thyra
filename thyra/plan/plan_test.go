@@ -7,12 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
-
-	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/gittest"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/state"
 )
@@ -54,7 +50,7 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 
-	repo := gittest.New(t, formatcfg.SHA256)
+	repo := gittest.New(t, "sha256")
 	repo.Commit("initial", talosFiles(t))
 
 	dir, err := state.Open(t.TempDir())
@@ -62,8 +58,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 
-	src := &source.Source{Repo: repo.Dir, Branch: "main", CacheDir: dir.GitCache()}
-	t.Cleanup(func() { src.Close() })
+	src := &source.Source{Dir: repo.Dir, Branch: "main"}
 
 	return &fixture{repo: repo, planner: &Planner{Source: src, State: dir}}
 }
@@ -97,7 +92,7 @@ func TestPlan(t *testing.T) {
 	// Nothing applied yet: every machine is waiting to enrol.
 	res := f.plan(t)
 	if res.Plan.Phase != state.PhaseWaitingForSync {
-		t.Fatalf("phase %s: %s", res.Plan.Phase, res.Plan.Error)
+		t.Fatalf("phase %s", res.Plan.Phase)
 	}
 
 	if a := actions(res.Plan); a["node-1"] != ActionInstall || a["node-2"] != ActionInstall {
@@ -173,47 +168,18 @@ func TestPlan(t *testing.T) {
 		t.Errorf("phase %s", res.Plan.Phase)
 	}
 
-	// A branch reset to before the applied commit is refused, with the reason.
+	// A branch reset to before the applied commit is planned, and says so.
 	f.repo.Reset(first)
 
 	res = f.plan(t)
-	if res.Plan.Phase != state.PhaseRefused || !strings.Contains(res.Plan.Error, "the last synced commit") {
-		t.Errorf("backwards: %s %q", res.Plan.Phase, res.Plan.Error)
-	}
-}
-
-func TestPlanGates(t *testing.T) {
-	f := newFixture(t)
-
-	var (
-		cps      []string
-		released int
-	)
-
-	f.planner.Checker = func(inv *render.Inventory) (*gates.Checker, func(), error) {
-		cps = inv.ControlPlaneAddresses()
-
-		return &gates.Checker{ControlPlanes: cps}, func() { released++ }, nil
-	}
-
-	res := f.plan(t)
-
-	if len(cps) != 1 || cps[0] != "192.0.2.11" {
-		t.Errorf("control planes: %v", cps)
-	}
-
-	if len(res.Plan.Gates) != 2 || gates.AllOK(res.Plan.Gates) {
-		t.Errorf("gates without access should fail with a reason: %+v", res.Plan.Gates)
-	}
-
-	if released != 1 {
-		t.Errorf("the checker was let go of %d times, want once", released)
+	if !res.Plan.Changes() || !strings.Contains(res.Plan.Rewritten, "the last synced commit") {
+		t.Errorf("backwards: %s %q", res.Plan.Phase, res.Plan.Rewritten)
 	}
 }
 
 // The folder Thyra reads can be anywhere in the repository, e.g. one per cluster.
 func TestPath(t *testing.T) {
-	repo := gittest.New(t, formatcfg.SHA256)
+	repo := gittest.New(t, "sha256")
 
 	files := map[string]string{}
 	for k, v := range talosFiles(t) {
@@ -227,8 +193,7 @@ func TestPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	src := &source.Source{Repo: repo.Dir, Branch: "main", CacheDir: dir.GitCache()}
-	t.Cleanup(func() { src.Close() })
+	src := &source.Source{Dir: repo.Dir, Branch: "main"}
 
 	f := &fixture{repo: repo, planner: &Planner{Source: src, State: dir, Path: "clusters/home/talos"}}
 	if a := actions(f.plan(t).Plan); a["node-1"] != ActionInstall || a["node-2"] != ActionInstall {

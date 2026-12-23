@@ -84,15 +84,6 @@ func ParseUpstream(s string) (Upstream, error) {
 	return u, nil
 }
 
-// String is the form ParseUpstream reads.
-func (u Upstream) String() string {
-	if u.Insecure {
-		return "http://" + u.Host
-	}
-
-	return u.Host
-}
-
 // Prefix is where zot keeps the upstream's images, and the path its mirror asks under:
 // the host, with a port's colon as a dash, since repository names can't hold a colon.
 func (u Upstream) Prefix() string { return strings.ReplaceAll(u.Host, ":", "-") }

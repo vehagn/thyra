@@ -1,21 +1,20 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
 
 const (
-	testUUID       = "4c4c4544-0042-3510-8052-b4c04f4d3233"
-	testAdminToken = "admin-secret"
-	testNodeToken  = "node-secret"
+	testUUID      = "4c4c4544-0042-3510-8052-b4c04f4d3233"
+	testNodeToken = "node-secret"
 )
 
 type testEnv struct {
@@ -33,14 +32,7 @@ func newTestEnv(t *testing.T, wrap ...func(http.Handler) http.Handler) *testEnv 
 	e.store = NewStore(4)
 	e.store.now = func() time.Time { return e.now }
 
-	s := &Server{
-		store:            e.store,
-		adminTokenSHA256: HashToken(testAdminToken),
-		maxConfigBytes:   1 << 20,
-		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
-	}
-
-	h := s.Handler()
+	h := (&Server{store: e.store, log: slog.New(slog.DiscardHandler)}).Handler()
 	for _, w := range wrap {
 		h = w(h)
 	}
@@ -65,25 +57,23 @@ func (e *testEnv) fetch(uuid, token string) (int, string) {
 	return resp.StatusCode, string(body)
 }
 
-func (e *testEnv) admin(method, path, adminToken, body string) (int, string) {
+// machine is what Thyra knows of a machine.
+func (e *testEnv) machine(uuid string) Machine {
 	e.t.Helper()
 
-	req, _ := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+adminToken)
+	list := e.store.List()
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		e.t.Fatal(err)
+	i := slices.IndexFunc(list, func(m Machine) bool { return m.UUID == uuid })
+	if i < 0 {
+		e.t.Fatalf("no machine %s in %+v", uuid, list)
 	}
-	defer resp.Body.Close()
 
-	out, _ := io.ReadAll(resp.Body)
-
-	return resp.StatusCode, string(out)
+	return list[i]
 }
 
-func approvePath(uuid, token string) string {
-	return "/v1/machines/" + uuid + "/config?tokenSha256=" + HashToken(token)
+// approve has a config wait for the machine with testNodeToken.
+func (e *testEnv) approve(uuid, config string) {
+	e.store.Approve(uuid, []byte(config), HashToken(testNodeToken), approvalTTL)
 }
 
 func TestUnknownMachineIsPending(t *testing.T) {
@@ -94,28 +84,15 @@ func TestUnknownMachineIsPending(t *testing.T) {
 		t.Fatalf("got %d %q, want 503 pending", code, body)
 	}
 
-	code, body = e.admin("GET", "/v1/machines", testAdminToken, "")
-	if code != http.StatusOK {
-		t.Fatalf("list: %d", code)
-	}
-
-	var list struct{ Machines []Machine }
-	if err := json.Unmarshal([]byte(body), &list); err != nil {
-		t.Fatal(err)
-	}
-
-	if len(list.Machines) != 1 || list.Machines[0].State != StatePending || list.Machines[0].Serial != "SN123" ||
-		list.Machines[0].TokenSHA256 != HashToken(testNodeToken) {
-		t.Fatalf("unexpected list: %s", body)
+	if m := e.machine(testUUID); m.State != StatePending || m.Serial != "SN123" || m.TokenSHA256 != HashToken(testNodeToken) {
+		t.Fatalf("unexpected machine: %+v", m)
 	}
 }
 
 func TestApprovedConfigIsServedOnce(t *testing.T) {
 	e := newTestEnv(t)
 
-	if code, body := e.admin("PUT", approvePath(testUUID, testNodeToken), testAdminToken, "machine: {}\n"); code != http.StatusOK {
-		t.Fatalf("approve: %d %s", code, body)
-	}
+	e.approve(testUUID, "machine: {}\n")
 
 	code, body := e.fetch(testUUID, testNodeToken)
 	if code != http.StatusOK || body != "machine: {}\n" {
@@ -127,20 +104,15 @@ func TestApprovedConfigIsServedOnce(t *testing.T) {
 		t.Fatalf("second fetch got %d, want 503", code)
 	}
 
-	_, body = e.admin("GET", "/v1/machines", testAdminToken, "")
-	if !strings.Contains(body, `"reenrol": true`) {
-		t.Fatalf("second fetch should be flagged as reenrol: %s", body)
-	}
-
-	if strings.Contains(body, "machine: {}") {
-		t.Fatal("listing leaked the config")
+	if m := e.machine(testUUID); m.State != StatePending {
+		t.Fatalf("it asked again, and is %s", m.State)
 	}
 }
 
 func TestWrongTokenGetsNothing(t *testing.T) {
 	e := newTestEnv(t)
 
-	e.admin("PUT", approvePath(testUUID, testNodeToken), testAdminToken, "machine: {}\n")
+	e.approve(testUUID, "machine: {}\n")
 
 	for _, token := range []string{"", "guess"} {
 		if code, _ := e.fetch(testUUID, token); code != http.StatusServiceUnavailable {
@@ -157,33 +129,12 @@ func TestWrongTokenGetsNothing(t *testing.T) {
 func TestApprovalExpires(t *testing.T) {
 	e := newTestEnv(t)
 
-	e.admin("PUT", approvePath(testUUID, testNodeToken), testAdminToken, "machine: {}\n")
+	e.approve(testUUID, "machine: {}\n")
 
 	e.now = e.now.Add(approvalTTL + time.Minute)
 
 	if code, _ := e.fetch(testUUID, testNodeToken); code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d after expiry, want 503", code)
-	}
-}
-
-func TestAdminNeedsToken(t *testing.T) {
-	e := newTestEnv(t)
-
-	for _, tc := range []struct{ method, path string }{
-		{"GET", "/v1/machines"},
-		{"PUT", approvePath(testUUID, testNodeToken)},
-	} {
-		if code, _ := e.admin(tc.method, tc.path, "wrong", "x"); code != http.StatusUnauthorized {
-			t.Errorf("%s %s: got %d, want 401", tc.method, tc.path, code)
-		}
-	}
-}
-
-func TestApproveNeedsTokenHash(t *testing.T) {
-	e := newTestEnv(t)
-
-	if code, _ := e.admin("PUT", "/v1/machines/"+testUUID+"/config", testAdminToken, "x"); code != http.StatusBadRequest {
-		t.Fatalf("got %d, want 400", code)
 	}
 }
 
@@ -201,7 +152,7 @@ func TestTableIsBoundedAndKeepsApprovals(t *testing.T) {
 	e := newTestEnv(t)
 
 	approved := "00000000-0000-0000-0000-000000000000"
-	e.admin("PUT", approvePath(approved, testNodeToken), testAdminToken, "x")
+	e.approve(approved, "x")
 
 	for i := range 10 {
 		e.now = e.now.Add(time.Second)
@@ -218,8 +169,8 @@ func TestTableIsBoundedAndKeepsApprovals(t *testing.T) {
 	}
 }
 
-// A machine without a serial number sends the variable as it stands: Thyra shows no
-// serial and says why that machine is slow to ask.
+// A machine without a serial number sends the variable as it stands: it has no
+// serial.
 func TestNoSerial(t *testing.T) {
 	e := newTestEnv(t)
 	uuid := "03000200-0400-0500-0006-0007000800aa"
@@ -230,7 +181,7 @@ func TestNoSerial(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	if m, ok := e.store.Get(uuid); !ok || m.Serial != "" || !m.NoSerial {
+	if m := e.machine(uuid); m.Serial != "" {
 		t.Fatalf("machine: %+v", m)
 	}
 }
@@ -251,7 +202,7 @@ func TestSerialWithSpace(t *testing.T) {
 		t.Errorf("status %d, want 503 (pending)", resp.StatusCode)
 	}
 
-	if m, ok := e.store.Get(uuid); !ok || m.Serial != "Default string" {
-		t.Fatalf("machine: %+v, %v", m, ok)
+	if m := e.machine(uuid); m.Serial != "Default string" {
+		t.Fatalf("machine: %+v", m)
 	}
 }

@@ -162,25 +162,9 @@ const TryingNetwork = "trying the new network, and going back to the old one if 
 // from (render.InstallerImage).
 func InstallerImage(vars map[string]string) string { return render.InstallerImage(vars) }
 
-// Render renders every listed machine with the cluster's real secrets: the bundle, and
-// the secret documents that come with it (registry logins).
-func Render(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document) (map[string][]byte, error) {
-	out := map[string][]byte{}
-
-	for _, m := range res.Inventory.Machines {
-		cfg, err := RenderMachine(res, bundle, secretDocs, m.Name, "")
-		if err != nil {
-			return nil, err
-		}
-
-		out[m.Name] = cfg
-	}
-
-	return out, nil
-}
-
-// RenderMachine renders one machine as Render does, for kubernetesVersion if it isn't
-// empty, or else the Cluster's.
+// RenderMachine renders one machine with the cluster's real secrets: the bundle, and the secret
+// documents that come with it (registry logins). It's for kubernetesVersion if that isn't empty, or
+// else the Cluster's.
 func RenderMachine(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document, name, kubernetesVersion string) ([]byte, error) {
 	m, ok := res.Inventory.Machine(name)
 	if !ok {
@@ -206,12 +190,9 @@ func RenderMachine(res *plan.Result, bundle *secrets.Bundle, secretDocs []render
 // folder as it goes, and returns the final rollout; the error says why it stopped.
 func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][]byte) (*state.Rollout, error) {
 	p := res.Plan
-	ro := &state.Rollout{Commit: p.Hash, Phase: p.Phase, Error: p.Error, Started: now(), Updated: now()}
+	ro := &state.Rollout{Commit: p.Hash, Phase: p.Phase, Started: now(), Updated: now()}
 
-	switch p.Phase {
-	case state.PhaseRefused:
-		return ro, errors.New(p.Error)
-	case state.PhasePaused:
+	if p.Phase == state.PhasePaused {
 		return ro, r.save(ro)
 	}
 

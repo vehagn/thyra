@@ -3,9 +3,10 @@ package cilium
 
 import (
 	"embed"
-	"flag"
 	"io/fs"
 	"strings"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/modules"
 )

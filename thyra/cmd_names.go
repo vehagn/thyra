@@ -2,10 +2,10 @@ package main
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // missing is the error of a command that was given too few names, or too many: what it needs,
@@ -31,7 +31,12 @@ func whichMachine(usage string) error {
 // machineNames are the machines in the cluster's folder, for completion and hints. None are when
 // it can't be read.
 func machineNames() []string {
-	inv, err := render.LoadInventory(clusterDir())
+	w, err := workspace.Find(".")
+	if err != nil {
+		return nil
+	}
+
+	inv, err := render.LoadInventory(w.ClusterDir())
 	if err != nil {
 		return nil
 	}
@@ -51,15 +56,4 @@ func unknownMachine(name, where string, names []string) error {
 	}
 
 	return fmt.Errorf("there's no machine %s in %s, only %s", name, where, listed(names, "others"))
-}
-
-// loadCluster reads the cluster's folder, and says so when this is no place for that.
-func loadCluster(dir string) (*render.Inventory, error) {
-	if !fileExists(filepath.Join(dir, render.ClusterFile)) {
-		if _, err := needWorkspace(); err != nil {
-			return nil, err
-		}
-	}
-
-	return render.LoadInventory(dir)
 }

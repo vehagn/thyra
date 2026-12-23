@@ -2,11 +2,12 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"runtime/debug"
 	"strings"
 	"time"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -67,9 +68,7 @@ type bootstrapOptions struct {
 	reboot bool
 }
 
-func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.FlagSet {
-	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-
+func bootstrapFlags(fs *flag.FlagSet, o *bootstrapOptions, full bool) {
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra uses (default: the checked-out one, or main)")
 	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what's checked out")
@@ -104,8 +103,6 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 		controlPlanesFlag(fs, o)
 		enrolFlags(fs, o)
 	}
-
-	return fs
 }
 
 // enrolFlags are the flags of every command that brings machines: thyra bootstrap, node add
@@ -121,17 +118,13 @@ func controlPlanesFlag(fs *flag.FlagSet, o *bootstrapOptions) {
 	fs.IntVar(&o.controlPlanes, "controlplanes", 0, "how many control planes the cluster should have in total, counting the machines you'll add later. The rest become workers (we ask if you leave this out, and with --yes it's 3 once there are three machines, or else 1)")
 }
 
-func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error {
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	switch len(pos) {
+// settle checks the flags once they are parsed, and fills in the defaults that depend on others.
+func (o *bootstrapOptions) settle(fs *flag.FlagSet, args []string) error {
+	switch len(args) {
 	case 0:
 		o.folder = "."
 	case 1:
-		o.folder = pos[0]
+		o.folder = args[0]
 	default:
 		return errors.New("there can only be one folder")
 	}

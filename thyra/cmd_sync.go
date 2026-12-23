@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -12,10 +11,13 @@ import (
 	"strings"
 	"time"
 
+	flag "github.com/spf13/pflag"
+
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 const syncUsage = `usage: thyra sync [machine...] [--yes] [--skip-gate <name>]
@@ -35,7 +37,6 @@ that fails, e.g. with --skip-gate nodes. If the sync is interrupted, you can run
 
 // syncOptions say what a sync is for, and who follows it.
 type syncOptions struct {
-	registryAuth string
 	// machines are the ones to sync, by name; empty is all of them.
 	machines  []string
 	skipGates []string
@@ -48,67 +49,59 @@ type syncOptions struct {
 
 // cmdSync applies the head of the branch in the foreground: one machine at a time, behind the
 // gates. It records its progress in the state folder, for thyra status elsewhere.
-func cmdSync(args []string) error {
-	fs := flag.NewFlagSet("sync", flag.ExitOnError)
-	opts := addGitFlags(fs)
+func cmdSync(fs *flag.FlagSet) runIn {
 	output := outputFlag(fs)
-	registryAuth := registryAuthFlag(fs)
 	yes := fs.Bool("yes", false, "don't ask")
 	skip := fs.String("skip-gate", "", "gates to leave out this time, comma-separated, e.g. nodes")
 	rewritten := fs.Bool("rewritten", false, "with --yes, sync even if the last synced commit is no longer in the branch (amended, rebased, or reset)")
 
-	machines, err := parseArgs(fs, args)
-	if err != nil {
-		return err
+	return func(ctx context.Context, w *workspace.Workspace, machines []string) error {
+		if err := checkOutput(*output); err != nil {
+			return err
+		}
+
+		opts := &checkout{w: w}
+		o := syncOptions{machines: machines, skipGates: splitList(*skip), log: slog.New(logHandler())}
+
+		if ui.live {
+			p := &syncProgress{}
+			o.log, o.watch = slog.New(p), p.watch
+		}
+
+		ask := &syncQuestion{p: newPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
+		ask.wait = begin("Asking the machines what they're running")
+		o.approve = ask.approve
+
+		stayAwake()
+
+		ro, err := syncHead(ctx, opts, o)
+		ask.wait.end()
+
+		if ro == nil {
+			return err
+		}
+
+		if *output == "json" {
+			return errors.Join(writeJSONTo(os.Stdout, ro), err)
+		}
+
+		if err != nil {
+			leftBehind(ro, isInterrupt(err))
+
+			return err
+		}
+
+		switch {
+		case ro.Phase == state.PhasePaused:
+			warnf("Nothing has changed, since rollout.yaml says paused: true")
+		case len(ro.Done) == 0:
+			okf("Everything is already in sync%s", prefixed(" at ", shortHash(ro.Commit)))
+		default:
+			okf("%s %s in sync%s", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
+		}
+
+		return nil
 	}
-
-	if err := checkOutput(*output); err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	o := syncOptions{registryAuth: *registryAuth, machines: machines, skipGates: splitList(*skip), log: slog.New(logHandler())}
-
-	if ui.live {
-		p := &syncProgress{}
-		o.log, o.watch = slog.New(p), p.watch
-	}
-
-	ask := &syncQuestion{p: newPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
-	ask.wait = begin("Asking the machines what they're running")
-	o.approve = ask.approve
-
-	stayAwake()
-
-	ro, err := syncHead(ctx, opts, o)
-	ask.wait.end()
-
-	if ro == nil {
-		return err
-	}
-
-	if *output == "json" {
-		return errors.Join(writeJSONTo(os.Stdout, ro), err)
-	}
-
-	if err != nil {
-		leftBehind(ro, isInterrupt(err))
-
-		return err
-	}
-
-	switch {
-	case ro.Phase == state.PhasePaused:
-		warnf("Nothing has changed, since rollout.yaml says paused: true")
-	case len(ro.Done) == 0:
-		okf("Everything is already in sync%s", prefixed(" at ", shortHash(ro.Commit)))
-	default:
-		okf("%s %s in sync%s", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
-	}
-
-	return nil
 }
 
 // leftBehind says how a sync that didn't get to its end has left the cluster.
@@ -136,16 +129,12 @@ func leftBehind(ro *state.Rollout, interrupted bool) {
 
 // syncHead applies the head of the branch. The rollout it returns is nil when it didn't get as
 // far as one.
-func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Rollout, error) {
-	if err := needSecrets(opts.secrets); err != nil {
+func syncHead(ctx context.Context, opts *checkout, o syncOptions) (*state.Rollout, error) {
+	if err := needSecrets(opts.w); err != nil {
 		return nil, err
 	}
 
-	// A talosconfig is for plan and status, in place of the secrets. This needs those.
-	withKeys := *opts
-	withKeys.talosconfig = ""
-
-	dir, err := state.Open(opts.stateDir)
+	dir, err := opts.state()
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +145,7 @@ func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Roll
 	}
 	defer unlock()
 
-	l, err := withKeys.look(ctx, o.registryAuth)
+	l, err := opts.look(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +161,7 @@ func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Roll
 	}
 
 	if part.Phase == state.PhaseWaitingForSync {
-		if err := canSync(ctx, l, part); err != nil {
+		if err := canSync(ctx, opts.w, l, part); err != nil {
 			return nil, err
 		}
 
@@ -242,7 +231,7 @@ func knownGates(r *gates.Rollout, skip []string) error {
 }
 
 // canSync finds what would stop a sync half way, before it changes the first machine.
-func canSync(ctx context.Context, l *clusterLook, part *plan.Plan) error {
+func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *plan.Plan) error {
 	var (
 		stuck, others []string
 		errs          []error
@@ -281,13 +270,13 @@ func canSync(ctx context.Context, l *clusterLook, part *plan.Plan) error {
 		return fmt.Errorf("%w. %s", errors.Join(errs...), hint)
 	}
 
-	return checkSyncInstallers(ctx, part)
+	return checkSyncInstallers(ctx, w, part)
 }
 
 // syncQuestion shows what a sync does, and asks.
 type syncQuestion struct {
 	p         *prompter
-	opts      *gitOptions
+	opts      *checkout
 	rewritten bool
 	machines  []string
 	skipped   []string

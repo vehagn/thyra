@@ -5,22 +5,23 @@
 //
 //	talos.config=https://<address>:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
 //
-// and keeps asking until thyra serve (or thyra bootstrap, which runs it) hands it its
-// config. thyra serve holds the cluster's secrets in memory for as long as it runs; it
-// never writes a config to disk. Later changes are a commit, thyra plan and
-// thyra sync.
+// and keeps asking until thyra bootstrap, or thyra node add, hands it its config. Later changes
+// are a commit, thyra plan and thyra sync.
 package main
 
 import (
 	"context"
 	"errors"
 	"os"
-	"strconv"
-	"time"
+	"os/signal"
+	"syscall"
 )
 
 func main() {
-	if err := execute(context.Background()); err != nil {
+	ctx, stop := signalContext()
+	defer stop()
+
+	if err := execute(ctx); err != nil {
 		if errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled) {
 			os.Exit(130) // as a shell reports a Ctrl-C
 		}
@@ -41,22 +42,15 @@ func env(key, fallback string) string {
 	return fallback
 }
 
-// envParsed is the parsed value of an environment variable, or fallback if it is unset
-// or does not parse.
-func envParsed[T any](key string, fallback T, parse func(string) (T, error)) T {
-	if v := os.Getenv(key); v != "" {
-		if parsed, err := parse(v); err == nil {
-			return parsed
-		}
-	}
+// signalContext ends on the first Ctrl-C (or SIGTERM), so a command can stop what it is
+// doing and clean up; a second one ends the process at once, as if nothing caught it.
+func signalContext() (context.Context, context.CancelFunc) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 
-	return fallback
-}
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
-func envDuration(key string, fallback time.Duration) time.Duration {
-	return envParsed(key, fallback, time.ParseDuration)
-}
-
-func envInt(key string, fallback int) int {
-	return envParsed(key, fallback, strconv.Atoi)
+	return ctx, stop
 }

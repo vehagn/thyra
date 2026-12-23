@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
@@ -13,7 +12,7 @@ import (
 )
 
 // What holds the cluster's secrets stays out of git: rendered configs (the private keys)
-// and etcd snapshots (every Kubernetes Secret) go to .thyra/, and a folder of your own
+// go to .thyra/, and a folder of your own
 // that git doesn't ignore gets a warning.
 func TestSecretsStayOutOfGit(t *testing.T) {
 	bundle, err := render.ThrowawaySecrets("v1.14.7")
@@ -52,19 +51,6 @@ func TestSecretsStayOutOfGit(t *testing.T) {
 	config, err := os.ReadFile(w.File(workspace.RenderDir, "node-1.yaml"))
 	if err != nil || !strings.Contains(string(config), "key: ") {
 		t.Fatalf("no config with keys in .thyra/%s: %v", workspace.RenderDir, err)
-	}
-
-	snapshot, err := snapshotFile("test", time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if want := w.File(workspace.SnapshotsDir, "etcd-test-20260102T030405Z.snapshot"); snapshot != want {
-		t.Errorf("the snapshot goes to %s, want %s", snapshot, want)
-	}
-
-	if err := os.WriteFile(snapshot, nil, 0o600); err != nil {
-		t.Fatal(err)
 	}
 
 	if after := untracked(); after != before {

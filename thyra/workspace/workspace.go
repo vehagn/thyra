@@ -5,9 +5,8 @@
 //	.thyra/
 //	  context.yaml          Context: the repository, branch and folder; how Thyra runs here
 //	  cluster-secrets.yaml  the Talos secrets bundle (back it up)
-//	  admin-token           the bearer token for Thyra's admin API
 //	  ca/                   a private CA and Thyra's certificate
-//	  repo-token            read access to a private repository, for Thyra
+//	  repo-token            read access to a private repository, for Flux
 //	  registry-auth.yaml    logins the machines pull images with
 //	  zot/                  the registry cache's config, logins, certificate and data
 //	  secureboot/           Secure Boot signing keys (back them up)
@@ -44,7 +43,6 @@ const DirName = ".thyra"
 const (
 	ContextFile   = "context.yaml"
 	SecretsBundle = "cluster-secrets.yaml"
-	AdminToken    = "admin-token"
 	CADir         = "ca"
 	RepoToken     = "repo-token"
 	RegistryAuth  = "registry-auth.yaml"
@@ -70,7 +68,7 @@ const (
 )
 
 // ErrNotFound means no .thyra folder in this folder or any above it.
-var ErrNotFound = errors.New("no " + DirName + " folder here. Go to the cluster's repository, or set up a new one with thyra bootstrap")
+var ErrNotFound = errors.New("this isn't a cluster repository, since there's no " + DirName + "/ here. Go to the one you have, or set up a new one with thyra init")
 
 // Workspace is a repository checkout with a .thyra folder.
 type Workspace struct {

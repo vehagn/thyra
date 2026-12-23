@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-containerregistry/pkg/crane"
-
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
@@ -270,9 +268,7 @@ type installerCheck struct {
 // and upgrade from: the ones a reinstall needs now, and the ones new machines (and a
 // tuppr TalosUpgrade to cluster.yaml's version) will.
 // With reinstalls, only those a reinstall needs.
-func checkPlanInstallers(ctx context.Context, p *plan.Plan, reinstalls bool) []installerCheck {
-	w, _ := findWorkspace()
-
+func checkPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan, reinstalls bool) []installerCheck {
 	var out []installerCheck
 
 	for _, m := range p.Machines {
@@ -291,13 +287,8 @@ func checkPlanInstallers(ctx context.Context, p *plan.Plan, reinstalls bool) []i
 	}
 
 	for i := range out {
-		var opts []crane.Option
-		if w != nil {
-			opts = registryOptions(w, out[i].ref)
-		}
-
 		askCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		out[i].ok, out[i].err = imager.Exists(askCtx, out[i].ref, opts...)
+		out[i].ok, out[i].err = imager.Exists(askCtx, out[i].ref, registryOptions(w, out[i].ref)...)
 
 		cancel()
 	}
@@ -316,12 +307,12 @@ func installerFix(ref string) string {
 
 // checkSyncInstallers stops a sync before it reinstalls a machine from an installer the
 // registry doesn't have: Talos would refuse the upgrade only after the drain.
-func checkSyncInstallers(ctx context.Context, p *plan.Plan) error {
+func checkSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) error {
 	if p.Phase != state.PhaseWaitingForSync {
 		return nil
 	}
 
-	for _, c := range checkPlanInstallers(ctx, p, true) {
+	for _, c := range checkPlanInstallers(ctx, w, p, true) {
 		switch {
 		case c.err != nil:
 			warnf("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.ref, c.err)

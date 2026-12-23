@@ -242,10 +242,8 @@ func TestDistributionDefaults(t *testing.T) {
 		{[]string{"--distribution", "talos"}, distro.Talos, defaultTalosVersion(), ""},
 		{[]string{"--talos-version", "v1.15.0-heimdall.9"}, distro.HeimdallOS, "v1.15.0-heimdall.9", distro.DefaultHeimdallOSExtensions},
 	} {
-		var o bootstrapOptions
-
-		fs := bootstrapFlags("init", initUsage, &o, false)
-		if err := parseBootstrap(fs, &o, tc.args); err != nil {
+		o, _, err := initOptions(tc.args...)
+		if err != nil {
 			t.Fatal(err)
 		}
 

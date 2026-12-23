@@ -5,7 +5,6 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -18,9 +17,13 @@ import (
 
 	"filippo.io/age"
 	"github.com/dustin/go-humanize"
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/role"
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -62,111 +65,152 @@ const leastPassphrase = 12
 // lower it.
 var backupWork = 18
 
-func cmdBackup(args []string) error {
-	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
+func cmdBackup(fs *flag.FlagSet) runIn {
 	keysOnly := fs.Bool("keys-only", false, "only back up the keys, e.g. when the cluster doesn't answer")
-	opts := addGitFlags(fs)
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) > 1 {
+			return errors.New("there can only be one file or folder: thyra backup [file or folder]")
+		}
 
-	if len(pos) > 1 {
-		return errors.New("there can only be one file or folder: thyra backup [file or folder]")
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	if err := needSecrets(existing(w.File(workspace.SecretsBundle))); err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		return err
-	}
-
-	now := time.Now()
-
-	file, err := backupFile(w, slices.Concat(pos, []string{""})[0], inv.Cluster.Name, now)
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	extra := map[string]string{} // the file's name in .thyra/ → where it is now
-
-	if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
-		tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
+		bundle, err := (&checkout{w: w}).bundle()
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(tmp)
 
-		name := snapshotName(inv.Cluster.Name, now)
-
-		from, err := backupEtcd(ctx, opts, filepath.Join(tmp, name))
+		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
-			return fmt.Errorf("%w. You can back up the keys without etcd by using --keys-only", err)
+			return err
 		}
 
-		okf("Created a snapshot of etcd on %s", from)
+		now := time.Now()
 
-		extra[path.Join(workspace.SnapshotsDir, name)] = filepath.Join(tmp, name)
+		file, err := backupFile(w, slices.Concat(pos, []string{""})[0], inv.Cluster.Name, now)
+		if err != nil {
+			return err
+		}
+
+		extra := map[string]string{} // the file's name in .thyra/ → where it is now
+
+		if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
+			tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
+			if err != nil {
+				return err
+			}
+			defer os.RemoveAll(tmp)
+
+			name := snapshotName(inv.Cluster.Name, now)
+
+			from, err := backupEtcd(ctx, bundle, inv, filepath.Join(tmp, name))
+			if err != nil {
+				return fmt.Errorf("%w. You can back up the keys without etcd by using --keys-only", err)
+			}
+
+			okf("Created a snapshot of etcd on %s", from)
+
+			extra[path.Join(workspace.SnapshotsDir, name)] = filepath.Join(tmp, name)
+		}
+
+		pass, err := newPassphrase(newPrompter(false))
+		if err != nil {
+			return err
+		}
+
+		if err := writeBackup(file, w.Dir(), extra, pass); err != nil {
+			return err
+		}
+
+		// Read back: a backup that doesn't open is only found out about when it's needed.
+		var size int64
+
+		n := 0
+		if err := readBackup(file, pass, func(*tar.Header, io.Reader) error { n++; return nil }); err != nil {
+			return fmt.Errorf("we saved the backup to %s, but couldn't open it again: %w", file, err)
+		}
+
+		if st, err := os.Stat(file); err == nil {
+			size = st.Size()
+		}
+
+		what := "the cluster's keys and etcd"
+		if len(extra) == 0 {
+			what = "the cluster's keys"
+		}
+
+		okf("Saved %s to %s (%d files, %s)", what, file, n, humanize.Bytes(uint64(size))) //nolint:gosec // never negative
+		hintf("Make sure to copy it to another computer or disk, and to keep the passphrase somewhere else, e.g. in a password manager")
+
+		if len(extra) > 0 {
+			hintf("The state of Kubernetes changes all the time, so remember to create a new backup now and then. The data your pods keep on volumes isn't included")
+		}
+
+		return nil
 	}
-
-	pass, err := newPassphrase(newPrompter(false))
-	if err != nil {
-		return err
-	}
-
-	if err := writeBackup(file, w.Dir(), extra, pass); err != nil {
-		return err
-	}
-
-	// Read back: a backup that doesn't open is only found out about when it's needed.
-	var size int64
-
-	n := 0
-	if err := readBackup(file, pass, func(*tar.Header, io.Reader) error { n++; return nil }); err != nil {
-		return fmt.Errorf("we saved the backup to %s, but couldn't open it again: %w", file, err)
-	}
-
-	if st, err := os.Stat(file); err == nil {
-		size = st.Size()
-	}
-
-	what := "the cluster's keys and etcd"
-	if len(extra) == 0 {
-		what = "the cluster's keys"
-	}
-
-	okf("Saved %s to %s (%d files, %s)", what, file, n, humanize.Bytes(uint64(size))) //nolint:gosec // never negative
-	hintf("Make sure to copy it to another computer or disk, and to keep the passphrase somewhere else, e.g. in a password manager")
-
-	if len(extra) > 0 {
-		hintf("The state of Kubernetes changes all the time, so remember to create a new backup now and then. The data your pods keep on volumes isn't included")
-	}
-
-	return nil
 }
 
-func backupEtcd(ctx context.Context, opts *gitOptions, out string) (from string, err error) {
-	c, err := openCluster(ctx, opts)
+// backupEtcd saves an etcd snapshot from the first control plane that answers to out. It mints
+// an os:etcd:backup certificate, which can do nothing else.
+func backupEtcd(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, out string) (from string, err error) {
+	cfg, err := rollout.TalosConfig(bundle, inv.ControlPlaneAddresses(), role.EtcdBackup)
 	if err != nil {
 		return "", err
 	}
-	defer c.Close()
 
-	from, _, err = c.snapshot(ctx, out)
+	machines := &rollout.TalosMachines{Config: cfg}
 
-	return from, err
+	var errs []error
+
+	for _, m := range inv.Machines {
+		if m.Address == "" || m.Role != "controlplane" {
+			continue
+		}
+
+		if err = snapshotFrom(ctx, machines, m.Address, out); err == nil {
+			return m.Name, nil
+		}
+
+		errs = append(errs, fmt.Errorf("%s: %w", m.Name, err))
+	}
+
+	return "", errors.Join(append([]error{errors.New("we couldn't create a snapshot on any of the control planes")}, errs...)...)
+}
+
+func snapshotName(cluster string, at time.Time) string {
+	return fmt.Sprintf("etcd-%s-%s.snapshot", cluster, at.UTC().Format("20060102T150405Z"))
+}
+
+func snapshotFrom(ctx context.Context, machines rollout.Machines, addr, out string) error {
+	node, err := machines.Node(ctx, addr)
+	if err != nil {
+		return err
+	}
+	defer node.Close()
+
+	s, ok := node.(rollout.Snapshotter)
+	if !ok {
+		return errors.New("snapshots are not supported")
+	}
+
+	f, err := os.CreateTemp(filepath.Dir(out), ".etcd-snapshot-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+
+	_, err = s.Snapshot(ctx, f)
+	if err == nil {
+		err = f.Sync()
+	}
+
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+
+	if err != nil {
+		return err
+	}
+
+	return os.Rename(f.Name(), out)
 }
 
 // backupFile is where the backup goes, by the argument: a file, a folder, or nothing.
@@ -396,107 +440,102 @@ func readBackup(file, pass string, each func(*tar.Header, io.Reader) error) erro
 	}
 }
 
-func cmdRestore(args []string) error {
-	fs := flag.NewFlagSet("restore", flag.ContinueOnError)
-
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	if len(pos) != 1 {
-		return missing("the backup", "thyra restore <file>")
-	}
-
-	if _, err := os.Stat(pos[0]); err != nil {
-		return err
-	}
-
-	root, err := (gitRepo{dir: "."}).run("rev-parse", "--show-toplevel")
-	if err != nil {
-		return errors.New("this isn't a git repository. Clone the cluster's repository first, and run this inside it")
-	}
-
-	root = strings.TrimSpace(root)
-	w := &workspace.Workspace{Root: root}
-
-	if (gitRepo{dir: root}).tracks(w.File(workspace.SecretsBundle)) {
-		return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
-	}
-
-	pass, err := newPrompter(false).secret("What's the passphrase for the backup?")
-	if err != nil {
-		return err
-	}
-
-	// All of it once before we write anything: is it whole, and does it belong here?
-	var (
-		there    []string
-		snapshot string
-	)
-
-	if err := readBackup(pos[0], pass, func(h *tar.Header, r io.Reader) error {
-		if w.Has(filepath.FromSlash(h.Name)) {
-			there = append(there, h.Name)
+func cmdRestore(fs *flag.FlagSet) run {
+	return func(_ context.Context, pos []string) error {
+		if len(pos) != 1 {
+			return missing("the backup", "thyra restore <file>")
 		}
 
-		if path.Dir(h.Name) == workspace.SnapshotsDir {
-			snapshot = h.Name
+		if _, err := os.Stat(pos[0]); err != nil {
+			return err
 		}
 
-		if h.Name != workspace.ContextFile {
-			return nil
+		root, err := (gitRepo{dir: "."}).run("rev-parse", "--show-toplevel")
+		if err != nil {
+			return errors.New("this isn't a git repository. Clone the cluster's repository first, and run this inside it")
 		}
 
-		data, err := io.ReadAll(r)
+		root = strings.TrimSpace(root)
+		w := &workspace.Workspace{Root: root}
+
+		if (gitRepo{dir: root}).tracks(w.File(workspace.SecretsBundle)) {
+			return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
+		}
+
+		pass, err := newPrompter(false).secret("What's the passphrase for the backup?")
 		if err != nil {
 			return err
 		}
 
-		w.Context, err = contextIn(data)
+		// All of it once before we write anything: is it whole, and does it belong here?
+		var (
+			there    []string
+			snapshot string
+		)
 
-		return err
-	}); err != nil {
-		return err
-	}
+		if err := readBackup(pos[0], pass, func(h *tar.Header, r io.Reader) error {
+			if w.Has(filepath.FromSlash(h.Name)) {
+				there = append(there, h.Name)
+			}
 
-	switch {
-	case w.Context == nil:
-		return fmt.Errorf("%s doesn't contain %s, so it isn't a complete backup of a cluster", pos[0], workspace.ContextFile)
-	case !fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)):
-		return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
-	case len(there) > 0:
-		aside := workspace.DirName + ".before"
+			if path.Dir(h.Name) == workspace.SnapshotsDir {
+				snapshot = h.Name
+			}
 
-		return fmt.Errorf("%s/ already has some of the files in the backup, e.g. %s, and we don't overwrite them. To use the ones from the backup, first move the folder with mv %s %s",
-			workspace.DirName, there[0], filepath.Join(root, workspace.DirName), filepath.Join(root, aside))
-	}
+			if h.Name != workspace.ContextFile {
+				return nil
+			}
 
-	var made time.Time
+			data, err := io.ReadAll(r)
+			if err != nil {
+				return err
+			}
 
-	if err := readBackup(pos[0], pass, func(h *tar.Header, r io.Reader) error {
-		if h.Name == snapshot {
-			made = h.ModTime
+			w.Context, err = contextIn(data)
+
+			return err
+		}); err != nil {
+			return err
 		}
 
-		return unpack(w.File(filepath.FromSlash(h.Name)), h, r)
-	}); err != nil {
-		return err
-	}
+		switch {
+		case w.Context == nil:
+			return fmt.Errorf("%s doesn't contain %s, so it isn't a complete backup of a cluster", pos[0], workspace.ContextFile)
+		case !fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)):
+			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
+		case len(there) > 0:
+			aside := workspace.DirName + ".before"
 
-	okf("Restored the cluster's keys to %s", w.Dir())
+			return fmt.Errorf("%s/ already has some of the files in the backup, e.g. %s, and we don't overwrite them. To use the ones from the backup, first move the folder with mv %s %s",
+				workspace.DirName, there[0], filepath.Join(root, workspace.DirName), filepath.Join(root, aside))
+		}
 
-	if snapshot == "" {
-		hintf("The backup doesn't have a snapshot of etcd. If the cluster is still running, you can take a look at it with %s", code("thyra status"))
+		var made time.Time
+
+		if err := readBackup(pos[0], pass, func(h *tar.Header, r io.Reader) error {
+			if h.Name == snapshot {
+				made = h.ModTime
+			}
+
+			return unpack(w.File(filepath.FromSlash(h.Name)), h, r)
+		}); err != nil {
+			return err
+		}
+
+		okf("Restored the cluster's keys to %s", w.Dir())
+
+		if snapshot == "" {
+			hintf("The backup doesn't have a snapshot of etcd. If the cluster is still running, you can take a look at it with %s", code("thyra status"))
+
+			return nil
+		}
+
+		hintf("If the cluster is still running, you can take a look at it with %s", code("thyra status"))
+		hintf("If the machines are gone or have been wiped, you can bring the cluster back to how it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
+			code("thyra bootstrap --restore-etcd "+path.Join(workspace.DirName, snapshot)))
 
 		return nil
 	}
-
-	hintf("If the cluster is still running, you can take a look at it with %s", code("thyra status"))
-	hintf("If the machines are gone or have been wiped, you can bring the cluster back to how it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
-		code("thyra bootstrap --restore-etcd "+path.Join(workspace.DirName, snapshot)))
-
-	return nil
 }
 
 // contextIn reads a Context from a context.yaml in a backup.

@@ -6,20 +6,18 @@ import (
 	"strings"
 	"testing"
 
-	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
-	"go.yaml.in/yaml/v4"
-
 	"github.com/vehagn/thyra/thyra/internal/gittest"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // TestSyncCommand runs thyra sync against a machine that doesn't answer: it is skipped as
 // not yet enrolled, and the commit is recorded as applied. It takes the machines to sync by
 // name, and one that git doesn't list is an error.
 func TestSyncCommand(t *testing.T) {
-	repo := gittest.New(t, formatcfg.SHA256)
+	repo := gittest.New(t, "sha256")
 
 	files := map[string]string{
 		testdocs.ClusterPath: testdocs.Cluster("https://127.0.0.1:6443", "v1.14.7"),
@@ -44,30 +42,17 @@ func TestSyncCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := yaml.Marshal(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
+	w := workspaceIn(t, repo.Dir, bundle)
 
-	secretsFile := filepath.Join(t.TempDir(), "secrets.yaml")
-	if err := os.WriteFile(secretsFile, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	stateDir := t.TempDir()
-
-	args := []string{"--secrets", secretsFile, "--repo", repo.Dir, "--branch", "main",
-		"--state-dir", stateDir, "--output", "json"}
-
-	if err := cmdSync(append(args, "node-1", "node-9")); err == nil || !strings.Contains(err.Error(), "no machine node-9") {
+	if err := dispatch([]string{"sync", "--output", "json", "node-1", "node-9"}); err == nil || !strings.Contains(err.Error(), "no machine node-9") {
 		t.Fatalf("err %v, want one about node-9", err)
 	}
 
-	if err := cmdSync(append(args, "node-1")); err != nil {
+	if err := dispatch([]string{"sync", "--output", "json", "node-1"}); err != nil {
 		t.Fatal(err)
 	}
 
-	st, err := state.Dir(stateDir).Load()
+	st, err := state.Dir(w.File(workspace.StateDir)).Load()
 	if err != nil {
 		t.Fatal(err)
 	}

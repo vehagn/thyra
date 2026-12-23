@@ -9,34 +9,22 @@ import (
 	"time"
 
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
-	"go.yaml.in/yaml/v4"
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // talosconfig and kubeconfig mint the operator's own access from the bundle, for the
 // machines listed in machineconfig/, with certificates that expire.
 func TestAccessConfigs(t *testing.T) {
 	dir := t.TempDir()
-	talos := filepath.Join(dir, "machineconfig")
 
-	if err := os.MkdirAll(talos, 0o700); err != nil {
-		t.Fatal(err)
-	}
-
-	write := func(name, content string) string {
-		p := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+	write := func(name, content string) {
+		if err := workspace.WritePrivate(filepath.Join(dir, name), []byte(content)); err != nil {
 			t.Fatal(err)
 		}
-
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-
-		return p
 	}
 
 	write(testdocs.ClusterPath, testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7"))
@@ -47,12 +35,7 @@ func TestAccessConfigs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := yaml.Marshal(bundle)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	secretsFile := write("secrets.yaml", string(data))
+	workspaceIn(t, dir, bundle)
 
 	notAfter := func(certPEM []byte) time.Time {
 		block, _ := pem.Decode(certPEM)
@@ -73,7 +56,7 @@ func TestAccessConfigs(t *testing.T) {
 	}
 
 	talosOut := filepath.Join(dir, "talosconfig")
-	if err := dispatch([]string{"talosconfig", "--dir", talos, "--secrets", secretsFile, "--ttl", "3h", "--out", talosOut}); err != nil {
+	if err := dispatch([]string{"talosconfig", "--ttl", "3h", "--out", talosOut}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -92,7 +75,7 @@ func TestAccessConfigs(t *testing.T) {
 	}
 
 	kubeOut := filepath.Join(dir, "kubeconfig")
-	if err := dispatch([]string{"kubeconfig", "--dir", talos, "--secrets", secretsFile, "--ttl", "3h", "--out", kubeOut}); err != nil {
+	if err := dispatch([]string{"kubeconfig", "--ttl", "3h", "--out", kubeOut}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -109,7 +92,7 @@ func TestAccessConfigs(t *testing.T) {
 		t.Errorf("kubeconfig certificate expires %s", at)
 	}
 
-	if err := dispatch([]string{"kubeconfig", "--dir", talos, "--secrets", secretsFile, "--ttl", "1000h"}); err == nil {
+	if err := dispatch([]string{"kubeconfig", "--ttl", "1000h"}); err == nil {
 		t.Error("a ttl of 1000h should be refused")
 	}
 }

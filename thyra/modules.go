@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/modules"
@@ -105,6 +105,8 @@ func (c moduleChoice) String() string {
 
 	return ""
 }
+
+func (c moduleChoice) Type() string { return "string" }
 
 func (c moduleChoice) Set(name string) error {
 	i := slices.IndexFunc(c.from, func(m *modules.Module) bool { return m.Name == name })

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -264,12 +265,24 @@ func TestModules(t *testing.T) {
 	}
 }
 
+// initOptions are the options of thyra init with args.
+func initOptions(args ...string) (*bootstrapOptions, *flag.FlagSet, error) {
+	fs, o := flag.NewFlagSet("init", flag.ContinueOnError), &bootstrapOptions{}
+	bootstrapFlags(fs, o, false)
+
+	if err := fs.Parse(args); err != nil {
+		return o, fs, err
+	}
+
+	return o, fs, o.settle(fs, fs.Args())
+}
+
 // settle answers the questions of thyra init, for a repository that has a remote or not.
 func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOptions, *modules.Cluster, string) {
 	t.Helper()
 
-	var o bootstrapOptions
-	if err := parseBootstrap(bootstrapFlags("init", initUsage, &o, false), &o, append(args, t.TempDir())); err != nil {
+	o, _, err := initOptions(append(args, t.TempDir())...)
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -280,7 +293,7 @@ func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOpt
 		Repository: v1alpha1.RepositorySpec{URL: remote, Branch: "main"},
 	})}
 
-	c, err := askSettings(p, w, &o, false)
+	c, err := askSettings(p, w, o, false)
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out.String())
 	}
@@ -293,7 +306,7 @@ func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOpt
 		t.Errorf("it wrote %v before the end", entries)
 	}
 
-	return &o, c, out.String()
+	return o, c, out.String()
 }
 
 const enter = "\n"
@@ -430,29 +443,25 @@ func TestPodEncryption(t *testing.T) {
 		t.Errorf("modules %v\n%s", moduleNames(o.modules.on()), out)
 	}
 
-	var bad bootstrapOptions
-	if err := parseBootstrap(bootstrapFlags("init", initUsage, &bad, false), &bad, []string{"--yes", "--cni", "flannel", "--pod-encryption", t.TempDir()}); err != nil {
+	bad, _, err := initOptions("--yes", "--cni", "flannel", "--pod-encryption", t.TempDir())
+	if err != nil {
 		t.Fatal(err)
 	}
 
 	w := &workspace.Workspace{Root: bad.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
-	if _, err := askSettings(&prompter{yes: true}, w, &bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
+	if _, err := askSettings(&prompter{yes: true}, w, bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
 		t.Errorf("with Flannel: %v", err)
 	}
 }
 
 func TestChoiceFlag(t *testing.T) {
-	var o bootstrapOptions
-
-	fs := bootstrapFlags("init", initUsage, &o, false)
-	fs.SetOutput(io.Discard)
+	_, fs, err := initOptions("--cni", "calico")
+	if err == nil || !strings.Contains(err.Error(), "cilium or flannel") {
+		t.Errorf("--cni calico: %v", err)
+	}
 
 	if got := fs.Lookup("cni").DefValue; got != "cilium" {
 		t.Errorf("the default is %q", got)
-	}
-
-	if err := parseBootstrap(fs, &o, []string{"--cni", "calico"}); err == nil || !strings.Contains(err.Error(), "cilium or flannel") {
-		t.Errorf("--cni calico: %v", err)
 	}
 }
 

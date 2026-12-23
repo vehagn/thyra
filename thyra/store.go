@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -24,28 +23,16 @@ const (
 	StateEnrolled State = "enrolled"
 )
 
-// Machine is one row in the in-memory machine table. Nothing here is secret: the config
-// and the expected token hash are unexported, so they never reach the JSON listing.
+// Machine is one row in the in-memory machine table.
 type Machine struct {
-	UUID          string    `json:"uuid"`
-	Serial        string    `json:"serial,omitempty"`
-	MAC           string    `json:"mac,omitempty"`
-	RemoteAddr    string    `json:"remoteAddr,omitempty"`
-	TokenSHA256   string    `json:"tokenSha256,omitempty"` // hash of the token the machine presented
-	State         State     `json:"state"`
-	FirstSeen     time.Time `json:"firstSeen,omitzero"`
-	LastSeen      time.Time `json:"lastSeen,omitzero"`
-	Requests      int       `json:"requests"`
-	ApprovedUntil time.Time `json:"approvedUntil,omitzero"`
-	EnrolledAt    time.Time `json:"enrolledAt,omitzero"`
-	// Reenrol is set when a machine that already fetched its config asks again. That is
-	// normal after a reinstall, and an alarm otherwise.
-	Reenrol bool `json:"reenrol,omitempty"`
-	// NoSerial is set when the machine's URL asks for a serial number it doesn't have.
-	// Talos waits 90 seconds for one before each ask.
-	NoSerial bool `json:"noSerial,omitempty"`
-	// TokenMismatches counts fetches of an approved config with the wrong token.
-	TokenMismatches int `json:"tokenMismatches,omitempty"`
+	UUID        string
+	Serial      string
+	MAC         string
+	RemoteAddr  string
+	TokenSHA256 string // hash of the token the machine presented
+	State       State
+
+	firstSeen, lastSeen, approvedUntil, enrolledAt time.Time
 
 	config        []byte
 	expectedToken string // hex sha256 the presented token must match
@@ -58,8 +45,6 @@ type Request struct {
 	MAC        string
 	Token      string
 	RemoteAddr string
-	// NoSerial: the machine was asked for its serial number and has none.
-	NoSerial bool
 }
 
 // Outcome of a config fetch, used for logging.
@@ -73,12 +58,8 @@ const (
 	OutcomeReenrol       Outcome = "reenrol"
 )
 
-var (
-	ErrNoToken = errors.New("an expected token hash is required")
-)
-
 // Store keeps the machine table in memory only. A restart forgets everything, which is fine:
-// machines keep polling, so pending entries come back, and approvals are re-pushed.
+// machines keep asking, so they come back.
 type Store struct {
 	mu       sync.Mutex
 	machines map[string]*Machine
@@ -127,14 +108,12 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 	tokenHash := HashToken(req.Token)
 
 	m := s.getOrAddLocked(req.UUID)
-	if m.FirstSeen.IsZero() {
-		m.FirstSeen = now
+	if m.firstSeen.IsZero() {
+		m.firstSeen = now
 	}
 
 	m.Serial, m.MAC, m.RemoteAddr, m.TokenSHA256 = req.Serial, req.MAC, req.RemoteAddr, tokenHash
-	m.NoSerial = req.NoSerial
-	m.LastSeen = now
-	m.Requests++
+	m.lastSeen = now
 
 	switch m.State {
 	case StateApproved:
@@ -143,8 +122,6 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 		}
 
 		if !equalHash(tokenHash, m.expectedToken) {
-			m.TokenMismatches++
-
 			return nil, OutcomeTokenMismatch
 		}
 
@@ -152,13 +129,12 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 		m.config = nil
 		m.expectedToken = ""
 		m.State = StateEnrolled
-		m.EnrolledAt = now
-		m.ApprovedUntil = time.Time{}
+		m.enrolledAt = now
+		m.approvedUntil = time.Time{}
 
 		return cfg, OutcomeServed
 	case StateEnrolled:
 		m.State = StatePending
-		m.Reenrol = true
 
 		return nil, OutcomeReenrol
 	default:
@@ -168,11 +144,7 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 
 // Approve stores a rendered config for one machine until it is fetched or ttl passes.
 // The machine does not have to have been seen yet.
-func (s *Store) Approve(uuid string, config []byte, expectedTokenSHA256 string, ttl time.Duration) (Machine, error) {
-	if expectedTokenSHA256 == "" {
-		return Machine{}, ErrNoToken
-	}
-
+func (s *Store) Approve(uuid string, config []byte, expectedTokenSHA256 string, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -181,24 +153,7 @@ func (s *Store) Approve(uuid string, config []byte, expectedTokenSHA256 string, 
 	m.config = config
 	m.expectedToken = expectedTokenSHA256
 	m.State = StateApproved
-	m.ApprovedUntil = s.now().Add(ttl)
-
-	return m.public(), nil
-}
-
-// Get returns a copy of one machine, without its config.
-func (s *Store) Get(uuid string) (Machine, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	m, ok := s.machines[uuid]
-	if !ok {
-		return Machine{}, false
-	}
-
-	m.expireIfDue(s.now())
-
-	return m.public(), true
+	m.approvedUntil = s.now().Add(ttl)
 }
 
 // List returns a copy of every machine, without configs, oldest first.
@@ -215,7 +170,7 @@ func (s *Store) List() []Machine {
 	}
 
 	slices.SortFunc(out, func(a, b Machine) int {
-		return cmp.Or(a.FirstSeen.Compare(b.FirstSeen), cmp.Compare(a.UUID, b.UUID))
+		return cmp.Or(a.firstSeen.Compare(b.firstSeen), cmp.Compare(a.UUID, b.UUID))
 	})
 
 	return out
@@ -253,7 +208,7 @@ func (s *Store) ServedSince(addr string, t time.Time) bool {
 	defer s.mu.Unlock()
 
 	for _, m := range s.machines {
-		if m.RemoteAddr == addr && m.State == StateEnrolled && m.EnrolledAt.After(t) {
+		if m.RemoteAddr == addr && m.State == StateEnrolled && m.enrolledAt.After(t) {
 			return true
 		}
 	}
@@ -290,7 +245,7 @@ func (s *Store) evictLocked() {
 			continue
 		}
 
-		if oldest == nil || m.LastSeen.Before(oldest.LastSeen) {
+		if oldest == nil || m.lastSeen.Before(oldest.lastSeen) {
 			oldest = m
 		}
 	}
@@ -302,7 +257,7 @@ func (s *Store) evictLocked() {
 
 // expireIfDue drops an approval whose ttl has passed and reports whether it did.
 func (m *Machine) expireIfDue(now time.Time) bool {
-	if m.State != StateApproved || !now.After(m.ApprovedUntil) {
+	if m.State != StateApproved || !now.After(m.approvedUntil) {
 		return false
 	}
 
@@ -316,7 +271,7 @@ func (m *Machine) wipe() {
 	clear(m.config)
 	m.config = nil
 	m.expectedToken = ""
-	m.ApprovedUntil = time.Time{}
+	m.approvedUntil = time.Time{}
 }
 
 func (m *Machine) public() Machine {

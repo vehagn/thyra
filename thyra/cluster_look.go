@@ -11,6 +11,7 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
@@ -35,24 +36,25 @@ func (l *clusterLook) Close() {
 }
 
 // look plans the head of the branch by what the machines run, and checks the gates. That takes
-// the cluster's secrets. Without them, or with a talosconfig in their place, only the gates are
-// asked, and the plan goes by the state folder.
-func (o *gitOptions) look(ctx context.Context, registryAuth string) (*clusterLook, error) {
-	if o.secrets == "" || o.talosconfig != "" {
-		return o.lookAway(ctx, true)
-	}
-
-	bundle, err := secrets.LoadBundle(o.secrets)
+// the cluster's keys. Without them the plan goes by the state folder, and the gates fail.
+func (o *checkout) look(ctx context.Context) (*clusterLook, error) {
+	l, err := o.lookAway(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	docs, err := readRegistryAuth(registryAuth)
+	if !o.w.Has(workspace.SecretsBundle) {
+		l.res.Plan.Gates = (&gates.Checker{}).Check(ctx, l.res.Rollout.Gates)
+
+		return l, nil
+	}
+
+	bundle, err := o.bundle()
 	if err != nil {
 		return nil, err
 	}
 
-	l, err := o.lookAway(ctx, false)
+	docs, err := readRegistryAuth(o.w)
 	if err != nil {
 		return nil, err
 	}
@@ -69,34 +71,21 @@ func (o *gitOptions) look(ctx context.Context, registryAuth string) (*clusterLoo
 }
 
 // lookAway plans by the state folder, without a word to the machines.
-func (o *gitOptions) lookAway(ctx context.Context, checks bool) (*clusterLook, error) {
-	planner, err := o.planner(ctx)
+func (o *checkout) lookAway(ctx context.Context) (*clusterLook, error) {
+	planner, err := o.planner()
 	if err != nil {
 		return nil, err
 	}
 
-	l := &clusterLook{planner: planner, cleanup: []func(){func() { planner.Source.Close() }}}
-
-	if checks {
-		err = o.checkGates(ctx, planner)
-	}
-
-	if err == nil {
-		l.res, err = planner.Make(ctx)
-	}
-
+	res, err := planner.Make(ctx)
 	if err != nil {
-		l.Close()
-
 		return nil, err
 	}
 
-	l.cleanup = append(l.cleanup, l.res.Cleanup)
-
-	return l, nil
+	return &clusterLook{planner: planner, res: res, cleanup: []func(){res.Cleanup}}, nil
 }
 
-func (l *clusterLook) ask(ctx context.Context, o *gitOptions, bundle *secrets.Bundle, render func(name, kube string) ([]byte, error)) error {
+func (l *clusterLook) ask(ctx context.Context, o *checkout, bundle *secrets.Bundle, render func(name, kube string) ([]byte, error)) error {
 	l.configs = map[string][]byte{}
 
 	for _, m := range l.res.Inventory.Machines {
@@ -127,14 +116,14 @@ func (l *clusterLook) ask(ctx context.Context, o *gitOptions, bundle *secrets.Bu
 
 // warnings are what the plan itself doesn't show: what git has and the head of the branch
 // doesn't, and a history that was rewritten.
-func (o *gitOptions) warnings(p *plan.Plan) {
-	g := gitRepo{dir: o.repo}
+func (o *checkout) warnings(p *plan.Plan) {
+	g := gitRepo{dir: o.w.Root}
 
-	if now := g.branch(); now != "" && now != o.branch {
-		warnf("You're on the branch %s, but we use what's on %s", now, o.branch)
+	if now := g.branch(); now != "" && now != o.w.Branch() {
+		warnf("You're on the branch %s, but we use what's on %s", now, o.w.Branch())
 	}
 
-	if files := g.uncommitted(o.path); len(files) > 0 {
+	if files := g.uncommitted(o.w.Path()); len(files) > 0 {
 		warnf("%s %s uncommitted changes, which we don't include", listed(files, "files"), plural(len(files), "has", "have"))
 	}
 
@@ -238,14 +227,9 @@ func touched(machines []plan.Machine) bool {
 }
 
 // needSecrets is the error of a command that can't do without the cluster's keys.
-func needSecrets(file string) error {
-	if file != "" {
+func needSecrets(w *workspace.Workspace) error {
+	if w.Has(workspace.SecretsBundle) {
 		return nil
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
 	}
 
 	return fmt.Errorf("the cluster's keys aren't here, since there's no %s. Git ignores them, so you have to copy .thyra/ from the computer that you set the cluster up on, or restore it from a backup with thyra restore",

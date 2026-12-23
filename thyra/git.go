@@ -47,12 +47,6 @@ func (g gitRepo) interactive(args ...string) error {
 	return nil
 }
 
-func (g gitRepo) config(key string) string {
-	v, _ := g.run("config", "--get", key)
-
-	return v
-}
-
 // isCheckout reports whether dir is the top of a git checkout.
 func (g gitRepo) isCheckout() bool {
 	top, err := g.run("rev-parse", "--show-toplevel")

@@ -95,7 +95,7 @@ func TestSyncAmended(t *testing.T) {
 		t.Fatal("Enter is a no here")
 	}
 
-	l.wantHolds("the question", out, "the last synced commit", "amended")
+	l.wantHolds("the question", out, "The last synced commit", "amended")
 
 	if ro, _, err := l.askSync(true, true, ""); err != nil || len(ro.Done) != 1 {
 		t.Fatalf("--rewritten: %+v, %v", ro, err)
@@ -140,7 +140,7 @@ func TestStatus(t *testing.T) {
 
 	opts := l.bootstrapper("thyra status").opts
 
-	k, err := opts.look(context.Background(), "")
+	k, err := opts.look(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/url"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
@@ -37,26 +37,22 @@ are left alone.
     thyra node add
   · If it's interrupted, you can run it again to continue`
 
-func cmdNodeRemove(args []string) error {
+func cmdNodeRemove(fs *flag.FlagSet) run {
 	var o bootstrapOptions
 
-	fs := flag.NewFlagSet("node remove", flag.ContinueOnError)
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, and stop where only you can decide")
 	fs.BoolVar(&o.noPush, "no-push", false, "commit, but don't push")
 	fs.DurationVar(&o.timeout, "timeout", 30*time.Minute, "how long the machine may take to leave etcd, wipe its disk, and turn itself off")
 
-	names, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
+	return func(ctx context.Context, names []string) error {
+		if len(names) != 1 {
+			return whichMachine(nodeRemoveUsage)
+		}
 
-	if len(names) != 1 {
-		return whichMachine(nodeRemoveUsage)
+		return onCluster(ctx, &o, "thyra node remove", names, func(ctx context.Context, b *bootstrapper) error {
+			return b.remove(ctx, names[0])
+		})
 	}
-
-	return onCluster(&o, "thyra node remove", names, func(ctx context.Context, b *bootstrapper) error {
-		return b.remove(ctx, names[0])
-	})
 }
 
 // leaver is a machine that is about to leave the cluster.

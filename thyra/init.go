@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -28,31 +31,38 @@ clone the repository you give with --clone.
   clusters/<name>/      the folder Flux syncs, and infrastructure/ with what it installs from
                         there (with --flux-operator)
 
-The secrets are the Talos bundle, Thyra's admin token, a private CA for Thyra's certificate, and
-the Secure Boot keys (with --secure-boot). Before we write anything, we show all the settings, and
-you can go through the questions again. Nothing is committed yet. Take a look at <path>/
-before you run thyra bootstrap, which asks for what depends on the hardware.
+The secrets are the Talos bundle, a private CA for Thyra's certificate, and the Secure Boot keys
+(with --secure-boot). Before we write anything, we show all the settings, and you can go through the
+questions again. Nothing is committed yet. Take a look at <path>/ before you run thyra bootstrap,
+which asks for what depends on the hardware.
 
 If there's already a cluster here, we show its settings, and ask if you want to keep them or start
 over. If you start over, we also ask if you want to keep the keys. With --yes, everything is kept.
 `
 
-func cmdInit(args []string) error {
+func cmdInit(fs *flag.FlagSet) run {
 	var o bootstrapOptions
 
-	fs := bootstrapFlags("init", initUsage, &o, false)
-	if err := parseBootstrap(fs, &o, args); err != nil {
-		return err
-	}
+	bootstrapFlags(fs, &o, false)
 
+	return func(_ context.Context, args []string) error {
+		if err := o.settle(fs, args); err != nil {
+			return err
+		}
+
+		return runInit(&o)
+	}
+}
+
+func runInit(o *bootstrapOptions) error {
 	p := newPrompter(o.yes)
 
-	w, written, err := initWorkspace(p, &o)
+	w, written, err := initWorkspace(p, o)
 	if err != nil {
 		return err
 	}
 
-	if err := askForLater(p, w, &o); err != nil {
+	if err := askForLater(p, w, o); err != nil {
 		return err
 	}
 
@@ -288,7 +298,7 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 
 var clusterName = regexp.MustCompile(`[^a-z0-9-]+`)
 
-// ensureSecrets makes what is missing in .thyra: the bundle, the admin token, the
+// ensureSecrets makes what is missing in .thyra: the bundle, the
 // private CA's certificate, the Secure Boot keys, the repository token.
 // kt is the key type a new private CA gets; empty is the default.
 // pqc makes a new bundle's Talos API CA post-quantum.
@@ -328,46 +338,31 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 			spec.Talos.Version, w.Path())
 	}
 
-	if _, created, err := w.EnsureToken(workspace.AdminToken); err != nil {
-		return err
-	} else if created {
-		made("admin-token", "for Thyra's admin API")
-	}
-
 	// From the environment once, then kept: a token in a flag would show in the process list.
-	for file, envVar := range map[string]string{workspace.RepoToken: "THYRA_REPO_TOKEN"} {
-		if v := os.Getenv(envVar); v != "" && !w.Has(file) {
-			if err := workspace.WritePrivate(w.File(file), []byte(v+"\n")); err != nil {
-				return err
-			}
-
-			made(file, "from "+envVar)
+	if v := os.Getenv("THYRA_REPO_TOKEN"); v != "" && !w.Has(workspace.RepoToken) {
+		if err := workspace.WritePrivate(w.File(workspace.RepoToken), []byte(v+"\n")); err != nil {
+			return err
 		}
+
+		made(workspace.RepoToken, "from THYRA_REPO_TOKEN")
 	}
 
-	thyra := w.Context.Spec.Thyra
-	if thyra.TLS != "" && thyra.TLS != v1alpha1.TLSPrivateCA {
-		return fmt.Errorf("spec.thyra.tls is %q in %s, though Thyra only takes a certificate from a private CA now. Set it to %s",
-			thyra.TLS, w.File(workspace.ContextFile), v1alpha1.TLSPrivateCA)
+	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
+		warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
 	}
 
-	{
-		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
-			warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
+	thyraURL := w.Context.Spec.Thyra.URL
+	if err := checkServerCert(w.File(workspace.CADir, keys.ServerCert), thyraURL); err != nil || !w.Has(workspace.CADir, keys.ServerCert) {
+		if err := keys.PrivateCA(w.File(workspace.CADir), kt, defaultCertNames(thyraURL)...); err != nil {
+			return err
 		}
 
 		host := ""
-		if u, err := url.Parse(thyra.URL); err == nil {
+		if u, err := url.Parse(thyraURL); err == nil {
 			host = u.Hostname()
 		}
 
-		if err := checkServerCert(w.File(workspace.CADir, keys.ServerCert), thyra.URL); err != nil || !w.Has(workspace.CADir, keys.ServerCert) {
-			if err := keys.PrivateCA(w.File(workspace.CADir), kt, defaultCertNames(thyra.URL)...); err != nil {
-				return err
-			}
-
-			made("ca/", "a private CA, which the boot media trust, and Thyra's certificate for "+host)
-		}
+		made("ca/", "a private CA, which the boot media trust, and Thyra's certificate for "+host)
 	}
 
 	if spec.Talos.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {

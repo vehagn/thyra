@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -510,20 +509,14 @@ type offer struct {
 // answer hands each machine that asks for a config the one on offer for it. A machine that
 // waits, or installs, asks again when it is switched off and on.
 func (b *bootstrapper) answer() error {
-	pending, err := b.pending()
-	if err != nil {
-		return err
-	}
-
-	for _, m := range pending {
+	for _, m := range b.pending() {
 		o, ok := b.offers[m.UUID]
 		if !ok || m.TokenSHA256 != o.tokenSHA256 {
 			continue
 		}
 
-		if _, err := b.client.do(http.MethodPut, "/v1/machines/"+m.UUID+"/config?tokenSha256="+o.tokenSHA256, bytes.NewReader(o.config)); err != nil {
-			return err
-		}
+		// A copy, since it's wiped once the machine has it, and the machine may ask again.
+		b.store.Approve(m.UUID, bytes.Clone(o.config), o.tokenSHA256, approvalTTL)
 
 		// It may have come back at another address.
 		for _, w := range b.waiting {
@@ -653,14 +646,14 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 }
 
 // offerReal puts real configs on offer, in place of the ones that machines wait with. An
-// installed machine that asks is left to you, as thyra serve does.
+// installed machine that asks is left to you.
 func (b *bootstrapper) offerReal(bundle *secrets.Bundle) error {
 	r, cluster, err := b.renderer(bundle)
 	if err != nil {
 		return err
 	}
 
-	if r.SecretDocs, err = readRegistryAuth(env("THYRA_REGISTRY_AUTH", "")); err != nil {
+	if r.SecretDocs, err = readRegistryAuth(b.w); err != nil {
 		return err
 	}
 

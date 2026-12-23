@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"strings"
@@ -10,6 +10,7 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/role"
+	flag "github.com/spf13/pflag"
 	"golang.org/x/term"
 	"k8s.io/client-go/tools/clientcmd"
 	clientcmdapi "k8s.io/client-go/tools/clientcmd/api"
@@ -23,48 +24,38 @@ import (
 // Kubernetes can revoke a client certificate, so a lost file is only safe once it expires.
 const maxAccessTTL = 7 * 24 * time.Hour
 
+const defaultAccessTTL = 12 * time.Hour
+
 // access is what talosconfig and kubeconfig share: the bundle, the inventory in machineconfig/
 // and how long the certificate should last.
 type access struct {
+	w      *workspace.Workspace
 	bundle *secrets.Bundle
 	inv    *render.Inventory
 	ttl    time.Duration
 	out    string
 }
 
-func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access, error) {
-	fs := flag.NewFlagSet(name, flag.ExitOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
-	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h, since it can't be revoked)")
-	out := fs.String("out", "", "where to save it, readable only by you (default: .thyra/ if you're on a terminal in a cluster repository, otherwise standard output)")
+func accessFlags(fs *flag.FlagSet) *access {
+	a := &access{}
+	fs.DurationVar(&a.ttl, "ttl", defaultAccessTTL, "how long the certificate is valid (at most 168h, since it can't be revoked)")
+	fs.StringVar(&a.out, "out", "", "where to save it, readable only by you (default: .thyra/ if you're on a terminal, otherwise standard output)")
 
-	if extra != nil {
-		extra(fs)
+	return a
+}
+
+func (a *access) open(w *workspace.Workspace) (err error) {
+	if a.ttl <= 0 || a.ttl > maxAccessTTL {
+		return fmt.Errorf("--ttl must be between 1s and %s", maxAccessTTL)
 	}
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return nil, err
+	a.w = w
+
+	if a.bundle, err = (&checkout{w: w}).bundle(); err == nil {
+		a.inv, err = render.LoadInventory(w.ClusterDir())
 	}
 
-	switch {
-	case *secretsFile == "":
-		return nil, needSecrets("")
-	case *ttl <= 0 || *ttl > maxAccessTTL:
-		return nil, fmt.Errorf("--ttl must be between 1s and %s", maxAccessTTL)
-	}
-
-	bundle, err := secrets.LoadBundle(*secretsFile)
-	if err != nil {
-		return nil, err
-	}
-
-	inv, err := loadCluster(*dir)
-	if err != nil {
-		return nil, err
-	}
-
-	return &access{bundle: bundle, inv: inv, ttl: *ttl, out: *out}, nil
+	return err
 }
 
 // write writes a config for tool to the file it was asked for. Without one, it prints it for a
@@ -73,8 +64,8 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 func (a *access) write(data []byte, tool, name string) error {
 	variable := ""
 
-	if w, err := findWorkspace(); err == nil && a.out == "" && term.IsTerminal(int(os.Stdout.Fd())) {
-		a.out, variable = w.File(name), strings.ToUpper(name)
+	if a.out == "" && term.IsTerminal(int(os.Stdout.Fd())) {
+		a.out, variable = a.w.File(name), strings.ToUpper(name)
 	}
 
 	if a.out == "" {
@@ -103,18 +94,22 @@ func (a *access) write(data []byte, tool, name string) error {
 
 // cmdTalosConfig mints a talosconfig for the operator from the secrets bundle: the
 // control planes among the Machines are its endpoints.
-func cmdTalosConfig(args []string) error {
-	var roleName *string
+func cmdTalosConfig(fs *flag.FlagSet) runIn {
+	a := accessFlags(fs)
+	roleName := fs.String("role", string(role.Admin), "Talos role: os:admin, os:operator, os:reader or os:etcd:backup")
 
-	a, err := openAccess("talosconfig", args, func(fs *flag.FlagSet) {
-		roleName = fs.String("role", string(role.Admin), "Talos role: os:admin, os:operator, os:reader or os:etcd:backup")
-	})
-	if err != nil {
-		return err
+	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
+		if err := a.open(w); err != nil {
+			return err
+		}
+
+		return a.talosConfig(*roleName)
 	}
+}
 
-	if _, unknown := role.Parse([]string{*roleName}); len(unknown) > 0 {
-		return fmt.Errorf("unknown role %q", *roleName)
+func (a *access) talosConfig(roleName string) error {
+	if _, unknown := role.Parse([]string{roleName}); len(unknown) > 0 {
+		return fmt.Errorf("unknown role %q", roleName)
 	}
 
 	cps := a.inv.ControlPlaneAddresses()
@@ -122,7 +117,7 @@ func cmdTalosConfig(args []string) error {
 		return errors.New("there's no control plane with an address yet. You can set up the first one with thyra bootstrap")
 	}
 
-	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(*roleName))
+	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(roleName))
 	if err != nil {
 		return err
 	}
@@ -139,12 +134,19 @@ func cmdTalosConfig(args []string) error {
 }
 
 // cmdKubeConfig mints a cluster-admin kubeconfig for the operator from the secrets bundle.
-func cmdKubeConfig(args []string) error {
-	a, err := openAccess("kubeconfig", args, nil)
-	if err != nil {
-		return err
-	}
+func cmdKubeConfig(fs *flag.FlagSet) runIn {
+	a := accessFlags(fs)
 
+	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
+		if err := a.open(w); err != nil {
+			return err
+		}
+
+		return a.kubeConfig()
+	}
+}
+
+func (a *access) kubeConfig() error {
 	if a.inv.Cluster.Endpoint == "" {
 		return errors.New("Kubernetes isn't running yet, since there's no endpoint in cluster.yaml, and no control planes. You can set it up with thyra bootstrap")
 	}

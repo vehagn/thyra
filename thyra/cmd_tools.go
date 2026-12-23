@@ -7,19 +7,18 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -33,120 +32,81 @@ import (
 // The Image Factory, for thyra talos schematic --register.
 const defaultFactory = "https://factory.talos.dev"
 
-// signalContext ends on the first Ctrl-C (or SIGTERM), so a command can stop what it is
-// doing and clean up; a second one ends the process at once, as if nothing caught it.
-func signalContext() (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-
-	go func() {
-		<-ctx.Done()
-		stop()
-	}()
-
-	return ctx, stop
-}
-
-// needWorkspace is the workspace the current folder is in, or an error that says how to
-// make one.
-func needWorkspace() (*workspace.Workspace, error) {
-	w, err := findWorkspace()
-	if errors.Is(err, workspace.ErrNotFound) {
-		return nil, errors.New("this isn't a cluster repository, since there's no .thyra/ here. Go to the one you have, or set up a new one with thyra init")
-	}
-
-	return w, err
-}
-
 // cmdTalosKeys makes the Secure Boot signing keys, once.
-func cmdTalosKeys(args []string) error {
-	fs := flag.NewFlagSet("talos keys", flag.ContinueOnError)
+func cmdTalosKeys(fs *flag.FlagSet) runIn {
 	cn := fs.String("common-name", "Talos Secure Boot", "the signing certificate's common name")
 	out := fs.String("out", "", "folder for the keys (default: .thyra/secureboot)")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
+	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
+		if *out == "" {
+			*out = w.File(workspace.SecureBootDir)
+		}
 
-	if *out == "" {
-		w, err := needWorkspace()
-		if err != nil {
+		if err := keys.SecureBootKeys(*out, *cn); err != nil {
 			return err
 		}
 
-		*out = w.File(workspace.SecureBootDir)
+		item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
+		warnf("Make sure to back these up. A machine with these keys in its firmware won't boot anything else, and you need them to unlock disks that are sealed with its TPM")
+
+		return nil
 	}
-
-	if err := keys.SecureBootKeys(*out, *cn); err != nil {
-		return err
-	}
-
-	item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
-	warnf("Make sure to back these up. A machine with these keys in its firmware won't boot anything else, and you need them to unlock disks that are sealed with its TPM")
-
-	return nil
 }
 
 // cmdSchematic prints the Cluster's schematic, its ID, or registers it with the Image
 // Factory so that the Factory serves its installer.
-func cmdSchematic(args []string) error {
-	fs := flag.NewFlagSet("talos schematic", flag.ContinueOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
+func cmdSchematic(fs *flag.FlagSet) runIn {
 	id := fs.Bool("id", false, "print the schematic's ID")
 	register := fs.Bool("register", false, "register it with the Image Factory (--factory), so that it builds the installer")
 	factory := fs.String("factory", env("TALOS_FACTORY_URL", defaultFactory), "the Image Factory (TALOS_FACTORY_URL)")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(*dir)
-	if err != nil {
-		return err
-	}
-
-	sid, err := inv.Spec.Talos.SchematicID()
-	if err != nil {
-		return err
-	}
-
-	if *register {
-		// HeimdallOS has no Image Factory: one of your own still takes --factory.
-		if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
-			return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.talos.installer instead, "+
-				"which you can build with thyra talos installer. If you run your own Factory, you can point to it with --factory", d.Title)
-		}
-
-		ctx, stop := signalContext()
-		defer stop()
-
-		targets, err := installerTargets(inv)
+	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
 			return err
 		}
 
-		for _, t := range targets {
-			if err := registerTarget(ctx, *factory, inv, t); err != nil {
-				return err
-			}
+		sid, err := inv.Spec.Talos.SchematicID()
+		if err != nil {
+			return err
 		}
 
-		return nil
-	}
+		if *register {
+			// HeimdallOS has no Image Factory: one of your own still takes --factory.
+			if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
+				return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.talos.installer instead, "+
+					"which you can build with thyra talos installer. If you run your own Factory, you can point to it with --factory", d.Title)
+			}
 
-	if *id {
-		fmt.Println(sid)
+			targets, err := installerTargets(inv)
+			if err != nil {
+				return err
+			}
 
-		return nil
-	}
+			for _, t := range targets {
+				if err := registerTarget(ctx, *factory, inv, t); err != nil {
+					return err
+				}
+			}
 
-	data, err := inv.Spec.Talos.Schematic.Marshal()
-	if err != nil {
+			return nil
+		}
+
+		if *id {
+			fmt.Println(sid)
+
+			return nil
+		}
+
+		data, err := inv.Spec.Talos.Schematic.Marshal()
+		if err != nil {
+			return err
+		}
+
+		_, err = os.Stdout.Write(data)
+
 		return err
 	}
-
-	_, err = os.Stdout.Write(data)
-
-	return err
 }
 
 // registerSchematic posts the schematic to an Image Factory and returns the ID it gives.
@@ -185,72 +145,47 @@ func registerSchematic(ctx context.Context, factory string, s *schematic.Schemat
 
 // cmdInstaller builds the installer image from installer-base and the schematic, signed
 // with our keys when the Cluster has secureBoot, and pushes it.
-func cmdInstaller(args []string) error {
-	fs := flag.NewFlagSet("talos installer", flag.ContinueOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+func cmdInstaller(fs *flag.FlagSet) runIn {
 	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
 	missing := fs.Bool("missing", false, "only build the installers that aren't in the registry yet")
 	machine := fs.String("machine", "", "only build the installer for this machine (default: the ones for all machines)")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
+	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
+		if err != nil {
+			return err
+		}
+
+		return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
 	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(*dir)
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
 }
 
 // cmdNodeISO builds a machine's boot ISO, with its token.
-func cmdNodeISO(args []string) error {
-	fs := flag.NewFlagSet("node iso", flag.ContinueOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+func cmdNodeISO(fs *flag.FlagSet) runIn {
 	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) != 1 {
+			return missing("the name of a machine", "thyra node iso <name> [--out <file>]")
+		}
+
+		inv, err := render.LoadInventory(w.ClusterDir())
+		if err != nil {
+			return err
+		}
+
+		if _, err := buildISO(ctx, w, &inv.Spec, w.ClusterDir(), pos[0], *out); err != nil {
+			return err
+		}
+
+		token, err := w.NodeToken(pos[0])
+		if err == nil {
+			hintf("If you write the Machine for %s yourself, it needs the token below. thyra bootstrap and thyra node add do this for you", pos[0])
+			hintf("tokenSha256: %s", workspace.SHA256(token))
+		}
+
 		return err
 	}
-
-	if len(pos) != 1 {
-		return missing("the name of a machine", "thyra node iso <name> [--out <file>]")
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(*dir)
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	if _, err := buildISO(ctx, w, &inv.Spec, *dir, pos[0], *out); err != nil {
-		return err
-	}
-
-	token, err := w.NodeToken(pos[0])
-	if err == nil {
-		hintf("If you write the Machine for %s yourself, it needs the token below. thyra bootstrap and thyra node add do this for you", pos[0])
-		hintf("tokenSha256: %s", workspace.SHA256(token))
-	}
-
-	return err
 }
 
 // isoPath is where a machine's ISO goes by default.
@@ -284,7 +219,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 			return nil, fmt.Errorf("couldn't read the CA that the boot media trusts: %w", err)
 		}
 
-		served := orDefault(os.Getenv("THYRA_TLS_CERT"), filepath.Join(filepath.Dir(ca), "server.crt"))
+		served := w.File(workspace.CADir, keys.ServerCert)
 		if err := checkServerCert(served, enrolURL); err != nil {
 			return nil, err
 		}
@@ -438,7 +373,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 }
 
 // enrolCA is the CA file boot media trust: the Cluster's enrolment.caFile, else this
-// workspace's private CA (THYRA_CA_CERT, or .thyra/ca), else none.
+// workspace's private CA, else none.
 func enrolCA(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir string) string {
 	if f := spec.Enrolment.CAFile; f != "" {
 		if filepath.IsAbs(f) {
@@ -448,15 +383,8 @@ func enrolCA(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir string) str
 		return filepath.Join(dir, f)
 	}
 
-	if os.Getenv("THYRA_TLS") == "files" {
-		if ca := os.Getenv("THYRA_CA_CERT"); ca != "" {
-			return ca
-		}
-
-		// The CA made in this run, after the environment was read from .thyra.
-		if w != nil && w.Has(workspace.CADir, keys.CACert) {
-			return w.File(workspace.CADir, keys.CACert)
-		}
+	if w.Has(workspace.CADir, keys.CACert) {
+		return w.File(workspace.CADir, keys.CACert)
 	}
 
 	return ""
@@ -506,53 +434,37 @@ func checkServerCert(certFile, rawURL string) error {
 }
 
 // cmdCA makes this workspace's private CA (once) and a new server certificate for Thyra.
-func cmdCA(args []string) error {
-	fs := flag.NewFlagSet("ca", flag.ContinueOnError)
+func cmdCA(fs *flag.FlagSet) run {
 	keyType := fs.String("key-type", "", "the key type for a new CA, either ecdsa-p384 (default) or ecdsa-p256 (a CA that's already there keeps its own)")
 
-	names, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	if len(names) == 0 {
-		names = defaultCertNames(w.Context.Spec.Thyra.URL)
-	}
-
-	kt, err := keys.ParseKeyType(*keyType)
-	if err != nil {
-		return fmt.Errorf("--key-type: %w", err)
-	}
-
-	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && *keyType != "" && have != kt {
-		warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
-	}
-
-	if err := keys.PrivateCA(w.File(workspace.CADir), kt, names...); err != nil {
-		return err
-	}
-
-	if w.Context.Spec.Thyra.TLS == "" {
-		w.Context.Spec.Thyra.TLS = v1alpha1.TLSPrivateCA
-		if err := w.Save(); err != nil {
+	return func(_ context.Context, names []string) error {
+		w, err := workspace.Find(".")
+		if err != nil {
 			return err
 		}
+
+		if len(names) == 0 {
+			names = defaultCertNames(w.Context.Spec.Thyra.URL)
+		}
+
+		kt, err := keys.ParseKeyType(*keyType)
+		if err != nil {
+			return fmt.Errorf("--key-type: %w", err)
+		}
+
+		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && *keyType != "" && have != kt {
+			warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
+		}
+
+		if err := keys.PrivateCA(w.File(workspace.CADir), kt, names...); err != nil {
+			return err
+		}
+
+		item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (valid for 397 days, run thyra ca again to renew it)")
+		warnf("Make sure to back up ca.key, since the boot media only trust certificates signed by it")
+
+		return nil
 	}
-
-	item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (valid for 397 days, run thyra ca again to renew it)")
-	warnf("Make sure to back up ca.key, since the boot media only trust certificates signed by it")
-
-	if w.Context.Spec.Thyra.TLS != v1alpha1.TLSPrivateCA {
-		infof("Thyra is set up with %s certificates here. To use this one instead, set spec.thyra.tls to private-ca in %s",
-			w.Context.Spec.Thyra.TLS, w.File(workspace.ContextFile))
-	}
-
-	return nil
 }
 
 // defaultCertNames are the names a certificate for Thyra at rawURL is for: its host,

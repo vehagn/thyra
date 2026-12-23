@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/extensions"
@@ -31,58 +31,47 @@ var (
 
 // cmdExtensionsList shows the extensions the cluster's machines get, the installers that
 // carry them, and what each machine runs.
-func cmdExtensionsList(args []string) error {
-	fs := flag.NewFlagSet("talos extensions list", flag.ContinueOnError)
+func cmdExtensionsList(fs *flag.FlagSet) runIn {
 	offline := fs.Bool("offline", false, "list them without asking the registry or the machines")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	targets, err := installerTargets(inv)
-	if err != nil {
-		return err
-	}
-
-	section("Extensions (siderolabs/extensions %s)", inv.Spec.Talos.ExtensionsVersionOrDefault())
-
-	running := map[string][]string{}
-	if !*offline {
-		running = runningExtensions(ctx, w, inv)
-	}
-
-	for _, t := range targets {
-		exts := t.schematic.Customization.SystemExtensions.OfficialExtensions
-		what := orNone(exts)
-
-		if len(t.extensions) > 0 {
-			what = "the cluster's, and " + strings.Join(t.extensions, ", ")
+	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
+		if err != nil {
+			return err
 		}
 
-		item(t.whose(), what)
-		hintf("installer %s%s", t.ref, installerState(ctx, w, inv, t.ref, *offline))
+		targets, err := installerTargets(inv)
+		if err != nil {
+			return err
+		}
 
-		for _, name := range t.machines {
-			if r, ok := running[name]; ok {
-				hintf("%s is running %s%s", name, orNone(r), missingNote(exts, r))
+		section("Extensions (siderolabs/extensions %s)", inv.Spec.Talos.ExtensionsVersionOrDefault())
+
+		running := map[string][]string{}
+		if !*offline {
+			running = runningExtensions(ctx, w, inv)
+		}
+
+		for _, t := range targets {
+			exts := t.schematic.Customization.SystemExtensions.OfficialExtensions
+			what := orNone(exts)
+
+			if len(t.extensions) > 0 {
+				what = "the cluster's, and " + strings.Join(t.extensions, ", ")
+			}
+
+			item(t.whose(), what)
+			hintf("installer %s%s", t.ref, installerState(ctx, w, inv, t.ref, *offline))
+
+			for _, name := range t.machines {
+				if r, ok := running[name]; ok {
+					hintf("%s is running %s%s", name, orNone(r), missingNote(exts, r))
+				}
 			}
 		}
-	}
 
-	return nil
+		return nil
+	}
 }
 
 // installerState says whether the registry has an installer: " ✓", " (missing: ...)",
@@ -189,56 +178,43 @@ func runningExtensions(ctx context.Context, w *workspace.Workspace, inv *render.
 
 // cmdExtensionsAvailable lists the official extensions of the cluster's extensions
 // release, those with the word if one is given.
-func cmdExtensionsAvailable(args []string) error {
-	fs := flag.NewFlagSet("talos extensions available", flag.ContinueOnError)
-
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	catalogue, err := readCatalogue(ctx, inv)
-	if err != nil {
-		return err
-	}
-
-	inUse := map[string]string{}
-	for _, e := range inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions {
-		inUse[e] = "every machine"
-	}
-
-	for _, m := range inv.Machines {
-		for _, e := range m.Extensions {
-			inUse[e] = strings.TrimPrefix(inUse[e]+", "+m.Name, ", ")
-		}
-	}
-
-	for _, name := range catalogue {
-		if len(pos) > 0 && !strings.Contains(name, strings.ToLower(pos[0])) {
-			continue
+func cmdExtensionsAvailable(fs *flag.FlagSet) runIn {
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
+		if err != nil {
+			return err
 		}
 
-		if who, ok := inUse[name]; ok {
-			fmt.Printf("%s  %s\n", name, ui.style(styleOK, "("+who+")"))
-		} else {
-			fmt.Println(name)
+		catalogue, err := readCatalogue(ctx, inv)
+		if err != nil {
+			return err
 		}
-	}
 
-	return nil
+		inUse := map[string]string{}
+		for _, e := range inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions {
+			inUse[e] = "every machine"
+		}
+
+		for _, m := range inv.Machines {
+			for _, e := range m.Extensions {
+				inUse[e] = strings.TrimPrefix(inUse[e]+", "+m.Name, ", ")
+			}
+		}
+
+		for _, name := range catalogue {
+			if len(pos) > 0 && !strings.Contains(name, strings.ToLower(pos[0])) {
+				continue
+			}
+
+			if who, ok := inUse[name]; ok {
+				fmt.Printf("%s  %s\n", name, ui.style(styleOK, "("+who+")"))
+			} else {
+				fmt.Println(name)
+			}
+		}
+
+		return nil
+	}
 }
 
 // extensionCatalogue reads a release's official extensions; tests swap it.
@@ -268,63 +244,40 @@ type extensionsOptions struct {
 	yes     bool
 }
 
-func extensionsFlags(name string) (*flag.FlagSet, *extensionsOptions) {
-	fs := flag.NewFlagSet("talos extensions "+name, flag.ContinueOnError)
+func extensionsFlags(fs *flag.FlagSet) *extensionsOptions {
 	o := &extensionsOptions{}
 	fs.StringVar(&o.machine, "machine", "", "only for this machine (spec.extensions in its Machine), instead of for every machine (cluster.yaml)")
 	fs.BoolVar(&o.noBuild, "no-build", false, "don't build the installer now (you can do that later with thyra talos installer --missing)")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask")
 
-	return fs, o
+	return o
 }
 
 // cmdExtensionsAdd adds official extensions to every machine (cluster.yaml) or to one
 // (its Machine), writes the documents some need, and builds the installer.
-func cmdExtensionsAdd(args []string) error {
-	fs, o := extensionsFlags("add")
+func cmdExtensionsAdd(fs *flag.FlagSet) runIn {
+	o := extensionsFlags(fs)
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) == 0 {
+			return missing("the name of an extension", "thyra talos extensions add <name>... [--machine <name>]")
+		}
+
+		return changeExtensions(ctx, w, pos, nil, o)
 	}
-
-	if len(pos) == 0 {
-		return missing("the name of an extension", "thyra talos extensions add <name>... [--machine <name>]")
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	return changeExtensions(ctx, w, pos, nil, o)
 }
 
 // cmdExtensionsRemove takes official extensions off every machine or off one.
-func cmdExtensionsRemove(args []string) error {
-	fs, o := extensionsFlags("remove")
+func cmdExtensionsRemove(fs *flag.FlagSet) runIn {
+	o := extensionsFlags(fs)
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) == 0 {
+			return missing("the name of an extension", "thyra talos extensions remove <name>... [--machine <name>]")
+		}
+
+		return changeExtensions(ctx, w, nil, pos, o)
 	}
-
-	if len(pos) == 0 {
-		return missing("the name of an extension", "thyra talos extensions remove <name>... [--machine <name>]")
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	return changeExtensions(ctx, w, nil, pos, o)
 }
 
 // changeExtensions adds or removes extensions, then shows what that reinstalls.

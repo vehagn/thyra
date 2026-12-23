@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -12,9 +11,12 @@ import (
 	"time"
 	"unicode/utf8"
 
+	flag "github.com/spf13/pflag"
+
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // outputFlag adds --output text|json.
@@ -41,65 +43,60 @@ In a script you can use --detailed-exitcode, which exits with 2 if there's somet
 
 // cmdPlan shows what a sync would change. It only reads: nothing is applied and the state is
 // left as it was.
-func cmdPlan(args []string) error {
-	fs := flag.NewFlagSet("plan", flag.ExitOnError)
-	opts := addGitFlags(fs)
+func cmdPlan(fs *flag.FlagSet) runIn {
 	output := outputFlag(fs)
-	registryAuth := registryAuthFlag(fs)
 	showDiff := fs.Bool("diff", false, "show the diff for each machine's config (always included with json)")
 	offline := fs.Bool("offline", false, "compare to the last sync, instead of asking the machines, Kubernetes, and the registry")
 	detailed := fs.Bool("detailed-exitcode", false, "exit with 2 if a machine would change, 0 if not, and 1 on errors (like tofu plan)")
 
-	if pos, err := parseArgs(fs, args); err != nil {
-		return err
-	} else if len(pos) > 0 {
-		return errors.New("thyra plan always shows all the machines, so you can't name any. You can do that with thyra sync")
-	}
-
-	if err := checkOutput(*output); err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	look := func() (*clusterLook, error) {
-		if *offline {
-			return opts.lookAway(ctx, false)
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) > 0 {
+			return errors.New("thyra plan always shows all the machines, so you can't name any. You can do that with thyra sync")
 		}
 
-		s := begin("Asking the machines what they're running")
-		defer s.end()
-
-		return opts.look(ctx, *registryAuth)
-	}
-
-	l, err := look()
-	if err != nil {
-		return err
-	}
-	defer l.Close()
-
-	p := l.res.Plan
-
-	if *output == "json" {
-		if err := writeJSONTo(os.Stdout, p); err != nil {
+		if err := checkOutput(*output); err != nil {
 			return err
 		}
-	} else {
-		printPlan(os.Stdout, p, *showDiff)
-		opts.warnings(p)
 
-		if !*offline {
-			printInstallers(ctx, p)
+		opts := &checkout{w: w}
+		look := func() (*clusterLook, error) {
+			if *offline {
+				return opts.lookAway(ctx)
+			}
+
+			s := begin("Asking the machines what they're running")
+			defer s.end()
+
+			return opts.look(ctx)
 		}
-	}
 
-	if *detailed && p.Changes() {
-		return errChanges
-	}
+		l, err := look()
+		if err != nil {
+			return err
+		}
+		defer l.Close()
 
-	return nil
+		p := l.res.Plan
+
+		if *output == "json" {
+			if err := writeJSONTo(os.Stdout, p); err != nil {
+				return err
+			}
+		} else {
+			printPlan(os.Stdout, p, *showDiff)
+			opts.warnings(p)
+
+			if !*offline {
+				printInstallers(ctx, w, p)
+			}
+		}
+
+		if *detailed && p.Changes() {
+			return errChanges
+		}
+
+		return nil
+	}
 }
 
 // exitCode ends a command with a code other than 1, and nothing printed.
@@ -117,72 +114,51 @@ Show how the cluster is doing. This includes the last commit, the last sync, the
 health checks (the gates in rollout.yaml). If a sync is running in another terminal, you can also
 see how far it has come.`
 
-// cmdStatus shows the cluster: worked out here from the repository, or from the state folder
-// alone.
-func cmdStatus(args []string) error {
-	fs := flag.NewFlagSet("status", flag.ExitOnError)
-	opts := addGitFlags(fs)
+// cmdStatus shows the cluster.
+func cmdStatus(fs *flag.FlagSet) runIn {
 	output := outputFlag(fs)
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
+	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
+		if err := checkOutput(*output); err != nil {
+			return err
+		}
 
-	if err := checkOutput(*output); err != nil {
-		return err
-	}
+		opts := &checkout{w: w}
+		s := begin("Asking the machines and Kubernetes")
+		defer s.end()
 
-	if !opts.enabled() && opts.stateDir != "" {
-		dir, err := state.Open(opts.stateDir)
+		l, err := opts.look(ctx)
+		if err != nil {
+			return err
+		}
+		defer l.Close()
+
+		st, err := l.planner.State.Load()
 		if err != nil {
 			return err
 		}
 
-		st, err := dir.Load()
-		if err != nil {
-			return err
+		if *output == "json" {
+			return writeJSONTo(os.Stdout, status(st, l.res.Plan))
 		}
 
-		return writeJSONTo(os.Stdout, stored(st))
-	}
+		// One that was killed is still running, by its own account.
+		if r := st.Rollout; r != nil && (r.Phase == state.PhaseRunning || r.Phase == state.PhaseBlocked) {
+			if unlock, err := l.planner.State.Lock(); err == nil {
+				unlock()
 
-	ctx, stop := signalContext()
-	defer stop()
-
-	s := begin("Asking the machines and Kubernetes")
-	defer s.end()
-
-	l, err := opts.look(ctx, env("THYRA_REGISTRY_AUTH", ""))
-	if err != nil {
-		return err
-	}
-	defer l.Close()
-
-	st, err := l.planner.State.Load()
-	if err != nil {
-		return err
-	}
-
-	if *output == "json" {
-		return writeJSONTo(os.Stdout, status(st, l.res.Plan))
-	}
-
-	// One that was killed is still running, by its own account.
-	if r := st.Rollout; r != nil && (r.Phase == state.PhaseRunning || r.Phase == state.PhaseBlocked) {
-		if unlock, err := l.planner.State.Lock(); err == nil {
-			unlock()
-
-			r.Phase, r.Error = state.PhaseFailed, "it was interrupted"
+				r.Phase, r.Error = state.PhaseFailed, "it was interrupted"
+			}
 		}
+
+		nodes := l.nodes(ctx)
+		s.end()
+
+		printStatus(os.Stdout, l, st, nodes)
+		opts.warnings(l.res.Plan)
+
+		return nil
 	}
-
-	nodes := l.nodes(ctx)
-	s.end()
-
-	printStatus(os.Stdout, l, st, nodes)
-	opts.warnings(l.res.Plan)
-
-	return nil
 }
 
 func printStatus(w io.Writer, l *clusterLook, st *state.State, nodes []listedNode) {
@@ -236,21 +212,6 @@ func lastSync(st *state.State) string {
 func printCommit(w io.Writer, p *plan.Plan) {
 	t := stdoutStyle(w)
 	fmt.Fprintf(w, "%s  %s  %s\n", t.style(styleDim, "last commit"), t.style(styleWarn, shortHash(p.Hash)), t.style(styleBold, p.Subject))
-}
-
-// stored is the rollout as the state folder alone knows it: the last sync, or idle at the
-// last applied commit.
-func stored(st *state.State) state.Rollout {
-	if st.Rollout != nil {
-		return *st.Rollout
-	}
-
-	r := state.Rollout{Phase: state.PhaseIdle}
-	if st.Applied != nil {
-		r.Commit, r.Updated = st.Applied.Commit, st.Applied.At
-	}
-
-	return r
 }
 
 func writeJSONTo(w io.Writer, v any) error {
@@ -357,21 +318,6 @@ func writeTable(w io.Writer, t *terminal, rows [][]cell) {
 	}
 }
 
-func phaseStyle(phase string) string {
-	switch phase {
-	case state.PhaseIdle, state.PhaseDone:
-		return styleOK
-	case state.PhaseFailed, state.PhaseRefused:
-		return styleErr
-	case state.PhaseWaitingForSync, state.PhasePaused, state.PhaseBlocked:
-		return styleWarn
-	case state.PhaseRunning:
-		return styleInfo
-	default:
-		return ""
-	}
-}
-
 func actionStyle(action string) string {
 	switch action {
 	case "install":
@@ -443,7 +389,7 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 		}
 	}
 
-	r := &state.Rollout{Phase: p.Phase, Gates: p.Gates, Error: p.Error, Updated: p.At}
+	r := &state.Rollout{Phase: p.Phase, Gates: p.Gates, Updated: p.At}
 	if p.Commit != nil {
 		r.Commit = p.Commit.Hash
 	}
@@ -454,8 +400,8 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 // printInstallers says which installers the machines need that the registry doesn't
 // have: one a reinstall needs stops thyra sync; one only new machines (or a tuppr
 // TalosUpgrade to cluster.yaml's version) need would fail them later.
-func printInstallers(ctx context.Context, p *plan.Plan) {
-	for _, c := range checkPlanInstallers(ctx, p, false) {
+func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) {
+	for _, c := range checkPlanInstallers(ctx, w, p, false) {
 		switch {
 		case c.err != nil:
 			warnf("Couldn't check if the installer %s exists: %v", c.ref, c.err)

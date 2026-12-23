@@ -10,7 +10,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -41,21 +40,19 @@ const DefaultPath = "machineconfig"
 
 // Plan is what a commit would change.
 type Plan struct {
-	// Commit is the branch head, refused or not. Its fields are repeated flat below for
-	// JSON readers.
+	// Commit is the branch head. Its fields are repeated flat below for JSON readers.
 	Commit    *source.Commit `json:"-"`
 	Hash      string         `json:"commit,omitempty"`
 	Subject   string         `json:"subject,omitempty"`
 	Author    string         `json:"author,omitempty"`
 	Committed time.Time      `json:"committed,omitzero"`
 	Applied   string         `json:"applied,omitempty"`
-	// Phase is state.PhaseIdle, PhaseWaitingForSync, PhasePaused or PhaseRefused.
+	// Phase is state.PhaseIdle, PhaseWaitingForSync or PhasePaused.
 	Phase    string             `json:"state"`
 	Machines []Machine          `json:"machines,omitempty"`
 	Gates    []state.GateResult `json:"gates,omitempty"`
-	Error    string             `json:"error,omitempty"`
-	// Rewritten is why the head doesn't follow the commit that was applied last, for a Planner
-	// that goes on all the same.
+	// Rewritten is why the head doesn't follow the commit that was applied last, if it doesn't: an
+	// amended commit, say.
 	Rewritten string    `json:"rewritten,omitempty"`
 	At        time.Time `json:"at"`
 }
@@ -125,12 +122,6 @@ type Planner struct {
 	State  state.Dir
 	// Path is the folder in the repository with cluster.yaml (DefaultPath if empty).
 	Path string
-	// Rewritten plans a head that doesn't follow the last applied commit as well: an amended
-	// commit, say. Otherwise that head is refused.
-	Rewritten bool
-	// Checker, if set, gives what evaluates the rollout gates for the plan, and how to let
-	// go of it. It is given the inventory so it can find the control planes.
-	Checker func(*render.Inventory) (*gates.Checker, func(), error)
 }
 
 // Result is a plan together with what a sync needs to carry it out.
@@ -162,8 +153,7 @@ func (r *Result) SetPhase() {
 	}
 }
 
-// Make fetches the branch and plans its head. A refused head is a plan in
-// phase refused, not an error; errors are for what couldn't be checked at all.
+// Make plans the head of the branch.
 func (p *Planner) Make(ctx context.Context) (*Result, error) {
 	st, err := p.State.Load()
 	if err != nil {
@@ -175,23 +165,15 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 		plan.Applied = st.Applied.Commit
 	}
 
-	head, err := p.Source.Head(ctx, plan.Applied)
-	if head != nil {
-		plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Committed =
-			head, head.Hash, head.Subject, head.Author, head.Committed
-	}
-
-	if errors.Is(err, source.ErrRefused) && p.Rewritten {
-		plan.Rewritten, err = strings.TrimPrefix(err.Error(), source.ErrRefused.Error()+": "), nil
-	}
-
-	if errors.Is(err, source.ErrRefused) {
-		plan.Phase, plan.Error = state.PhaseRefused, err.Error()
-
-		return &Result{Plan: plan}, nil
-	}
-
+	head, err := p.Source.Head(ctx)
 	if err != nil {
+		return nil, err
+	}
+
+	plan.Commit, plan.Hash, plan.Subject, plan.Author, plan.Committed =
+		head, head.Hash, head.Subject, head.Author, head.Committed
+
+	if plan.Rewritten, err = p.Source.Rewritten(ctx, head, plan.Applied); err != nil {
 		return nil, err
 	}
 
@@ -214,7 +196,7 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error {
 	plan := res.Plan
 
-	if err := p.Source.Extract(plan.Commit, p.path(), res.Dir); err != nil {
+	if err := p.Source.Extract(ctx, plan.Commit, p.path(), res.Dir); err != nil {
 		return err
 	}
 
@@ -261,16 +243,6 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 	slices.SortFunc(plan.Machines, func(a, b Machine) int { return strings.Compare(a.Name, b.Name) })
 
 	res.SetPhase()
-
-	if p.Checker != nil {
-		checker, done, err := p.Checker(inv)
-		if err != nil {
-			return err
-		}
-		defer done()
-
-		plan.Gates = checker.Check(ctx, rollout.Gates)
-	}
 
 	return nil
 }

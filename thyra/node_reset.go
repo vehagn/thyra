@@ -1,15 +1,19 @@
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"os"
 	"strings"
 	"time"
 
+	flag "github.com/spf13/pflag"
+
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 const nodeResetUsage = `usage: thyra node reset <name> [--wipe-mode all|system-disk|user-disks]
@@ -30,9 +34,7 @@ afterwards, thyra plan will want to install it again.
     or on the last control plane. With --reboot, thyra bootstrap then starts a new cluster on it`
 
 // cmdNodeReset wipes one machine with Talos's reset, as topf reset and talosctl reset do.
-func cmdNodeReset(args []string) error {
-	fs := flag.NewFlagSet("node reset", flag.ContinueOnError)
-	opts := addGitFlags(fs)
+func cmdNodeReset(fs *flag.FlagSet) runIn {
 	wipeMode := fs.String("wipe-mode", "all", "which disks to wipe: "+strings.Join(rollout.WipeModes(), ", "))
 	labels := fs.String("system-labels-to-wipe", "", "only wipe these system partitions, comma-separated (STATE,EPHEMERAL keeps Talos installed)")
 	disks := fs.String("user-disks-to-wipe", "", "other disks to wipe, comma-separated (e.g. /dev/sdb)")
@@ -42,150 +44,151 @@ func cmdNodeReset(args []string) error {
 	timeout := fs.Duration("timeout", 15*time.Minute, "how long the machine may take to stop, and to reach maintenance mode with --wait")
 	yes := fs.Bool("yes", false, "don't ask")
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	if len(pos) != 1 {
-		return whichMachine(nodeResetUsage)
-	}
-
-	name := pos[0]
-
-	if *wait {
-		set := false
-
-		fs.Visit(func(f *flag.Flag) { set = set || f.Name == "reboot" })
-
-		if set && !*reboot {
-			return errors.New("--wait needs --reboot, since a machine that shuts down never reaches maintenance mode")
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) != 1 {
+			return whichMachine(nodeResetUsage)
 		}
 
-		*reboot = true
-	}
+		name := pos[0]
 
-	o := rollout.ResetOptions{
-		WipeMode: *wipeMode, SystemLabels: splitList(*labels), UserDisks: splitList(*disks),
-		Graceful: *graceful, Reboot: *reboot,
-	}
+		if *wait {
+			set := false
 
-	if _, err := o.Request(); err != nil {
-		return err
-	}
+			fs.Visit(func(f *flag.Flag) { set = set || f.Name == "reboot" })
 
-	ctx, stop := signalContext()
-	defer stop()
+			if set && !*reboot {
+				return errors.New("--wait needs --reboot, since a machine that shuts down never reaches maintenance mode")
+			}
 
-	c, err := openCluster(ctx, opts)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-
-	m, ok := c.res.Inventory.Machine(name)
-
-	switch {
-	case !ok:
-		return unknownMachine(name, "the last commit", machineNames())
-	case m.Address == "":
-		return fmt.Errorf("there's no address for %s in git, so we can't reach it", name)
-	}
-
-	section("Reset %s (%s, %s)", name, roleWords(m.Role), m.Address)
-	infof("This wipes %s", describeWipe(o))
-
-	switch {
-	case o.Graceful && m.Role == "controlplane":
-		infof("It's drained and leaves etcd first")
-	case o.Graceful:
-		infof("It's drained first")
-	}
-
-	if o.Reboot {
-		infof("Then it reboots")
-	} else {
-		infof("Then it shuts down")
-	}
-
-	if left := len(c.res.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
-		switch {
-		case left == 0:
-			warnf("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
-			hintf("You can save a copy of that first with %s", code("thyra etcd snapshot"))
-		case left == 1 && !o.Graceful:
-			warnf("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
-		}
-	}
-
-	if !*yes {
-		p := newPrompter(false)
-		if !p.interactive() {
-			return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
+			*reboot = true
 		}
 
-		ok, err := p.yesNo("Reset "+name+"?", false)
+		o := rollout.ResetOptions{
+			WipeMode: *wipeMode, SystemLabels: splitList(*labels), UserDisks: splitList(*disks),
+			Graceful: *graceful, Reboot: *reboot,
+		}
+
+		if _, err := o.Request(); err != nil {
+			return err
+		}
+
+		opts := &checkout{w: w}
+
+		bundle, err := opts.bundle()
 		if err != nil {
 			return err
 		}
 
-		if !ok {
-			return fmt.Errorf("stopped. %s is left as it is", name)
+		l, err := opts.lookAway(ctx)
+		if err != nil {
+			return err
 		}
-	}
+		defer l.Close()
 
-	cfg, err := rollout.AdminTalosConfig(c.bundle, []string{m.Address})
-	if err != nil {
-		return err
-	}
+		m, ok := l.res.Inventory.Machine(name)
 
-	node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
-	if err != nil {
-		return fmt.Errorf("%s doesn't answer: %s. It may be turned off, already reset, or in maintenance mode", name, silence(err))
-	}
-	defer node.Close()
-
-	r, ok := node.(rollout.Resetter)
-	if !ok {
-		return errors.New("resets are not supported")
-	}
-
-	if err := r.Reset(ctx, o); err != nil {
-		if o.Graceful {
-			hintf("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", code("--graceful=false"))
+		switch {
+		case !ok:
+			return unknownMachine(name, "the last commit", machineNames())
+		case m.Address == "":
+			return fmt.Errorf("there's no address for %s in git, so we can't reach it", name)
 		}
 
-		return fmt.Errorf("couldn't reset %s: %w", name, err)
-	}
+		section("Reset %s (%s, %s)", name, roleWords(m.Role), m.Address)
+		infof("This wipes %s", describeWipe(o))
 
-	okf("%s is resetting", name)
+		switch {
+		case o.Graceful && m.Role == "controlplane":
+			infof("It's drained and leaves etcd first")
+		case o.Graceful:
+			infof("It's drained first")
+		}
 
-	if err := forgetMachine(c, name); err != nil {
-		return err
-	}
+		if o.Reboot {
+			infof("Then it reboots")
+		} else {
+			infof("Then it shuts down")
+		}
 
-	if err := stops(ctx, node, name+" stops and is wiped", *timeout, 5*time.Second); err != nil {
-		return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg", err)
-	}
+		if left := len(l.res.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
+			switch {
+			case left == 0:
+				warnf("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
+				hintf("You can save a copy of that first with %s", code("thyra backup"))
+			case left == 1 && !o.Graceful:
+				warnf("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
+			}
+		}
 
-	if *wait {
-		infof("Waiting for maintenance mode (up to %s)", shortly(*timeout))
+		if !*yes {
+			p := newPrompter(false)
+			if !p.interactive() {
+				return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
+			}
 
-		log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-		if err := rollout.WaitForMaintenance(ctx, log, m.Address, *timeout, 5*time.Second); err != nil {
+			ok, err := p.yesNo("Reset "+name+"?", false)
+			if err != nil {
+				return err
+			}
+
+			if !ok {
+				return fmt.Errorf("stopped. %s is left as it is", name)
+			}
+		}
+
+		cfg, err := rollout.AdminTalosConfig(bundle, []string{m.Address})
+		if err != nil {
 			return err
 		}
 
-		okf("%s is in maintenance mode", name)
-	}
+		node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
+		if err != nil {
+			return fmt.Errorf("%s doesn't answer: %s. It may be turned off, already reset, or in maintenance mode", name, silence(err))
+		}
+		defer node.Close()
 
-	return nil
+		r, ok := node.(rollout.Resetter)
+		if !ok {
+			return errors.New("resets are not supported")
+		}
+
+		if err := r.Reset(ctx, o); err != nil {
+			if o.Graceful {
+				hintf("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", code("--graceful=false"))
+			}
+
+			return fmt.Errorf("couldn't reset %s: %w", name, err)
+		}
+
+		okf("%s is resetting", name)
+
+		if err := forgetMachine(l.planner.State, name); err != nil {
+			return err
+		}
+
+		if err := stops(ctx, node, name+" stops and is wiped", *timeout, 5*time.Second); err != nil {
+			return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg", err)
+		}
+
+		if *wait {
+			infof("Waiting for maintenance mode (up to %s)", shortly(*timeout))
+
+			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+			if err := rollout.WaitForMaintenance(ctx, log, m.Address, *timeout, 5*time.Second); err != nil {
+				return err
+			}
+
+			okf("%s is in maintenance mode", name)
+		}
+
+		return nil
+	}
 }
 
 // forgetMachine drops a reset machine from the state folder, so the next plan installs it
 // again rather than expect it to answer with the cluster's certificate.
-func forgetMachine(c *clusterCommand, name string) error {
-	known, err := c.planner.State.Forget(name)
+func forgetMachine(dir state.Dir, name string) error {
+	known, err := dir.Forget(name)
 	if err != nil {
 		return fmt.Errorf("forgetting %s in the state folder: %w", name, err)
 	}

@@ -4,7 +4,11 @@
 
 package schematic
 
-import "testing"
+import (
+	"testing"
+
+	"gopkg.in/yaml.v2"
+)
 
 // IDs the Image Factory returned for these schematics.
 func TestKnownIDs(t *testing.T) {
@@ -19,8 +23,8 @@ func TestKnownIDs(t *testing.T) {
 `, "611c46fd514a0cbc412c3945e3a9b1c8ff49f3408a9ada6c170e936ad97cbe6d"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s, err := Unmarshal([]byte(tc.yaml))
-			if err != nil {
+			var s Schematic
+			if err := yaml.Unmarshal([]byte(tc.yaml), &s); err != nil {
 				t.Fatal(err)
 			}
 
@@ -33,11 +37,5 @@ func TestKnownIDs(t *testing.T) {
 				t.Errorf("ID = %s, want %s", id, tc.id)
 			}
 		})
-	}
-}
-
-func TestUnknownField(t *testing.T) {
-	if _, err := Unmarshal([]byte("customization:\n  extensions: []\n")); err == nil {
-		t.Error("an unknown field was accepted")
 	}
 }

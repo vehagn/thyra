@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"image/color"
 	"io"
@@ -15,62 +14,39 @@ import (
 	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
+	flag "github.com/spf13/pflag"
+
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// The commands are written against the standard library's flag package: each makes its
-// flag set and parses it with parseArgs. Cobra shows, checks and completes those flags:
-// newRoot runs each command once in describe mode, where parseArgs hands the flag set
-// over instead of parsing, and adds its flags to the cobra command. When the command
-// runs, cobra has parsed them; the command gets them back as --name=value and parses
-// them again, as it always has.
-var (
-	describeMode bool
-	described    *flag.FlagSet
-	errDescribed = errors.New("described")
-)
+// run is what a command does with its arguments, once its flags are parsed. ctx ends on Ctrl-C.
+type run func(ctx context.Context, args []string) error
 
-// leaf is a cobra command that runs a flag-package command.
-func leaf(use, short string, run func(args []string) error) *cobra.Command {
-	describeMode, described = true, nil
-	_ = run(nil)
-	fs := described
-	describeMode, described = false, nil
+// runIn is a run in a cluster's repository.
+type runIn func(ctx context.Context, w *workspace.Workspace, args []string) error
 
-	c := &cobra.Command{
-		Use:   use,
-		Short: short,
-		RunE: func(c *cobra.Command, pos []string) error {
-			var args []string
+// leaf is a command. setup adds its flags, and returns what it does. usage is its help: a line
+// on how to write it, and after an empty line the rest.
+func leaf[R run | runIn](use, short, usage string, setup func(*flag.FlagSet) R) *cobra.Command {
+	c := &cobra.Command{Use: use, Short: short}
 
-			c.Flags().Visit(func(f *pflag.Flag) {
-				if f.Name != "help" {
-					args = append(args, "--"+f.Name+"="+f.Value.String())
-				}
-			})
-
-			return run(append(args, pos...))
-		},
+	if _, about, ok := strings.Cut(usage, "\n\n"); ok {
+		c.Long = strings.TrimSpace(about)
 	}
 
-	if fs != nil {
-		c.Flags().AddGoFlagSet(fs)
-
-		if use != "serve" && !strings.HasPrefix(use, "init") && !strings.HasPrefix(use, "bootstrap [") {
-			for _, name := range elsewhere {
-				if c.Flags().Lookup(name) != nil {
-					_ = c.Flags().MarkHidden(name)
-				}
+	switch r := any(setup(c.Flags())).(type) {
+	case run:
+		c.RunE = func(c *cobra.Command, args []string) error { return r(c.Context(), args) }
+	case runIn:
+		c.RunE = func(c *cobra.Command, args []string) error {
+			w, err := workspace.Find(".")
+			if err != nil {
+				return err
 			}
+
+			return r(c.Context(), w, args)
 		}
 	}
-
-	return c
-}
-
-// long gives c the text of its usage, without the line that cobra writes itself.
-func long(c *cobra.Command, usage string) *cobra.Command {
-	c.Long = strings.TrimSpace(usage[strings.Index(usage, "\n\n"):])
 
 	return c
 }
@@ -78,17 +54,11 @@ func long(c *cobra.Command, usage string) *cobra.Command {
 // aboutMachines completes the names of the cluster's machines.
 func aboutMachines(c *cobra.Command) *cobra.Command {
 	c.ValidArgsFunction = func(_ *cobra.Command, have []string, _ string) ([]string, cobra.ShellCompDirective) {
-		_ = applyWorkspace()
-
 		return slices.DeleteFunc(machineNames(), func(n string) bool { return slices.Contains(have, n) }), cobra.ShellCompDirectiveNoFileComp
 	}
 
 	return c
 }
-
-// elsewhere are the flags for a cluster repository that isn't the current folder. They would take
-// up half of every command's help.
-var elsewhere = []string{"repo", "branch", "path", "dir", "state-dir", "secrets", "talosconfig", "kubeconfig", "registry-auth", "url", "token", "ca-cert"}
 
 // knownCommand is for commands with subcommands of their own: no argument but one of those.
 func knownCommand(c *cobra.Command, args []string) error {
@@ -121,15 +91,7 @@ func in(id string, cmds ...*cobra.Command) []*cobra.Command {
 	return cmds
 }
 
-// noWorkspace are the commands that don't take their settings from a workspace: init and
-// bootstrap find their own, and the rest need none.
-var noWorkspace = map[string]bool{
-	"thyra": true, "help": true, "version": true, "completion": true, "man": true,
-	"__complete": true, "__completeNoDesc": true, "init": true, "bootstrap": true, "restore": true,
-}
-
-// newRoot is thyra's command tree. Before a command runs, the workspace's settings
-// (.thyra, or the current cluster's) go into the environment, so its flags default to them.
+// newRoot is thyra's command tree.
 func newRoot() *cobra.Command {
 	cobra.EnableCommandSorting = false
 
@@ -162,13 +124,6 @@ thyra node add node-4`,
 
 			return c.Help()
 		},
-		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
-			if noWorkspace[c.Name()] {
-				return nil
-			}
-
-			return applyWorkspace()
-		},
 	}
 
 	root.AddGroup(
@@ -178,52 +133,43 @@ thyra node add node-4`,
 		&cobra.Group{ID: "thyra", Title: "Thyra itself"},
 	)
 
-	initCmd := leaf("init [folder]", "Set up a repository for a new cluster", cmdInit)
-	initCmd.Long = strings.TrimSpace(initUsage[strings.Index(initUsage, "\n"):])
-
-	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from scratch", cmdBootstrap)
-	bootstrap.Long = strings.TrimSpace(bootstrapUsage[strings.Index(bootstrapUsage, "\n"):])
-
-	reset := leaf("reset", "Move the old files aside and start over in this repository", cmdReset)
-	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
-
-	root.AddCommand(in("start", initCmd, bootstrap, reset)...)
+	root.AddCommand(in("start",
+		leaf("init [folder]", "Set up a repository for a new cluster", initUsage, cmdInit),
+		leaf("bootstrap [folder]", "Bring up a cluster from scratch", bootstrapUsage, cmdBootstrap),
+		leaf("reset", "Move the old files aside and start over in this repository", resetUsage, cmdReset),
+	)...)
 	root.AddCommand(in("run",
-		long(leaf("status", "Show how the cluster is doing", cmdStatus), statusUsage),
-		long(leaf("plan", "Show what a sync would change", cmdPlan), planUsage),
-		aboutMachines(long(leaf("sync [machine...]", "Apply the last commit to the machines", cmdSync), syncUsage)),
+		leaf("status", "Show how the cluster is doing", statusUsage, cmdStatus),
+		leaf("plan", "Show what a sync would change", planUsage, cmdPlan),
+		aboutMachines(leaf("sync [machine...]", "Apply the last commit to the machines", syncUsage, cmdSync)),
 		nodeGroup(),
-		leaf("kubeconfig", "Get access to Kubernetes, for kubectl", cmdKubeConfig),
-		leaf("talosconfig", "Get access to the machines, for talosctl", cmdTalosConfig),
-		long(leaf("backup [file or folder]", "Back up the cluster's keys and etcd to an encrypted file", cmdBackup), backupUsage),
-		long(leaf("restore <file>", "Restore the cluster's keys from a backup", cmdRestore), restoreUsage),
-		group("etcd", "Save a snapshot of etcd, which has the state of Kubernetes",
-			leaf("snapshot", "Save an etcd snapshot", cmdEtcdSnapshot),
-		),
+		leaf("kubeconfig", "Get access to Kubernetes, for kubectl", "", cmdKubeConfig),
+		leaf("talosconfig", "Get access to the machines, for talosctl", "", cmdTalosConfig),
+		leaf("backup [file or folder]", "Back up the cluster's keys and etcd to an encrypted file", backupUsage, cmdBackup),
+		leaf("restore <file>", "Restore the cluster's keys from a backup", restoreUsage, cmdRestore),
 	)...)
 	root.AddCommand(in("talos",
 		group("talos", "The machines' Talos images: installers, extensions, and signing keys",
 			extensionsGroup(),
-			leaf("installer", "Build and push your own installers, one for each set of extensions", cmdInstaller),
-			leaf("sign", "Sign the installers that are already in the registry", cmdSign),
-			leaf("keys", "Create the signing keys for Secure Boot", cmdTalosKeys),
-			leaf("schematic", "Show the cluster's Image Factory schematic and its ID, or register it", cmdSchematic),
-			leaf("registry-login <host>", "Save a login that the machines can pull images with", cmdRegistryLogin),
+			leaf("installer", "Build and push your own installers, one for each set of extensions", "", cmdInstaller),
+			leaf("sign", "Sign the installers that are already in the registry", "", cmdSign),
+			leaf("keys", "Create the signing keys for Secure Boot", "", cmdTalosKeys),
+			leaf("schematic", "Show the cluster's Image Factory schematic and its ID, or register it", "", cmdSchematic),
+			leaf("registry-login <host>", "Save a login that the machines can pull images with", "", cmdRegistryLogin),
 		),
 		group("zot", "A registry cache for the machines",
-			leaf("up", "Set up zot, and run it here with podman or docker", cmdZotUp),
-			leaf("down", "Stop zot here, and keep its images", cmdZotDown),
-			leaf("status", "Show if zot is running, and which images it has", cmdZotStatus),
-			leaf("config", "Write the settings for zot and the machines without starting it", cmdZotConfig),
-			leaf("bundle <folder>", "Create a folder for running zot on another host, e.g. a NAS", cmdZotBundle),
-			leaf("cluster", "Run zot in the cluster, with Flux or helm", cmdZotCluster),
+			leaf("up", "Set up zot, and run it here with podman or docker", "", cmdZotUp),
+			leaf("down", "Stop zot here, and keep its images", "", cmdZotDown),
+			leaf("status", "Show if zot is running, and which images it has", "", cmdZotStatus),
+			leaf("config", "Write the settings for zot and the machines without starting it", "", cmdZotConfig),
+			leaf("bundle <folder>", "Create a folder for running zot on another host, e.g. a NAS", "", cmdZotBundle),
+			leaf("cluster", "Run zot in the cluster, with Flux or helm", "", cmdZotCluster),
 		),
-		aboutMachines(leaf("render <machine>...", "Render and check machine configs", cmdRender)),
+		aboutMachines(leaf("render <machine>...", "Render and check machine configs", "", cmdRender)),
 	)...)
 	root.AddCommand(in("thyra",
-		leaf("ca [name or IP...]", "Create a private CA and a certificate for Thyra", cmdCA),
-		leaf("serve", "Run Thyra here until you stop it, for machines that install unattended", serve),
-		leaf("version", "Show the version of Thyra, and the Talos version it's made for", cmdVersion),
+		leaf("ca [name or IP...]", "Create a private CA and a certificate for Thyra", "", cmdCA),
+		leaf("version", "Show the version of Thyra, and the Talos version it's made for", "", cmdVersion),
 	)...)
 
 	root.SetHelpCommandGroupID("thyra")
@@ -235,60 +181,32 @@ thyra node add node-4`,
 }
 
 func extensionsGroup() *cobra.Command {
-	list := leaf("list", "List the extensions and installer of each machine, and what it's running", cmdExtensionsList)
-	list.Aliases = []string{"ls"}
-
-	remove := leaf("remove <name>...", "Remove extensions from every machine, or from one with --machine", cmdExtensionsRemove)
-	remove.Aliases = []string{"rm"}
-
 	return group("extensions", "System extensions for all the machines, or for one of them",
-		list,
-		leaf("available [word]", "List the official extensions you can add", cmdExtensionsAvailable),
-		leaf("add <name>...", "Add extensions to every machine, or to one with --machine", cmdExtensionsAdd),
-		remove,
+		alias("ls", leaf("list", "List the extensions and installer of each machine, and what it's running", "", cmdExtensionsList)),
+		leaf("available [word]", "List the official extensions you can add", "", cmdExtensionsAvailable),
+		leaf("add <name>...", "Add extensions to every machine, or to one with --machine", "", cmdExtensionsAdd),
+		alias("rm", leaf("remove <name>...", "Remove extensions from every machine, or from one with --machine", "", cmdExtensionsRemove)),
 	)
 }
 
 // nodeGroup is thyra node: the cluster's machines, coming and going, and their boot media.
 func nodeGroup() *cobra.Command {
-	list := leaf("list", "List the cluster's machines, and how they're doing", cmdNodeList)
-	list.Aliases = []string{"ls"}
-
-	add := leaf("add <name>...", "Add machines to a running cluster", cmdNodeAdd)
-	replace := leaf("replace <name>", "Install a machine again, or put another one in its place", cmdNodeReplace)
-
-	remove := leaf("remove <name>", "Take a machine out of the cluster for good", cmdNodeRemove)
-	remove.Aliases = []string{"rm"}
-
-	reset := leaf("reset <name>", "Wipe a machine, and nothing else (git still lists it)", cmdNodeReset)
-
-	flash := leaf("flash <name or file> [disk]", "Write a boot ISO to a USB stick, SD card, or eMMC, and read it back", cmdFlash)
-	address := leaf("address <name> [address/prefix]", "Give a machine a static address", cmdNodeAddress)
-
-	for c, usage := range map[*cobra.Command]string{
-		list: nodeListUsage, add: nodeAddUsage, replace: nodeReplaceUsage, remove: nodeRemoveUsage, reset: nodeResetUsage,
-		flash: flashUsage, address: nodeAddressUsage,
-	} {
-		c.Long = strings.TrimSpace(usage[strings.Index(usage, "\n\n"):])
-	}
-
-	for _, c := range []*cobra.Command{replace, remove, reset, address, flash} {
-		aboutMachines(c)
-	}
-
 	return group("node", "Add, replace, and remove machines, and create their boot media",
-		list, add, replace, remove, address, reset,
-		leaf("iso <name>", "Build a machine's boot ISO", cmdNodeISO),
-		flash,
+		alias("ls", leaf("list", "List the cluster's machines, and how they're doing", nodeListUsage, cmdNodeList)),
+		leaf("add <name>...", "Add machines to a running cluster", nodeAddUsage, cmdNodeAdd),
+		aboutMachines(leaf("replace <name>", "Install a machine again, or put another one in its place", nodeReplaceUsage, cmdNodeReplace)),
+		aboutMachines(alias("rm", leaf("remove <name>", "Take a machine out of the cluster for good", nodeRemoveUsage, cmdNodeRemove))),
+		aboutMachines(leaf("address <name> [address/prefix]", "Give a machine a static address", nodeAddressUsage, cmdNodeAddress)),
+		aboutMachines(leaf("reset <name>", "Wipe a machine, and nothing else (git still lists it)", nodeResetUsage, cmdNodeReset)),
+		leaf("iso <name>", "Build a machine's boot ISO", "", cmdNodeISO),
+		aboutMachines(leaf("flash <name or file> [disk]", "Write a boot ISO to a USB stick, SD card, or eMMC, and read it back", flashUsage, cmdFlash)),
 	)
 }
 
-// dispatch runs a command line, as tests do: plain, the error returned.
-func dispatch(args []string) error {
-	root := newRoot()
-	root.SetArgs(args)
+func alias(name string, c *cobra.Command) *cobra.Command {
+	c.Aliases = []string{name}
 
-	return root.Execute()
+	return c
 }
 
 // execute runs thyra the way a person does: help, errors and completions styled by fang.

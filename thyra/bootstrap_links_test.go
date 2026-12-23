@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"maps"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -66,7 +65,7 @@ func TestNameLinksByCable(t *testing.T) {
 			}()
 
 			b.p.in = bufio.NewReader(keyboard)
-			b.client = &client{base: "http://127.0.0.1:1", http: http.DefaultClient} // no machine asks for a config
+			b.store = NewStore(1) // no machine asks for a config
 
 			w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
 			w.hw.report.Links = append(w.hw.report.Links, hardware.Link{Name: "enp3s0", BusPath: "0000:03:00.0"})

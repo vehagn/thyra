@@ -3,13 +3,13 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
+	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -28,26 +28,22 @@ only kept if it's the same machine. For another one, we go through the install d
 network ports again. The other machines are left alone. If it's interrupted, you can run it
 again to continue.`
 
-func cmdNodeReplace(args []string) error {
+func cmdNodeReplace(fs *flag.FlagSet) run {
 	var o bootstrapOptions
 
-	fs := flag.NewFlagSet("node replace", flag.ContinueOnError)
 	fs.BoolVar(&o.reboot, "reboot", false, "install the same machine again. It reboots into its boot medium once it's wiped (we ask if you leave this out, and with --yes the machine turns itself off)")
 	enrolFlags(fs, &o)
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, wipe the disk the install selector picks, and stop where only you can decide")
 
-	names, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
+	return func(ctx context.Context, names []string) error {
+		if len(names) != 1 {
+			return whichMachine(nodeReplaceUsage)
+		}
 
-	if len(names) != 1 {
-		return whichMachine(nodeReplaceUsage)
+		return onCluster(ctx, &o, "thyra node replace", names, func(ctx context.Context, b *bootstrapper) error {
+			return b.replace(ctx, names[0])
+		})
 	}
-
-	return onCluster(&o, "thyra node replace", names, func(ctx context.Context, b *bootstrapper) error {
-		return b.replace(ctx, names[0])
-	})
 }
 
 // previousFile is the Machine that a waiting machine takes the place of, beside its own. It is

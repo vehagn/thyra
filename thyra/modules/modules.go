@@ -9,10 +9,10 @@ package modules
 
 import (
 	"context"
-	"flag"
 	"io/fs"
 	"path/filepath"
 
+	flag "github.com/spf13/pflag"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/scaffold"

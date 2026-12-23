@@ -1,13 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -17,103 +17,90 @@ const renderUsage = "render [flags] <machine>... | --all"
 
 // cmdRender renders configs from the cluster's folder on this machine, with the
 // variables its Cluster gives (${TALOS_VERSION} and the like).
-func cmdRender(args []string) error {
-	fs := flag.NewFlagSet("render", flag.ExitOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
-	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
+func cmdRender(fs *flag.FlagSet) runIn {
 	throwaway := fs.Bool("throwaway-secrets", false, "use made-up secrets, which is enough to check the configs, but not for real machines")
-	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render in a cluster repository, else build)")
+	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
 	check := fs.Bool("check", false, "only check the configs, without writing them")
 	all := fs.Bool("all", false, "every machine in machines/")
-	registryAuth := registryAuthFlag(fs)
 
-	targets, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	if *throwaway && os.Getenv("THYRA_SECRETS") == *secretsFile {
-		*secretsFile = "" // the environment's (or the workspace's) bundle gives way to --throwaway-secrets
-	}
-
-	inv, err := loadCluster(*dir)
-	if err != nil {
-		return err
-	}
-
-	if *all {
-		for _, m := range inv.Machines {
-			targets = append(targets, m.Name)
+	return func(_ context.Context, w *workspace.Workspace, targets []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
+		if err != nil {
+			return err
 		}
 
-		// Before any machine is listed, a check still renders one of each role, so the
-		// documents in common/, the role folders and classes/ are validated from day one.
-		if *check && len(inv.Machines) == 0 {
-			classes, err := render.Classes(*dir)
-			if err != nil {
-				return err
-			}
-
-			inv.Machines = sampleMachines(classes)
-			if inv.Cluster.Endpoint == "" {
-				inv.Cluster.Endpoint = "https://192.0.2.10:6443"
-			}
+		if *all {
 			for _, m := range inv.Machines {
 				targets = append(targets, m.Name)
 			}
+
+			// Before any machine is listed, a check still renders one of each role, so the
+			// documents in common/, the role folders and classes/ are validated from day one.
+			if *check && len(inv.Machines) == 0 {
+				classes, err := render.Classes(w.ClusterDir())
+				if err != nil {
+					return err
+				}
+
+				inv.Machines = sampleMachines(classes)
+				if inv.Cluster.Endpoint == "" {
+					inv.Cluster.Endpoint = "https://192.0.2.10:6443"
+				}
+				for _, m := range inv.Machines {
+					targets = append(targets, m.Name)
+				}
+			}
 		}
-	}
 
-	if len(targets) == 0 {
-		return whichMachine("thyra " + renderUsage)
-	}
-
-	vars, err := inv.Vars()
-	if err != nil {
-		return err
-	}
-
-	r := &render.Renderer{Dir: *dir, TalosVersion: inv.Spec.Talos.Version, Vars: vars}
-
-	if !*throwaway {
-		if r.SecretDocs, err = readRegistryAuth(*registryAuth); err != nil {
-			return err
+		if len(targets) == 0 {
+			return whichMachine("thyra " + renderUsage)
 		}
-	}
 
-	if r.Secrets, err = loadSecrets(*secretsFile, *throwaway, r.TalosVersion); err != nil {
-		return err
-	}
-
-	if *out == "" {
-		if *out, err = secretFolder(workspace.RenderDir, "build"); err != nil {
-			return err
-		}
-	}
-
-	for _, target := range targets {
-		res, err := renderTarget(r, inv, target)
+		vars, err := inv.Vars()
 		if err != nil {
-			return fmt.Errorf("%s: %w", target, err)
-		}
-
-		if *check {
-			fmt.Printf("%s: valid\n", target)
-
-			continue
-		}
-
-		if err := writeResult(*out, target, *endpoint, res); err != nil {
 			return err
 		}
-	}
 
-	if !*check && !*throwaway {
-		warnTracked(filepath.Join(*out, targets[0]+".yaml"), "the cluster's private keys")
-	}
+		r := &render.Renderer{Dir: w.ClusterDir(), TalosVersion: inv.Spec.Talos.Version, Vars: vars}
 
-	return nil
+		if *throwaway {
+			r.Secrets, err = render.ThrowawaySecrets(r.TalosVersion)
+		} else if r.Secrets, err = (&checkout{w: w}).bundle(); err == nil {
+			r.SecretDocs, err = readRegistryAuth(w)
+		}
+
+		if err != nil {
+			return err
+		}
+
+		if *out == "" {
+			*out = w.File(workspace.RenderDir)
+		}
+
+		for _, target := range targets {
+			res, err := renderTarget(r, inv, target)
+			if err != nil {
+				return fmt.Errorf("%s: %w", target, err)
+			}
+
+			if *check {
+				fmt.Printf("%s: valid\n", target)
+
+				continue
+			}
+
+			if err := writeResult(*out, target, *endpoint, res); err != nil {
+				return err
+			}
+		}
+
+		if !*check && !*throwaway {
+			warnTracked(filepath.Join(*out, targets[0]+".yaml"), "the cluster's private keys")
+		}
+
+		return nil
+	}
 }
 
 func renderTarget(r *render.Renderer, inv *render.Inventory, target string) (*render.Result, error) {
@@ -130,19 +117,6 @@ func sampleMachines(classes []string) []render.Machine {
 	return []render.Machine{
 		{Name: "sample-controlplane", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001", Classes: classes},
 		{Name: "sample-worker", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002", Classes: classes},
-	}
-}
-
-func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bundle, error) {
-	switch {
-	case throwaway && path != "":
-		return nil, errors.New("use either --secrets or --throwaway-secrets, not both")
-	case throwaway:
-		return render.ThrowawaySecrets(talosVersion)
-	case path == "":
-		return nil, errors.New("we need the cluster's secrets for this. Point to them with --secrets, or use --throwaway-secrets if you only want to check the configs")
-	default:
-		return secrets.LoadBundle(path)
 	}
 }
 

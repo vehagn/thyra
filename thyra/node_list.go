@@ -3,17 +3,18 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"io"
 	"os"
 	"slices"
 
+	flag "github.com/spf13/pflag"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 const nodeListUsage = `usage: thyra node list [--output text|json]
@@ -38,39 +39,34 @@ type listedNode struct {
 	Plan string `json:"plan,omitempty"`
 }
 
-func cmdNodeList(args []string) error {
-	fs := flag.NewFlagSet("node list", flag.ContinueOnError)
-	opts := addGitFlags(fs)
+func cmdNodeList(fs *flag.FlagSet) runIn {
 	output := outputFlag(fs)
 
-	if pos, err := parseArgs(fs, args); err != nil {
-		return err
-	} else if len(pos) > 0 {
-		return errors.New("thyra node list lists every machine, so it takes no names")
+	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
+		if len(pos) > 0 {
+			return errors.New("thyra node list lists every machine, so it takes no names")
+		}
+
+		if err := checkOutput(*output); err != nil {
+			return err
+		}
+
+		s := begin("Asking the machines, and Kubernetes")
+		nodes, err := listNodes(ctx, &checkout{w: w})
+		s.end()
+
+		if err != nil {
+			return err
+		}
+
+		if *output == "json" {
+			return writeJSONTo(os.Stdout, nodes)
+		}
+
+		writeNodes(os.Stdout, nodes)
+
+		return nil
 	}
-
-	if err := checkOutput(*output); err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	s := begin("Asking the machines, and Kubernetes")
-	nodes, err := listNodes(ctx, opts)
-	s.end()
-
-	if err != nil {
-		return err
-	}
-
-	if *output == "json" {
-		return writeJSONTo(os.Stdout, nodes)
-	}
-
-	writeNodes(os.Stdout, nodes)
-
-	return nil
 }
 
 func writeNodes(w io.Writer, nodes []listedNode) {
@@ -98,12 +94,12 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 
 // listNodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
 // answer, since that is when a list is wanted most.
-func listNodes(ctx context.Context, opts *gitOptions) ([]listedNode, error) {
-	if err := needSecrets(opts.secrets); err != nil {
+func listNodes(ctx context.Context, opts *checkout) ([]listedNode, error) {
+	if err := needSecrets(opts.w); err != nil {
 		return nil, err
 	}
 
-	l, err := opts.look(ctx, env("THYRA_REGISTRY_AUTH", ""))
+	l, err := opts.look(ctx)
 	if err != nil {
 		return nil, err
 	}

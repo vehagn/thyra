@@ -2,18 +2,17 @@ package main
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
-	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -66,61 +65,48 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 	return isos, nil
 }
 
-// startThyra runs Thyra in this process, unless one answers at the Context's URL already
-// (thyra serve in another terminal). It only takes the machines' requests: this run answers
-// them, and what git has for other machines is left to thyra sync.
-func (b *bootstrapper) startThyra(ctx context.Context) error {
-	if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
-		okf("Using the Thyra that's already running at %s", b.client.base)
-
-		return nil
-	}
-
+// startThyra has the machines' requests answered from here on, until stopThyra.
+func (b *bootstrapper) startThyra() error {
 	log, err := b.openLog()
 	if err != nil {
 		return err
 	}
 
-	srvCtx, cancel := context.WithCancel(ctx)
-	errc := make(chan error, 1)
+	stop, err := b.serve(&Server{store: b.store, log: slog.New(slog.NewJSONHandler(log, nil))})
+	if err != nil {
+		log.Close()
 
-	go func() { errc <- serveContext(srvCtx, []string{"--repo="}, log) }()
+		if errors.Is(err, syscall.EADDRINUSE) {
+			return fmt.Errorf("%w. Is another thyra bootstrap or thyra node add running?", err)
+		}
 
-	stop := func() {
-		cancel()
-		<-errc
+		return err
+	}
+
+	b.stopThyra = func() {
+		stop()
 		log.Close()
 	}
-
-	deadline := time.Now().Add(2 * time.Minute)
-
-	for {
-		if _, err := b.client.do(http.MethodGet, "/v1/machines", nil); err == nil {
-			break
-		}
-
-		select {
-		case err := <-errc:
-			log.Close()
-			cancel()
-
-			return fmt.Errorf("Thyra stopped: %w. Its log is in %s", err, log.Name())
-		case <-time.After(time.Second):
-		}
-
-		if time.Now().After(deadline) {
-			stop()
-
-			return fmt.Errorf("Thyra didn't answer at %s. Its log is in %s", b.client.base, log.Name())
-		}
-	}
-
-	b.stopThyra = stop
 
 	okf("Thyra is running at %s until %s is done", ui.style(styleBold, b.w.Context.Spec.Thyra.URL), b.cmd)
 	hintf("Its log is in %s", log.Name())
 
 	return nil
+}
+
+// listenAddress is where Thyra listens: at the port of its URL, unless the workspace says
+// otherwise.
+func listenAddress(w *workspace.Workspace) string {
+	if l := w.Context.Spec.Thyra.Listen; l != "" {
+		return l
+	}
+
+	u, err := url.Parse(w.Context.Spec.Thyra.URL)
+	if err != nil {
+		return ":8443"
+	}
+
+	return ":" + orDefault(u.Port(), "8443")
 }
 
 // openLog opens the log of what a run does in the background.
@@ -131,41 +117,6 @@ func (b *bootstrapper) openLog() (*os.File, error) {
 	}
 
 	return os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
-}
-
-// localClient talks to Thyra on this machine: at 127.0.0.1 and the URL's port, checking
-// the certificate against the URL's host, so it works before the network machines reach
-// it at exists (a lab bridge).
-func localClient(w *workspace.Workspace) *client {
-	u, _ := url.Parse(w.Context.Spec.Thyra.URL)
-	port := orDefault(u.Port(), "8443")
-
-	if l := w.Context.Spec.Thyra.Listen; l != "" {
-		if _, p, err := net.SplitHostPort(l); err == nil && p != "" {
-			port = p
-		}
-	}
-
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	tlsConfig := &tls.Config{ServerName: u.Hostname(), MinVersion: tls.VersionTLS12}
-
-	if ca := os.Getenv("THYRA_CA_CERT"); ca != "" {
-		if pem, err := os.ReadFile(ca); err == nil {
-			pool, _ := x509.SystemCertPool()
-			if pool == nil {
-				pool = x509.NewCertPool()
-			}
-
-			pool.AppendCertsFromPEM(pem)
-			tlsConfig.RootCAs = pool
-		}
-	}
-
-	transport.TLSClientConfig = tlsConfig
-	token, _ := w.ReadSecret(workspace.AdminToken)
-
-	return &client{base: "https://" + net.JoinHostPort("127.0.0.1", port), token: token,
-		http: &http.Client{Timeout: 30 * time.Second, Transport: transport}}
 }
 
 // sayBoot says how the machines get to start from their boot media.
@@ -255,14 +206,9 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	start, explained := time.Now(), false
 
 	for len(found) < len(missing) {
-		pending, err := b.pending()
-		if err != nil {
-			return err
-		}
-
 		var sharedSeen []Machine
 
-		for _, m := range pending {
+		for _, m := range b.pending() {
 			if known[m.UUID] {
 				continue
 			}
@@ -397,28 +343,10 @@ func shortly(d time.Duration) string {
 
 // pending are the machines that have asked for a config and have none. It says which others
 // stopped before they asked.
-func (b *bootstrapper) pending() ([]Machine, error) {
-	out, err := b.client.do(http.MethodGet, "/v1/machines", nil)
-	if err != nil {
-		return nil, err
-	}
+func (b *bootstrapper) pending() []Machine {
+	b.sayStopped(b.store.Stopped())
 
-	var list machineList
-	if err := json.Unmarshal(out, &list); err != nil {
-		return nil, err
-	}
-
-	b.sayStopped(list.Stopped)
-
-	var pending []Machine
-
-	for _, m := range list.Machines {
-		if m.State == StatePending {
-			pending = append(pending, m)
-		}
-	}
-
-	return pending, nil
+	return slices.DeleteFunc(b.store.List(), func(m Machine) bool { return m.State != StatePending })
 }
 
 func sortByAddress(ms []Machine) {

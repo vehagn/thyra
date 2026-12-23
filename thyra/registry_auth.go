@@ -2,14 +2,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
+	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -128,8 +129,8 @@ func registryAuthDocs(file string) ([]byte, error) {
 }
 
 // readRegistryAuth is registryAuthDocs, as documents to render with.
-func readRegistryAuth(file string) ([]render.Document, error) {
-	data, err := registryAuthDocs(file)
+func readRegistryAuth(w *workspace.Workspace) ([]render.Document, error) {
+	data, err := registryAuthDocs(w.File(workspace.RegistryAuth))
 	if err != nil {
 		return nil, err
 	}
@@ -140,8 +141,7 @@ func readRegistryAuth(file string) ([]render.Document, error) {
 }
 
 // saveRegistryLogin keeps a login for host in file (a registry-auth.yaml), replacing an
-// earlier one for the same host. Machines get it in their configs: thyra serve and
-// thyra sync hold it with the secrets bundle.
+// earlier one for the same host. Machines get it in their configs.
 func saveRegistryLogin(file, host, user, password string) error {
 	docs, err := readLogins(file)
 	if err != nil {
@@ -216,50 +216,46 @@ func askRegistryLogin(p *prompter, file, host string) error {
 
 // cmdRegistryLogin is thyra talos registry-login <host>: keep a login the machines pull
 // images with (the installer, a mirror such as zot).
-func cmdRegistryLogin(args []string) error {
-	fs := flag.NewFlagSet("talos registry-login", flag.ContinueOnError)
+func cmdRegistryLogin(fs *flag.FlagSet) run {
 	username := fs.String("username", "", "user name (asked when not given)")
 	passwordStdin := fs.Bool("password-stdin", false, "read the password or token from standard input")
 	user := fs.Bool("user", false, "save it in ~/.config/thyra for all your clusters, instead of in .thyra/ for this one")
 
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	if len(pos) != 1 {
-		return missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra talos registry-login <host> [--username <name>] [--password-stdin]")
-	}
-
-	file := userRegistryAuth()
-
-	if !*user {
-		w, err := needWorkspace()
-		if err != nil {
-			return fmt.Errorf("%w (or use --user to save it for all your clusters)", err)
+	return func(_ context.Context, pos []string) error {
+		if len(pos) != 1 {
+			return missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra talos registry-login <host> [--username <name>] [--password-stdin]")
 		}
 
-		file = w.File(workspace.RegistryAuth)
+		file := userRegistryAuth()
+
+		if !*user {
+			w, err := workspace.Find(".")
+			if err != nil {
+				return fmt.Errorf("%w (or use --user to save it for all your clusters)", err)
+			}
+
+			file = w.File(workspace.RegistryAuth)
+		}
+
+		host := registryHost(pos[0])
+
+		if *username == "" || !*passwordStdin {
+			return askRegistryLogin(newPrompter(false), file, host)
+		}
+
+		data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
+		if err != nil {
+			return err
+		}
+
+		defer clear(data)
+
+		if err := saveRegistryLogin(file, host, *username, strings.TrimSpace(string(data))); err != nil {
+			return err
+		}
+
+		item(file, "the machines' login for "+host+". It's saved with the secrets bundle, and isn't in git")
+
+		return nil
 	}
-
-	host := registryHost(pos[0])
-
-	if *username == "" || !*passwordStdin {
-		return askRegistryLogin(newPrompter(false), file, host)
-	}
-
-	data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
-	if err != nil {
-		return err
-	}
-
-	defer clear(data)
-
-	if err := saveRegistryLogin(file, host, *username, strings.TrimSpace(string(data))); err != nil {
-		return err
-	}
-
-	item(file, "the machines' login for "+host+". It's saved with the secrets bundle, and isn't in git")
-
-	return nil
 }

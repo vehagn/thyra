@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -17,10 +16,13 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	"github.com/siderolabs/talos/pkg/machinery/role"
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
@@ -111,25 +113,32 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 	showRows(append(rows, l.rows(func(m *modules.Module) string { return moduleFile(w, m) })...))
 }
 
-func cmdBootstrap(args []string) error {
+func cmdBootstrap(fs *flag.FlagSet) run {
 	var o bootstrapOptions
 
-	fs := bootstrapFlags("bootstrap", bootstrapUsage, &o, true)
-	if err := parseBootstrap(fs, &o, args); err != nil {
-		return err
-	}
+	bootstrapFlags(fs, &o, true)
 
+	return func(ctx context.Context, args []string) error {
+		if err := o.settle(fs, args); err != nil {
+			return err
+		}
+
+		return runBootstrap(ctx, &o)
+	}
+}
+
+func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 	p := newPrompter(o.yes)
 
-	if err := canBootstrap(&o); err != nil {
+	if err := canBootstrap(o); err != nil {
 		return err
 	}
 
-	if err := canRestore(&o); err != nil {
+	if err := canRestore(o); err != nil {
 		return err
 	}
 
-	w, written, err := initWorkspace(p, &o)
+	w, written, err := initWorkspace(p, o)
 	if err != nil {
 		return err
 	}
@@ -151,18 +160,7 @@ func cmdBootstrap(args []string) error {
 		}
 	}
 
-	// From here on the workspace's settings are the defaults of every command.
-	os.Setenv("THYRA_WORKSPACE", w.Root)
-
-	if err := applyWorkspace(); err != nil {
-		return err
-	}
-
-	// Each wait has its own timeout (--timeout): the time you take to answer isn't one.
-	ctx, stop := signalContext()
-	defer stop()
-
-	b := newBootstrapper(w, p, &o, bootstrapCommand)
+	b := newBootstrapper(w, p, o, bootstrapCommand)
 	defer func() { b.stopThyra() }()
 
 	stayAwake()
@@ -259,13 +257,12 @@ type bootstrapper struct {
 	// cmd is the command that runs, for its commits, and args its arguments: with those it
 	// goes on where a run stopped.
 	cmd, args string
-	// opts reach the repository and the cluster, with the workspace's settings.
-	opts *gitOptions
+	// opts reach the repository and the cluster.
+	opts *checkout
 
 	inv *render.Inventory
-	// client talks to the Thyra on this machine, and stopThyra stops the one this run
-	// started, if it did.
-	client    *client
+	// store has the machines that ask for a config, and stopThyra stops what they ask.
+	store     *Store
 	stopThyra func()
 	// stopped are the machines that this run has said to have stopped, by address.
 	stopped map[string]time.Time
@@ -285,6 +282,8 @@ type bootstrapper struct {
 	// partitioned: this run has asked about the partitions.
 	partitioned bool
 
+	// serve has s answer the machines, until stop.
+	serve func(s *Server) (stop func(), err error)
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
 	// with another network, and installed says how far its install is. All go through its
 	// Talos API, with keys that open it; tests replace them.
@@ -298,13 +297,14 @@ type bootstrapper struct {
 	volumes  func(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error)
 }
 
-// newBootstrapper is a run of cmd in a workspace whose settings are in the environment
-// (applyWorkspace).
+// newBootstrapper is a run of cmd in a workspace.
 func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
 	return &bootstrapper{
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
-		opts:   addGitFlags(flag.NewFlagSet(cmd, flag.ContinueOnError)),
-		client: localClient(w), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		opts: &checkout{w: w}, store: NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		serve: func(s *Server) (func(), error) {
+			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
+		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
 	}
 }
@@ -390,7 +390,7 @@ func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 
 	section("Thyra")
 
-	if err := b.startThyra(ctx); err != nil {
+	if err := b.startThyra(); err != nil {
 		return err
 	}
 
@@ -576,16 +576,18 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 
 // accessFiles writes your own access into .thyra/: with the control planes as they are now.
 func (b *bootstrapper) accessFiles() error {
-	for _, f := range []struct {
-		cmd  func([]string) error
-		file string
-	}{{cmdTalosConfig, workspace.TalosConfig}, {cmdKubeConfig, workspace.KubeConfig}} {
-		if err := f.cmd([]string{"--out", b.w.File(f.file)}); err != nil {
-			return err
-		}
+	a := &access{ttl: defaultAccessTTL, out: b.w.File(workspace.TalosConfig)}
+	if err := a.open(b.w); err != nil {
+		return err
 	}
 
-	return nil
+	if err := a.talosConfig(string(role.Admin)); err != nil {
+		return err
+	}
+
+	a.out = b.w.File(workspace.KubeConfig)
+
+	return a.kubeConfig()
 }
 
 // applyBootstrap applies the repository's bootstrap folder once, as soon as
@@ -615,7 +617,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 // known are the machines that a sync has found installed, by the state folder.
 func (b *bootstrapper) known() ([]string, error) {
-	dir, err := state.Open(b.opts.stateDir)
+	dir, err := b.opts.state()
 	if err != nil {
 		return nil, err
 	}
@@ -632,7 +634,7 @@ func (b *bootstrapper) known() ([]string, error) {
 // wiped without Thyra, e.g. from its ISO's boot menu, is still there with what it had before, so
 // thyra plan would want to upgrade it to what it runs already.
 func (b *bootstrapper) forgetWaiting() error {
-	dir, err := state.Open(b.opts.stateDir)
+	dir, err := b.opts.state()
 	if err != nil {
 		return err
 	}
@@ -687,11 +689,10 @@ func (b *bootstrapper) record(ctx context.Context, names []string) error {
 // changes are the machines for which git and the state folder differ: those that are new or
 // gone, among names if there are any, and the others.
 func (b *bootstrapper) changes(ctx context.Context, names []string) (mine, others []string, err error) {
-	planner, err := b.opts.planner(ctx)
+	planner, err := b.opts.planner()
 	if err != nil {
 		return nil, nil, err
 	}
-	defer planner.Source.Close()
 
 	res, err := planner.Make(ctx)
 	if err != nil {
@@ -722,7 +723,7 @@ func (b *bootstrapper) syncOnly(ctx context.Context, machines []string) error {
 	}
 	defer log.Close()
 
-	ro, err := syncHead(ctx, b.opts, syncOptions{registryAuth: env("THYRA_REGISTRY_AUTH", ""), log: slog.New(slog.NewJSONHandler(log, nil)), machines: machines})
+	ro, err := syncHead(ctx, b.opts, syncOptions{log: slog.New(slog.NewJSONHandler(log, nil)), machines: machines})
 	if err == nil && ro.Phase != state.PhaseDone {
 		err = fmt.Errorf("the rollout is %s", ro.Phase)
 	}

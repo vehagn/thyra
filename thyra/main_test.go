@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
 )
@@ -22,4 +23,12 @@ func writeScript(t *testing.T, file, script string) {
 	if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// dispatch runs a command line, as tests do: plain, the error returned.
+func dispatch(args []string) error {
+	root := newRoot()
+	root.SetArgs(args)
+
+	return root.ExecuteContext(context.Background())
 }

@@ -295,8 +295,8 @@ func TestVolumesWithYes(t *testing.T) {
 
 // Only the disk that you said yes to is wiped.
 func TestWipeDisks(t *testing.T) {
-	b, e := testHome(t, ""), newTestEnv(t)
-	b.client = &client{base: e.srv.URL, token: testAdminToken, http: e.srv.Client()}
+	b := testHome(t, "")
+	b.store = NewStore(1)
 
 	w := b.waitingH5(t, "node-1", render.RoleControlPlane)
 	w.hw.wipe = []wipedDisk{{w.hw.report.Disks[1], "data"}}

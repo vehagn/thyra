@@ -22,13 +22,9 @@ func TestOutsideARepository(t *testing.T) {
 	t.Chdir(t.TempDir())
 	captureUI(t)
 
-	for _, k := range []string{"WORKSPACE", "REPO", "DIR", "PATH", "SECRETS", "URL", "ADMIN_TOKEN", "STATE_DIR"} {
-		t.Setenv("THYRA_"+k, "")
-	}
-
 	for _, line := range []string{
 		"plan", "sync", "status", "node list", "node remove node-1", "node reset node-1", "node add node-1", "node address node-1",
-		"render node-1", "kubeconfig", "talosconfig", "etcd snapshot", "zot status", "talos installer", "talos extensions list",
+		"render node-1", "kubeconfig", "talosconfig", "backup", "zot status", "talos installer", "talos extensions list",
 	} {
 		if err := dispatch(strings.Fields(line)); err == nil || !strings.HasPrefix(err.Error(), "this isn't a cluster repository") {
 			t.Errorf("thyra %s: %v", line, err)
@@ -188,11 +184,11 @@ func TestZotBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := cmdZotBundle([]string{"nas"}); err == nil || !strings.Contains(err.Error(), "we need the address") {
+	if err := dispatch(strings.Fields("zot bundle nas")); err == nil || !strings.Contains(err.Error(), "we need the address") {
 		t.Fatalf("for this computer's address: %v", err)
 	}
 
-	if err := cmdZotBundle([]string{"nas", "--address", "nas.example.com"}); err != nil {
+	if err := dispatch(strings.Fields("zot bundle nas --address nas.example.com")); err != nil {
 		t.Fatal(err)
 	}
 

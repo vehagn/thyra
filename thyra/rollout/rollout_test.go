@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	formatcfg "github.com/go-git/go-git/v6/plumbing/format/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"google.golang.org/grpc/codes"
@@ -344,7 +343,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		f.files[k] = v
 	}
 
-	f.repo = gittest.New(t, formatcfg.SHA256)
+	f.repo = gittest.New(t, "sha256")
 	f.repo.Commit("initial", f.files)
 
 	dir, err := state.Open(t.TempDir())
@@ -352,8 +351,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		t.Fatal(err)
 	}
 
-	src := &source.Source{Repo: f.repo.Dir, Branch: "main", CacheDir: dir.GitCache()}
-	t.Cleanup(func() { src.Close() })
+	src := &source.Source{Dir: f.repo.Dir, Branch: "main"}
 
 	if f.bundle, err = render.ThrowawaySecrets("v1.14.7"); err != nil {
 		t.Fatal(err)
@@ -386,7 +384,7 @@ func (f *fixture) sync(t *testing.T) (*state.Rollout, map[string][]byte, error) 
 	var configs map[string][]byte
 
 	if res.Inventory != nil {
-		if configs, err = Render(res, f.bundle, nil); err != nil {
+		if configs, err = renderAll(res, f.bundle, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -834,24 +832,14 @@ func TestOtherMachine(t *testing.T) {
 	}
 }
 
-func TestRefusedAndPaused(t *testing.T) {
+func TestPaused(t *testing.T) {
 	f := newFixture(t, nil)
-	first := f.repo.Head()
-	applied := f.repo.Commit("applied", map[string]string{"machineconfig/x.txt": "x"})
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhaseDone {
 		t.Fatalf("applied: %+v %v", ro, err)
 	}
 
-	// The branch reset to before what was applied.
-	f.repo.Reset(first)
 	f.events = nil
-
-	if ro, _, err := f.sync(t); err == nil || ro.Phase != state.PhaseRefused || len(f.events) != 0 {
-		t.Fatalf("backwards: %+v %v %v", ro, err, f.events)
-	}
-
-	f.repo.Reset(applied)
 
 	f.repo.Commit("paused", map[string]string{testdocs.RolloutPath: testdocs.Rollout("paused: true\nreadyFor: 20ms")})
 	f.machines.live["192.0.2.11"] = []byte("old")
@@ -972,4 +960,21 @@ func TestEndpointMoves(t *testing.T) {
 	if ro, _, err := f.sync(t); err != nil || !slices.Equal(ro.Done, []string{"node-1", "node-2"}) {
 		t.Fatalf("with the old issuer: rollout %+v: %v", ro, err)
 	}
+}
+
+// renderAll renders every listed machine with the cluster's real secrets: the bundle, and
+// the secret documents that come with it (registry logins).
+func renderAll(res *plan.Result, bundle *secrets.Bundle, secretDocs []render.Document) (map[string][]byte, error) {
+	out := map[string][]byte{}
+
+	for _, m := range res.Inventory.Machines {
+		cfg, err := RenderMachine(res, bundle, secretDocs, m.Name, "")
+		if err != nil {
+			return nil, err
+		}
+
+		out[m.Name] = cfg
+	}
+
+	return out, nil
 }

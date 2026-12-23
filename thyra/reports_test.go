@@ -2,20 +2,22 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"io"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/vehagn/thyra/thyra/keys"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -26,27 +28,34 @@ import (
 // API is on that port too, over TLS only.
 func TestReports(t *testing.T) {
 	e := newTestEnv(t)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir, addr := t.TempDir(), freeAddress(t)
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err := keys.PrivateCA(dir, keys.DefaultKeyType, "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv := &Server{store: e.store, log: slog.New(slog.DiscardHandler)}
+
+	stop, err := srv.Start(addr, filepath.Join(dir, keys.ServerCert), filepath.Join(dir, keys.ServerKey))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	api, sent := split(l, log)
+	if _, err := srv.Start(addr, filepath.Join(dir, keys.ServerCert), filepath.Join(dir, keys.ServerKey)); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Errorf("a second one on the same port: %v", err)
+	}
 
-	tls := httptest.NewUnstartedServer(e.srv.Config.Handler)
-	tls.Listener.Close()
-	tls.Listener = api
-	tls.StartTLS()
-	t.Cleanup(tls.Close)
+	pem, err := os.ReadFile(filepath.Join(dir, keys.CACert))
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	r := newReports(e.store, log)
-	t.Cleanup(r.Stop)
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(pem)
 
-	go func() { _ = r.Serve(sent) }()
+	https := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots}}}
 
-	conn, err := grpc.NewClient(l.Addr().String(), grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,33 +78,9 @@ func TestReports(t *testing.T) {
 		return err
 	}
 
-	https := func(method, path, body string) (int, string) {
-		req, _ := http.NewRequest(method, tls.URL+path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+testAdminToken)
-
-		resp, err := tls.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-
-		out, _ := io.ReadAll(resp.Body)
-
-		return resp.StatusCode, string(out)
-	}
-
-	stopped := func() map[string]time.Time {
-		var list machineList
-		if _, body := https("GET", "/v1/machines", ""); json.Unmarshal([]byte(body), &list) != nil {
-			t.Fatalf("not a list of machines: %s", body)
-		}
-
-		return list.Stopped
-	}
-
 	for _, phase := range []string{"dashboard", "haltIfInstalled"} {
-		if len(stopped()) != 0 {
-			t.Errorf("before %s: %v stopped", phase, stopped())
+		if len(e.store.Stopped()) != 0 {
+			t.Errorf("before %s: %v stopped", phase, e.store.Stopped())
 		}
 
 		if err := send(phase, 10*time.Second); err != nil {
@@ -103,8 +88,8 @@ func TestReports(t *testing.T) {
 		}
 	}
 
-	if at := stopped()["127.0.0.1"]; !at.Equal(e.now) {
-		t.Errorf("stopped: %v, want this machine", stopped())
+	if at := e.store.Stopped()["127.0.0.1"]; !at.Equal(e.now) {
+		t.Errorf("stopped: %v, want this machine", e.store.Stopped())
 	}
 
 	// Restarted, and past that. No answer until it has its config.
@@ -112,14 +97,20 @@ func TestReports(t *testing.T) {
 		t.Error("the machine may go on with what it sends, without its config")
 	}
 
-	if len(stopped()) != 0 {
-		t.Errorf("%v stopped, but it goes on", stopped())
+	if len(e.store.Stopped()) != 0 {
+		t.Errorf("%v stopped, but it goes on", e.store.Stopped())
 	}
 
-	https("PUT", approvePath(testUUID, testNodeToken), "machine: {}\n")
+	e.approve(testUUID, "machine: {}\n")
 
-	if code, body := https("GET", "/v1/config?uuid="+testUUID+"&token="+testNodeToken, ""); code != http.StatusOK {
-		t.Fatalf("no config: %d %s", code, body)
+	resp, err := https.Get("https://" + addr + "/v1/config?uuid=" + testUUID + "&token=" + testNodeToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("no config: %d", resp.StatusCode)
 	}
 
 	if err := send("config", 10*time.Second); err != nil {
@@ -132,20 +123,38 @@ func TestReports(t *testing.T) {
 	h2.SetUnencryptedHTTP2(true)
 
 	for name, c := range map[string]*http.Client{"HTTP/1.1": {}, "HTTP/2": {Transport: &http.Transport{Protocols: &h2}}} {
-		resp, err := c.Get("http://" + l.Addr().String() + "/healthz")
+		resp, err := c.Get("http://" + addr + "/v1/config?uuid=" + testUUID)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 
 			continue
 		}
 
-		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
 
-		if strings.Contains(string(body), "ok") || resp.StatusCode < 400 {
-			t.Errorf("%s in clear text: %d %s", name, resp.StatusCode, body)
+		if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusUnsupportedMediaType {
+			t.Errorf("%s in clear text: %d", name, resp.StatusCode)
 		}
 	}
+
+	stop()
+
+	if _, err := net.Dial("tcp", addr); err == nil {
+		t.Error("it still listens once it's stopped")
+	}
+}
+
+// freeAddress is an address on this machine that nothing listens on.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	return l.Addr().String()
 }
 
 func TestReportsTo(t *testing.T) {
@@ -229,9 +238,7 @@ func TestSayStopped(t *testing.T) {
 	} {
 		step.do()
 
-		if _, err := b.pending(); err != nil {
-			t.Fatal(err)
-		}
+		b.pending()
 
 		if o, r := strings.Count(out.String(), old), strings.Count(out.String(), order); o != step.old || r != step.order {
 			t.Errorf("step %d: said %d and %d times, want %d and %d:\n%s", i, o, r, step.old, step.order, out)

@@ -5,13 +5,13 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"errors"
-	"flag"
 	"fmt"
 	"net/http"
 	"path/filepath"
 	"time"
 
 	"github.com/google/go-containerregistry/pkg/crane"
+	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
@@ -96,73 +96,61 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 }
 
 // cmdSign is thyra talos sign: sign the installers the registry has already.
-func cmdSign(args []string) error {
-	fs := flag.NewFlagSet("talos sign", flag.ContinueOnError)
-	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml")
+func cmdSign(fs *flag.FlagSet) runIn {
 	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "the installers' repository, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
 
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	inv, err := render.LoadInventory(*dir)
-	if err != nil {
-		return err
-	}
-
-	base := *pushTo
-	if base == "" {
-		base = inv.Spec.Talos.Installer
-	}
-
-	if base == "" {
-		return errors.New("there's nothing to sign, since the machines install from the Image Factory, which signs its own installers. " +
-			"We only sign the installers we've built ourselves (spec.talos.installer)")
-	}
-
-	targets, err := installerTargets(inv)
-	if err != nil {
-		return err
-	}
-
-	ctx, stop := signalContext()
-	defer stop()
-
-	section("Signatures")
-
-	missing := 0
-
-	for _, t := range targets {
-		ref := render.InstallerRepository(base, t.id) + ":" + inv.Spec.Talos.Version
-
-		ok, err := imager.Exists(ctx, ref, registryOptions(w, base)...)
+	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
+		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
-			return fmt.Errorf("can't reach %s: %w", registryHost(base), err)
+			return err
 		}
 
-		if !ok {
-			missing++
-
-			warnf("%s doesn't exist. %s", ref, installerFix(ref))
-
-			continue
+		base := *pushTo
+		if base == "" {
+			base = inv.Spec.Talos.Installer
 		}
 
-		if err := signImage(ctx, w, ref); err != nil {
-			return fmt.Errorf("couldn't sign %s: %w", ref, err)
+		if base == "" {
+			return errors.New("there's nothing to sign, since the machines install from the Image Factory, which signs its own installers. " +
+				"We only sign the installers we've built ourselves (spec.talos.installer)")
 		}
 
-		okf("Signed %s", ui.style(styleBold, ref))
+		targets, err := installerTargets(inv)
+		if err != nil {
+			return err
+		}
+
+		section("Signatures")
+
+		missing := 0
+
+		for _, t := range targets {
+			ref := render.InstallerRepository(base, t.id) + ":" + inv.Spec.Talos.Version
+
+			ok, err := imager.Exists(ctx, ref, registryOptions(w, base)...)
+			if err != nil {
+				return fmt.Errorf("can't reach %s: %w", registryHost(base), err)
+			}
+
+			if !ok {
+				missing++
+
+				warnf("%s doesn't exist. %s", ref, installerFix(ref))
+
+				continue
+			}
+
+			if err := signImage(ctx, w, ref); err != nil {
+				return fmt.Errorf("couldn't sign %s: %w", ref, err)
+			}
+
+			okf("Signed %s", ui.style(styleBold, ref))
+		}
+
+		if missing > 0 {
+			return fmt.Errorf("%d %s not signed", missing, plural(missing, "installer", "installers"))
+		}
+
+		return nil
 	}
-
-	if missing > 0 {
-		return fmt.Errorf("%d %s not signed", missing, plural(missing, "installer", "installers"))
-	}
-
-	return nil
 }

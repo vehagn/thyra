@@ -4,16 +4,11 @@ import (
 	"bytes"
 	"crypto/tls"
 	stdx509 "crypto/x509"
-	"encoding/base64"
-	"encoding/pem"
-	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +19,8 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
-	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
-	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -116,46 +109,32 @@ func kubeconfigFor(server string) string {
 		"}\ncontexts:\n- name: it\n  context: {cluster: it, user: it}\nusers:\n- name: it\n  user: {}\n"
 }
 
-// noThyraEnv unsets every THYRA_* variable for the test, and puts them back after: what
-// applyWorkspace sets included.
-func noThyraEnv(t *testing.T) {
-	t.Helper()
-
-	for _, kv := range os.Environ() {
-		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "THYRA_") {
-			t.Setenv(k, "")
-			os.Unsetenv(k)
-		}
-	}
-
-	t.Cleanup(func() {
-		for _, kv := range os.Environ() {
-			if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "THYRA_") {
-				os.Unsetenv(k)
-			}
-		}
-	})
-}
-
 // clusterRepo is a repository as thyra init leaves it, with the bundle in .thyra/ and the
 // cluster at endpoint, and makes it the current folder. It is no git checkout yet.
 func clusterRepo(t *testing.T, bundle *secrets.Bundle, endpoint string) *workspace.Workspace {
 	t.Helper()
 
-	dir := t.TempDir()
+	w := workspaceIn(t, t.TempDir(), bundle)
 
-	w, err := workspace.Create(dir, v1alpha1.NewContext("local", v1alpha1.ContextSpec{
-		Repository: v1alpha1.RepositorySpec{Branch: "main", Path: "machineconfig"},
-		Thyra:      v1alpha1.ThyraSpec{URL: "https://192.0.2.5:8443", TLS: v1alpha1.TLSPrivateCA},
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := scaffold.Write(dir, scaffold.Values{
+	if _, err := scaffold.Write(w.Root, scaffold.Values{
 		Name: "test", TalosVersion: "v1.14.7", Arch: "amd64", Endpoint: endpoint,
 		EnrolmentURL: w.Context.Spec.Thyra.URL, TalosPath: w.Path(),
 	}); err != nil {
+		t.Fatal(err)
+	}
+
+	return w
+}
+
+// workspaceIn puts the bundle in a .thyra/ in dir, and makes dir the current folder.
+func workspaceIn(t *testing.T, dir string, bundle *secrets.Bundle) *workspace.Workspace {
+	t.Helper()
+
+	w, err := workspace.Create(dir, v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+		Repository: v1alpha1.RepositorySpec{Branch: "main", Path: "machineconfig"},
+		Thyra:      v1alpha1.ThyraSpec{URL: "https://192.0.2.5:8443"},
+	}))
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -168,7 +147,6 @@ func clusterRepo(t *testing.T, bundle *secrets.Bundle, endpoint string) *workspa
 		t.Fatal(err)
 	}
 
-	noThyraEnv(t)
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Chdir(dir)
 
@@ -206,149 +184,47 @@ func TestAccessFromBundle(t *testing.T) {
 	otherCluster(t, shell)
 	t.Setenv("KUBECONFIG", shell)
 
-	if err := applyWorkspace(); err != nil {
-		t.Fatal(err)
-	}
-
-	opts := addGitFlags(flag.NewFlagSet("sync", flag.ContinueOnError))
-	if opts.repo != w.Root || opts.secrets != w.File(workspace.SecretsBundle) {
-		t.Fatalf("the workspace's settings: %+v", opts)
-	}
-
 	inv, err := render.LoadInventory(w.ClusterDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	asked := []gates.Gate{{Name: "nodes", Type: gates.TypeNodes}, {Name: "tuppr", Type: "tuppr"}}
+	runner, cleanup, err := (&checkout{w: w}).syncTargets(t.Context(), bundle, inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
 
-	pass := func(who string, results []state.GateResult) {
-		t.Helper()
+	results := runner.Gates.Check(t.Context(), []gates.Gate{{Name: "nodes", Type: gates.TypeNodes}, {Name: "tuppr", Type: "tuppr"}})
+	if !gates.AllOK(results) {
+		t.Errorf("%+v", results)
+	}
+}
 
-		if !gates.AllOK(results) {
-			t.Errorf("%s: %+v", who, results)
+// What the machines need that isn't in git is a login for a registry. Any other document beside
+// the logins is refused.
+func TestReadRegistryAuth(t *testing.T) {
+	w := workspaceIn(t, t.TempDir(), &secrets.Bundle{})
+
+	if docs, err := readRegistryAuth(w); err != nil || len(docs) != 0 {
+		t.Fatalf("without logins: %v, %v", docs, err)
+	}
+
+	write := func(data string) {
+		if err := workspace.WritePrivate(w.File(workspace.RegistryAuth), []byte(data)); err != nil {
+			t.Fatal(err)
 		}
 	}
 
-	runner, cleanup, err := opts.syncTargets(t.Context(), bundle, inv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
+	write("apiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: ghcr.io\nusername: me\npassword: s3cret\n")
 
-	pass("a sync", runner.Gates.Check(t.Context(), asked))
-
-	planner := &plan.Planner{}
-	if err := opts.checkGates(t.Context(), planner); err != nil {
-		t.Fatal(err)
+	if docs, err := readRegistryAuth(w); err != nil || len(docs) != 1 || !strings.Contains(string(docs[0].Data), "s3cret") {
+		t.Fatalf("docs %v, err %v", docs, err)
 	}
 
-	checker, done, err := planner.Checker(inv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer done()
+	write("apiVersion: v1alpha1\nkind: SysctlConfig\nparams: {a: b}\n")
 
-	pass("plan", checker.Check(t.Context(), asked))
-}
-
-// A kubeconfig that is asked for takes the place of what is minted, and without the bundle
-// either the gates say what is missing.
-func TestAccessGiven(t *testing.T) {
-	bundle, err := render.ThrowawaySecrets("v1.14.7")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	asked := 0
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		asked++
-
-		failure(w, http.StatusForbidden, "Forbidden")
-	}))
-	defer srv.Close()
-
-	given := filepath.Join(t.TempDir(), "kubeconfig")
-	if err := os.WriteFile(given, []byte(kubeconfigFor(srv.URL)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	w := clusterRepo(t, bundle, "https://192.0.2.10:6443")
-	t.Setenv("THYRA_KUBECONFIG", given)
-
-	if err := applyWorkspace(); err != nil {
-		t.Fatal(err)
-	}
-
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	nodes := []gates.Gate{{Name: "nodes", Type: gates.TypeNodes}}
-	opts := addGitFlags(flag.NewFlagSet("sync", flag.ContinueOnError))
-
-	runner, cleanup, err := opts.syncTargets(t.Context(), bundle, inv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cleanup()
-
-	if res := runner.Gates.Check(t.Context(), nodes); asked != 1 || res[0].OK {
-		t.Errorf("--kubeconfig's cluster was asked %d times: %+v", asked, res)
-	}
-
-	opts.kubeconfig, opts.secrets = "", ""
-
-	planner := &plan.Planner{}
-	if err := opts.checkGates(t.Context(), planner); err != nil {
-		t.Fatal(err)
-	}
-
-	checker, done, err := planner.Checker(inv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer done()
-
-	if res := checker.Check(t.Context(), nodes); res[0].OK || !strings.Contains(res[0].Detail, "keys aren't here") {
-		t.Errorf("without any access: %+v", res)
-	}
-}
-
-// plan and status ask the control planes with a certificate that only reads, and lasts
-// minutes. Before the first control plane there is nobody to ask.
-func TestReadAccess(t *testing.T) {
-	bundle, err := render.ThrowawaySecrets("v1.14.7")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	opts := &gitOptions{}
-
-	c, err := opts.talos(t.Context(), bundle, []string{"192.0.2.11"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer c.Close()
-
-	data, err := base64.StdEncoding.DecodeString(c.GetConfigContext().Crt)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	block, _ := pem.Decode(data)
-
-	crt, err := stdx509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if got := crt.Subject.Organization; !slices.Equal(got, []string{"os:reader"}) || time.Until(crt.NotAfter) > readTTL {
-		t.Errorf("roles %v until %s", got, crt.NotAfter)
-	}
-
-	if c, err := opts.talos(t.Context(), bundle, nil); c != nil || err != nil {
-		t.Errorf("without a control plane: %v, %v", c, err)
+	if _, err := readRegistryAuth(w); err == nil {
+		t.Error("took a SysctlConfig")
 	}
 }

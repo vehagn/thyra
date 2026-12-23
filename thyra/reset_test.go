@@ -238,14 +238,14 @@ func TestInitStartsOver(t *testing.T) {
 	run := func(answers string, args ...string) (*workspace.Workspace, []string) {
 		t.Helper()
 
-		var o bootstrapOptions
-		if err := parseBootstrap(bootstrapFlags("init", initUsage, &o, false), &o, append(args, dir)); err != nil {
+		o, _, err := initOptions(append(args, dir)...)
+		if err != nil {
 			t.Fatal(err)
 		}
 
 		p := &prompter{yes: o.yes, in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}
 
-		w, written, err := initWorkspace(p, &o)
+		w, written, err := initWorkspace(p, o)
 		if err != nil {
 			t.Fatal(err)
 		}

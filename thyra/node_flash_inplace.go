@@ -242,8 +242,8 @@ func mediaList(media []medium) string {
 // this laptop: Talos says which disk it is, a privileged pod pinned to the node writes the
 // ISO streamed to it, and reads it back. The token stays here: the ISO only goes through
 // the Kubernetes API's exec stream.
-func cmdFlashInPlace(name, want, confirm string) error {
-	w, err := needWorkspace()
+func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
+	w, err := workspace.Find(".")
 	if err != nil {
 		return err
 	}
@@ -271,9 +271,6 @@ func cmdFlashInPlace(name, want, confirm string) error {
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signalContext()
-	defer stop()
 
 	iso, err := buildISO(ctx, w, &inv.Spec, w.ClusterDir(), name, "")
 	if err != nil {

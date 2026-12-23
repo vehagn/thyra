@@ -30,7 +30,7 @@ func (f *fixture) inspect(t *testing.T) *plan.Plan {
 	}
 	defer res.Cleanup()
 
-	configs, err := Render(res, f.bundle, nil)
+	configs, err := renderAll(res, f.bundle, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

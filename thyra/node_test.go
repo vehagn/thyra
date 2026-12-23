@@ -20,7 +20,6 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
-	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -115,13 +114,10 @@ func (l *lab) wantNodes(nodes, etcd []string) {
 func (l *lab) wantPlan(want map[string]string) {
 	l.t.Helper()
 
-	opts := &gitOptions{repo: l.dir, branch: "main", path: "machineconfig", stateDir: filepath.Join(l.dir, ".thyra", workspace.StateDir)}
-
-	planner, err := opts.planner(context.Background())
+	planner, err := (&checkout{w: newTestWorkspace(l.t, l.dir, "main")}).planner()
 	if err != nil {
 		l.t.Fatal(err)
 	}
-	defer planner.Source.Close()
 
 	res, err := planner.Make(context.Background())
 	if err != nil {
@@ -134,8 +130,8 @@ func (l *lab) wantPlan(want map[string]string) {
 		have[m.Name] = m.Action
 	}
 
-	if !maps.Equal(have, want) || res.Plan.Phase == state.PhaseRefused {
-		l.t.Errorf("the plan is %v (%s %s), want %v", have, res.Plan.Phase, res.Plan.Error, want)
+	if !maps.Equal(have, want) {
+		l.t.Errorf("the plan is %v (%s), want %v", have, res.Plan.Phase, want)
 	}
 }
 
