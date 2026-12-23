@@ -137,7 +137,7 @@ provisioning:
 
 	const worker, goOn = "", ""
 
-	if err := l.add([]string{"node-3"}, worker, wipeMicron, goOn, noExtension, wipe, commitMachines); err != nil {
+	if err := l.add([]string{"node-3"}, worker, likeTheOthers, wipeMicron, goOn, noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)
 	}
 

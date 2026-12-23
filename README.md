@@ -74,7 +74,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | see how the cluster is doing | `thyra status` |
 | see what a sync would change | `thyra plan` (`--diff` for each line) |
 | bring the machines in line with git | `thyra sync`, or `thyra sync node-2` for only that one |
-| add a machine | `thyra node add node-4` |
+| add a machine, also one with [other hardware](docs/machines.md#different-machines) | `thyra node add node-4` |
 | install a machine again, or put another one in its place | `thyra node replace node-2` |
 | take a machine out for good | `thyra node remove node-3` |
 | use `kubectl` or `talosctl` | `thyra kubeconfig` or `thyra talosconfig`, which last for 12 hours |

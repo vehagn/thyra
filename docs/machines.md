@@ -17,11 +17,12 @@ They ask for the message of each commit, with a suggestion in brackets
 decide.
 
 **`thyra node add`** does for new machines what [bootstrap](bootstrap.md#what-bootstrap-does) did for the
-first ones. They get the same settings as the others, e.g. for the install disk, port names,
-networks, and partitions, so we list those and don't ask about them again. We then check that
-there's a cluster to join, i.e. that Kubernetes answers, and that etcd is healthy if one of them
-will be a control plane. Next, we build the boot ISOs, show the hardware of each machine you boot,
-and ask for the rest while the disks are still untouched. Lastly, we commit their Machines, and
+first ones. We first list the settings that every machine gets, e.g. for the install disk, port
+names, networks, and partitions. We then check that there's a cluster to join, i.e. that Kubernetes
+answers, and that etcd is healthy if one of them will be a control plane. Next, we build the boot
+ISOs, show the hardware of each machine you boot, and ask which settings it should get, as well as
+the rest, while the disks are still untouched. If the machine is like the others, press Enter. If it
+isn't, see [Different machines](#different-machines). Lastly, we commit their Machines, and
 each of them installs once. It's done when the new machines are Ready, and any new control planes
 are in etcd. `--controlplanes 3` says how many control planes the cluster should have in total. If
 you leave it out, we ask when there's a choice.
@@ -43,6 +44,47 @@ which machine it is:
 - For another one, the old machine turns itself off, and you boot the new one from the ISO with
   that name. It doesn't get the patches that go by the old hardware, e.g. a port name by its MAC
   address, or a disk by its serial number. We tell you which ones those are.
+
+### Different machines
+
+The machines in a cluster don't have to be alike. For each one you add, `thyra node add` asks which
+settings it should get:
+
+```
+     1. same       what every machine gets, as listed under Settings
+     2. gpu        machineconfig/classes/gpu/, like node-4
+     3. different  we ask about its disk, partitions, and port names
+? Which settings should node-5 get? [1] ›
+```
+
+With *different*, we ask for the install disk, the partitions, and what each port should be called.
+You can keep the partitions of the others if there's room for them. We then ask what this type of
+machine should be called. If you give it a name, e.g. `gpu`, the settings end up in
+`classes/gpu/`, and you can pick them by that name for the next machine like it. We call that a
+class. If you press Enter instead, they go into the machine's own file, under `spec.patches`.
+
+| File | Holds |
+| --- | --- |
+| `classes/<class>/install.yaml` | the install disk |
+| `classes/<class>/links.yaml` | the names of the ports |
+| `classes/<class>/volumes.yaml` | the partitions |
+
+A machine only gets what differs from `common/` this way, so if you change something else there, it
+still applies to every machine. These are plain Talos documents, and `$patch: delete` takes out one
+that comes from `common/`. You can add other documents to the folder, e.g. a `SysctlConfig`, or make
+a class by hand. A machine can also have several, which you list under `spec.classes` in its file.
+
+- `--class gpu` answers the question in advance, for every machine you name. With `--yes` alone, they
+  get the same settings as the others.
+- We suggest system extensions by the hardware of each machine. One that only some machines need goes
+  into their own files, and not into the class.
+- Networks aren't asked about, since every machine gets the same ones. If the others have a VLAN on
+  `storage`, and the new machine has no port with that name, it doesn't join it, and we say so.
+- `thyra bootstrap` doesn't ask this. It sets up the first machines by the answers for the first one,
+  and only asks about another if its disks don't fit. So if one of them is of another type, add it
+  with `thyra node add` once the cluster is up.
+- How much of its disk Talos uses is settled at the install. To change that for a machine, change its
+  class or its file, commit, and reinstall it with `thyra node replace`.
 
 ### A machine that is gone
 

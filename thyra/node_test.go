@@ -156,7 +156,7 @@ func TestNodeAdd(t *testing.T) {
 		message = "feat(home): node-2, for the attic"
 	)
 
-	if err := l.add([]string{"node-2"}, worker, noExtension, wipe, message); err != nil {
+	if err := l.add([]string{"node-2"}, worker, likeTheOthers, noExtension, wipe, message); err != nil {
 		t.Fatal(err)
 	}
 
@@ -178,7 +178,7 @@ func TestNodeAdd(t *testing.T) {
 	}
 }
 
-// A machine that joins isn't asked about what it gets like the others, so that is listed first.
+// A machine that joins gets what the others have unless you say so, so that is listed first.
 func TestNodeAddSaysSettings(t *testing.T) {
 	l := newCluster(t, false, 1, 1)
 	l.write("machineconfig/common/networks.yaml", "apiVersion: v1alpha1\nkind: VLANConfig\nname: iot\nvlanID: 20\nparent: lan\n---\n"+
@@ -193,7 +193,7 @@ func TestNodeAddSaysSettings(t *testing.T) {
 
 	const want = `
 == Settings
-     New machines get the same settings as the others, so we don't ask about these again:
+     Every machine gets these settings, unless you pick others for it:
      disk        the one that matches disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"
      port names  lan, ceph
      networks    iot (VLAN 20), br-iot (bridge)
@@ -221,7 +221,7 @@ func TestNodeAddControlPlanes(t *testing.T) {
 	}
 
 	l.broken, l.cut = "", "apply"
-	if err := l.add(names, "3", "192.0.2.12/24", "", "", "192.0.2.13/24", "", "", noExtension, noExtension, wipe, commitMachines); !errors.Is(err, errStop) {
+	if err := l.add(names, "3", likeTheOthers, "192.0.2.12/24", "", "", likeTheOthers, "192.0.2.13/24", "", "", noExtension, noExtension, wipe, commitMachines); !errors.Is(err, errStop) {
 		t.Fatalf("cut off: %v", err)
 	}
 
@@ -498,6 +498,9 @@ func TestInherit(t *testing.T) {
 - {apiVersion: v1alpha1, kind: LinkAliasConfig, name: ceph, selector: {match: link.bus_path == "0000:01:00.0"}}
 - {apiVersion: v1alpha1, kind: LinkConfig, name: ceph, addresses: [{address: 10.0.0.1/24}]}
 - {apiVersion: v1alpha1, kind: UserVolumeConfig, name: data, provisioning: {diskSelector: {match: disk.serial == "S1"}}}
+- {apiVersion: v1alpha1, kind: UserVolumeConfig, name: photos, $patch: delete}
+- {apiVersion: v1alpha1, kind: UserVolumeConfig, name: music, $patch: delete}
+- {apiVersion: v1alpha1, kind: UserVolumeConfig, name: music, provisioning: {diskSelector: {match: system_disk}}}
 - {apiVersion: v1alpha1, kind: BridgeConfig, name: br-iot, hardwareAddr: 02:00:00:00:00:02}
 - {apiVersion: v1alpha1, kind: BridgeConfig, name: br-cctv, hardwareAddr: 02:00:00:00:00:02, addresses: [{address: 10.0.1.1/24}]}
 `})
@@ -512,8 +515,8 @@ func TestInherit(t *testing.T) {
 	}
 
 	for uuid, want := range map[string]struct{ kept, left []string }{
-		uuid1: {kept: []string{"machine", "UnattendedInstallConfig", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig data", "BridgeConfig br-iot", "BridgeConfig br-cctv"}},
-		uuid2: {[]string{"machine", "LinkAliasConfig ceph", "LinkConfig ceph", "BridgeConfig br-cctv"}, []string{"UnattendedInstallConfig", "LinkConfig lan", "UserVolumeConfig data"}},
+		uuid1: {kept: []string{"machine", "UnattendedInstallConfig", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig data", "UserVolumeConfig photos", "UserVolumeConfig music", "UserVolumeConfig music", "BridgeConfig br-iot", "BridgeConfig br-cctv"}},
+		uuid2: {[]string{"machine", "LinkAliasConfig ceph", "LinkConfig ceph", "UserVolumeConfig music", "UserVolumeConfig music", "BridgeConfig br-cctv"}, []string{"UnattendedInstallConfig", "LinkConfig lan", "UserVolumeConfig data", "UserVolumeConfig photos"}},
 	} {
 		m := v1alpha1.NewMachine("node-1", v1alpha1.MachineSpec{UUID: uuid})
 		left := patchNames(inherit(m, previous))

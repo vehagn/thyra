@@ -15,6 +15,7 @@ spec:
   mac: "02:00:00:00:00:01"
   tokenSha256: ""          # sha256 of the token on its boot medium
   address: 192.0.2.11      # where Thyra reaches its Talos API once installed
+  classes: []              # optional: folders in classes/, for what a type of machine shares
   patches:                 # optional: Talos documents for this machine alone
     - apiVersion: v1alpha1
       kind: LinkAliasConfig
@@ -27,7 +28,7 @@ spec:
 `patches` by hand. To take a machine out, run `thyra node remove <name>` rather than delete
 its file: that also drains and wipes it.
 
-A machine's config is common/, then <role>/, then its `spec.patches`, with the hostname set to
+A machine's config is common/, then <role>/, then its classes, then its `spec.patches`, with the hostname set to
 its name. `thyra render <name>` writes it to `.thyra/render/`, with the cluster's keys in
 it. Nothing here is secret: the token itself lives only on the boot medium and in your
 local secrets.

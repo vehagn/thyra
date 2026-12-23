@@ -21,11 +21,12 @@ import (
 
 const nodeAddUsage = `usage: thyra node add <name>... [flags]
 
-Add machines to a running cluster. We first list the settings they share with the other machines,
-since we don't ask about those again. Next, we build a boot ISO for each, wait until you've booted
-them, and show the hardware of each machine. No disk is touched before you say yes. Lastly, we
-commit a file for each in machines/, and hand the machines their configs. Once it's done, they
-should all be Ready, with any new control planes in etcd.
+Add machines to a running cluster. We first list the settings that every machine gets. Next, we
+build a boot ISO for each, wait until you've booted them, and show the hardware of each machine.
+You then pick its settings, which are either the same as the others', those of a type of machine
+you've added before (a class), or a disk, partitions, and port names of its own. No disk is touched
+before you say yes. Lastly, we commit a file for each in machines/, and hand the machines their
+configs. Once it's done, they should all be Ready, with any new control planes in etcd.
 
 The other machines are left alone, though changes you've committed for them still wait for
 thyra sync. If it's interrupted, you can run it again to continue.`
@@ -35,6 +36,7 @@ func cmdNodeAdd(args []string) error {
 
 	fs := flag.NewFlagSet("node add", flag.ContinueOnError)
 	controlPlanesFlag(fs, &o)
+	class := fs.String("class", "", "the type of the new machines, i.e. a folder in classes/ with the settings they get on top of the others' (several with commas). We ask if you leave this out, and with --yes they get the same settings as the others")
 	enrolFlags(fs, &o)
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
@@ -51,7 +53,12 @@ func cmdNodeAdd(args []string) error {
 		return err
 	}
 
-	return onCluster(&o, "thyra node add", names, func(ctx context.Context, b *bootstrapper) error {
+	line := names // to run it again
+	if *class != "" {
+		o.classes, line = strings.Split(*class, ","), append(slices.Clone(names), "--class", *class)
+	}
+
+	return onCluster(&o, "thyra node add", line, func(ctx context.Context, b *bootstrapper) error {
 		return b.add(ctx, names)
 	})
 }
@@ -85,6 +92,12 @@ func onCluster(o *bootstrapOptions, cmd string, args []string, run func(context.
 func (b *bootstrapper) add(ctx context.Context, names []string) error {
 	if len(b.inv.Machines) == 0 {
 		return errors.New("the cluster has no machines yet. Start it with thyra bootstrap, with as many machines as you like")
+	}
+
+	b.adding = true
+
+	if err := b.checkClasses(); err != nil {
+		return err
 	}
 
 	if err := b.resume(); err != nil {
@@ -130,8 +143,7 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 	return b.join(ctx, joining)
 }
 
-// saySettings lists what new machines get like every other one. That's settled once for the whole
-// cluster, so they would get it without a word.
+// saySettings lists what new machines get like every other one, or by their class.
 func (b *bootstrapper) saySettings(names []string) error {
 	if len(names) == 0 {
 		return nil
@@ -143,6 +155,10 @@ func (b *bootstrapper) saySettings(names []string) error {
 	}
 
 	doc, err := b.newMachine(names[0], b.roles[names[0]], Machine{})
+	if err == nil {
+		err = b.addClasses(doc)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -182,7 +198,13 @@ func (b *bootstrapper) saySettings(names []string) error {
 	}
 
 	section("Settings")
-	hintf("New machines get the same settings as the others, so we don't ask about these again:")
+	if len(b.o.classes) > 0 {
+		hintf("New machines of this type get these settings:")
+		row("type", strings.Join(b.o.classes, ", "))
+	} else {
+		hintf("Every machine gets these settings, unless you pick others for it:")
+	}
+
 	row("disk", "the one that matches "+disk)
 	row("port names", strings.Join(ports, ", ")) // without any, we do ask
 	row("networks", orDefault(strings.Join(networks, ", "), "no VLANs or bridges"))
@@ -194,9 +216,14 @@ func (b *bootstrapper) saySettings(names []string) error {
 		return nil
 	}
 
-	hintf("We still ask before the disk is wiped, and you can pick another one then. To change the rest,")
-	hintf("edit %s/ and commit it first. Once every machine is installed, you can set up VLANs", b.w.Path())
-	hintf("and bridges with %s", code("thyra bootstrap --advanced"))
+	if len(b.o.classes) == 0 {
+		hintf("Once we've seen the hardware of a new machine, you can give it another disk, partitions, and")
+		hintf("port names. To change what every machine gets, edit %s/ and commit it first", b.w.Path())
+	} else {
+		hintf("To change them, edit %s/ and commit it first. We still ask before the disk is wiped", b.w.Path())
+	}
+
+	hintf("Once every machine is installed, you can set up VLANs and bridges with %s", code("thyra bootstrap --advanced"))
 
 	return nil
 }

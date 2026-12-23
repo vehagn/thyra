@@ -159,7 +159,7 @@ func TestNetworks(t *testing.T) {
 
 	l.switchOn(l.machine("node-3", testUUID, "192.0.2.103"))
 
-	if err := l.add([]string{"node-3"}, "", "10.10.10.102", "10.10.10.13", noExtension, wipe, commitMachines); err != nil {
+	if err := l.add([]string{"node-3"}, "", likeTheOthers, "10.10.10.102", "10.10.10.13", noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)
 	}
 

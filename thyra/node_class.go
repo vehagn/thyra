@@ -1,0 +1,369 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/siderolabs/talos/pkg/machinery/constants"
+	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/render"
+)
+
+// What a new machine can get instead of the settings of a class.
+const (
+	sameSettings = "same"
+	ownSettings  = "different"
+)
+
+// ownFiles are the files in common/ that a machine that differs has documents instead of.
+var ownFiles = []string{installFile, linksFile, volumesFile}
+
+// ownDocs are what a machine has instead of one of those files, and what they say in a few words.
+type ownDocs struct {
+	docs  []string
+	about string
+}
+
+// ownPatches are the documents of a machine that differs, as patches of its Machine.
+func (hw *machineHardware) ownPatches() ([]yaml.Node, error) {
+	var docs []string
+	for _, f := range ownFiles {
+		docs = append(docs, hw.own[f].docs...)
+	}
+
+	return decodeDocs(docs...)
+}
+
+func decodeDocs(docs ...string) ([]yaml.Node, error) {
+	out := make([]yaml.Node, len(docs))
+
+	for i, d := range docs {
+		if err := yaml.Unmarshal([]byte(d), &out[i]); err != nil {
+			return nil, err
+		}
+
+		doc := out[i]
+		out[i] = *doc.Content[0]
+		out[i].HeadComment = strings.TrimSpace(doc.HeadComment + "\n" + out[i].HeadComment)
+	}
+
+	return out, nil
+}
+
+// dropDoc is a patch that takes out a document that comes from common/. Without one there it does
+// nothing.
+func dropDoc(kind, name string) string {
+	return fmt.Sprintf("apiVersion: v1alpha1\nkind: %s\nname: %s\n$patch: delete\n", kind, name)
+}
+
+// isNew reports whether nothing in git says yet what a machine gets: it neither comes back nor
+// takes the place of another.
+func (b *bootstrapper) isNew(name string) (bool, error) {
+	previous, err := b.previous(name)
+
+	return previous == nil && err == nil, err
+}
+
+// checkClasses refuses a class of --class that isn't there.
+func (b *bootstrapper) checkClasses() error {
+	have, err := render.Classes(b.w.ClusterDir())
+	if err != nil {
+		return err
+	}
+
+	for i, c := range b.o.classes {
+		switch {
+		case slices.Contains(b.o.classes[:i], c):
+			return fmt.Errorf("--class names %s twice", c)
+		case slices.Contains(have, c):
+		case len(have) == 0:
+			return fmt.Errorf("there's no class %s, since %s/%s/ has none yet. Leave out --class, and we ask about the machine's settings", c, b.w.Path(), render.ClassesFolder)
+		default:
+			return fmt.Errorf("there's no class %s in %s/%s/, only %s", c, b.w.Path(), render.ClassesFolder, strings.Join(have, ", "))
+		}
+	}
+
+	return nil
+}
+
+// addClasses gives a new machine those of --class.
+func (b *bootstrapper) addClasses(m *v1alpha1.Machine) error {
+	isNew, err := b.isNew(m.Metadata.Name)
+	if isNew {
+		m.Spec.Classes = slices.Clone(b.o.classes)
+	}
+
+	return err
+}
+
+// pickSettings asks what a machine that joins a cluster gets: the same as every other one, that
+// and a class, or a disk, partitions and port names of its own. settled are the machines before it.
+func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine) error {
+	if isNew, err := b.isNew(w.name()); !isNew || !b.adding {
+		return err
+	}
+
+	if w.hw.classes = b.o.classes; len(w.hw.classes) > 0 || !b.p.interactive() {
+		return nil
+	}
+
+	classes, err := render.Classes(b.w.ClusterDir())
+	if err != nil {
+		return err
+	}
+
+	options := []choice{{sameSettings, "what every machine gets, as listed under Settings"}}
+	for _, c := range classes {
+		options = append(options, choice{c, b.aboutClass(c, settled)})
+	}
+
+	options = append(options, choice{ownSettings, "we ask about its disk, partitions, and port names"})
+
+	pick, err := b.p.choose("Which settings should "+w.name()+" get?", options, sameSettings)
+
+	switch {
+	case err != nil:
+		return err
+	case pick == ownSettings:
+		w.hw.differs, w.hw.own = true, map[string]ownDocs{}
+	case pick != sameSettings:
+		w.hw.classes = []string{pick}
+	}
+
+	return nil
+}
+
+// aboutClass says where a class is, and which machines have it.
+func (b *bootstrapper) aboutClass(class string, settled []*waitingMachine) string {
+	about := filepath.Join(b.w.Path(), render.ClassesFolder, class) + "/"
+
+	var like []string
+
+	for _, m := range b.inv.Machines {
+		if slices.Contains(m.Classes, class) {
+			like = append(like, m.Name)
+		}
+	}
+
+	for _, w := range settled {
+		if w.hw.made == class || slices.Contains(w.hw.classes, class) {
+			like = append(like, w.name())
+		}
+	}
+
+	if len(like) > 0 {
+		about += ", like " + strings.Join(like, ", ")
+	}
+
+	return about
+}
+
+// ownVolumes settles the partitions of a machine that differs: those that every machine gets,
+// or its own instead. It reports whether it asked about them one by one.
+func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
+	delete(w.hw.own, volumesFile)
+
+	cfg, err := b.config(w)
+	if err != nil {
+		return false, err
+	}
+
+	shared, names := hardware.Volumes(cfg), []string{}
+	for _, v := range shared {
+		names = append(names, v.Name)
+	}
+
+	talos, _ := cfg.Volumes().ByName(constants.EphemeralPartitionLabel)
+	limited := talos.Provisioning().MaxSize().IsPresent() || talos.Provisioning().RelativeMaxSize().IsPresent()
+
+	if limited {
+		names = append(names, "a limit for Talos")
+	}
+
+	if len(names) > 0 {
+		if same, err := b.p.yesNo(fmt.Sprintf("Should %s get the same partitions as the others? (%s)", w.name(), strings.Join(names, ", ")), true); err != nil || same {
+			return false, err
+		}
+	}
+
+	x, err := b.askVolumes(w)
+	if err != nil {
+		return false, err
+	}
+
+	about := "all of " + w.hw.disk.ID + " for Talos"
+
+	var docs []string
+
+	if x != nil {
+		docs, about = x.docs, x.who()
+	}
+
+	okf("%s", capitalise(about))
+
+	if x != nil {
+		x.sayLeft(w.hw.report.Disks)
+	}
+
+	var drop []string
+	for _, v := range shared {
+		drop = append(drop, dropDoc(v.Kind, v.Name))
+	}
+
+	if limited && !slices.ContainsFunc(docs, func(d string) bool { return strings.Contains(d, "\nkind: VolumeConfig\n") }) {
+		drop = append(drop, "# Talos gets all of the disk.\napiVersion: v1alpha1\nkind: VolumeConfig\nname: "+constants.EphemeralPartitionLabel+"\nprovisioning:\n  maxSize: 100%\n")
+	}
+
+	if docs = slices.Concat(drop, docs); len(docs) > 0 {
+		w.hw.own[volumesFile] = ownDocs{docs, about}
+	}
+
+	return true, nil
+}
+
+// ownLinkNames keeps the names of a machine that differs from the others, whose names are known,
+// by bus path. links are its own with a name and a bus path.
+func (b *bootstrapper) ownLinkNames(w *waitingMachine, known map[string]string, links []hardware.Link) error {
+	// It waits with the name that the others have for this port.
+	if known[w.hw.lease.alias] != "" {
+		w.hw.lease.alias = w.hw.aliases[w.hw.lease.link]
+	}
+
+	var docs []string
+
+	names, free := 0, map[string]string{}
+	for alias, bus := range known {
+		free[alias] = bus
+	}
+
+	for _, l := range links {
+		alias := w.hw.aliases[l.Name]
+		delete(free, alias)
+
+		if known[alias] != l.BusPath {
+			docs = append(docs, busAliasDoc(alias, l.BusPath))
+			names++
+		}
+	}
+
+	common, err := readLinkDocs(b.w.ClusterDir(), nil)
+	if err != nil {
+		return err
+	}
+
+	for _, alias := range sortedKeys(free) {
+		if w.hw.linkCalled(alias) != nil { // by its MAC
+			continue
+		}
+
+		// Talos gives a port one name, the first by the alphabet.
+		if slices.ContainsFunc(w.hw.report.Links, func(l hardware.Link) bool { return l.BusPath == free[alias] }) {
+			docs = append(docs, dropDoc("LinkAliasConfig", alias))
+		}
+
+		if slices.ContainsFunc(common, func(d netPatch) bool {
+			return d.Name == alias || d.Parent == alias || slices.Contains(d.Links, alias)
+		}) {
+			warnf("The other machines have a network on %s, and %s has no port with that name, so it doesn't join that network", alias, w.name())
+		}
+	}
+
+	if len(docs) > 0 {
+		w.hw.own[linksFile] = ownDocs{docs, fmt.Sprintf("%d %s", names, plural(names, "port name", "port names"))}
+	}
+
+	return nil
+}
+
+// nameClass asks what to call the type of a machine that differs. Its settings then go into a class
+// of that name, for the next one like it, and otherwise into its own Machine.
+func (b *bootstrapper) nameClass(w *waitingMachine) error {
+	if len(w.hw.own) == 0 {
+		return nil
+	}
+
+	classes, err := render.Classes(b.w.ClusterDir())
+	if err != nil {
+		return err
+	}
+
+	section("%s's settings", w.name())
+	hintf("If you have more machines like this one, give the type a name. Next time, you can then pick")
+	hintf("these settings by that name")
+
+	none := "Enter: only for " + w.name()
+
+	name, err := b.p.askValid("What should this type of machine be called? (e.g. gpu)", none, func(v string) error {
+		switch {
+		case v == none:
+			return nil
+		case slices.Contains(classes, v):
+			return fmt.Errorf("%s is already there", v)
+		case v == sameSettings || v == ownSettings: // of pickSettings
+			return fmt.Errorf("Pick another name than %s", v)
+		case v == "y" || v == "n" || v == "yes" || v == "no":
+			return errors.New("Type a name, or press Enter")
+		}
+
+		return render.CheckClass(v)
+	})
+	if err != nil {
+		return err
+	}
+
+	if name != none {
+		return b.makeClass(w, name)
+	}
+
+	for _, f := range ownFiles {
+		if d, ok := w.hw.own[f]; ok {
+			item(b.machinePath(w.name()), d.about)
+		}
+	}
+
+	return nil
+}
+
+// makeClass writes the settings of a machine that differs into a class, and gives it that.
+func (b *bootstrapper) makeClass(w *waitingMachine, class string) error {
+	dir := filepath.Join(render.ClassesFolder, class)
+	if err := os.MkdirAll(filepath.Join(b.w.ClusterDir(), dir), 0o755); err != nil {
+		return err
+	}
+
+	for _, f := range ownFiles {
+		name := filepath.Join(dir, filepath.Base(f))
+		file := filepath.Join(b.w.ClusterDir(), name)
+
+		d, ok := w.hw.own[f]
+		text := fmt.Sprintf("# What machines of the class %s get on top of %s. Thyra wrote this from %s's\n# hardware.\n", class, f, w.name())
+
+		switch {
+		case ok:
+			text += "---\n" + strings.Join(d.docs, "---\n")
+			item(filepath.Join(b.w.Path(), name), d.about)
+		case f == installFile && len(w.hw.own) == 0: // git doesn't keep an empty folder
+		default:
+			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+
+			continue
+		}
+
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
+			return err
+		}
+	}
+
+	w.hw.made = class
+
+	return nil
+}

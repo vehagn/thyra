@@ -63,6 +63,18 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 
 	doc.Spec.Extensions = slices.Concat(doc.Spec.Extensions, w.hw.extensions)
 	doc.Spec.Patches = slices.Concat(w.patches(), w.hw.patches)
+	doc.Spec.Classes = slices.Concat(doc.Spec.Classes, w.hw.classes)
+
+	if w.hw.made != "" {
+		doc.Spec.Classes = append(doc.Spec.Classes, w.hw.made)
+	} else {
+		own, err := w.hw.ownPatches()
+		if err != nil {
+			return nil, err
+		}
+
+		doc.Spec.Patches = append(doc.Spec.Patches, own...)
+	}
 
 	if w.hw.install != nil {
 		doc.Spec.Patches = append(doc.Spec.Patches, *w.hw.install)
@@ -473,6 +485,10 @@ func (b *bootstrapper) checkConfigs() error {
 
 	for _, name := range sortedKeys(b.roles) {
 		doc, err := b.newMachine(name, b.roles[name], Machine{})
+		if err == nil {
+			err = b.addClasses(doc)
+		}
+
 		if err != nil {
 			return err
 		}

@@ -84,28 +84,28 @@ func checkAlias(v string, taken []string) error {
 
 // nameLinks gives the machine's links names of your own (lan, ceph), the same on every
 // machine built the same: LinkAliasConfig documents by bus path in common/links.yaml,
-// asked on the first machine. A link without a bus path is named by its MAC, for this
-// machine alone.
+// asked on the first machine. One that differs from the others is asked about its own. A link
+// without a bus path is named by its MAC, for this machine alone.
 func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 	name, hw, file := w.name(), w.hw, filepath.Join(b.w.ClusterDir(), linksFile)
 
-	known, err := readLinkAliases(file)
+	known, err := b.linkNames(w)
 	if err != nil {
 		return err
 	}
 
-	ask := len(known) == 0 && len(hw.report.Links) > 0 && b.p.interactive()
+	ask := (len(known) == 0 || hw.differs) && len(hw.report.Links) > 0 && b.p.interactive()
 	if !ask { // else it lists them there
 		showPorts(hw)
 	}
 
-	if len(known) > 0 {
+	if !ask {
 		for _, alias := range sortedKeys(known) {
 			bus := known[alias]
 
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
-				warnf("%s has no network port at bus %s, which %s calls %s", name, bus, linksFile, alias)
+				warnf("%s has no network port at bus %s, so nothing is called %s there", name, bus, alias)
 
 				continue
 			}
@@ -122,11 +122,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return nil
 	}
 
-	if !ask {
-		return nil
-	}
-
-	if err := b.askLinkNames(ctx, w); err != nil {
+	if err := b.askLinkNames(ctx, w, known); err != nil {
 		return err
 	}
 
@@ -153,6 +149,10 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		warnf("%s has no bus path, so %s goes by its MAC address, on %s only", l.Name, alias, name)
 	}
 
+	if hw.differs {
+		return b.ownLinkNames(w, known, common)
+	}
+
 	if len(common) == 0 {
 		return nil
 	}
@@ -169,7 +169,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 			buf.WriteString("---\n")
 		}
 
-		fmt.Fprintf(&buf, "apiVersion: v1alpha1\nkind: LinkAliasConfig\nname: %s\nselector:\n  match: link.bus_path == %q\n", hw.aliases[l.Name], l.BusPath)
+		buf.WriteString(busAliasDoc(hw.aliases[l.Name], l.BusPath))
 	}
 
 	if err := os.WriteFile(file, []byte(buf.String()), 0o644); err != nil {
@@ -183,14 +183,14 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 // askLinkNames asks what to call each link. The ports on a machine don't say which link they
 // are, so as long as more than one is left, you can pull a cable out or plug one in, and are
-// asked about that link next.
-func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) error {
+// asked about that link next. known are the names that the config has already, by bus path.
+func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, known map[string]string) error {
 	hw, asked := w.hw, map[string]bool{}
 
 	ask := func(l hardware.Link) error {
 		asked[l.Name] = true
 
-		if l.Name == hw.lease.link && hw.lease.alias != "" { // its own Machine names it
+		if l.Name == hw.lease.link && hw.lease.alias != "" && known[hw.lease.alias] == "" { // its own Machine names it
 			hw.aliases[l.Name] = hw.lease.alias
 			okf("%s is called %s", l.Name, hw.lease.alias)
 
@@ -200,6 +200,12 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 		taken, def := slices.Collect(maps.Values(hw.aliases)), l.Name
 		if l.Name == hw.lease.link && !slices.Contains(taken, "lan") {
 			def = "lan"
+		}
+
+		for alias, bus := range known {
+			if bus == l.BusPath && !slices.Contains(taken, alias) {
+				def = alias
+			}
 		}
 
 		name, err := b.p.askValid("What should "+l.Name+" be called? (e.g. lan or ceph)", def, func(v string) error {
@@ -229,6 +235,10 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine) erro
 
 	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
 	hintf("same hardware get the same names. Press Enter to use the name in brackets")
+
+	if len(known) > 0 {
+		hintf("The other machines have %s", strings.Join(sortedKeys(known), ", "))
+	}
 
 	if len(hw.report.Links) > 1 {
 		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra alone")
@@ -344,25 +354,29 @@ func (b *bootstrapper) lookAgain(ctx context.Context, w *waitingMachine) (*machi
 	return b.look(ctx, w.keys, w.name(), w.doc.Spec.Address)
 }
 
-var aliasBusPath = regexp.MustCompile(`(?s)name:\s*(\S+)\s*\nselector:\s*\n\s+match:\s*link\.bus_path == "([^"]+)"`)
+var aliasBusPath = regexp.MustCompile(`^link\.bus_path == "([^"]+)"$`)
 
-// readLinkAliases reads the names common/links.yaml gives, by bus path.
-func readLinkAliases(file string) (map[string]string, error) {
-	data, err := os.ReadFile(file)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-
+// linkNames are the names that a machine's config gives its links by their bus paths.
+func (b *bootstrapper) linkNames(w *waitingMachine) (map[string]string, error) {
+	cfg, err := b.config(w)
 	if err != nil {
 		return nil, err
 	}
 
 	out := map[string]string{}
-	for _, m := range aliasBusPath.FindAllStringSubmatch(string(data), -1) {
-		out[m[1]] = m[2]
+
+	for _, a := range cfg.NetworkLinkAliasConfigs() {
+		if m := aliasBusPath.FindStringSubmatch(a.LinkSelector().String()); m != nil {
+			out[a.Name()] = m[1]
+		}
 	}
 
 	return out, nil
+}
+
+// busAliasDoc is the document that gives the link at a bus path a name.
+func busAliasDoc(name, bus string) string {
+	return fmt.Sprintf("apiVersion: v1alpha1\nkind: LinkAliasConfig\nname: %s\nselector:\n  match: link.bus_path == %q\n", name, bus)
 }
 
 func aliasDoc(name, match string) (yaml.Node, error) {

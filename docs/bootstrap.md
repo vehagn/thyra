@@ -162,6 +162,7 @@ machineconfig/
   common/                Talos documents every machine gets
   controlplane/          Talos documents for control-plane nodes
   worker/                Talos documents for worker nodes
+  classes/<class>/       optional: Talos documents for the machines that list the class
 bootstrap/               what bootstrap applies once when Kubernetes answers: Cilium, Flux
 clusters/<name>/         with --flux-operator: what Flux syncs, Flux's own FluxInstance too
 infrastructure/tuppr/    with --tuppr and --flux-operator: tuppr and its upgrades

@@ -229,7 +229,7 @@ func TestHardwareStepAsks(t *testing.T) {
 		t.Errorf("disk %s, aliases %v", w.hw.disk.ID, w.hw.aliases)
 	}
 
-	known, err := readLinkAliases(filepath.Join(b.w.ClusterDir(), linksFile))
+	known, err := b.linkNames(w)
 	if err != nil || known["ceph"] != "0000:01:00.0" || known["lan"] != "0000:02:00.0" {
 		t.Errorf("links.yaml read back: %v, %v", known, err)
 	}

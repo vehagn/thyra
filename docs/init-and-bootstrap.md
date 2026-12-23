@@ -460,7 +460,8 @@ missing. A second `thyra init` writes nothing new. A second `thyra bootstrap` as
 machines there are (none by default). Without any, nothing new is committed, the ISOs are kept,
 and since every machine is in `machines/` and etcd is already running, it ends after checking that
 Kubernetes answers. If there are more, by number, by name, or in `--nodes`, only those are
-enrolled. In a running cluster, `thyra node add <name>` does that without the rest.
+enrolled. In a running cluster, `thyra node add <name>` does that without the rest, and also asks if
+the machine should get [other settings](machines.md#different-machines) than the ones that are there.
 
 If a run was interrupted, the next one continues where it stopped. A machine whose disk wasn't
 picked has no file in `machines/` yet. It still waits, or asks again when you turn it off and on,
