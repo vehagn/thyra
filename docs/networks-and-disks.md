@@ -121,6 +121,10 @@ that Multus's own manifest only gives its daemon 50 MiB of memory, so make sure 
 limit. Also note that the `bridge` plugin turns off IPv6 router advertisements on a bridge once
 something joins it, so a machine shouldn't depend on those for its address on `br-lan`.
 
+A pod that starts on a newly installed machine before Multus does only gets the cluster's network.
+This can happen after `thyra node replace` or a [restore](backup.md), so if a pod or a VM is missing
+its other networks, delete the pod or restart the VM, and it gets them.
+
 If the cluster is already up and running, `thyra bootstrap --advanced` asks the same questions,
 except about what can't change any more, which is the subnets for pods and services, and the
 network that Kubernetes and etcd use. Every machine has to answer, since we read their ports.

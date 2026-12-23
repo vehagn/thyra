@@ -56,6 +56,9 @@ are back, and `bootstrap/` isn't applied again. A disk that isn't Talos's own ke
 so volumes there are found again. If a machine is gone for good, take it out of `machines/` and
 commit that first, and run `kubectl delete node <name>` afterwards.
 
+With Multus, a pod or VM that comes back before Multus does is missing its other networks until
+you [start it again](networks-and-disks.md).
+
 A snapshot only works with the keys of the cluster that it's from, since Kubernetes encrypts its
 Secrets with one of them.
 

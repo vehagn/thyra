@@ -821,6 +821,17 @@ kubectl -n kube-system rollout status daemonset/photos --timeout=5m
 for a in $(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done); do booted "$a"; done
 if run bootstrap --restore-etcd "$snapshot" --yes > "$WALK_DIR/restored-again.log" 2>&1; then die "it restored etcd over one that runs"; fi
 [[ "$(unwrapped restored-again)" == *"tcd still runs on node-1"* ]] || { cat "$WALK_DIR/restored-again.log"; die "the refusal didn't say why"; }
+# The machines are new, so Multus had to put its file there again, and a pod may have been faster (step
+# 10). If the pod in place of a VM has its networks and doesn't answer, that's something else.
+mapfile -t addrs < <(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)
+wait_for "Multus is set up on every machine again" 120 multus_ready
+wait_for "the pod in place of a VM runs" 120 kubectl exec deployment/guest -- true
+kubectl exec deployment/guest -- ip -o -4 addr | sed 's/^/   | /'
+if ! kubectl exec deployment/guest -- ip -o -4 addr | grep -F " $guest/" > /dev/null; then
+  note "it started before Multus was there, so it only has the cluster's network: we start it again"
+  kubectl delete pod -l app=guest
+  kubectl rollout status deployment/guest --timeout=5m
+fi
 note "the cluster is back as it was at the backup"
 
 step "Done"
