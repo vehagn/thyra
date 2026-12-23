@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,17 +39,13 @@ func TestLab(t *testing.T) {
 	}
 }
 
+// tokenUUID is the made-up machine of scenarioToken.
+const tokenUUID = "00000000-0000-4000-8000-00000000e2e0"
+
 // scenarioToken: Thyra hands an approved config only to a machine that presents its token,
 // and serves it once. Uses a made-up machine, so the VMs are not involved.
 func scenarioToken(t *testing.T, l *lab) {
-	const uuid = "00000000-0000-4000-8000-00000000e2e0"
-
-	cfg := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(cfg, []byte("version: v1alpha1\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	t.Cleanup(func() { _, _ = tryRun(t, l.thyraBin, "forget", uuid) })
+	const uuid = tokenUUID
 
 	t.Log("An unknown machine asks for its config: Thyra answers 503 and lists it as pending")
 
@@ -59,7 +54,7 @@ func scenarioToken(t *testing.T, l *lab) {
 	}
 
 	t.Log("Approve it for the token 'right', then ask with the wrong token: still 503")
-	l.thyra(t, "approve", uuid, "--config", cfg, "--token-sha256", hash("right"), "--ttl", "5m")
+	l.approve(t, uuid, []byte("version: v1alpha1\n"), hash("right"))
 
 	if code := l.fetchConfig(t, uuid, "wrong"); code != http.StatusServiceUnavailable {
 		t.Fatalf("wrong token: got %d, want 503", code)
@@ -82,8 +77,8 @@ func scenarioToken(t *testing.T, l *lab) {
 	}
 }
 
-// scenarioEnrol: the VMs boot their ISO and wait in Thyra as pending. The operator's steps
-// follow: a Machine each, render, approve. Each VM then fetches its config,
+// scenarioEnrol: the VMs boot their ISO and wait in Thyra as pending. What thyra bootstrap does
+// follows: a Machine each, its config, and Thyra hands that out. Each VM then fetches its config,
 // installs onto its OS disk and comes back with its name.
 func scenarioEnrol(t *testing.T, l *lab) {
 	want := hash(l.enrolToken)
@@ -94,7 +89,7 @@ func scenarioEnrol(t *testing.T, l *lab) {
 		pending = pending[:0]
 
 		for _, m := range l.machines(t) {
-			if m.State == "pending" && strings.HasPrefix(m.RemoteAddr, "10.") {
+			if m.State == "pending" && strings.HasPrefix(m.RemoteAddr, "10.") && m.UUID != tokenUUID {
 				pending = append(pending, m)
 			}
 		}
@@ -114,7 +109,7 @@ func scenarioEnrol(t *testing.T, l *lab) {
 		}
 	}
 
-	t.Log("Write a Machine per VM, as the operator would: one control plane each, by address")
+	t.Log("Write a Machine per VM, as bootstrap does: one control plane each, by address")
 
 	type entry struct {
 		Name string `json:"name"`
@@ -149,8 +144,12 @@ func scenarioEnrol(t *testing.T, l *lab) {
 		"--talosconfig-endpoint", entries[0].Addr, "--all")
 
 	for _, e := range entries {
-		l.thyra(t, "approve", e.UUID, "--config", filepath.Join(l.configsDir(), e.Name+".yaml"),
-			"--token-sha256", want, "--ttl", "1h")
+		config, err := os.ReadFile(filepath.Join(l.configsDir(), e.Name+".yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		l.approve(t, e.UUID, config, want)
 	}
 
 	nodes, err := json.Marshal(entries)
@@ -279,8 +278,8 @@ func checkSystemDisk(t *testing.T, l *lab, n labNode) {
 	t.Logf("  %s runs from %s", n.name, osDisk)
 }
 
-// scenarioBootstrap: bootstrap etcd on the first node; every node becomes a healthy
-// control plane and an etcd member. thyra etcd bootstrap does it, and refuses to do it twice.
+// scenarioBootstrap: etcd starts on the first node, and every node becomes a healthy control
+// plane and an etcd member. (The walkthrough has thyra bootstrap start it.)
 func scenarioBootstrap(t *testing.T, l *lab) {
 	nodes := l.enrolled(t)
 	first := nodes[0].addr
@@ -290,19 +289,13 @@ func scenarioBootstrap(t *testing.T, l *lab) {
 		addrs = append(addrs, n.addr)
 	}
 
-	r := l.repo(t)
-	args := []string{"etcd", "bootstrap", "--secrets", l.secrets, "--repo", r.dir, "--branch", "main",
-		"--state-dir", filepath.Join(l.dir, "thyra-state")}
+	l.repo(t)
 
-	t.Logf("thyra etcd bootstrap: etcd starts on the first control plane, %s", nodes[0].name)
-	run(t, l.thyraBin, args...)
+	eventually(t, "etcd to start on "+nodes[0].name, 5*time.Minute, 5*time.Second, func() error {
+		_, err := l.talosctl(t, "-n", first, "-e", first, "bootstrap")
 
-	t.Log("A second thyra etcd bootstrap finds etcd running and leaves it alone")
-
-	out, err := exec.Command(l.thyraBin, args...).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "already been started") {
-		t.Fatalf("second bootstrap said: %s", out)
-	}
+		return err
+	})
 
 	t.Log("Wait for talosctl health: etcd, control planes, Kubernetes nodes Ready")
 

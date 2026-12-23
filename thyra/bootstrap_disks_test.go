@@ -35,7 +35,7 @@ func TestInstallDisksH5(t *testing.T) {
 		}
 	}
 
-	rep, err := hardware.FromTalos(ctx, st, "hilbert")
+	rep, err := hardware.FromTalos(ctx, st)
 	if err != nil {
 		t.Fatal(err)
 	}

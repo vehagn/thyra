@@ -176,7 +176,7 @@ func keysElsewhere(p *prompter, g gitRepo, o *bootstrapOptions) error {
 	}
 
 	keys := path.Join(workspace.DirName, workspace.SecretsBundle)
-	copyIt := fmt.Sprintf("copy the whole %s/ here from the computer that you set the cluster up on, or from a backup, and run this again", workspace.DirName)
+	copyIt := fmt.Sprintf("copy the whole %s/ here from the computer that you set the cluster up on, or get it back from a backup with thyra restore, and run this again", workspace.DirName)
 
 	if !p.interactive() {
 		return fmt.Errorf("git has %s, though their keys aren't here (%s), since git ignores those. To use them, %s", listed(names, "machines"), keys, copyIt)

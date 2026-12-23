@@ -121,7 +121,7 @@ func (l *lab) talosctl(t *testing.T, args ...string) ([]byte, error) {
 	return tryRun(t, "talosctl", append([]string{"--talosconfig", l.talosconfig()}, args...)...)
 }
 
-// machine is one entry of `thyra machines --json`.
+// machine is one entry of Thyra's list of machines.
 type machine struct {
 	UUID            string `json:"uuid"`
 	MAC             string `json:"mac"`
@@ -135,11 +135,43 @@ func (l *lab) machines(t *testing.T) []machine {
 	t.Helper()
 
 	var list struct{ Machines []machine }
-	if err := json.Unmarshal(l.thyra(t, "machines", "--json"), &list); err != nil {
-		t.Fatalf("thyra machines --json: %v", err)
+	if err := json.Unmarshal(l.admin(t, http.MethodGet, "/v1/machines", nil), &list); err != nil {
+		t.Fatalf("Thyra's machines: %v", err)
 	}
 
 	return list.Machines
+}
+
+// approve has Thyra hand a config to the machine that asks with the token, as thyra bootstrap does.
+func (l *lab) approve(t *testing.T, uuid string, config []byte, tokenSHA256 string) {
+	t.Helper()
+
+	l.admin(t, http.MethodPut, "/v1/machines/"+uuid+"/config?tokenSha256="+tokenSHA256, config)
+}
+
+// admin asks Thyra something as thyra bootstrap does, with the admin token.
+func (l *lab) admin(t *testing.T, method, path string, body []byte) []byte {
+	t.Helper()
+
+	req, err := http.NewRequestWithContext(context.Background(), method, l.thyraURL+path, bytes.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	req.Header.Set("Authorization", "Bearer "+l.adminToken)
+
+	resp, err := l.httpClient(t).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+
+	out, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("%s %s: %s %s (%v)", method, path, resp.Status, out, err)
+	}
+
+	return out
 }
 
 // eventually calls f every interval until it returns nil, or fails the test after timeout

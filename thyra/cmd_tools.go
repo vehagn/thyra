@@ -212,34 +212,6 @@ func cmdInstaller(args []string) error {
 	return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
 }
 
-// cmdNodeToken prints the sha256 of a machine's enrolment token, for its Machine.
-func cmdNodeToken(args []string) error {
-	fs := flag.NewFlagSet("node token", flag.ContinueOnError)
-
-	pos, err := parseArgs(fs, args)
-	if err != nil {
-		return err
-	}
-
-	if len(pos) != 1 {
-		return whichMachine("thyra node token <name>")
-	}
-
-	w, err := needWorkspace()
-	if err != nil {
-		return err
-	}
-
-	token, err := w.NodeToken(pos[0])
-	if err != nil {
-		return err
-	}
-
-	fmt.Printf("tokenSha256 for %s: %s\n", pos[0], workspace.SHA256(token))
-
-	return nil
-}
-
 // cmdNodeISO builds a machine's boot ISO, with its token.
 func cmdNodeISO(args []string) error {
 	fs := flag.NewFlagSet("node iso", flag.ContinueOnError)
@@ -268,7 +240,15 @@ func cmdNodeISO(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	_, err = buildISO(ctx, w, &inv.Spec, *dir, pos[0], *out)
+	if _, err := buildISO(ctx, w, &inv.Spec, *dir, pos[0], *out); err != nil {
+		return err
+	}
+
+	token, err := w.NodeToken(pos[0])
+	if err == nil {
+		hintf("thyra bootstrap and thyra node add write %s's Machine. If you write it yourself, it needs this token:", pos[0])
+		hintf("tokenSha256: %s", workspace.SHA256(token))
+	}
 
 	return err
 }

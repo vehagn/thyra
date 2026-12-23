@@ -248,7 +248,7 @@ func needSecrets(file string) error {
 		return err
 	}
 
-	return fmt.Errorf("the cluster's keys aren't here: there's no %s. They're not in git, so copy .thyra/ from the computer that the cluster was made on, or from a backup",
+	return fmt.Errorf("the cluster's keys aren't here: there's no %s. They're not in git, so copy .thyra/ from the computer that the cluster was made on, or get them back from a backup with thyra restore",
 		relPath(w, w.File(workspace.SecretsBundle)))
 }
 

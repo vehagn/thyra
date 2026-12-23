@@ -186,7 +186,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 		}
 
 		if slices.Contains(known, m.Name) {
-			wiped, err := b.p.yesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), false)
+			wiped, err := b.p.yesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), b.o.restoreEtcd != "")
 			if err != nil {
 				return nil, err
 			}
@@ -741,7 +741,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 		return nil, errors.New("it's still looking for its disks")
 	}
 
-	rep, err := hardware.FromTalos(ctx, c.COSI, name)
+	rep, err := hardware.FromTalos(ctx, c.COSI)
 	if err != nil {
 		return nil, err
 	}

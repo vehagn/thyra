@@ -77,7 +77,6 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 		"THYRA_STATE_DIR":     w.File(workspace.StateDir),
 		"THYRA_SECRETS":       existing(w.File(workspace.SecretsBundle)),
 		"THYRA_REGISTRY_AUTH": existing(w.File(workspace.RegistryAuth)),
-		"THYRA_URL":           spec.Thyra.URL,
 		"THYRA_LISTEN":        spec.Thyra.Listen,
 	}
 
@@ -89,7 +88,6 @@ func workspaceEnv(w *workspace.Workspace) map[string]string {
 	}
 
 	if t, err := w.ReadSecret(workspace.AdminToken); err == nil && t != "" {
-		e["THYRA_ADMIN_TOKEN"] = t
 		e["THYRA_ADMIN_TOKEN_SHA256"] = workspace.SHA256(t)
 	}
 

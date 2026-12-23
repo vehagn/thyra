@@ -28,7 +28,7 @@ func TestOutsideARepository(t *testing.T) {
 
 	for _, line := range []string{
 		"plan", "sync", "status", "node list", "node remove node-1", "node reset node-1", "node add node-1", "node address node-1",
-		"render node-1", "kubeconfig", "talosconfig", "machines", "etcd snapshot", "zot status", "talos installer", "talos extensions list",
+		"render node-1", "kubeconfig", "talosconfig", "etcd snapshot", "zot status", "talos installer", "talos extensions list",
 	} {
 		if err := dispatch(strings.Fields(line)); err == nil || !strings.HasPrefix(err.Error(), "this isn't a cluster repository") {
 			t.Errorf("thyra %s: %v", line, err)

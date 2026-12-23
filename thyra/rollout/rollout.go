@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"slices"
 	"strings"
@@ -117,6 +118,8 @@ type Node interface {
 	EtcdMembers(ctx context.Context) ([]string, error)
 	// Bootstrap starts a new etcd cluster on this machine.
 	Bootstrap(ctx context.Context) error
+	// Restore starts a new etcd cluster on this machine with what a snapshot has.
+	Restore(ctx context.Context, snapshot io.Reader) error
 	Close() error
 }
 

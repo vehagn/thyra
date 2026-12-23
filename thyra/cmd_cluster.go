@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -20,7 +19,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// clusterCommand is what etcd bootstrap and etcd snapshot share: the secrets bundle and the
+// clusterCommand is what etcd snapshot and backup share: the secrets bundle and the
 // inventory at the head of the branch.
 type clusterCommand struct {
 	bundle  *secrets.Bundle
@@ -58,56 +57,7 @@ func (c *clusterCommand) Close() {
 	c.planner.Source.Close()
 }
 
-// cmdEtcdBootstrap starts etcd on the first control plane in machines/, once.
-func cmdEtcdBootstrap(args []string) error {
-	fs := flag.NewFlagSet("etcd bootstrap", flag.ExitOnError)
-	opts := addGitFlags(fs)
-	allowUnreachable := fs.Bool("allow-unreachable", false, "bootstrap although some control planes don't answer (they are not installed yet)")
-	wait := fs.Duration("wait", 5*time.Minute, "how long to keep asking control planes that don't answer (a machine that was just installed is rebooting)")
-
-	if _, err := parseArgs(fs, args); err != nil {
-		return err
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-
-	c, err := openCluster(ctx, opts)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-
-	cfg, err := rollout.AdminTalosConfig(c.bundle, c.res.Inventory.ControlPlaneAddresses())
-	if err != nil {
-		return err
-	}
-
-	b := &rollout.Bootstrapper{
-		Machines:         &rollout.TalosMachines{Config: cfg},
-		AllowUnreachable: *allowUnreachable,
-		Wait:             *wait,
-		Log:              slog.New(logHandler()),
-	}
-
-	name, err := b.Bootstrap(ctx, c.res.Inventory)
-
-	switch {
-	case errors.Is(err, rollout.ErrAlreadyBootstrapped):
-		okf("%v", err)
-
-		return nil
-	case err != nil:
-		return err
-	}
-
-	okf("etcd runs on %s. The other control planes join it by themselves", name)
-
-	return nil
-}
-
-// cmdEtcdSnapshot saves an etcd snapshot from the first control plane that answers. It
-// mints an os:etcd:backup certificate, which can do nothing else.
+// cmdEtcdSnapshot saves an etcd snapshot.
 func cmdEtcdSnapshot(args []string) error {
 	fs := flag.NewFlagSet("etcd snapshot", flag.ExitOnError)
 	opts := addGitFlags(fs)
@@ -137,9 +87,26 @@ func cmdEtcdSnapshot(args []string) error {
 		}
 	}
 
-	cfg, err := rollout.TalosConfig(c.bundle, inv.ControlPlaneAddresses(), role.EtcdBackup)
+	from, n, err := c.snapshot(ctx, *out)
 	if err != nil {
 		return err
+	}
+
+	okf("Saved a snapshot from %s to %s (%s)", from, *out, humanize.Bytes(uint64(n))) //nolint:gosec // never negative
+	hintf("It has every Kubernetes Secret, so keep it to yourself. %s puts one in an encrypted file, with the cluster's keys", code("thyra backup"))
+	warnTracked(*out, "every Kubernetes Secret")
+
+	return nil
+}
+
+// snapshot saves an etcd snapshot from the first control plane that answers to out. It mints
+// an os:etcd:backup certificate, which can do nothing else.
+func (c *clusterCommand) snapshot(ctx context.Context, out string) (from string, size int64, err error) {
+	inv := c.res.Inventory
+
+	cfg, err := rollout.TalosConfig(c.bundle, inv.ControlPlaneAddresses(), role.EtcdBackup)
+	if err != nil {
+		return "", 0, err
 	}
 
 	machines := &rollout.TalosMachines{Config: cfg}
@@ -151,19 +118,15 @@ func cmdEtcdSnapshot(args []string) error {
 			continue
 		}
 
-		n, err := snapshotFrom(ctx, machines, m.Address, *out)
+		n, err := snapshotFrom(ctx, machines, m.Address, out)
 		if err == nil {
-			okf("Saved a snapshot from %s to %s (%s)", m.Name, *out, humanize.Bytes(uint64(n))) //nolint:gosec // never negative
-			hintf("It has every Kubernetes Secret, so keep it to yourself. Copy it somewhere else too")
-			warnTracked(*out, "every Kubernetes Secret")
-
-			return nil
+			return m.Name, n, nil
 		}
 
 		errs = append(errs, fmt.Errorf("%s: %w", m.Name, err))
 	}
 
-	return errors.Join(append([]error{errors.New("we couldn't get a snapshot from any control plane")}, errs...)...)
+	return "", 0, errors.Join(append([]error{errors.New("we couldn't get a snapshot from any control plane")}, errs...)...)
 }
 
 // snapshotFile is where a snapshot goes when no flag says: it holds every Kubernetes
@@ -178,7 +141,11 @@ func snapshotFile(cluster string, at time.Time) (string, error) {
 		return "", err
 	}
 
-	return filepath.Join(dir, fmt.Sprintf("etcd-%s-%s.snapshot", cluster, at.UTC().Format("20060102T150405Z"))), nil
+	return filepath.Join(dir, snapshotName(cluster, at)), nil
+}
+
+func snapshotName(cluster string, at time.Time) string {
+	return fmt.Sprintf("etcd-%s-%s.snapshot", cluster, at.UTC().Format("20060102T150405Z"))
 }
 
 func snapshotFrom(ctx context.Context, machines rollout.Machines, addr, out string) (int64, error) {

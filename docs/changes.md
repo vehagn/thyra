@@ -216,30 +216,18 @@ may run on the very machine that just came back, or a VIP may be moving. A machi
 comes back on another version means the reinstall didn't take, since Talos falls back to
 the previous boot entry, and the rollout stops there.
 
-## Etcd: starting it, and snapshots
+## Etcd
 
-`thyra etcd bootstrap` starts etcd on the first control plane in `machines/` (by file
-name). Bootstrapping twice starts a second etcd cluster, so it is careful about it. It asks every control plane
-for etcd members first and stops if any has some. A control plane that doesn't answer
-could be running etcd already, so it keeps asking for `--wait` (5 minutes by default: a
-machine that was just installed is still rebooting) and then stops, unless
-`--allow-unreachable` says those aren't installed yet. Talos itself refuses as well, on a
-machine whose etcd data isn't empty.
+`thyra bootstrap` starts etcd on the first control plane in `machines/` (by file name), and the
+others join it. Starting it twice would make a second cluster, so it asks every control plane for
+etcd's members first, and leaves etcd alone if any has some. One that doesn't answer could run etcd
+already, so it stops there. Talos itself refuses too, on a machine that has etcd's data.
 
-`thyra etcd snapshot` saves a snapshot from the first control plane that answers. It
-mints a certificate with only the `os:etcd:backup` role, which can do nothing else. A
-snapshot contains every Kubernetes Secret, so it goes to `.thyra/snapshots/`, which git
-ignores, unless `--out` names another file. Copy it off your machine yourself.
-
-```
-thyra etcd bootstrap                # once; thyra bootstrap runs it for you
-thyra etcd snapshot                 # .thyra/snapshots/etcd-<cluster>-<time>.snapshot
-```
-
-Thyra has no command to restore one. That's done with `talosctl bootstrap --recover-from`, on control
-planes with an empty etcd, as in Talos's own
-[disaster recovery guide](https://docs.siderolabs.com/talos/v1.13/build-and-extend-talos/cluster-operations-and-maintenance/disaster-recovery).
-We haven't tried it on a cluster that Thyra set up.
+`thyra etcd snapshot` saves a snapshot from the first control plane that answers. It mints a
+certificate with only the `os:etcd:backup` role, which can do nothing else. A snapshot has every
+Kubernetes Secret in it, so it goes to `.thyra/snapshots/`, which git ignores, unless `--out` names
+another file. `thyra backup` puts one in an encrypted file with the cluster's keys. How to go back
+to one is in [Backups](backup.md).
 
 ## Rendering
 

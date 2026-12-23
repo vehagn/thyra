@@ -74,8 +74,7 @@ const (
 )
 
 var (
-	ErrNotFound = errors.New("machine not found")
-	ErrNoToken  = errors.New("an expected token hash is required")
+	ErrNoToken = errors.New("an expected token hash is required")
 )
 
 // Store keeps the machine table in memory only. A restart forgets everything, which is fine:
@@ -185,38 +184,6 @@ func (s *Store) Approve(uuid string, config []byte, expectedTokenSHA256 string, 
 	m.ApprovedUntil = s.now().Add(ttl)
 
 	return m.public(), nil
-}
-
-// Revoke drops a waiting config and puts the machine back to pending.
-func (s *Store) Revoke(uuid string) (Machine, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	m, ok := s.machines[uuid]
-	if !ok {
-		return Machine{}, ErrNotFound
-	}
-
-	m.wipe()
-	m.State = StatePending
-
-	return m.public(), nil
-}
-
-// Forget removes a machine from the table.
-func (s *Store) Forget(uuid string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	m, ok := s.machines[uuid]
-	if !ok {
-		return ErrNotFound
-	}
-
-	m.wipe()
-	delete(s.machines, uuid)
-
-	return nil
 }
 
 // Get returns a copy of one machine, without its config.

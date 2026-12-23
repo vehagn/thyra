@@ -55,7 +55,9 @@ func (o *gitOptions) enabled() bool { return o.repo != "" }
 // was rewritten since the last sync, for the command to say so.
 func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
-		return nil, cmp.Or(noWorkspaceHere(), errors.New("we need to know which repository to use, with --repo (THYRA_REPO)"))
+		_, err := needWorkspace()
+
+		return nil, cmp.Or(err, errors.New("we need to know which repository to use, with --repo (THYRA_REPO)"))
 	}
 
 	src := &source.Source{

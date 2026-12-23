@@ -4,34 +4,31 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/cosi-project/runtime/pkg/state"
-	"github.com/dustin/go-humanize"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	talosHW "github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 	"github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 )
 
-// FromTalos reads a report from a Talos machine's API (SMBIOS, PCI devices, disks, links,
-// Secure Boot). A device's driver is the one Talos's own kernel bound, so a device whose
-// driver only an extension brings has none here. What it can't read is left out, with a note.
-func FromTalos(ctx context.Context, st state.State, name string) (*Report, error) {
-	r := New(name)
-	r.Collected = Collected{At: time.Now().UTC(), OS: "Talos", Root: true}
-	r.System.Arch = "amd64"
+// FromTalos reads a machine's hardware from its Talos API. A device's driver is the one
+// Talos's own kernel bound, so a device whose driver only an extension brings has none here.
+// Without its disks and links that's an error. Anything else it can't read is left out, with
+// a note.
+func FromTalos(ctx context.Context, st state.State) (*Report, error) {
+	r := &Report{}
+
+	note := func(format string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(format, a...)) }
 
 	if si, err := safe.StateGetByID[*talosHW.SystemInformation](ctx, st, talosHW.SystemInformationID); err == nil {
 		s := si.TypedSpec()
-		r.System.Manufacturer, r.System.Product, r.System.Version = s.Manufacturer, s.ProductName, s.Version
-		r.System.Serial, r.System.UUID, r.System.SKU, r.System.BIOS.Version = s.SerialNumber, s.UUID, s.SKUNumber, s.BIOSVersion
+		r.System = System{UUID: s.UUID, Manufacturer: s.Manufacturer, Product: s.ProductName, BIOSVersion: s.BIOSVersion}
 	} else {
-		addNote(r, "system information: %v", err)
+		note("system information: %v", err)
 	}
 
 	if cpus, err := safe.StateListAll[*talosHW.Processor](ctx, st); err == nil {
@@ -41,50 +38,40 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 				continue // an empty socket
 			}
 
-			r.CPU.Sockets++
-			r.CPU.Model, r.CPU.Cores, r.CPU.Threads = s.ProductName, r.CPU.Cores+int(s.CoreCount), r.CPU.Threads+int(s.ThreadCount)
-			r.CPU.Vendor = cpuVendor(s.Manufacturer + " " + s.ProductName)
+			r.CPU = CPU{
+				Vendor: cpuVendor(s.Manufacturer + " " + s.ProductName), Model: s.ProductName,
+				Cores: r.CPU.Cores + int(s.CoreCount), Threads: r.CPU.Threads + int(s.ThreadCount),
+			}
 		}
 	} else {
-		addNote(r, "processors: %v", err)
+		note("processors: %v", err)
 	}
 
 	if mods, err := safe.StateListAll[*talosHW.MemoryModule](ctx, st); err == nil {
 		for m := range mods.All() {
-			s := m.TypedSpec()
-			if s.Size == 0 {
-				continue
+			if size := m.TypedSpec().Size; size > 0 {
+				r.Memory += uint64(size) << 20
+				r.Modules++
 			}
-
-			r.Memory.Bytes += uint64(s.Size) << 20
-			r.Memory.Modules = append(r.Memory.Modules, Module{
-				Locator: s.DeviceLocator, Size: humanize.IBytes(uint64(s.Size) << 20),
-				Manufacturer: s.Manufacturer, PartNumber: s.ProductName, Serial: s.SerialNumber,
-			})
-		}
-
-		if r.Memory.Bytes > 0 {
-			r.Memory.Total = humanize.IBytes(r.Memory.Bytes)
 		}
 	} else {
-		addNote(r, "memory: %v", err)
+		note("memory: %v", err)
 	}
 
 	if sec, err := safe.StateGetByID[*runtime.SecurityState](ctx, st, runtime.SecurityStateID); err == nil {
-		on := sec.TypedSpec().SecureBoot
-		r.Firmware = Firmware{Boot: "uefi", SecureBoot: &on}
+		r.SecureBoot = new(sec.TypedSpec().SecureBoot)
 	}
 
 	if pci, err := safe.StateListAll[*talosHW.PCIDevice](ctx, st); err == nil {
 		for p := range pci.All() {
 			s := p.TypedSpec()
 			r.PCI = append(r.PCI, PCI{
-				Address: p.Metadata().ID(), Class: s.Class, Subclass: s.Subclass, ClassID: s.ClassID,
-				VendorID: s.VendorID, ProductID: s.ProductID, Vendor: s.Vendor, Product: s.Product, Driver: s.Driver,
+				Address: p.Metadata().ID(), ClassID: s.ClassID, VendorID: s.VendorID, ProductID: s.ProductID,
+				Vendor: s.Vendor, Product: s.Product, Driver: s.Driver,
 			})
 		}
 	} else {
-		addNote(r, "PCI devices: %v", err)
+		note("PCI devices: %v", err)
 	}
 
 	disks, err := safe.StateListAll[*block.Disk](ctx, st)
@@ -94,7 +81,7 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 
 	on, err := diskContents(ctx, st)
 	if err != nil {
-		addNote(r, "what is on its disks: %v", err)
+		note("what is on its disks: %v", err)
 	}
 
 	for d := range disks.All() {
@@ -123,10 +110,7 @@ func FromTalos(ctx context.Context, st state.State, name string) (*Report, error
 		}
 
 		r.Links = append(r.Links, Link{
-			Name: l.Metadata().ID(), Type: "ether", HardwareAddr: s.HardwareAddr.String(), PermanentAddr: s.PermanentAddr.String(),
-			MTU: s.MTU, OperationalState: s.OperationalState.String(), BusPath: s.BusPath, PCIID: s.PCIID,
-			Driver: s.Driver, DriverVersion: s.DriverVersion, FirmwareVersion: s.FirmwareVersion,
-			VendorID: s.VendorID, ProductID: s.ProductID, Vendor: s.Vendor, Product: s.Product,
+			Name: l.Metadata().ID(), PermanentAddr: s.PermanentAddr.String(), BusPath: s.BusPath, Driver: s.Driver,
 			LinkState: s.LinkState, SpeedMegabits: int64(s.SpeedMegabits),
 		})
 	}
@@ -228,25 +212,4 @@ func cpuVendor(s string) string {
 	}
 
 	return ""
-}
-
-func addNote(r *Report, format string, a ...any) {
-	r.Notes = append(r.Notes, fmt.Sprintf(format, a...))
-}
-
-// Speed is a link's speed when it has a carrier: 10G, 2.5G, 100M; else "".
-func (l Link) Speed() string {
-	m := l.SpeedMegabits
-	if !l.LinkState || m <= 0 || m == math.MaxUint32 { // the kernel's "unknown", as VMs have it
-		return ""
-	}
-
-	switch {
-	case m >= 1000 && m%1000 == 0:
-		return fmt.Sprintf("%dG", m/1000)
-	case m > 1000:
-		return fmt.Sprintf("%.1fG", float64(m)/1000)
-	}
-
-	return fmt.Sprintf("%dM", m)
 }

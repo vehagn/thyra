@@ -3,6 +3,8 @@ package rollout
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -55,10 +57,41 @@ func TestBootstrapUnreachable(t *testing.T) {
 		t.Fatalf("bootstrapped with a control plane unaccounted for: %v %v", err, *events)
 	}
 
-	b.AllowUnreachable = true
+	inv.Machines = inv.Machines[1:]
 
 	if name, err := b.Bootstrap(context.Background(), inv); err != nil || name != "node-2" {
 		t.Fatalf("bootstrap: %q %v", name, err)
+	}
+}
+
+// With a snapshot, etcd starts with that. A machine that isn't ready yet gets all of it again.
+func TestBootstrapFromSnapshot(t *testing.T) {
+	f, inv, events := bootstrapFixture()
+	f.live["192.0.2.11"] = nil
+	f.live["192.0.2.12"] = nil
+	f.refuse = 2
+
+	file := filepath.Join(t.TempDir(), "etcd.snapshot")
+	if err := os.WriteFile(file, []byte("yesterday"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &Bootstrapper{Machines: f, Snapshot: file, Interval: time.Millisecond}
+
+	if on, err := b.Running(context.Background(), inv); on != "" || err != nil {
+		t.Fatalf("running on %q before the start: %v", on, err)
+	}
+
+	if name, err := b.Bootstrap(context.Background(), inv); err != nil || name != "node-1" {
+		t.Fatalf("bootstrap: %q %v", name, err)
+	}
+
+	if !slices.Equal(*events, []string{"bootstrap 192.0.2.11 from yesterday"}) {
+		t.Fatalf("events %v", *events)
+	}
+
+	if on, err := b.Running(context.Background(), inv); on != "node-1" || err != nil {
+		t.Fatalf("running on %q after the start: %v", on, err)
 	}
 }
 

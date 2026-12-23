@@ -95,8 +95,7 @@ func askAdvancedMachines(p *prompter, w *workspace.Workspace, o *bootstrapOption
 
 		if how == "selector" {
 			hintf("The disk it matches will be wiped, so make sure it doesn't match the boot medium or a data disk")
-			hintf(`E.g. disk.transport == "nvme" && disk.size < 300u * GB. You can list a machine's disks with %s`,
-				code("thyra hardware report"))
+			hintf(`E.g. disk.transport == "nvme" && disk.size < 300u * GB`)
 
 			if o.installDisk, err = p.askValid("Which disk selector?", o.installDisk, checkDiskSelector); err != nil {
 				return err

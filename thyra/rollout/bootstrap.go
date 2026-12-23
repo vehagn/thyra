@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -20,13 +21,13 @@ var ErrAlreadyBootstrapped = errors.New("etcd has already been started")
 // Bootstrapper starts etcd, once, on the first control plane in machines/ (by file name).
 //
 // Bootstrapping twice starts a second etcd cluster, so it is careful: every control plane
-// that answers is asked for etcd members first, and one that doesn't answer stops it,
-// unless AllowUnreachable says those machines are known not to be installed yet. Talos
+// that answers is asked for etcd members first, and one that doesn't answer stops it. Talos
 // itself refuses on a machine whose etcd data directory isn't empty.
 type Bootstrapper struct {
-	Machines         Machines
-	AllowUnreachable bool
-	Log              *slog.Logger
+	Machines Machines
+	// Snapshot is a file from Snapshotter. With one, etcd starts with what is in there.
+	Snapshot string
+	Log      *slog.Logger
 	// Interval and Timeout pace the wait for the first member. Default 5s and 10m.
 	Interval, Timeout time.Duration
 	// Wait is how long control planes that don't answer are asked again before
@@ -44,7 +45,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	)
 
 	// A machine that was just installed reboots, and is away for a minute or so:
-	// asking again beats telling the operator to pass --allow-unreachable.
+	// so ask again for a while.
 	for {
 		var (
 			retry bool
@@ -55,11 +56,11 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			return "", err
 		}
 
-		if len(unreachable) == 0 || b.AllowUnreachable || !retry || !time.Now().Before(patience) {
+		if len(unreachable) == 0 || !retry || !time.Now().Before(patience) {
 			break
 		}
 
-		b.log().Info("waiting for control planes to answer (if they aren't installed yet: thyra etcd bootstrap --allow-unreachable)",
+		b.log().Info("waiting for control planes to answer",
 			"machines", strings.Join(unreachable, ", "), "until", patience.Format(time.TimeOnly))
 
 		if err := sleep(ctx, b.interval()); err != nil {
@@ -70,14 +71,14 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	switch {
 	case first == nil:
 		return "", fmt.Errorf("no control plane answers (%s)", strings.Join(unreachable, ", "))
-	case len(unreachable) > 0 && !b.AllowUnreachable:
-		dont, they := "don't", "they aren't"
+	case len(unreachable) > 0:
+		dont, them := "don't", "them"
 		if len(unreachable) == 1 {
-			dont, they = "doesn't", "it isn't"
+			dont, them = "doesn't", "it"
 		}
 
-		return "", fmt.Errorf("%s %s answer, and may run etcd already. If %s installed yet: thyra etcd bootstrap --allow-unreachable",
-			strings.Join(unreachable, ", "), dont, they)
+		return "", fmt.Errorf("%s %s answer, and may have an etcd already. Turn %s on, or take %s out of machines/ and commit that, and run this again",
+			strings.Join(unreachable, ", "), dont, them, them)
 	}
 
 	node, err := b.Machines.Node(ctx, first.Address)
@@ -91,7 +92,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 	deadline := time.Now().Add(b.timeout())
 
 	for {
-		err := node.Bootstrap(ctx)
+		err := b.start(ctx, node)
 
 		switch {
 		case err == nil:
@@ -113,6 +114,36 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			return "", err
 		}
 	}
+}
+
+// start starts etcd on node, new or from the snapshot.
+func (b *Bootstrapper) start(ctx context.Context, node Node) error {
+	if b.Snapshot == "" {
+		return node.Bootstrap(ctx)
+	}
+
+	f, err := os.Open(b.Snapshot)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	return node.Restore(ctx, f)
+}
+
+// Running is the control plane that says etcd has been started, or "" if none that answers does.
+func (b *Bootstrapper) Running(ctx context.Context, inv *render.Inventory) (string, error) {
+	for _, m := range inv.Machines {
+		if m.Role != render.RoleControlPlane || m.Address == "" {
+			continue
+		}
+
+		if members, err := b.members(ctx, m); err == nil && len(members) > 0 {
+			return m.Name, nil
+		}
+	}
+
+	return "", ctx.Err()
 }
 
 // survey asks every control plane for its etcd members. It returns the first one that

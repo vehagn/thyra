@@ -57,7 +57,7 @@ flowchart TD
   haskeys{No keys in .thyra/ for the<br/>machines in git? e.g. a clone}
   haskeys -- "they are here" --> ctx
   haskeys -- "none" --> newk[/Make new keys? y/N<br/>we could not reach those machines with them/]
-  newk -- no --> errkeys[[stopped: copy .thyra/ here from the<br/>other computer, or from a backup]]
+  newk -- no --> errkeys[[stopped: copy .thyra/ here from the<br/>other computer, or thyra restore a backup]]
   newk -- yes --> ctx
 
   ctx{.thyra/context.yaml?}

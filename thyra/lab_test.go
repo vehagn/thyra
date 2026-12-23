@@ -92,7 +92,7 @@ type lab struct {
 func h5Disks(t *testing.T) []hardware.Disk {
 	t.Helper()
 
-	rep, err := hardware.FromTalos(context.Background(), h5(t), "h5")
+	rep, err := hardware.FromTalos(context.Background(), h5(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -438,7 +438,7 @@ func (l *lab) look(_ context.Context, keys *secrets.Bundle, name, address string
 		return nil, err
 	}
 
-	rep, err := hardware.FromTalos(context.Background(), h5(l.t), name)
+	rep, err := hardware.FromTalos(context.Background(), h5(l.t))
 	if err != nil {
 		return nil, err
 	}

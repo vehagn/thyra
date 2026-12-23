@@ -41,9 +41,10 @@ export KUBECONFIG=$PWD/.thyra/kubeconfig
 kubectl get nodes
 ```
 
-**Make a backup of `.thyra/`.** It holds the cluster's keys, and git ignores it. Without them you
-can't manage the machines any more, only wipe them. This also means that a fresh clone of the
-repository can't do much until you've copied `.thyra/` there.
+**Make a backup with `thyra backup`.** `.thyra/` holds the cluster's keys, and git ignores it. Without
+them you can't manage the machines any more, only wipe them. The backup is one encrypted file, with
+the keys and all that Kubernetes knows. `thyra restore` puts the keys back in a fresh clone of the
+repository, which can't do much without them.
 
 [Starting a cluster](docs/bootstrap.md) has every step and flag, and
 [docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has all the questions as decision trees.
@@ -77,7 +78,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | install a machine again, or put another one in its place | `thyra node replace node-2` |
 | take a machine out for good | `thyra node remove node-3` |
 | use `kubectl` or `talosctl` | `thyra kubeconfig` or `thyra talosconfig`, which last for 12 hours |
-| keep a copy of what Kubernetes knows | `thyra etcd snapshot`, and copy the file somewhere else |
+| make a backup of the keys and of what Kubernetes knows | `thyra backup`, and copy the file somewhere else |
 | add a system extension | `thyra talos extensions add i915`, commit, and `thyra sync` |
 | upgrade Talos or Kubernetes | nothing here: that's [tuppr](docs/changes.md#upgrades)'s job |
 
@@ -89,12 +90,13 @@ about that in [Changing a running cluster](docs/changes.md).
 | | |
 |---|---|
 | [Starting a cluster](docs/bootstrap.md) | what bootstrap does, every flag, what's in the repository, Cilium and Flux, starting over |
-| [Changing a running cluster](docs/changes.md) | status, plan, and sync, health gates, upgrades, etcd snapshots, rendering |
-| [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines, and checking hardware |
+| [Changing a running cluster](docs/changes.md) | status, plan, and sync, health gates, upgrades, etcd, rendering |
+| [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines, and hardware watchdogs |
+| [Backups](docs/backup.md) | the keys and etcd in one file, and how to get a cluster back from it |
 | [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, partitions |
 | [Talos images](docs/images.md) | HeimdallOS or Talos Linux, installers, system extensions, a registry cache |
 | [Secure Boot](docs/secure-boot.md) | with keys of your own |
-| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and enrolling machines by hand |
+| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and running `thyra serve` |
 | [Security](docs/security.md) | the keys, the certificates, and what Thyra doesn't protect against |
 | [Working on Thyra](docs/developing.md) | the code, the test lab, and releases |
 

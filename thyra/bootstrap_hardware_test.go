@@ -106,7 +106,7 @@ func h5(t *testing.T) state.State {
 }
 
 func TestFromTalosHints(t *testing.T) {
-	rep, err := hardware.FromTalos(context.Background(), h5(t), "hilbert")
+	rep, err := hardware.FromTalos(context.Background(), h5(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 func h5Hardware(t *testing.T) *machineHardware {
 	t.Helper()
 
-	rep, err := hardware.FromTalos(context.Background(), h5(t), "h5")
+	rep, err := hardware.FromTalos(context.Background(), h5(t))
 	if err != nil {
 		t.Fatal(err)
 	}

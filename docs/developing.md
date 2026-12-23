@@ -11,7 +11,7 @@ thyra/                Thyra (Go): the CLI and the server
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/
-  hardware/           thyra hardware: a machine's hardware from a live Linux, checked against the selectors
+  hardware/           a machine's hardware from its Talos API, and which disks its selectors match
   source/             fetching git
   plan/               what a commit would change
   gates/              health gates
@@ -99,7 +99,7 @@ network and the VMs (`--skip-injecting-config`), and every config comes from Thy
 Thyra serves HTTPS with a certificate from a private CA that `just lab up` makes for the lab
 (`build/lab/tls/`). The VMs trust it the way nodes do with `THYRA_TLS=files`: a
 `talos.config.early` kernel argument carries a `TrustedRootsConfig` with the CA, which
-Talos loads before it fetches `talos.config`. The CLI and the scenarios trust it through
+Talos loads before it fetches `talos.config`. The scenarios trust it through
 `THYRA_CA_CERT`. `LAB_TLS=off` runs the lab over plain HTTP instead.
 
 The scenarios run in order, each building on the one before:
@@ -107,8 +107,8 @@ The scenarios run in order, each building on the one before:
 | Scenario | What it checks |
 |---|---|
 | `token` | Thyra serves an approved config only for the right token, and only once |
-| `enrol` | the VMs show up as pending. After a Machine each, `thyra render` and `thyra approve`, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the boot medium and data disks alone |
-| `bootstrap` | `thyra etcd bootstrap` starts etcd on lab-01, and a second run leaves it alone. `talosctl health` passes and etcd has one member per VM |
+| `enrol` | the VMs show up as pending. With a Machine and a rendered config, which the test hands to Thyra as bootstrap does, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the boot medium and data disks alone |
+| `bootstrap` | etcd starts on lab-01. `talosctl health` passes and etcd has one member per VM |
 | `sync` | a change that isn't committed leaves the plan alone. The commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
 | `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
 | `upgrade` | a second schematic at the same Talos version plans an upgrade (a reinstall) everywhere. `thyra sync` drains, reinstalls and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
@@ -142,8 +142,10 @@ address for the Kubernetes API. A pod in place of a VM joins both networks throu
 to answer there, while the pods on all machines still reach each other, the Kubernetes API, and
 what is outside the cluster. Then `thyra node replace --reboot` installs the third machine again,
 which must come back with the settings it had and what was on its second disk, and
-`thyra node remove` takes it out. In the end that one comes back with an old install on another
-disk, and Thyra must say that it stopped. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
+`thyra node remove` takes it out. That one comes back with an old install on another disk, and
+Thyra must say that it stopped. In the end every machine is wiped, and a new clone of the repository
+and a `thyra backup` must be enough to get the cluster back, with what Kubernetes knew at the time
+of the backup and nothing later. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI runs it next to the
 lab: once on Talos Linux with three control planes, Flannel and DHCP, and with partitions and
 these networks from the start, and once on HeimdallOS with one control plane and two workers,

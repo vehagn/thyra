@@ -98,6 +98,8 @@ func (n *fakeNode) EtcdMembers(context.Context) ([]string, error) { return nil, 
 
 func (n *fakeNode) Bootstrap(context.Context) error { return errors.New("no bootstrap here") }
 
+func (n *fakeNode) Restore(context.Context, io.Reader) error { return errors.New("no restore here") }
+
 func (n *fakeNode) Close() error { return nil }
 
 type passGates struct{}
@@ -185,7 +187,7 @@ func TestServeWithSecrets(t *testing.T) {
 	planner, store, held, log := w.planner, w.store, w.secrets, w.log
 
 	s := &Server{store: store, adminTokenSHA256: HashToken(testAdminToken),
-		defaultTTL: 2 * time.Hour, maxTTL: 6 * time.Hour, log: log}
+		log: log}
 
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
@@ -263,12 +265,12 @@ func TestServeWithSecrets(t *testing.T) {
 		t.Fatalf("re-enrol was approved: %+v", m)
 	}
 
-	// Forgotten, it is approved again.
-	store.Forget(uuid2)
+	// Thyra started again doesn't know it, and hands it its config.
+	w.store = NewStore(16)
 	refresh(w)
 
-	if m, _ := store.Get(uuid2); m.State != StateApproved {
-		t.Fatalf("not approved after forget: %+v", m)
+	if m, _ := w.store.Get(uuid2); m.State != StateApproved {
+		t.Fatalf("not approved after a restart: %+v", m)
 	}
 }
 

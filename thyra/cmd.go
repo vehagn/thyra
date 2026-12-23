@@ -86,16 +86,6 @@ func aboutMachines(c *cobra.Command) *cobra.Command {
 	return c
 }
 
-// byHand leaves commands out of the help: other commands do what they do, and they are for scripts
-// and for when something is wrong.
-func byHand(cmds ...*cobra.Command) []*cobra.Command {
-	for _, c := range cmds {
-		c.Hidden = true
-	}
-
-	return cmds
-}
-
 // elsewhere are the flags for a cluster repository that isn't the current folder. They would take
 // up half of every command's help.
 var elsewhere = []string{"repo", "branch", "path", "dir", "state-dir", "secrets", "talosconfig", "kubeconfig", "registry-auth", "url", "token", "ca-cert"}
@@ -135,7 +125,7 @@ func in(id string, cmds ...*cobra.Command) []*cobra.Command {
 // bootstrap find their own, and the rest need none.
 var noWorkspace = map[string]bool{
 	"thyra": true, "help": true, "version": true, "completion": true, "man": true,
-	"__complete": true, "__completeNoDesc": true, "init": true, "bootstrap": true,
+	"__complete": true, "__completeNoDesc": true, "init": true, "bootstrap": true, "restore": true,
 }
 
 // newRoot is thyra's command tree. Before a command runs, the workspace's settings
@@ -150,7 +140,7 @@ func newRoot() *cobra.Command {
 and keeps the machines in line with what you commit there.
 
 Run it in your cluster repository, which is the folder with .thyra/. That has the cluster's keys,
-and git ignores it, so make sure to keep a backup.`,
+and git ignores it, so make sure to keep a backup (thyra backup).`,
 		Example: `# A cluster from scratch, in a new or existing git repository
 thyra init my-cluster
 thyra bootstrap my-cluster
@@ -184,7 +174,7 @@ thyra node add node-4`,
 	root.AddGroup(
 		&cobra.Group{ID: "start", Title: "Start a cluster"},
 		&cobra.Group{ID: "run", Title: "Run it"},
-		&cobra.Group{ID: "talos", Title: "Images and hardware"},
+		&cobra.Group{ID: "talos", Title: "Images"},
 		&cobra.Group{ID: "thyra", Title: "Thyra itself"},
 	)
 
@@ -193,9 +183,6 @@ thyra node add node-4`,
 
 	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from scratch", cmdBootstrap)
 	bootstrap.Long = strings.TrimSpace(bootstrapUsage[strings.Index(bootstrapUsage, "\n"):])
-
-	machines := leaf("machines", "List the machines the server has seen", cmdMachines)
-	machines.Aliases = []string{"ls"}
 
 	reset := leaf("reset", "Start over in this repository, with the old files moved aside", cmdReset)
 	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
@@ -208,9 +195,10 @@ thyra node add node-4`,
 		nodeGroup(),
 		leaf("kubeconfig", "Get access to Kubernetes, for kubectl", cmdKubeConfig),
 		leaf("talosconfig", "Get access to the machines, for talosctl", cmdTalosConfig),
+		long(leaf("backup [file or folder]", "Save the cluster's keys and etcd in one encrypted file", cmdBackup), backupUsage),
+		long(leaf("restore <file>", "Get the cluster's keys back from a backup", cmdRestore), restoreUsage),
 		group("etcd", "Save a snapshot of etcd, which has all that Kubernetes knows",
 			leaf("snapshot", "Save an etcd snapshot", cmdEtcdSnapshot),
-			byHand(leaf("bootstrap", "By hand: start etcd on the first control plane, once", cmdEtcdBootstrap))[0],
 		),
 	)...)
 	root.AddCommand(in("talos",
@@ -230,26 +218,12 @@ thyra node add node-4`,
 			leaf("bundle <folder>", "Make a folder that runs it on another host, e.g. a NAS", cmdZotBundle),
 			leaf("cluster", "Run it in the cluster, with Flux or helm", cmdZotCluster),
 		),
-		hardwareGroup(),
 		aboutMachines(leaf("render <machine>...", "Render and check machine configs", cmdRender)),
 	)...)
 	root.AddCommand(in("thyra",
 		leaf("ca [name or IP...]", "Make a private CA, once, and Thyra's certificate", cmdCA),
 		leaf("serve", "Run Thyra here until you stop it, for machines that install unattended", serve),
 		leaf("version", "Show Thyra's version, and the Talos version it knows", cmdVersion),
-	)...)
-	root.AddCommand(byHand(
-		machines,
-		leaf("approve <uuid>", "By hand: hand out one config", cmdApprove),
-		leaf("revoke <uuid>", "By hand: drop a config handed out", func(args []string) error {
-			return cmdUUID("revoke", "DELETE", "/config", args)
-		}),
-		leaf("forget <uuid>", "By hand: forget a machine", func(args []string) error {
-			return cmdUUID("forget", "DELETE", "", args)
-		}),
-		group("cluster", "The cluster, for scripts",
-			leaf("env", "The cluster's variables, as shell assignments", cmdClusterEnv),
-		),
 	)...)
 
 	root.SetHelpCommandGroupID("thyra")
@@ -258,21 +232,6 @@ thyra node add node-4`,
 	root.SilenceErrors, root.SilenceUsage = true, true
 
 	return root
-}
-
-// hardwareGroup is thyra hardware: what a machine is, read from any Linux it boots, and
-// whether the cluster's config fits it.
-func hardwareGroup() *cobra.Command {
-	report := leaf("report", "On the machine, from any live Linux: its hardware, for its Talos config", cmdHardwareReport)
-	report.Long = strings.TrimSpace(hardwareReportUsage[strings.Index(hardwareReportUsage, "\n"):])
-
-	check := leaf("check <report>...", "Run the cluster's selectors (install disk, links, volumes) against reports", cmdHardwareCheck)
-	check.Long = strings.TrimSpace(hardwareCheckUsage[strings.Index(hardwareCheckUsage, "\n"):])
-
-	g := group("hardware", "A machine's hardware: read it from a live Linux, check the config fits", report, check)
-	g.Aliases = []string{"hw"}
-
-	return g
 }
 
 func extensionsGroup() *cobra.Command {
@@ -321,7 +280,6 @@ func nodeGroup() *cobra.Command {
 		list, add, replace, remove, address, reset,
 		leaf("iso <name>", "Build a machine's boot ISO", cmdNodeISO),
 		flash,
-		byHand(leaf("token <name>", "By hand: print the sha256 of a machine's enrolment token", cmdNodeToken))[0],
 	)
 }
 

@@ -7,7 +7,8 @@
 # The networks for VMs follow (thyra bootstrap --advanced), with Multus and a pod in place of a
 # VM, and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
 # installed again (thyra node replace), and leaves for good (thyra node remove). In the end
-# it comes back with an old install on another disk.
+# it comes back with an old install on another disk. Lastly, every machine is wiped, and the cluster
+# comes back from a backup (thyra backup and restore), in a new clone of its repository.
 #
 # Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
 # nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -138,6 +139,8 @@ reply() {
     # Only once, since it asks again when the machine doesn't answer there.
     "Which address should node-1 have? "*) answer=$mistake mistake="" ;;
     "Keep these settings"* | "Commit message"* | "Which address should "* | "Which gateway?"* | "Which DNS servers?"*) ;;
+    # What a snapshot is restored on has been wiped, so that is the default.
+    *"Was it wiped?"*"[Y/n]"*) ;;
     "Push "* | "Wipe it?"* | "Wipe them?"* | *" Wipe it as well, "*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.
@@ -783,6 +786,36 @@ until_it stopped "stopped, since there's an old install on one of its disks"
 printf '\003' >&"$keyboard" # Ctrl-C
 wait_for "thyra node add has stopped" 60 is_over stopped
 vm "$spare" poweroff
+
+step "17. All is lost but git and a backup: thyra restore, and thyra bootstrap --restore-etcd"
+backup="$WALK_DIR/backup.age" passphrase="only for the walkthrough"
+kubectl create configmap before-the-backup
+run backup "$backup" <<< "$passphrase"
+kubectl create configmap after-the-backup
+for n in $(seq -f 'node-%g' "$first" -1 1); do
+  lab_sudo cp "$firmware.new" "$vms/$(vm_name "$(address "$n")")-flash1.img" # see step 13
+  run node reset "$n" --graceful=false --reboot --yes
+done
+[ "$own_installer" != true ] || run zot down
+
+# Another computer has nothing but a clone: no keys, ISOs, or images.
+git clone -q "$WALK_DIR/remote.git" "$WALK_DIR/clone"
+repo="$WALK_DIR/clone" machines="$WALK_DIR/clone/machineconfig/machines"
+git -C "$repo" config user.name "Walkthrough" && git -C "$repo" config user.email walkthrough@example.com
+run restore "$backup" <<< "$passphrase"
+snapshot=$(cd "$repo" && echo .thyra/snapshots/*.snapshot)
+start restored bootstrap --restore-etcd "$snapshot" --timeout 40m
+finish restored
+said restored "with what Kubernetes knew when the snapshot was made"
+export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
+in_cluster "$first"
+kubectl get configmap before-the-backup
+! kubectl get configmap after-the-backup 2> /dev/null || die "that's not etcd from the backup"
+kubectl -n kube-system rollout status daemonset/photos --timeout=5m
+for a in $(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done); do booted "$a"; done
+if run bootstrap --restore-etcd "$snapshot" --yes > "$WALK_DIR/restored-again.log" 2>&1; then die "it restored etcd over one that runs"; fi
+[[ "$(unwrapped restored-again)" == *"tcd still runs on node-1"* ]] || { cat "$WALK_DIR/restored-again.log"; die "the refusal didn't say why"; }
+note "the cluster is back as it was at the backup"
 
 step "Done"
 wait_for "the pods still reach each other, a Service, and this machine" 120 reach

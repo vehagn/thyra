@@ -37,8 +37,6 @@ func newTestEnv(t *testing.T, wrap ...func(http.Handler) http.Handler) *testEnv 
 		store:            e.store,
 		adminTokenSHA256: HashToken(testAdminToken),
 		maxConfigBytes:   1 << 20,
-		defaultTTL:       time.Hour,
-		maxTTL:           2 * time.Hour,
 		log:              slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 
@@ -159,27 +157,12 @@ func TestWrongTokenGetsNothing(t *testing.T) {
 func TestApprovalExpires(t *testing.T) {
 	e := newTestEnv(t)
 
-	e.admin("PUT", approvePath(testUUID, testNodeToken)+"&ttl=10m", testAdminToken, "machine: {}\n")
+	e.admin("PUT", approvePath(testUUID, testNodeToken), testAdminToken, "machine: {}\n")
 
-	e.now = e.now.Add(11 * time.Minute)
+	e.now = e.now.Add(approvalTTL + time.Minute)
 
 	if code, _ := e.fetch(testUUID, testNodeToken); code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d after expiry, want 503", code)
-	}
-}
-
-func TestTTLIsCapped(t *testing.T) {
-	e := newTestEnv(t)
-
-	_, body := e.admin("PUT", approvePath(testUUID, testNodeToken)+"&ttl=100h", testAdminToken, "x")
-
-	var m Machine
-	if err := json.Unmarshal([]byte(body), &m); err != nil {
-		t.Fatal(err)
-	}
-
-	if got := m.ApprovedUntil.Sub(e.now); got != 2*time.Hour {
-		t.Fatalf("ttl %s, want capped at 2h", got)
 	}
 }
 
@@ -189,8 +172,6 @@ func TestAdminNeedsToken(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{"GET", "/v1/machines"},
 		{"PUT", approvePath(testUUID, testNodeToken)},
-		{"DELETE", "/v1/machines/" + testUUID + "/config"},
-		{"DELETE", "/v1/machines/" + testUUID},
 	} {
 		if code, _ := e.admin(tc.method, tc.path, "wrong", "x"); code != http.StatusUnauthorized {
 			t.Errorf("%s %s: got %d, want 401", tc.method, tc.path, code)
@@ -203,20 +184,6 @@ func TestApproveNeedsTokenHash(t *testing.T) {
 
 	if code, _ := e.admin("PUT", "/v1/machines/"+testUUID+"/config", testAdminToken, "x"); code != http.StatusBadRequest {
 		t.Fatalf("got %d, want 400", code)
-	}
-}
-
-func TestRevoke(t *testing.T) {
-	e := newTestEnv(t)
-
-	e.admin("PUT", approvePath(testUUID, testNodeToken), testAdminToken, "x")
-
-	if code, _ := e.admin("DELETE", "/v1/machines/"+testUUID+"/config", testAdminToken, ""); code != http.StatusOK {
-		t.Fatalf("revoke: %d", code)
-	}
-
-	if code, _ := e.fetch(testUUID, testNodeToken); code != http.StatusServiceUnavailable {
-		t.Fatalf("got %d after revoke, want 503", code)
 	}
 }
 

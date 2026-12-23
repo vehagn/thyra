@@ -76,7 +76,7 @@ func Volumes(cfg config.Config) []Volume {
 // these disks: each on the first disk that its selector picks and that has the room, unless
 // it's on another disk already. boot is what Talos's own partitions take beside its data.
 func PlaceVolumes(cfg config.Config, disks []Disk, install string, boot uint64) ([]Volume, error) {
-	c, free := &checker{r: &Report{Disks: disks}}, map[string]uint64{}
+	free := map[string]uint64{}
 
 	for _, d := range disks {
 		free[d.ID] = d.Free
@@ -103,7 +103,7 @@ func PlaceVolumes(cfg config.Config, disks []Disk, install string, boot uint64) 
 	on := install
 
 	if sel, ok := own.Provisioning().DiskSelector().Get(); ok && !sel.IsZero() {
-		matched, err := c.matchDisks(sel, install)
+		matched, err := matchDisks(disks, sel, install)
 		if err != nil {
 			return nil, err
 		}
@@ -133,7 +133,7 @@ func PlaceVolumes(cfg config.Config, disks []Disk, install string, boot uint64) 
 			continue
 		}
 
-		matched, err := c.matchDisks(sel, install)
+		matched, err := matchDisks(disks, sel, install)
 		if err != nil {
 			return nil, err
 		}

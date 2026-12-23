@@ -12,12 +12,12 @@ talos.config=https://thyra.example.com:8443/v1/config?uuid=${uuid}&serial=${seri
 
 Talos fills in the variables. The serial number and MAC are only shown, for you to
 compare with the machine in front of you. A machine without a serial number (most
-VMs) makes Talos wait 90 seconds for one before each ask; `thyra machines` says so, and
-`spec.enrolment.serial: false` in the Cluster builds ISOs that don't ask for it.
+VMs) makes Talos wait 90 seconds for one before each ask. `spec.enrolment.serial: false` in the
+Cluster builds ISOs that don't ask for it.
 
 Another one, `talos.events.sink=thyra.example.com:8443`, has Talos tell Thyra what it does
 while it boots. A machine that has Talos on a disk already stops before it asks for
-anything, and this way `thyra bootstrap` and `thyra machines` can say so.
+anything, and this way `thyra bootstrap` can say so.
 
 ```mermaid
 sequenceDiagram
@@ -29,8 +29,8 @@ sequenceDiagram
 
   N->>T: GET /v1/config?uuid, serial, mac, token
   T-->>N: 503 (pending), so Talos backs off and asks again
-  T->>Y: thyra machines: pending, with serial, MAC and address
-  Y->>G: add the machine with its tokenSha256 (a commit)
+  T->>Y: thyra bootstrap found it, with serial, MAC and address
+  Y->>G: its Machine, with the token's sha256 (bootstrap writes and commits it)
   T->>G: read the checkout's head
   T->>T: render its config with the bundle it holds, approve it
   N->>T: GET /v1/config (next try)
@@ -45,9 +45,8 @@ with the bundle.*
 
 Note that Thyra serves a config once. A machine that asks again after it enrolled is
 never approved by itself, since that is either a reinstall or another machine with the
-same uuid, and a human should look first. With a `thyra serve` that holds no bundle,
-you can still render and push a single config by hand with `thyra approve`, held in
-memory for up to 2 hours.
+same uuid, and a human should look first. `thyra node replace` is how you reinstall one. With
+`thyra serve`, start it again: it only remembers who asked while it runs.
 
 A few Talos 1.14.7 behaviours, read from its source, shape this:
 
@@ -79,8 +78,9 @@ installed, so a bootstrap that was interrupted can continue from there. A machin
 off and on asks for a config again, and bootstrap gives it the one it should have by then.
 
 `thyra node add` and `thyra node replace` do the same. A machine that you add by hand, with
-a `Machine` and `thyra serve`, gets its real config when it first asks: check its selector
-with `thyra hardware check` before.
+a `Machine` and `thyra serve`, gets its real config when it first asks, and installs on the
+first disk that its selector matches. Nobody looks at its disks before that, so we recommend
+`thyra node add`.
 
 ## The boot medium
 
@@ -88,12 +88,11 @@ Each machine's boot medium (a USB stick, an SD card, an eMMC) holds an ISO built
 machine: our schematic plus the kernel argument from [Enrolment](#enrolment).
 
 ```
-thyra node token node-1          # once: prints the tokenSha256 for its Machine
 thyra node iso node-1            # .thyra/iso/node-1-<version>.iso, built here with the imager
 thyra node flash node-1          # pick the medium, write it and read it back (or: node-1 disk4)
 ```
 
-`thyra bootstrap` does all three for the machines it waits for. `node-1` stands for any
+`thyra bootstrap` builds the ISOs of the machines it waits for. `node-1` stands for any
 machine name; Thyra knows nothing about the hardware.
 
 The ISO is built on your laptop with the Talos imager rather than by Image Factory, so the
@@ -179,8 +178,8 @@ is the machine's own when nothing sits in between, such as a NAT or a proxy.
 `.thyra/`), for those who write each `Machine` by hand. It holds the secrets bundle in
 memory while it runs (`--hold`, 12 hours at most by default), hands each machine listed in
 git its config, also while a sync waits on its gates, and syncs the head, which adopts a
-machine once it has installed. `thyra machines` shows what asked for a config, with its uuid
-and address, and `thyra node token <name>` prints the `tokenSha256` for its `Machine`.
+machine once it has installed. Its log says which machines asked for a config, with their uuid
+and address, and `thyra node iso <name>` prints the `tokenSha256` for a `Machine`.
 
 `thyra talosconfig` and `thyra kubeconfig` mint your own access again, for `talosctl` and
 `kubectl`. On a terminal they write it to `.thyra/`, or to `--out <file>`. The certificates come from the secrets bundle and

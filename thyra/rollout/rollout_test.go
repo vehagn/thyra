@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -262,6 +263,24 @@ func (n *fakeNode) Bootstrap(context.Context) error {
 
 	*n.f.events = append(*n.f.events, "bootstrap "+n.addr)
 	n.f.etcd[n.addr] = true
+
+	return nil
+}
+
+func (n *fakeNode) Restore(ctx context.Context, snapshot io.Reader) error {
+	data, err := io.ReadAll(snapshot)
+	if err != nil {
+		return err
+	}
+
+	if err := n.Bootstrap(ctx); err != nil {
+		return err
+	}
+
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	(*n.f.events)[len(*n.f.events)-1] += " from " + string(data)
 
 	return nil
 }

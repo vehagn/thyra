@@ -96,46 +96,7 @@ turned off.
 With `--advanced`, it also asks about [partitions](networks-and-disks.md#partitions) and
 [networks](networks-and-disks.md#networks-vlans-bridges-for-vms-and-subnets), if the cluster doesn't have any yet.
 
-## Hardware
-
-Talos picks its install disk, names its links and loads its drivers by what it finds on
-the machine, through the CEL selectors in your documents. `thyra hardware` finds the same
-things first, from any Linux the machine boots (a Debian or Ubuntu live image, a rescue
-system), so the documents can be written for the hardware and checked against it before
-Talos ever runs there.
-
-```
-# on the machine, booted into a live Linux, with the linux-amd64 (or -arm64) binary
-# (a release's, or build/thyra-linux-amd64 from just thyra install)
-sudo ./thyra hardware report --name node-1     # node-1-hardware.yaml, and a summary
-
-# on your workstation, in the cluster's repository
-thyra hardware check node-1-hardware.yaml       # exits 1 when something would fail
-```
-
-The report reads the SMBIOS UUID (what Thyra knows the machine by, as Talos decodes it),
-the firmware (UEFI, Secure Boot, Setup Mode), CPU, memory and ECC counters, the TPM (its
-PCR banks and the key types it takes), every disk with its SMART health, every physical
-link, PCI devices with their drivers, and watchdogs. It changes nothing and starts no
-self-test. Disks and links carry the field names of Talos's selectors (`disk.model`,
-`disk.transport`, `link.bus_path`, `link.permanent_addr`) and are read the way Talos
-reads them (the same libraries and sysfs files), so a selector written against the
-report matches on Talos. The kernel's names for disks (`nvme0n1`) are there to recognise
-them by, not to select by: the kernel numbers disks in the order it finds them.
-
-`thyra hardware check` renders the machine's config with throwaway secrets and runs
-Talos's own CEL against the report: the install disk must be exactly one, and not the
-stick the live Linux ran from; each volume's disk selector; each `LinkAliasConfig` must
-match exactly one link (Talos skips one that matches more); the UUID against
-`machines/`, the architecture, Secure Boot and the TPM; system extensions the hardware
-probably wants that the schematic lacks (microcode, GPU drivers, NIC firmware); and disk
-and memory health. A report is matched to its Machine by UUID, else by name; a machine
-not in `machines/` yet is checked as `--role` (controlplane by default) in `--class`.
-
-Serial numbers and MACs are in the report: keep reports out of a public repository if
-that matters to you.
-
-### A hardware watchdog
+## A hardware watchdog
 
 A watchdog on the board restarts a machine that hangs so hard that nothing else can: Talos
 pings it, and after a minute without a ping it resets the board. Bootstrap looks for one on

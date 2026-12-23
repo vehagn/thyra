@@ -9,8 +9,10 @@ git ignores it.
 Registry logins for the machines (`registry-auth.yaml`) go with the bundle and are held
 in memory, like it.
 
-Make a backup of `.thyra/`, and keep it somewhere safe. The cluster can't be managed without the
-bundle, and the machines trust `ca/ca.key` and `secureboot/`.
+Make a [backup](backup.md) with `thyra backup`, and keep it somewhere safe. The cluster can't be
+managed without the bundle, and the machines trust `ca/ca.key` and `secureboot/`. The backup is
+encrypted with your passphrase ([age](https://age-encryption.org), scrypt and ChaCha20-Poly1305),
+so whoever finds the file can only guess at that.
 
 ## Certificates: a private CA
 
@@ -19,7 +21,7 @@ certificate. `thyra init` makes a CA in `.thyra/ca/` once, and a certificate for
 that it signs, and:
 
 - `thyra serve` (and bootstrap's Thyra) serves that certificate,
-- the CLI trusts the CA (`THYRA_CA_CERT`), not through the system's trust store,
+- bootstrap trusts the CA, not through the system's trust store,
 - `thyra node iso` adds a `talos.config.early` kernel argument that carries the CA as a
   `TrustedRootsConfig`. Talos loads it before it fetches `talos.config`, so the machine
   trusts Thyra from its first boot. The CA certificate is public, so this is safe.
@@ -34,8 +36,7 @@ hybrid post-quantum key exchange (X25519MLKEM768), Go's default since 1.24.
 `thyra ca [names...]` makes a new server certificate, e.g. `thyra ca thyra.example.com
 192.0.2.5` for a name and your machine's IP. It lasts 397 days; run `thyra ca` again to
 renew it (the CA stays). Thyra reloads the files every hour, so no restart is needed. The
-CA lasts ten years. Back up `ca.key` with the secrets bundle: whoever holds it can mint
-certificates the machines accept. A new CA means building the ISOs again.
+CA lasts ten years. Whoever holds `ca.key` can mint certificates the machines accept. A new CA means building the ISOs again.
 
 ## What each secret lets its holder do
 
@@ -44,8 +45,8 @@ certificates the machines accept. A new CA means building the ISOs again.
   the checkout. `thyra sync` shows what that changes, and asks first. While `thyra serve` or
   `thyra bootstrap` runs, a new head rolls out by itself, so look before you pull; and
   with `--repo <url>` in place of the checkout, whoever can push to that branch decides.
-- **The admin token** can approve any config for a machine that is waiting to enrol, and
-  revoke or forget one, while `thyra serve` runs. It can't read the secrets bundle or
+- **The admin token** can hand any config to a machine that is waiting to enrol, while
+  `thyra serve` or `thyra bootstrap` runs. It can't read the secrets bundle or
   reach an installed machine.
 - **The secrets bundle** is the cluster, and it sits on your machine: whoever holds that
   holds the cluster. Certificates minted from the bundle (by a sync, `thyra talosconfig`)

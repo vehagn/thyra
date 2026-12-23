@@ -105,6 +105,37 @@ func waitNodes(ctx context.Context, kube kubernetes.Interface, machines []string
 	})
 }
 
+// waitBack waits until each machine has told Kubernetes about itself since it booted. A snapshot of
+// etcd has every node as it was then, most likely Ready.
+func waitBack(ctx context.Context, runner *rollout.Runner, machines []render.Machine, timeout time.Duration) error {
+	return poll(ctx, "Kubernetes hears from every machine again", timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+		for _, m := range machines {
+			node, _, err := rollout.Reach(ctx, runner.Machines, m)
+			if err != nil {
+				return false, err
+			}
+
+			boot, err := node.BootID(ctx)
+			node.Close()
+
+			if err != nil {
+				return false, fmt.Errorf("%s: %w", m.Name, err)
+			}
+
+			n, err := runner.Kube.CoreV1().Nodes().Get(ctx, m.Name, metav1.GetOptions{})
+			if err != nil {
+				return false, err
+			}
+
+			if n.Status.NodeInfo.BootID != strings.TrimSpace(boot) {
+				return false, errors.New("not yet: " + m.Name)
+			}
+		}
+
+		return true, nil
+	})
+}
+
 // waitEtcd waits until etcd runs on every control plane. Those after the first join it by
 // themselves, and that can take longer than it takes their nodes to be Ready.
 func waitEtcd(ctx context.Context, checker rollout.Gates, timeout time.Duration) error {

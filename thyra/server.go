@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -20,14 +19,16 @@ var (
 	labelPattern = regexp.MustCompile(`^[\x20-\x7e]{0,128}$`)
 )
 
-// Server is the HTTP API. Machines call GET /v1/config; the machine list and actions need
-// the admin bearer token.
+// approvalTTL is how long an approved config waits to be fetched. Talos asks less and less
+// often, about once an hour in the end.
+const approvalTTL = 2 * time.Hour
+
+// Server is the HTTP API. Machines call GET /v1/config. The machine list, and handing out a
+// config, are for thyra bootstrap and the node commands, with the admin bearer token.
 type Server struct {
 	store            *Store
 	adminTokenSHA256 string
 	maxConfigBytes   int64
-	defaultTTL       time.Duration
-	maxTTL           time.Duration
 	log              *slog.Logger
 }
 
@@ -42,8 +43,6 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("GET /v1/machines", s.admin(s.handleList))
 	mux.Handle("PUT /v1/machines/{uuid}/config", s.admin(s.handleApprove))
-	mux.Handle("DELETE /v1/machines/{uuid}/config", s.admin(s.handleRevoke))
-	mux.Handle("DELETE /v1/machines/{uuid}", s.admin(s.handleForget))
 
 	return securityHeaders(mux)
 }
@@ -111,7 +110,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	case OutcomeTokenMismatch:
 		s.log.Warn("approved machine presented the wrong token", attrs...)
 	case OutcomeReenrol:
-		s.log.Warn("enrolled machine asked for a config again", attrs...)
+		s.log.Warn("enrolled machine asked for a config again: to give it one, look at it first, then start Thyra again", attrs...)
 	case OutcomeExpired:
 		s.log.Info("approval expired before the machine fetched it", attrs...)
 	default:
@@ -136,8 +135,7 @@ func (s *Server) handleList(w http.ResponseWriter, _ *http.Request) {
 
 // handleApprove takes the rendered config as the body. Query parameters:
 //
-//	tokenSha256  hex sha256 of the machine's enrolment token (required)
-//	ttl          how long to hold the config, e.g. 90m (optional, capped)
+//	tokenSha256  hex sha256 of the machine's enrolment token
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	uuid, ok := pathUUID(w, r)
 	if !ok {
@@ -149,19 +147,6 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "tokenSha256 must be a hex sha256", http.StatusBadRequest)
 
 		return
-	}
-
-	ttl := s.defaultTTL
-
-	if v := r.URL.Query().Get("ttl"); v != "" {
-		d, err := time.ParseDuration(v)
-		if err != nil || d <= 0 {
-			http.Error(w, "invalid ttl", http.StatusBadRequest)
-
-			return
-		}
-
-		ttl = min(d, s.maxTTL)
 	}
 
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.maxConfigBytes))
@@ -177,7 +162,7 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	m, err := s.store.Approve(uuid, body, tokenHash, ttl)
+	m, err := s.store.Approve(uuid, body, tokenHash, approvalTTL)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 
@@ -186,39 +171,6 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 
 	s.log.Info("machine approved", "uuid", uuid, "until", m.ApprovedUntil, "admin", remoteIP(r))
 	writeJSON(w, http.StatusOK, m)
-}
-
-func (s *Server) handleRevoke(w http.ResponseWriter, r *http.Request) {
-	uuid, ok := pathUUID(w, r)
-	if !ok {
-		return
-	}
-
-	m, err := s.store.Revoke(uuid)
-	if errors.Is(err, ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-
-		return
-	}
-
-	s.log.Info("approval revoked", "uuid", m.UUID, "admin", remoteIP(r))
-	writeJSON(w, http.StatusOK, m)
-}
-
-func (s *Server) handleForget(w http.ResponseWriter, r *http.Request) {
-	uuid, ok := pathUUID(w, r)
-	if !ok {
-		return
-	}
-
-	if err := s.store.Forget(uuid); errors.Is(err, ErrNotFound) {
-		http.Error(w, "not found", http.StatusNotFound)
-
-		return
-	}
-
-	s.log.Info("machine forgotten", "uuid", uuid, "admin", remoteIP(r))
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // admin lets a request through with "Authorization: Bearer <token>" matching the configured

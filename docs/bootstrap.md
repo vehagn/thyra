@@ -166,9 +166,8 @@ clusters/<name>/         with --flux-operator: what Flux syncs, Flux's own FluxI
 infrastructure/tuppr/    with --tuppr and --flux-operator: tuppr and its upgrades
 ```
 
-Make a backup of `.thyra/` once the cluster is up, and again when you've added keys to it. `zot/`,
-`iso/`, and `render/` can be left out, since they can be made again. Without
-`cluster-secrets.yaml` you can't manage the machines any more, only wipe them.
+Make a [backup](backup.md) with `thyra backup` once the cluster is up, and again when you've added
+keys to it. Without `cluster-secrets.yaml` you can't manage the machines any more, only wipe them.
 
 In that repository every command finds its settings in `.thyra/`, the way `git` finds
 `.git`: `thyra plan`, `thyra sync` and the rest need no flags. A flag or a `THYRA_*`

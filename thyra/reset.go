@@ -102,6 +102,10 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		question, keep = "Stop here, or start over?", choice{"stop", "so that you can fix that first"}
 	}
 
+	if o.restoreEtcd != "" { // it's these settings that the snapshot goes with
+		return broken
+	}
+
 	pick, err := p.choose(question, []choice{
 		keep, {"restart", "answer all the questions again. The old files are moved aside, and you can keep the keys"},
 	}, keep.name)

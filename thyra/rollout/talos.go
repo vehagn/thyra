@@ -350,6 +350,14 @@ func (n *talosNode) Bootstrap(ctx context.Context) error {
 	return n.c.Bootstrap(ctx, &machineapi.BootstrapRequest{})
 }
 
+func (n *talosNode) Restore(ctx context.Context, snapshot io.Reader) error {
+	if _, err := n.c.EtcdRecover(ctx, snapshot); err != nil {
+		return err
+	}
+
+	return n.c.Bootstrap(ctx, &machineapi.BootstrapRequest{RecoverEtcd: true})
+}
+
 // Snapshotter is a node that can stream an etcd snapshot.
 type Snapshotter interface {
 	Snapshot(ctx context.Context, w io.Writer) (int64, error)

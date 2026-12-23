@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/dustin/go-humanize"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -108,7 +109,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 func showHardware(hw *machineHardware) {
 	r := hw.report
 
-	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+orDefault(prefixed(", BIOS ", r.System.BIOS.Version), "")))
+	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+orDefault(prefixed(", BIOS ", r.System.BIOSVersion), "")))
 
 	cpu := r.CPU.Model
 	if r.CPU.Cores > 0 {
@@ -117,12 +118,11 @@ func showHardware(hw *machineHardware) {
 
 	row("CPU", cpu)
 
-	if r.Memory.Total != "" {
-		n := len(r.Memory.Modules)
-		row("memory", fmt.Sprintf("%s in %d %s", r.Memory.Total, n, plural(n, "module", "modules")))
+	if r.Memory > 0 {
+		row("memory", fmt.Sprintf("%s in %d %s", humanize.IBytes(r.Memory), r.Modules, plural(r.Modules, "module", "modules")))
 	}
 
-	if sb := r.Firmware.SecureBoot; sb != nil {
+	if sb := r.SecureBoot; sb != nil {
 		row("Secure Boot", map[bool]string{true: "on", false: "off"}[*sb])
 	}
 

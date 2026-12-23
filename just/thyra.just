@@ -6,7 +6,7 @@ set working-directory := ".."
 default:
     @just --list thyra --unsorted
 
-# Build the thyra CLI from this checkout and install it (go install: into $(go env GOBIN), else $(go env GOPATH)/bin), and build build/thyra-linux-amd64 for machines booted into a live Linux
+# Build the thyra CLI from this checkout and install it (go install: into $(go env GOBIN), else $(go env GOPATH)/bin)
 install:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -19,17 +19,6 @@ install:
       *":$bin:"*) ;;
       *) echo "$bin is not on your PATH: add it, e.g. export PATH=\"$bin:\$PATH\" in your shell's profile." ;;
     esac
-    cd .. && just thyra linux
-
-# Build a static thyra for Linux into build/thyra-linux-<arch> (amd64 or arm64): copy it to a live USB stick for thyra hardware report
-linux arch="amd64":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    mkdir -p build
-    out="build/thyra-linux-{{arch}}"
-    CGO_ENABLED=0 GOOS=linux GOARCH={{arch}} go build -C thyra -trimpath \
-      -ldflags "-s -w -X main.version={{thyra_version}}" -o "../$out" .
-    echo "Built $out: on the machine, sudo ./thyra-linux-{{arch}} hardware report --name <name>"
 
 # Run Thyra's tests
 test:

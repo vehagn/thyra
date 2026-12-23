@@ -133,6 +133,10 @@ func cmdBootstrap(args []string) error {
 		return err
 	}
 
+	if err := canRestore(&o); err != nil {
+		return err
+	}
+
 	w, written, err := initWorkspace(p, &o)
 	if err != nil {
 		return err
@@ -186,6 +190,56 @@ func canBootstrap(o *bootstrapOptions) error {
 	}
 
 	return imager.Ready(context.Background())
+}
+
+// canRestore checks that a snapshot of etcd is there, and the keys that the cluster in it had:
+// with others, nothing in Kubernetes could be read.
+func canRestore(o *bootstrapOptions) error {
+	if o.restoreEtcd == "" {
+		return nil
+	}
+
+	if _, err := os.Stat(o.restoreEtcd); err != nil {
+		return fmt.Errorf("the snapshot of etcd isn't there: %w", err)
+	}
+
+	if w, err := workspace.Open(o.folder); err != nil || !w.Has(workspace.SecretsBundle) {
+		return errors.New("a snapshot of etcd only works with the keys of the cluster that it's from, and they aren't here. If you have a backup, get them back with thyra restore <backup>")
+	}
+
+	return nil
+}
+
+// notRunning makes sure that no etcd is in the way of the one we restore.
+func (b *bootstrapper) notRunning(ctx context.Context) error {
+	starter, err := b.etcdStarter()
+	if err != nil {
+		return err
+	}
+
+	on, err := starter.Running(ctx, b.inv)
+	if err != nil || on == "" {
+		return err
+	}
+
+	return fmt.Errorf("etcd still runs on %s, and a snapshot can only be restored without it. To go back to the snapshot anyway, wipe each control plane first with thyra node reset <name> --graceful=false --reboot", on)
+}
+
+// etcdStarter starts the cluster's etcd, new or from a snapshot.
+func (b *bootstrapper) etcdStarter() (*rollout.Bootstrapper, error) {
+	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	if err != nil {
+		return nil, err
+	}
+
+	cfg, err := rollout.AdminTalosConfig(bundle, b.inv.ControlPlaneAddresses())
+	if err != nil {
+		return nil, err
+	}
+
+	return &rollout.Bootstrapper{
+		Machines: &rollout.TalosMachines{Config: cfg}, Snapshot: b.o.restoreEtcd, Wait: 10 * time.Minute, Log: slog.New(logHandler()),
+	}, nil
 }
 
 // canCommit checks that git knows who you are: it refuses to commit otherwise.
@@ -265,6 +319,12 @@ func (b *bootstrapper) again() string { return strings.TrimSpace(b.cmd + " " + b
 func (b *bootstrapper) run(ctx context.Context) error {
 	if err := b.reload(); err != nil {
 		return err
+	}
+
+	if b.o.restoreEtcd != "" {
+		if err := b.notRunning(ctx); err != nil {
+			return err
+		}
 	}
 
 	// Every question before the slow steps, so nobody waits for an installer build to be
@@ -441,8 +501,26 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 func (b *bootstrapper) etcd(ctx context.Context) error {
 	section("etcd and Kubernetes")
 
-	if err := cmdEtcdBootstrap([]string{"--wait", "10m"}); err != nil {
+	starter, err := b.etcdStarter()
+	if err != nil {
 		return err
+	}
+
+	name, err := starter.Bootstrap(ctx, b.inv)
+
+	switch {
+	case errors.Is(err, rollout.ErrAlreadyBootstrapped) && b.o.restoreEtcd == "":
+		okf("%s", capitalise(err.Error()))
+	case err != nil:
+		return err
+	case b.o.restoreEtcd != "":
+		okf("etcd runs on %s, with what Kubernetes knew when the snapshot was made", name)
+	default:
+		okf("etcd runs on %s", name)
+	}
+
+	if len(b.withRole(render.RoleControlPlane)) > 1 && err == nil {
+		hintf("The other control planes join it by themselves")
 	}
 
 	// Workers answer once a control plane has signed their certificates, and they ask one
@@ -469,6 +547,12 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 
 	if err := waitNodes(ctx, runner.Kube, names, false, b.o.timeout); err != nil {
 		return err
+	}
+
+	if b.o.restoreEtcd != "" {
+		if err := waitBack(ctx, runner, b.inv.Machines, b.o.timeout); err != nil {
+			return err
+		}
 	}
 
 	// Flux's read access first: the Flux the bootstrap folder starts reads the repository.
@@ -667,8 +751,8 @@ func (b *bootstrapper) done() {
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"After that, `thyra talosconfig` and `thyra kubeconfig` make new files.",
 		"",
-		"Make a backup of .thyra/. It has the cluster's keys, and git ignores it. Without",
-		"them you can't manage the machines any more, only wipe them.",
+		"Run `thyra backup`, and copy the file somewhere else. It has the cluster's keys, which",
+		"git ignores. Without them you can't manage the machines any more, only wipe them.",
 		"",
 		"To change something, edit it, commit it, and run `thyra sync`, which shows what",
 		"would change and asks first. `thyra status` shows how the cluster is doing.",

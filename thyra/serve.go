@@ -33,8 +33,6 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		certFile     = fs.String("cert", env("THYRA_TLS_CERT", ""), "the certificate, with --tls files")
 		keyFile      = fs.String("key", env("THYRA_TLS_KEY", ""), "its key, with --tls files")
 		adminHash    = fs.String("admin-token-sha256", env("THYRA_ADMIN_TOKEN_SHA256", ""), "hex sha256 of the admin bearer token")
-		defaultTTL   = fs.Duration("ttl", envDuration("THYRA_TTL", 2*time.Hour), "how long a config approved by hand waits to be fetched")
-		maxTTL       = fs.Duration("max-ttl", envDuration("THYRA_MAX_TTL", 6*time.Hour), "longest ttl an approval by hand may ask for")
 		maxEntries   = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
 		interval     = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to read the checkout again")
 		gitOpts      = addGitFlags(fs)
@@ -64,8 +62,6 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		store:            NewStore(*maxEntries),
 		adminTokenSHA256: *adminHash,
 		maxConfigBytes:   4 << 20,
-		defaultTTL:       *defaultTTL,
-		maxTTL:           *maxTTL,
 		log:              log,
 	}
 

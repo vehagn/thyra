@@ -53,7 +53,7 @@ func TestWhatDisksHold(t *testing.T) {
 		}
 	}
 
-	r, err := FromTalos(ctx, st, "node-1")
+	r, err := FromTalos(ctx, st)
 	if err != nil {
 		t.Fatal(err)
 	}

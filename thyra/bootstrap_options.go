@@ -59,6 +59,8 @@ type bootstrapOptions struct {
 	// unreachableInstaller goes on when this machine can't reach the installer's registry.
 	unreachableInstaller bool
 	timeout              time.Duration
+	// restoreEtcd is a snapshot that etcd starts with, instead of from nothing.
+	restoreEtcd string
 	// reboot has the machine that node replace takes out reboot into its boot medium.
 	reboot bool
 }
@@ -96,6 +98,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	if full {
 		fs.StringVar(&o.nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
+		fs.StringVar(&o.restoreEtcd, "restore-etcd", "", "start etcd with this snapshot, from thyra backup or thyra etcd snapshot, when the machines of a cluster are gone or wiped. It needs the cluster's keys (thyra restore)")
 		controlPlanesFlag(fs, o)
 		enrolFlags(fs, o)
 	}

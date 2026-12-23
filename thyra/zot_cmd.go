@@ -328,6 +328,11 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 	dir := w.File(workspace.ZotDir)
 	name := zotContainer(w)
 
+	// A backup doesn't have zot's images, and Docker would make their folder as root.
+	if err := os.MkdirAll(filepath.Join(dir, "data"), 0o700); err != nil {
+		return err
+	}
+
 	// Root in a rootless podman is you; docker gets your own user, which owns the folder.
 	user := fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid())
 	if filepath.Base(engine) == "podman" || os.Getuid() < 0 {

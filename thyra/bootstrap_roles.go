@@ -19,6 +19,10 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 		return parseNodes(b.o.nodes, nil)
 	}
 
+	if b.o.restoreEtcd != "" { // the machines it had
+		return nil, nil
+	}
+
 	machines := b.machines()
 
 	have := make([]string, len(machines))
