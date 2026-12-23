@@ -3,7 +3,7 @@
 ## This repository
 
 ```
-thyra/                Thyra (Go): the CLI and the server
+thyra/                Thyra (Go)
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
   modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
   scaffold/           what thyra init writes into a cluster's repository
@@ -13,12 +13,11 @@ thyra/                Thyra (Go): the CLI and the server
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/
   hardware/           a machine's hardware from its Talos API, and which disks its selectors match
-  source/             fetching git
+  source/             reading the last commit
   plan/               what a commit would change
   gates/              health gates
   rollout/            sync: dry-run, apply, drain, reinstall, bootstrap
   state/              what Thyra remembers between runs
-  e2e/                end-to-end scenarios against the test lab (build tag e2e)
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 what the README points to
 .devcontainer/        development container with every tool the recipes need
@@ -133,43 +132,22 @@ build gets its version from the tag, so there's no version number to update in t
 
 ## Test lab
 
-The test lab runs Thyra against real Talos machines, though virtual ones. We can start it, run all the tests,
-and remove it again by running
+The test lab runs Thyra against real Talos machines, though virtual ones. We can start it, try it out, and
+remove it again by running
 
 ```sh
-just lab up        # Thyra on port 18080, and virtual machines that wait for it
-just lab status    # the machines, and what Thyra has seen
-just lab e2e       # all the scenarios, or e.g. `just lab e2e enrol` for one of them
-just lab destroy   # downloaded ISOs are kept in build/lab-cache
+just lab up        # a cluster on three virtual machines
+just lab status    # the machines, and how the cluster is doing
+just lab e2e       # a new setting, another schematic, and a reset
+just lab destroy
 ```
 
-```mermaid
-%%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
-flowchart TB
-  subgraph l0["Unit tests (every push)"]
-    u["go test: fakes for Talos,<br/>client-go fake clientset, httptest"]
-  end
-  subgraph l2["Lab (CI on changes to thyra/ or hack/, nightly, by hand)"]
-    direction LR
-    th["thyra serve<br/>on the bridge gateway"]
-    subgraph vms["Talos VMs (QEMU, KVM or hvf)"]
-      v1["lab-01"]
-      v2["lab-02"]
-      v3["lab-03"]
-    end
-    e2e["thyra/e2e<br/>(build tag e2e)"]
-    e2e -- "CLI and HTTP only" --> th
-    vms -- "talos.config" --> th
-    th -- "Talos API" --> vms
-  end
-  subgraph l3["Hardware (by hand)"]
-    hw["your machines: their boot medium,<br/>NICs and real disks"]
-  end
-  l0 --> l2 --> l3
-  linkStyle default stroke:#857d69,stroke-width:2px
-```
+`just lab up` runs `thyra init` and `thyra bootstrap` in `build/lab/cluster`, and starts the virtual machines from
+the ISO that bootstrap builds. You then have a cluster to try your changes on.
 
-*The layers of testing. The lab talks to Thyra the way you do, through the CLI and HTTP.*
+`just lab e2e` first changes a setting, and checks that it does nothing before it's committed and that every machine
+has it after `thyra sync`. Next, it adds a kernel argument, which reinstalls the machines one at a time. Lastly, it
+resets the last machine, which leaves the lab with one control plane less.
 
 The idea is borrowed from [Dataverket](https://github.com/dataverket-org)'s test environments, where this is
 called a "single-host virtualisation lab" (their ADR 003), and from their workshop akkurat-nok-nett.
@@ -180,8 +158,8 @@ The machines have the same architecture as your computer, so nothing is emulated
 
 | Computer | Machines | Needs |
 |---|---|---|
-| Mac with Apple silicon | arm64 | `brew install qemu siderolabs/tap/talosctl just yq jq go zstd` |
-| Linux on x86_64 | amd64 | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, zstd, and sudo without a password |
+| Mac with Apple silicon | arm64 | `brew install qemu siderolabs/tap/talosctl just yq go`, and podman or docker |
+| Linux on x86_64 | amd64 | `/dev/kvm`, QEMU, talosctl, just, yq, go, podman or docker, and sudo without a password |
 
 Both need `sudo` to create the network. If you have a Mac and would like to test on amd64, you can set
 `LAB_HOST` to a Linux machine that you can reach with SSH. The checkout is then copied there, except for
@@ -191,43 +169,11 @@ You can change the lab with these environment variables
 
 | Variable | Default | Used for |
 |---|---|---|
-| `LAB_NODES` | `4` | the number of machines |
+| `LAB_NODES` | `3` | the number of machines |
 | `LAB_MEMORY`, `LAB_CPUS` | `3GiB`, `2` | the size of each |
 | `LAB_ARCH` | that of your computer | the architecture |
-| `LAB_SCHEMATIC` | none | a file with a schematic, e.g. to add system extensions |
-| `LAB_TLS` | `private-ca` | `off` uses plain HTTP |
 | `LAB_THYRA_PORT` | `18080` | the port for Thyra |
 | `LAB_CIDR`, `LAB_GATEWAY` | `10.5.0.0/24`, `10.5.0.1` | the network |
-
-### How it works
-
-Each machine has three disks. There's one for Talos, an mmc disk in place of a boot medium, and an NVMe disk in
-place of a data disk.
-
-`talosctl` only creates the network and the machines. They start from an ISO from the Image Factory that points
-to Thyra, in the same way as our own boot ISOs do, and all of their configuration comes from Thyra. To keep it
-simple, they share a single token.
-
-`just lab up` also creates a private CA in `build/lab/tls/`, which the machines trust in the same way as real
-ones do.
-
-### The scenarios
-
-The scenarios run in order, and each of them builds on the one before
-
-| Scenario | Checks that |
-|---|---|
-| `token` | Thyra only gives out a configuration for the right token, and only once |
-| `enrol` | the machines ask Thyra, get their configuration, and install on the right disk without touching the others |
-| `bootstrap` | etcd starts, every machine joins it, and `talosctl health` is happy |
-| `sync` | a change does nothing until it's committed, and that `thyra sync` then applies it to every machine |
-| `gates` | a failing gate stops the sync before anything is changed, and that it continues when the gate passes. Also that `paused: true` stops a sync |
-| `upgrade` | a new schematic reinstalls the machines one at a time, and that they start with the new kernel argument |
-| `serve` | `thyra serve` applies a new commit by itself |
-| `reset` | `thyra node reset` wipes a machine after it has left etcd, and that it can be installed again |
-
-In CI they run on three amd64 machines, and take about ten minutes. Note that `reset` leaves the lab with one
-control plane less.
 
 ### The walkthrough
 

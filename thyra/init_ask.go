@@ -576,7 +576,6 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 		Repository: v1alpha1.RepositorySpec{
 			URL: orDefault(o.repoURL, g.remoteURL()), Branch: orDefault(g.branch(), workspace.DefaultBranch), Path: o.path,
 		},
-		Thyra: v1alpha1.ThyraSpec{TLS: v1alpha1.TLSPrivateCA},
 	})}, false, nil
 }
 

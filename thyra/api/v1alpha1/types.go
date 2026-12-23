@@ -485,19 +485,13 @@ type RepositorySpec struct {
 
 // ThyraSpec is how this workstation runs Thyra and reaches it.
 type ThyraSpec struct {
-	// URL the CLI reaches Thyra at. Empty: the Cluster's spec.enrolment.url.
+	// URL the machines reach Thyra at. Empty: the Cluster's spec.enrolment.url.
 	URL string `yaml:"url,omitempty" json:"url,omitempty"`
-	// TLS is where Thyra's certificate comes from when it runs here: private-ca, a CA of
-	// your own in .thyra/ca, whose certificate boot media carry. Empty means the same.
+	// TLS isn't used anymore, and only here for the files that have it.
 	TLS string `yaml:"tls,omitempty" json:"tls,omitempty"`
 	// Listen is the address Thyra listens on here. Default :8443.
 	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
 }
-
-// TLS modes of ThyraSpec.
-const (
-	TLSPrivateCA = "private-ca"
-)
 
 // NewContext is a Context with its type filled in.
 func NewContext(name string, spec ContextSpec) *Context {

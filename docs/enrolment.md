@@ -32,30 +32,26 @@ sequenceDiagram
   rect rgb(251, 250, 245)
     N->>T: GET /v1/config?uuid, serial, mac, token
     T-->>N: 503 (pending), so Talos backs off and asks again
-    T->>Y: thyra bootstrap found it, with serial, MAC and address
-    Y->>G: its Machine, with the token's sha256 (bootstrap writes and commits it)
-    T->>G: read the checkout's head
-    T->>T: render its config with the bundle it holds, approve it
+    T->>T: sha256(token) belongs to one of the new machines?
     N->>T: GET /v1/config (next try)
-    T->>T: sha256(token) matches?
-    T-->>N: 200, the config, once. Deleted from memory.
+    T-->>N: 200, a configuration to wait with
+    T->>N: read its hardware through the Talos API
+    T->>Y: ask about the disk, the network, and so on
+    Y->>G: its Machine, with the token's sha256 (thyra bootstrap writes and commits it)
+    T->>N: its real configuration, through the Talos API
     Note over N: install onto<br/>the OS disk, reboot
-    T->>N: next sync adopts it through the Talos API
   end
 ```
 
-*A machine is approved once it's listed in git, while `thyra serve` or `thyra bootstrap` runs with the keys.*
+*How a new machine gets into the cluster, while `thyra bootstrap` or `thyra node add` runs.*
 
-Thyra only hands out a configuration once. If a machine asks again after that, it's either being reinstalled, or
-it's another machine with the same UUID, so a human should take a look first. To reinstall a machine you can use
-`thyra node replace`. If you use `thyra serve`, you can also restart it, since it only remembers who has asked
-while it runs.
+Thyra only answers the machines that the command is waiting for. Any other machine that asks doesn't get anything.
+To reinstall one that's already in the cluster, you can use `thyra node replace`.
 
 ### While a machine waits
 
 Talos waits longer and longer between each time it asks. It starts with a second, and after a while there's more
-than an hour between each try. It gives up after three hours, and has to be restarted to begin again. Once
-you've approved a machine, it therefore has two hours to fetch its configuration.
+than an hour between each try. It gives up after three hours, and has to be restarted to begin again.
 
 The Talos API stays closed in the meantime, so nobody else on the network can give the machine a configuration.
 
@@ -81,9 +77,7 @@ Until then, the machine's details and its temporary keys are saved in `.thyra/wa
 continue if bootstrap is interrupted. If you restart the machine it asks again, and gets the configuration it
 should have at that point.
 
-`thyra node add` and `thyra node replace` work in the same way. If you instead write a `Machine` by hand and use
-`thyra serve`, the machine gets its real configuration the first time it asks. It then installs on the first
-disk that matches, without anyone looking at it first. We therefore recommend `thyra node add`.
+`thyra node add` and `thyra node replace` work in the same way.
 
 ## The boot medium
 
@@ -174,23 +168,11 @@ from that, e.g. during `thyra node replace`. In a script you can confirm with `-
 If the machine isn't part of the cluster yet, you have to write the medium on your computer, or start the
 machine from a USB stick instead.
 
-## Running Thyra by itself
+## Reaching Thyra
 
-`thyra bootstrap`, `thyra node add`, and `thyra node replace` run Thyra for as long as they need it. The
-machines reach it at `spec.thyra.url` in `.thyra/context.yaml`, so make sure that this address stays the same.
-
-If you'd rather write each `Machine` by hand, you can run Thyra by itself with
-
-```sh
-thyra serve
-```
-
-which hands out configurations to the machines in git, and applies new commits as they come. Its log shows which
-machines have asked for a configuration, with their UUID and address. You can find the `tokenSha256` for a
-`Machine` by running `thyra node iso <name>`.
-
-It keeps the cluster's keys in memory while it runs, and drops them after 12 hours. You can change this with
-`--hold`.
+`thyra bootstrap`, `thyra node add`, and `thyra node replace` listen for the machines for as long as they run. The
+machines reach your computer at `spec.thyra.url` in `.thyra/context.yaml`, so make sure that this address stays the
+same.
 
 Note that Thyra can't see the real address of a machine if there's a proxy or Network Address Translation (NAT)
 between them.
@@ -208,5 +190,4 @@ which saves them in `.thyra/`. They can't be revoked, so they only last for 12 h
 week with `--ttl`.
 
 Thyra doesn't use these files itself, and it also ignores your `KUBECONFIG`, since that may be for another
-cluster. Each command instead creates its own credentials, and keeps them in memory. If you'd like the health
-gates to use a kubeconfig of your own, you can name it with `--kubeconfig` or `THYRA_KUBECONFIG`.
+cluster. Each command instead creates its own credentials, and keeps them in memory.

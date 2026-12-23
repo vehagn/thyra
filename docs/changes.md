@@ -252,12 +252,8 @@ Starting etcd twice would give us two clusters. To avoid this we first ask every
 members, and leave etcd alone if there are any. If a control plane doesn't answer, it might be running etcd
 already, so then we stop. Talos also refuses to start etcd on a machine that already has data for it.
 
-You can create a snapshot of etcd by running `thyra etcd snapshot`, which uses the first control plane that
-answers. The certificate for this only has the `os:etcd:backup` role, so it can't be used for anything else.
-
-Note that a snapshot contains every *Secret* in Kubernetes. It's therefore saved in `.thyra/snapshots/`, which
-git ignores, unless you pick another file with `--out`. To get an encrypted file with both a snapshot and the
-keys, use `thyra backup` instead. Restoring a snapshot is explained in [Backups](backup.md).
+To save a snapshot of etcd together with the keys, you can use `thyra backup`. Restoring one is explained in
+[Backups](backup.md).
 
 ## Rendering
 

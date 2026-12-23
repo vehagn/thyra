@@ -96,7 +96,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, encryption between pods, partitions |
 | [Talos images](docs/images.md) | HeimdallOS or Talos Linux, installers, system extensions, a registry cache |
 | [Secure Boot](docs/secure-boot.md) | with keys of your own |
-| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, running `thyra serve`, and access for `kubectl` and `talosctl` |
+| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and access for `kubectl` and `talosctl` |
 | [Security](docs/security.md) | the keys, the certificates, and what Thyra doesn't protect against |
 | [Working on Thyra](docs/developing.md) | adding a module, the code, the test lab, and releases |
 
@@ -106,7 +106,7 @@ about that in [Changing a running cluster](docs/changes.md).
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart LR
   subgraph ws["Your machine"]
-    secrets[".thyra/<br/>Talos secrets bundle, admin token,<br/>node tokens, registry logins"]
+    secrets[".thyra/<br/>Talos secrets bundle,<br/>node tokens, registry logins"]
     user["~/.config/thyra/<br/>shared logins"]
     cli["thyra CLI"]
   end
@@ -116,7 +116,7 @@ flowchart LR
     flux["clusters/(name)/<br/>(everything in Kubernetes)"]
   end
 
-  thyra["thyra serve and thyra sync<br/>(on your machine, while they run)"]
+  thyra["thyra bootstrap, node add, and sync<br/>(on your machine, while they run)"]
   zot["zot: registry cache<br/>(optional: here, or a NAS)"]
   registries["docker.io, ghcr.io,<br/>registry.k8s.io, quay.io,<br/>factory.talos.dev"]
   nodes["Talos nodes"]
@@ -185,7 +185,7 @@ spec:
   it's pushed, without a `thyra sync`.
 - Flux applies whatever is on the branch, unless its `GitRepository` verifies commit signatures. That
   needs [a patch](docs/bootstrap.md#verifying-commits), so make sure to protect the branch until then.
-- Nothing takes etcd snapshots on a schedule, or keeps them anywhere but on your computer.
+- Nothing takes backups on a schedule. You can run `thyra backup` from a script for that.
 - Nothing tells you by itself that a commit hasn't been synced. You can run
   `thyra plan --detailed-exitcode` on a schedule for that.
 

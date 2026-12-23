@@ -206,7 +206,6 @@ With everything turned on, the repository looks like this
 .thyra/                    ignored by git, and only you can read it
   context.yaml             settings for this computer: the repository, branch, folder, and Thyra's URL
   cluster-secrets.yaml     the Talos secrets bundle, i.e. the keys to the cluster
-  admin-token              for Thyra's admin API
   ca/                      the private CA and Thyra's certificate
   secureboot/              the Secure Boot signing keys
   image-signing/           the key that signs the installers we build, and cosign.pub to check them with
@@ -250,8 +249,7 @@ spec:
     branch: main
     path: machineconfig
   thyra:
-    url: https://192.0.2.5:8443      # where machines and the CLI reach Thyra
-    tls: private-ca
+    url: https://192.0.2.5:8443      # where the machines reach Thyra
 ```
 
 Thyra reads the checkout itself, and doesn't need access to the remote. A change therefore counts once it's
@@ -266,9 +264,6 @@ is set, the file is in `$XDG_CONFIG_HOME/thyra/` instead.
 
 If a repository has its own login for the same registry, that one is used. The keys of a cluster are never saved
 here, and stay in the `.thyra/` folder of its repository.
-
-Flags take precedence over `THYRA_*` environment variables, which in turn take precedence over the settings in
-`.thyra/`.
 
 ## What starts first: bootstrap/
 
