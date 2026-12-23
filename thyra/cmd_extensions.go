@@ -428,8 +428,9 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 	if len(reinstalls) == 0 {
 		hintf("No machine has to be installed again")
 	} else {
-		hintf("It installs %s again, one at a time, and keeps the Talos version each of them runs", listed(reinstalls, "machines"))
-		hintf("They're drained first, and restart. If one comes back without its extensions, we stop there")
+		hintf("It installs %s again%s, with the same Talos version. That means a drain and a restart, and we",
+			listed(reinstalls, "machines"), plural(len(reinstalls), "", ", one at a time"))
+		hintf("stop if a machine comes back without its extensions")
 	}
 
 	box("Next",
