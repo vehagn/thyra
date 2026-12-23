@@ -7,7 +7,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -110,7 +109,7 @@ func TestNameLinksByCable(t *testing.T) {
 				t.Errorf("names %v, want %v; %d looks left", w.hw.aliases, c.want, len(looks))
 			}
 
-			if got, err := readLinkAliases(filepath.Join(b.w.ClusterDir(), linksFile)); err != nil || len(got) != len(c.want) {
+			if got, err := b.linkNames(w); err != nil || len(got) != len(c.want) {
 				t.Errorf("%s has %v, %v", linksFile, got, err)
 			}
 

@@ -2,7 +2,7 @@
 # just lab walkthrough: set up a whole cluster the way the README tells a new user to,
 # with Secure Boot on, against Talos VMs: install the thyra CLI, thyra init in an empty
 # repository, edit cluster.yaml, thyra bootstrap. One more machine then joins (thyra node
-# add). Next come later changes (thyra sync), a mistake in a machine's network among them, and a
+# add), on Talos Linux with partitions of its own. Next come later changes (thyra sync), a mistake in a machine's network among them, and a
 # volume for pods.
 # The networks for VMs follow (thyra bootstrap --advanced), with Multus and a pod in place of a
 # VM, and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
@@ -97,7 +97,7 @@ start() {
    TERM=dumb nohup script -qefc "thyra $*" /dev/null < "$WALK_DIR/keyboard" > "$WALK_DIR/$name.log" 2>&1 || rc=$?
    echo "$rc" > "$WALK_DIR/$name.exit") &
   echo $! > "$WALK_DIR/$name.pid"
-  shown=0 heard=0 cable=in vlan=30 volumes="data osd photos"
+  shown=0 heard=0 cable=in vlan=30 talos=10GB volumes="data osd photos"
 }
 # reply <name>: answer what it asks, as a person at that terminal does. False if it asks
 # nothing now: a question is a line that hasn't ended.
@@ -111,10 +111,16 @@ reply() {
     "Install on which disk?"*) answer=vda ;;
     # Asked twice where that is the cable the machine reaches Thyra by: then it goes back in.
     "Pull a cable out"*)
-      if [ "$cable" = in ]; then cable=out; else cable=in; fi
-      pull "$cable"
-      answer=none ;;
+      if [ "$cable" != leave ]; then
+        if [ "$cable" = in ]; then cable=out; else cable=in; fi
+        pull "$cable"
+        answer=none
+      fi ;;
     "What should VLAN "*) answer=iot ;;
+    # A machine that joins, and differs from the others.
+    "Which settings should "*) answer=different ;;
+    "Should "*" get the same partitions as the others?"*) answer=n ;;
+    "What should this type of machine be called?"*) answer=roomy ;;
     "What should "*" be called?"*"[lan]"*) ;;
     "What should "*" be called?"*)
       answer=storage
@@ -124,7 +130,7 @@ reply() {
       fi ;;
     # The partitions: data gets what Talos leaves of the main disk. The other one, which has something
     # on it, is for osd, without a filesystem, and photos.
-    "How much of "*" should Talos use?"*) answer=10GB ;;
+    "How much of "*" should Talos use?"*) answer=$talos ;;
     "Add a volume?"*) answer=${volumes%% *} volumes=${volumes#* } ;;
     "How big should osd be?"*) answer=1GB ;;
     "What should osd be?"*) answer=raw ;;
@@ -424,12 +430,23 @@ grep -q 'match: disk.bus_path == ' "$repo/machineconfig/common/install.yaml" || 
 step "7. One more machine: thyra node add $last"
 boots() { for n in "${names[@]}"; do talosctl -n "$(address "$n")" -e "$(address "$n")" read /proc/sys/kernel/random/boot_id; done; }
 before=$(boots)
-start add node add "$last" --yes --shared-iso --timeout 40m
+if [ "$WALK_ADVANCED" = start ]; then
+  # Different from the others: Talos gets all of its disk, so it goes without data.
+  start add node add "$last" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
+  cable=leave talos="" volumes="osd photos"
+else
+  start add node add "$last" --yes --shared-iso --timeout 40m
+fi
 until_it add "== Boot 1 machine"
 vm "$spare" poweron
 finish add
 settled add "$last"
-[ "$WALK_ADVANCED" != start ] || said add "$last's volumes are ready (osd, data, photos)"
+if [ "$WALK_ADVANCED" = start ]; then
+  said add "$last's volumes are ready (osd, photos)"
+  [ "$(yq '.spec.classes[]' "$machines/$last.yaml")" = roomy ] || die "$last's Machine doesn't have the class roomy"
+  size=$(talosctl -n "$(address "$last")" -e "$(address "$last")" get volumestatus EPHEMERAL -o json | jq .spec.size)
+  [ "$size" -gt 10000000000 ] || die "Talos took only $size bytes of $last's disk, not all of it"
+fi
 served "$WALK_NODES"
 in_cluster "$WALK_NODES"
 [ "$(boots)" = "$before" ] || die "a machine that was there already restarted"

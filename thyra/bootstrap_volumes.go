@@ -21,7 +21,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 	"github.com/siderolabs/talos/pkg/machinery/imager/quirks"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
-	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
@@ -72,28 +71,43 @@ func (hw *machineHardware) disks() []hardware.Disk {
 
 // settleDisks settles the disk that a machine installs on, and what else goes on its disks. With
 // --advanced you're asked about the latter on the first machine of a cluster, and it holds for
-// every one: each needs the room for it, or goes on without.
+// every one: each needs the room for it, or goes on without. One that differs from the others is
+// asked about both.
 func (b *bootstrapper) settleDisks(w *waitingMachine, first, again bool) error {
-	if err := b.pickInstallDisk(w, again); err != nil {
+	made := w.hw.made
+	w.hw.made = "" // its class is written again below
+
+	if err := b.pickInstallDisk(w, again || w.hw.differs); err != nil {
 		return err
 	}
 
 	w.hw.wipe, w.hw.keep, w.hw.without = nil, nil, nil
 
-	ask := false
+	ask, err := false, error(nil)
 
-	if first {
-		var err error
+	switch {
+	case w.hw.differs:
+		ask, err = b.ownVolumes(w)
+	case first:
 		if ask, err = b.wantsVolumes(w); err == nil && ask {
-			err = b.askVolumes(w)
-		}
+			b.partitioned = true
 
-		if err != nil {
-			return err
+			var x *partitions
+			if x, err = b.askVolumes(w); err == nil && x != nil {
+				err = x.write(b.w, w.hw.report.Disks)
+			}
 		}
 	}
 
-	return b.placeVolumes(w, ask)
+	if err != nil {
+		return err
+	}
+
+	if err := b.placeVolumes(w, ask); err != nil || made == "" {
+		return err
+	}
+
+	return b.makeClass(w, made)
 }
 
 // wantsVolumes reports whether to ask about the partitions: with --advanced, unless the config has
@@ -120,10 +134,9 @@ func (b *bootstrapper) wantsVolumes(w *waitingMachine) (bool, error) {
 }
 
 // askVolumes asks how much of its disk Talos may use, and what goes on the rest of it and on the
-// other disks. The answers hold for every machine.
-func (b *bootstrapper) askVolumes(w *waitingMachine) error {
-	b.partitioned = true
-
+// other disks. The answers hold for every machine, unless this one differs. It's nil if there's no
+// room for anything but Talos.
+func (b *bootstrapper) askVolumes(w *waitingMachine) (*partitions, error) {
 	x := &partitions{disk: w.hw.disk, left: map[string]uint64{}}
 	talos := x.disk.Size - min(x.disk.Size, b.bootSize())
 	split := talos >= leastForTalos+leastForVolume // else Talos needs all of it
@@ -135,12 +148,12 @@ func (b *bootstrapper) askVolumes(w *waitingMachine) error {
 	}
 
 	if !split && len(x.left) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var err error
 	if x.encryption, err = b.encryption(w); err != nil {
-		return err
+		return nil, err
 	}
 
 	section("Partitions")
@@ -150,13 +163,15 @@ func (b *bootstrapper) askVolumes(w *waitingMachine) error {
 		hintf("install, so to change it later you have to reinstall the machine")
 	}
 
-	hintf("Every machine gets the same partitions")
+	if !w.hw.differs {
+		hintf("Every machine gets the same partitions")
+	}
 
 	x.shares = []string{"all of " + x.disk.ID + " for Talos"}
 
 	if split {
 		if err := x.askTalos(b.p, talos); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
@@ -167,11 +182,11 @@ func (b *bootstrapper) askVolumes(w *waitingMachine) error {
 		}
 
 		if more, err = x.askVolume(b, w, options); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
-	return x.write(b.w, w.hw.report.Disks)
+	return x, nil
 }
 
 // encryption is how a machine's config encrypts Talos's own data, as a part of a document.
@@ -403,13 +418,19 @@ const volumesHead = `# The machines' partitions, as you answered in thyra bootst
 # much Talos gets itself is settled when a machine is installed.
 `
 
-// write writes the documents, if there are any, and says who gets what.
-func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error {
-	if last := len(x.shares) - 1; last > 0 {
-		x.shares[last] = "and " + x.shares[last]
+// who says who gets what.
+func (x *partitions) who() string {
+	shares := slices.Clone(x.shares)
+	if last := len(shares) - 1; last > 0 {
+		shares[last] = "and " + shares[last]
 	}
 
-	what, file := strings.Join(x.shares, ", "), filepath.Join(w.ClusterDir(), volumesFile)
+	return strings.Join(shares, ", ")
+}
+
+// write writes the documents, if there are any, and says who gets what.
+func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error {
+	what, file := x.who(), filepath.Join(w.ClusterDir(), volumesFile)
 
 	if len(x.docs) == 0 {
 		okf("%s", capitalise(what))
@@ -425,13 +446,18 @@ func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error 
 		}
 	}
 
+	x.sayLeft(disks)
+
+	return nil
+}
+
+// sayLeft names the disks that nothing goes on.
+func (x *partitions) sayLeft(disks []hardware.Disk) {
 	for _, d := range disks {
 		if d.ID != x.disk.ID && x.left[d.ID] == d.Size {
 			hintf("%s is left as it is", d.ID)
 		}
 	}
-
-	return nil
 }
 
 // bootSize is what Talos takes of its disk beside its data: what it boots, and its own config.
@@ -540,18 +566,12 @@ func (b *bootstrapper) goWithout(w *waitingMachine, v hardware.Volume) error {
 		return fmt.Errorf("stopped. No disk has been touched. Change the volume in %s/, and run %s again to continue", b.w.Path(), b.again())
 	}
 
-	var patch yaml.Node
-
-	if err := patch.Encode(struct {
-		APIVersion string `yaml:"apiVersion"`
-		Kind       string `yaml:"kind"`
-		Name       string `yaml:"name"`
-		Patch      string `yaml:"$patch"`
-	}{"v1alpha1", v.Kind, v.Name, "delete"}); err != nil {
+	patch, err := decodeDocs(dropDoc(v.Kind, v.Name))
+	if err != nil {
 		return err
 	}
 
-	w.hw.without = append(w.hw.without, patch)
+	w.hw.without = append(w.hw.without, patch...)
 	item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), "without "+v.Name)
 
 	return nil

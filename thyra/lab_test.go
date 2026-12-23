@@ -829,6 +829,7 @@ const (
 	fromTheList    = "" // no cable is pulled
 	nameLAN        = "" // the default for the link that reached Thyra, which comes first
 	nameCeph       = "ceph"
+	likeTheOthers  = "" // a machine that joins them
 	everyExtension = "y"
 	noExtension    = "n"
 	noWatchdog     = "n"

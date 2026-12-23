@@ -169,6 +169,15 @@ func (inv *Inventory) checkClasses(dir string) error {
 	return nil
 }
 
+// CheckClass refuses a name that a class can't have.
+func CheckClass(name string) error {
+	if !namePattern.MatchString(name) {
+		return errors.New("Use lower-case letters, digits, and dashes, e.g. gpu or odroid-h5")
+	}
+
+	return nil
+}
+
 // Classes are the folders under classes/ in dir, sorted.
 func Classes(dir string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(dir, ClassesFolder))

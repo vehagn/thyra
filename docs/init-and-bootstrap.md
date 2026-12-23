@@ -523,4 +523,5 @@ gets its configuration and installs without any more questions, unless you've re
 `thyra node reset`.
 
 You can also run it again to add more machines to a cluster, though `thyra node add <name>` does the same with
-fewer steps.
+fewer steps. It also asks if the new machine should have [different settings](machines.md#different-machines) from the
+others.

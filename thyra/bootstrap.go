@@ -280,6 +280,8 @@ type bootstrapper struct {
 	offers map[string]offer
 	// written: this run has written its new machines to git, so no commit follows.
 	written bool
+	// adding: this is node add, so a new machine may differ from the ones that are there.
+	adding bool
 	// partitioned: this run has asked about the partitions.
 	partitioned bool
 

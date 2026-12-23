@@ -210,7 +210,14 @@ func ofHardware(p *yaml.Node, m *v1alpha1.Machine) bool {
 	d := readNetPatch(p)
 	text, err := v1alpha1.Marshal(p)
 
-	return d.Kind == "UnattendedInstallConfig" || d.Patch == "delete" && strings.HasSuffix(d.Kind, "VolumeConfig") || err == nil && slices.ContainsFunc(slices.Concat(hardwareFields, []string{m.Spec.MAC, m.Spec.Serial, m.Spec.UUID}), func(s string) bool {
+	// Unless it makes way for a volume of the machine's own.
+	without := d.Patch == "delete" && strings.HasSuffix(d.Kind, "VolumeConfig") && !slices.ContainsFunc(m.Spec.Patches, func(p yaml.Node) bool {
+		o := readNetPatch(&p)
+
+		return o.Patch == "" && o.Kind == d.Kind && o.Name == d.Name
+	})
+
+	return d.Kind == "UnattendedInstallConfig" || without || err == nil && slices.ContainsFunc(slices.Concat(hardwareFields, []string{m.Spec.MAC, m.Spec.Serial, m.Spec.UUID}), func(s string) bool {
 		return s != "" && strings.Contains(string(text), s)
 	})
 }

@@ -61,6 +61,8 @@ type bootstrapOptions struct {
 	timeout              time.Duration
 	// restoreEtcd is a snapshot that etcd starts with, instead of from nothing.
 	restoreEtcd string
+	// classes are the ones that the machines of node add get, instead of a question.
+	classes []string
 	// reboot has the machine that node replace takes out reboot into its boot medium.
 	reboot bool
 }

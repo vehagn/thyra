@@ -253,7 +253,8 @@ flowchart LR
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-A class is a folder under `classes/` that a Machine names in `spec.classes`; a class
+A class is a folder under `classes/` that a Machine names in `spec.classes`, by hand or with
+[`thyra node add`](machines.md#different-machines); a class
 without a folder is an error, so a typo can't leave a machine without its documents.
 `thyra render --check` before any machine is listed renders a sample of each role with
 every class.

@@ -155,7 +155,8 @@ volumes for your own data. For each volume, we ask for
   a partition with `ceph` in its name, so we ask for another name then.
 
 Every machine gets the same partitions, so we only ask about the next machines if a volume
-doesn't fit on their disks. They can go on without it. A disk that you don't pick is left as it
+doesn't fit on their disks. They can go on without it. One that you add later can also have
+[partitions of its own](machines.md#different-machines). A disk that you don't pick is left as it
 is. Talos only makes a volume where there's free space, so if a disk already holds something, we
 ask if you want to wipe that disk as well. It's then on the list of disks that you confirm before
 anything is wiped. Once a machine is installed, we check that its volumes are there.

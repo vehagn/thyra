@@ -156,6 +156,19 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 
 	w.hw.disk, w.hw.install = d, nil
 
+	if w.hw.differs {
+		delete(w.hw.own, installFile)
+
+		if everywhere {
+			doc := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: " + sel + "\n"
+			w.hw.own[installFile] = ownDocs{docs: []string{doc}, about: sel}
+
+			okf("Install on %s", ui.style(styleBold, d.ID))
+
+			return nil
+		}
+	}
+
 	file := filepath.Join(b.w.ClusterDir(), installFile)
 
 	if before, err := os.ReadFile(file); err == nil && everywhere && len(b.inv.Machines) == 0 {

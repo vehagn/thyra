@@ -44,6 +44,14 @@ type machineHardware struct {
 	// before are all the patches it had when the same machine is installed again, in the order
 	// they had: with those for its static address, unless that moves (moveLan).
 	before []yaml.Node
+	// classes are the ones it gets beside those of its Machine.
+	classes []string
+	// differs says that it doesn't get the others' install disk, partitions and port names. Its
+	// own are in own, by the file in common/ that they go before, and once made is set also in
+	// the class of that name, for the next machine of this type.
+	differs bool
+	own     map[string]ownDocs
+	made    string
 	// static is the address it gets by documents of its own, and address where it is once
 	// it is installed, if that isn't where it waits.
 	static  *staticNet
@@ -80,11 +88,19 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		section("%s's hardware", w.name())
 		showHardware(w.hw)
 
+		if err := b.pickSettings(w, machines[:i]); err != nil {
+			return err
+		}
+
 		if err := b.settleDisks(w, len(b.inv.Machines)+i == 0, false); err != nil {
 			return err
 		}
 
 		if err := b.nameLinks(ctx, w); err != nil {
+			return err
+		}
+
+		if err := b.nameClass(w); err != nil {
 			return err
 		}
 
