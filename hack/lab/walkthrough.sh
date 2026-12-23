@@ -10,8 +10,7 @@
 # it comes back with an old install on another disk. Lastly, every machine is wiped, and the cluster
 # comes back from a backup (thyra backup and restore), in a new clone of its repository.
 #
-# Where `just lab up` and `just lab e2e` drive Thyra with settings of their own, this uses
-# nothing but the CLI as a user runs it, in a repository of its own. The only things a
+# This uses nothing but the CLI as a user runs it, in a repository of its own. The only things a
 # user would do by hand and this does for them are editing files, powering machines on,
 # answering what thyra bootstrap asks, and pulling a cable.
 #
@@ -36,8 +35,6 @@
 # shared address for the Kubernetes API. later: it asks about the networks once the cluster runs,
 # and a volume is written by hand).
 source hack/lab/lib.sh
-# The walkthrough's repository has a .thyra folder, and the CLI is meant to find it.
-unset THYRA_WORKSPACE
 
 WALK_NODES=${WALK_NODES:-3}
 WALK_SECUREBOOT=${WALK_SECUREBOOT:-true}
@@ -260,7 +257,7 @@ fi
 # Everything the CLI keeps outside the repository (registry logins) goes under the
 # walkthrough's folder, so your own is left alone.
 export XDG_CONFIG_HOME="$WALK_DIR/config"
-unset THYRA_REPO THYRA_DIR THYRA_PATH TALOS_REGISTRY
+unset THYRA_REPO_TOKEN TALOS_REGISTRY
 export CONTAINER_CLI LAB_ARCH
 mkdir -p "$WALK_DIR" "$XDG_CONFIG_HOME"
 mkfifo "$WALK_DIR/keyboard"

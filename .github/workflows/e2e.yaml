@@ -1,10 +1,9 @@
 name: e2e
 
-# The test lab (hack/lab/, docs/developing.md, "Test lab") in CI. `quick` needs no VMs and runs on every
-# change. `lab` boots Talos VMs with KVM on the runner, no nesting, and runs every scenario:
-# on changes to the lab or Thyra, every night, and by hand. `walkthrough` sets a cluster up
-# as a new user would, with the thyra CLI (init, bootstrap, sync) and Secure Boot on, once
-# on Talos Linux and once on HeimdallOS.
+# The test lab (hack/lab/, docs/developing.md, "Test lab") in CI, on changes to it or Thyra, every
+# night, and by hand. `lab` boots Talos VMs with KVM on the runner, no nesting, and does a quick
+# round on them. `walkthrough` does most of what thyra can as a new user would, with Secure Boot
+# on, once on Talos Linux and once on HeimdallOS. `quick` needs no VMs.
 on:
   push:
     branches: [main]
@@ -53,37 +52,15 @@ jobs:
           git init -q --object-format=sha256 .
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: thyra/go.mod
-          # The module is in thyra/, not at the top, so say where the cache key comes from.
-          cache-dependency-path: thyra/go.sum
       - name: Lint the lab scripts
         run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh
-      - name: Vet the scenarios
-        working-directory: thyra
-        run: go vet -tags e2e ./e2e
-      # The token scenario needs Thyra alone, not the VMs. It runs over HTTPS with a test CA,
-      # as the lab does.
-      - name: Token scenario against a local Thyra
-        run: |
-          # The lab's settings: hack/lib.sh, minus the real repo and state.
-          source hack/lab/lib.sh
-          go build -C thyra -o "$RUNNER_TEMP/thyra" .
-          private_ca "$RUNNER_TEMP/tls" 127.0.0.1 localhost
-          token=$(openssl rand -hex 32)
-          "$RUNNER_TEMP/thyra" serve --listen 127.0.0.1:18080 \
-            --tls files --cert "$RUNNER_TEMP/tls/server.crt" --key "$RUNNER_TEMP/tls/server.key" \
-            --admin-token-sha256 "$(sha256 "$token")" &
-          sleep 1
-          LAB_DIR=$RUNNER_TEMP LAB_NODES=1 LAB_TALOS_DIR=unused LAB_SECRETS=unused LAB_ENROL_TOKEN=unused \
-          LAB_CONFIG_URL=unused THYRA_URL=https://127.0.0.1:18080 THYRA_ADMIN_TOKEN=$token \
-          THYRA_CA_CERT=$RUNNER_TEMP/tls/ca.crt THYRA_BIN=$RUNNER_TEMP/thyra \
-            go -C thyra test -tags e2e ./e2e -run 'TestLab/^token$' -v -count 1
 
   lab:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 60
+    env:
+      # The imager needs a privileged container with loop devices: the runner's Docker.
+      CONTAINER_CLI: docker
     steps:
       - name: Checkout
         run: |
@@ -124,27 +101,8 @@ jobs:
       - name: Lab up
         env:
           LAB_NODES: ${{ inputs.nodes || '3' }}
-        run: |
-          # A watchdog: if the disk runs low, show where it went and stop, while the runner
-          # can still write its log.
-          (
-            while sleep 10; do
-              avail=$(df --output=avail -k / | tail -1)
-              if [ "$avail" -lt 3000000 ]; then
-                df -h /
-                sudo du -xsh build/lab/* build/lab/state/*/* /tmp/* "$HOME"/.talos 2>/dev/null | sort -h | tail -20
-                sudo pkill -f qemu-system || true
-                pkill -f "thyra serve" || true
-                exit
-              fi
-            done
-          ) &
-          watchdog=$!
-          just lab up
-          kill "$watchdog"
-          df -h /
-          du -sh build/lab 2>/dev/null || true
-      - name: Scenarios
+        run: just lab up
+      - name: A quick round on it
         run: just lab e2e
       - name: Status
         if: always()
@@ -153,7 +111,7 @@ jobs:
         if: failure() || cancelled()
         run: |
           mkdir -p logs
-          cp build/lab/thyra.log logs/ 2>/dev/null || true
+          cp build/lab/bootstrap.log build/lab/cluster/.thyra/state/thyra.log logs/ 2>/dev/null || true
           sudo find build/lab/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
           sudo chown -R "$USER" logs
       - uses: actions/upload-artifact@v7

@@ -10,19 +10,19 @@ set working-directory := ".."
 default:
     @just --list lab --unsorted
 
-# Start Thyra and LAB_NODES (4) Talos VMs that wait in Thyra as pending machines
+# Set up a cluster on LAB_NODES (3) Talos VMs, with thyra init and thyra bootstrap
 up:
     hack/lab/up.sh
 
-# Show the lab's VMs and the machines Thyra has seen
+# Show the lab's VMs, and the cluster on them
 status:
     hack/lab/status.sh
 
-# Run the end-to-end scenarios against the lab: all, or one of token, enrol, bootstrap, sync, gates, upgrade, serve, reset
-e2e scenario="":
-    hack/lab/e2e.sh {{scenario}}
+# Try a new setting, another schematic, and a reset on the lab's cluster
+e2e:
+    hack/lab/e2e.sh
 
-# Stop Thyra and remove the lab's VMs and state (keeps downloaded ISOs)
+# Remove the lab's VMs and cluster
 destroy:
     hack/lab/destroy.sh
 

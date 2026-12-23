@@ -36,10 +36,9 @@ jobs:
       - name: thyra init check
         run: |
           go build -C thyra -o "$RUNNER_TEMP/thyra" .
-          export THYRA_WORKSPACE=off
           "$RUNNER_TEMP/thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
             --flux-operator --repo-url https://git.example.com/cluster.git
-          "$RUNNER_TEMP/thyra" render --dir "$RUNNER_TEMP/cluster/machineconfig" --check --throwaway-secrets --all
+          cd "$RUNNER_TEMP/cluster" && "$RUNNER_TEMP/thyra" render --check --throwaway-secrets --all
 
   # The thyra CLI for Linux and macOS, with their sha256 sums: built on every run, and for
   # a thyra/v* tag attached to its GitHub release by the release job.

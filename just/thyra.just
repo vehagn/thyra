@@ -31,6 +31,7 @@ check:
     source hack/lib.sh
     dir=$(mktemp -d)
     trap 'rm -rf "$dir"' EXIT
-    THYRA_WORKSPACE=off thyra_cli init "$dir/cluster" --yes --thyra-url https://192.0.2.5:8443 \
+    thyra_cli init "$dir/cluster" --yes --thyra-url https://192.0.2.5:8443 \
       --flux-operator --repo-url https://git.example.com/cluster.git > /dev/null
-    THYRA_WORKSPACE=off thyra_cli render --dir "$dir/cluster/machineconfig" --check --throwaway-secrets --all
+    bin=$PWD/build/bin/thyra
+    cd "$dir/cluster" && "$bin" render --check --throwaway-secrets --all
