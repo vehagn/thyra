@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"syscall"
 	"testing"
 )
 
@@ -16,13 +15,9 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// writeScript writes a program that a test runs. Nothing else starts in the meantime, since that
-// would hold the file open for a moment, and Linux refuses to run it then (text file busy).
+// writeScript writes a program that a test runs.
 func writeScript(t *testing.T, file, script string) {
 	t.Helper()
-
-	syscall.ForkLock.RLock()
-	defer syscall.ForkLock.RUnlock()
 
 	if err := os.WriteFile(file, []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
 		t.Fatal(err)

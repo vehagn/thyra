@@ -168,9 +168,9 @@ func TestISOReports(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The imager, which puts what it is asked for in the ISO.
+	// The imager, which puts what it is asked for in the ISO. We first ask the engine if it runs.
 	engine := filepath.Join(t.TempDir(), "engine")
-	writeScript(t, engine, `printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"`)
+	writeScript(t, engine, `[ "$1" = info ] || printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"`)
 
 	t.Setenv("CONTAINER_CLI", engine)
 
