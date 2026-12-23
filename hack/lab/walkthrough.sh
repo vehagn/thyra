@@ -192,6 +192,9 @@ finish() {
     # A VM whose QEMU died never asks: stop now rather than wait for as long as thyra does.
     crashed=$(lab_sudo grep -rlE --include='*.log' "$died" "$WALK_STATE" 2>/dev/null | head -1 || true)
     [ -z "$crashed" ] || die "QEMU died ($(basename "$crashed" .log): $(lab_sudo grep -oE "$died" "$crashed" | head -1)); not Thyra, run it again"
+    # Nobody is here to pick another disk in its boot menu, so thyra would wait in vain.
+    ! grep -q "started from its boot medium instead of the disk" "$WALK_DIR/$1.log" \
+      || die "thyra $1: a VM's firmware starts its boot medium, not the disk it's installed on"
   done
   show "$1"
   [ "$(cat "$WALK_DIR/$1.exit")" = 0 ] || die "thyra $1 failed (its Thyra's log: $repo/.thyra/state/thyra.log)"
@@ -792,6 +795,9 @@ backup="$WALK_DIR/backup.age" passphrase="only for the walkthrough"
 kubectl create configmap before-the-backup
 run backup "$backup" <<< "$passphrase"
 kubectl create configmap after-the-backup
+# The ISO from step 15 goes: once node-1 is installed again, a VM's firmware would start that rather
+# than its disk.
+lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$a1")-1.disk" bs=1M count=512 conv=notrunc status=none
 for n in $(seq -f 'node-%g' "$first" -1 1); do
   lab_sudo cp "$firmware.new" "$vms/$(vm_name "$(address "$n")")-flash1.img" # see step 13
   run node reset "$n" --graceful=false --reboot --yes
