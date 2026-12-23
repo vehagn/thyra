@@ -72,8 +72,10 @@ func (a *asker) part(title string, flags ...string) {
 }
 
 // more reports whether to ask about a flag that only --advanced asks for.
-func (a *asker) more(flag string) bool {
-	return a.o.advanced && a.p.interactive() && !a.o.set[flag]
+func (a *asker) more(flag string) bool { return a.o.more(a.p, flag) }
+
+func (o *bootstrapOptions) more(p *prompter, flag string) bool {
+	return o.advanced && p.interactive() && !o.set[flag]
 }
 
 func (a *asker) cluster() (err error) {

@@ -139,6 +139,45 @@ they are, and list what's left for you to do:
    `thyra sync` again. Thyra reaches Kubernetes through the endpoint, so one of the control planes needs to have
    the address by then.
 
+## Encryption between pods
+
+Traffic between pods on different machines is only encrypted if the apps do it themselves, whereas Kubernetes, etcd, and
+the Talos API always use TLS.
+
+With `--pod-encryption`, or a yes to the question in `thyra init --advanced`, Cilium encrypts it with
+[WireGuard](https://docs.cilium.io/en/stable/security/network/encryption-wireguard/). Flannel can't do that, so
+we only ask if you've picked Cilium.
+
+The result is these values in `bootstrap/10-cilium.yaml`
+
+```yaml
+encryption:
+  enabled: true
+  type: wireguard
+```
+
+Each machine makes its own key and shares the public half through Kubernetes, so there are no keys to
+keep. The machines need to reach each other on UDP port 51871.
+
+It costs some CPU and speed. We haven't measured how much, though it's most likely to show on a fast
+network, e.g. 10 Gb/s. Note that it leaves out
+
+- traffic to a machine's own address, which includes pods with `hostNetwork: true`. Ceph is one
+  of those if you run it that way, and has its own setting for encryption. Cilium can include the
+  machines with `nodeEncryption`, though that's in beta, and it skips the control planes.
+- the VMs' and pods' other networks, i.e. those that they join through a bridge and Multus.
+- traffic between pods on the same machine, which never leaves it.
+
+If the cluster is already up and running, give Cilium the values above, either in its `HelmRelease` or
+with `cilium upgrade`. We can then restart it, and check that it works by running
+
+```sh
+kubectl -n kube-system rollout restart daemonset/cilium
+kubectl -n kube-system exec daemonset/cilium -- cilium-dbg encrypt status
+```
+
+which should say `Wireguard`, and have one peer for each of the other machines.
+
 ## Partitions
 
 By default, Talos uses the whole install disk for container images, logs, and etcd's data. With `--advanced`,

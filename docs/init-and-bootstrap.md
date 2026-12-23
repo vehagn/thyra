@@ -176,6 +176,7 @@ With `--advanced` you get a few more questions, which are marked in the second c
 | Address where the machines can reach Thyra | | `https://<your computer>:8443` |
 | NTP servers | yes | `time.cloudflare.com` |
 | CNI, either [`cilium`](https://cilium.io) or [`flannel`](https://github.com/flannel-io/flannel) | | `cilium` |
+| [Encryption between pods](networks-and-disks.md#encryption-between-pods) on different machines, if the CNI is Cilium | yes | no |
 | **Security** | | |
 | Secure Boot with your own keys | | no |
 | Post-quantum certificates for the Talos API | yes | yes, from Talos 1.15 |

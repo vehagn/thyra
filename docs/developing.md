@@ -100,7 +100,7 @@ This is enough for most modules. For those that need more, you can also set the 
 | `Choice` | picking one of several modules, e.g. a CNI |
 | `Ask` | asking in another way than with a yes or no question |
 | `Setup` | asking for more if the answer is yes |
-| `Flags` | more flags than the one that turns it on |
+| `Flags` | more flags than the one that turns it on. With `ui.More` you only ask about one if `--advanced` is used |
 | `Kubernetes` | anything that has to be done once Kubernetes answers, e.g. creating a *Secret* |
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
@@ -254,7 +254,7 @@ cluster with two of them, before we go through most of what you can do with a ru
 - starting a machine with an old installation on another disk, and checking that Thyra tells us about it.
 - wiping everything, and restoring the cluster from a backup in a new clone of the repository.
 
-You need Linux on amd64 with KVM, QEMU with OVMF, `swtpm`, `talosctl`, `crane`, `kubectl`, and a container
+You need Linux on amd64 with KVM, QEMU with OVMF, `swtpm`, `tcpdump`, `talosctl`, `crane`, `kubectl`, and a container
 engine that can run privileged containers.
 
 CI runs it in two versions, so that we test different choices
@@ -262,7 +262,7 @@ CI runs it in two versions, so that we test different choices
 | | Talos Linux | HeimdallOS |
 |---|---|---|
 | Control planes | three | one, and two workers |
-| CNI | Flannel | Cilium |
+| CNI | Flannel | Cilium, with encryption between pods |
 | Addresses | DHCP | static |
 | Partitions and networks | from the start | added to the running cluster |
 

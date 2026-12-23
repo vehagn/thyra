@@ -158,6 +158,7 @@ are only for `thyra bootstrap`, and are listed in a table of their own.
 | `--arch` | `amd64` (default) or `arm64` |
 | `--addresses` | `dhcp` (default) or `static`, see [Addresses](networks-and-disks.md#addresses-dhcp-or-static) |
 | `--cni` | the Container Network Interface (CNI) plugin. Either `cilium` (default), which also replaces kube-proxy, or `flannel`, which comes with Talos together with kube-proxy |
+| `--pod-encryption` | [encrypting the traffic](networks-and-disks.md#encryption-between-pods) between pods on different machines, with Cilium |
 | `--thyra-url https://<address>:8443` | the address where the machines can reach Thyra, i.e. this computer on their network (default: our best guess) |
 | `--secure-boot` | [Secure Boot](secure-boot.md) with keys of your own |
 | `--installer <repository>` | where to keep an installer that we build, in any OCI registry (default with a registry cache: `<zot>/heimdallos/installer` or `<zot>/talos/installer`) |
@@ -172,7 +173,7 @@ are only for `thyra bootstrap`, and are listed in a table of their own.
 | `--pqc=false` | turning off post-quantum certificates for the Talos API, see below |
 | `--yes` | answering every question with its default, for scripts |
 
-With `--advanced` we also ask for the versions, the architecture, NTP servers, the install disk, whether the
+With `--advanced` we also ask for the versions, the architecture, NTP servers, encryption between pods, the install disk, whether the
 control planes should run workloads, the type of key for the CA, and post-quantum certificates.
 `thyra bootstrap` then asks about [partitions](networks-and-disks.md#partitions) and
 [networks](networks-and-disks.md#networks-vlans-bridges-for-vms-and-subnets) once it has seen the hardware.

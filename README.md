@@ -93,7 +93,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | [Changing a running cluster](docs/changes.md) | status, plan, and sync, health gates, upgrades, etcd, rendering |
 | [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines, and hardware watchdogs |
 | [Backups](docs/backup.md) | backing up the keys and etcd, and restoring a cluster |
-| [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, partitions |
+| [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, encryption between pods, partitions |
 | [Talos images](docs/images.md) | HeimdallOS or Talos Linux, installers, system extensions, a registry cache |
 | [Secure Boot](docs/secure-boot.md) | with keys of your own |
 | [How a machine gets its config](docs/enrolment.md) | boot media, tokens, running `thyra serve`, and access for `kubectl` and `talosctl` |
