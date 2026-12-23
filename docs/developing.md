@@ -27,18 +27,22 @@ justfile              working on Thyra: `just thyra install|test|check`, `just l
 
 ## Adding a module
 
-What a cluster can have besides Talos and Kubernetes is a module: Cilium, Flannel, Flux, tuppr, and zot
-so far. A module has everything about its part in one place, i.e. its question, its flags, its files,
-and what the bootstrap has to do for it. Modules are compiled into Thyra, so a commit in a cluster's
-repository can't add one.
+A module is something a cluster can have in addition to Talos and Kubernetes. At the moment there are modules
+for Cilium, Flannel, Flux, tuppr, and zot.
 
-Say we want Argo CD. That's a package `thyra/modules/argocd` with the files that it adds:
+Each module is a small Go package with everything we need to know about it, i.e. the question to ask, its flags,
+and the files it adds. The modules are compiled into Thyra, so you can't add one from a cluster's repository.
+
+As an example, we can create a module for [Argo CD](https://argo-cd.readthedocs.io). We start with a package in
+`thyra/modules/argocd`, and a manifest for the bootstrap to apply
 
 ```
 modules/argocd/
   argocd.go
   files/bootstrap/30-argocd.yaml.tmpl
 ```
+
+Next, we describe the module in `argocd.go`
 
 ```go
 // Package argocd is the module for Argo CD.
@@ -71,9 +75,12 @@ func New() *modules.Module {
 }
 ```
 
-Next, we add `argocd.New()` to `newModules` in `thyra/modules.go`, and that's it. `thyra init` asks about it
-and has `--argocd`, the settings list it, `thyra bootstrap` applies the file, and `thyra reset --scaffold`
-moves it aside. The folder at the top of `files/` says where a file goes:
+Lastly, we add `argocd.New()` to `newModules` in `thyra/modules.go`, and that's it!
+
+`thyra init` should now ask if you want Argo CD, or you can answer in advance with `--argocd`. If you say yes,
+`thyra bootstrap` applies the manifest once Kubernetes is up and running.
+
+The top folder in `files/` decides where a file ends up
 
 | Folder | Goes to |
 |---|---|
@@ -82,20 +89,28 @@ moves it aside. The folder at the top of `files/` says where a file goes:
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
 | `infrastructure/` | `infrastructure/<module>/`, for a Kustomization in `flux/` to apply |
 
-Files ending in `.tmpl` are templates with `[[ ]]`. They have the cluster's settings, such as `[[ .Name ]]`, and
-the module's `Data`, such as `[[ .Module.Version ]]`.
+Files ending in `.tmpl` are templates, though with `[[ ]]` instead of the usual curly braces. Here you can use the
+settings of the cluster, e.g. `[[ .Name ]]`, as well as the module's own `Data`, e.g. `[[ .Module.Version ]]`.
 
-Most modules don't need more than that. A module that does can also
+This is enough for most modules. For those that need more, you can also set the following fields
 
-- be one of several to pick from, with `Choice`, as the CNIs are,
-- ask in its own way (`Ask`), or ask for more after a yes (`Setup`),
-- have flags of its own (`Flags`),
-- do something once Kubernetes answers (`Kubernetes`), or hold its file back until it can start (`Ready`),
-- say what it needs for VLANs and bridges (`Networks`), and
-- have a sync wait for it with a health gate that is always checked (`gates.Always`), as tuppr has.
+| Field | Used for |
+|---|---|
+| `Choice` | picking one of several modules, e.g. a CNI |
+| `Ask` | asking in another way than with a yes or no question |
+| `Setup` | asking for more if the answer is yes |
+| `Flags` | more flags than the one that turns it on |
+| `Kubernetes` | anything that has to be done once Kubernetes answers, e.g. creating a *Secret* |
+| `Ready` | holding back the module's file until it can start |
+| `Networks` | what the module needs to support VLANs and bridges |
 
-`TestModules` checks what every module has to have, and `TestModulesRender` that Talos takes the config
-with all of them on. The distributions are a list too, in `thyra/distro`.
+If a sync has to wait for the module, you can add a health gate for it with `gates.Always`. Take a look at the tuppr
+module for an example.
+
+To check your new module you can run the tests. `TestModules` checks that all the modules have what they need, and
+`TestModulesRender` checks that Talos accepts the configuration with all of them turned on.
+
+You can also add a distribution to the list in `thyra/distro`.
 
 ## Releasing Thyra
 

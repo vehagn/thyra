@@ -9,8 +9,8 @@ rest of the way. The [README](../README.md#getting-started) has what you need fo
 
 `thyra init` asks for the cluster's name, the distribution, how the machines get their addresses,
 the CNI, Secure Boot, a registry cache, and Flux, among others, and a flag answers a question in
-advance. Then it shows all the settings, and you can go through the questions again before anything is
-written.
+advance. Before anything is written, you get to see all the settings, and can go through the questions
+again.
 `--clone <url>` clones a repository first, and `--branch <name> --new-branch` starts a branch for the
 cluster. It then writes `machineconfig/`, and keeps every secret in `.thyra/`, which git ignores.
 Nothing is committed yet, so that's the moment to look through the documents.
@@ -21,7 +21,7 @@ change one, edit its file.
 
 In a clone, git has the machines but not their keys. `thyra init` and `thyra bootstrap` then stop, or
 ask before they make new ones, since we can't reach the machines with those. To go on with the
-cluster on another computer, copy the whole `.thyra/` there first, or get it back from a
+cluster on another computer, copy the whole `.thyra/` there first, or restore it from a
 [backup](backup.md).
 
 Before `thyra bootstrap` asks anything, it checks what it needs later: that podman or Docker answers, and that
@@ -31,9 +31,10 @@ git knows your name and can commit. This is what happens then:
    diff) and asks for the commit message. Enter takes the one in brackets, in
    [conventional commits](https://www.conventionalcommits.org) style
    (`feat(home): add the cluster's config`), and `n` stops. It commits with your git
-   (signed, if you have `commit.gpgsign` on). Thyra here reads this checkout, so the machines
-   need no push. It asks once whether to push, after the last commit. If it starts Flux, which
-   pulls from origin, it asks right before that instead. `--yes` pushes, and `--no-push` doesn't.
+   (signed, if you have `commit.gpgsign` on). Thyra reads the local repository, so you don't have to
+   push for the machines' sake. It only asks once, after the last commit. Flux pulls from origin
+   though, so with Flux it asks right before starting it instead. `--yes` pushes, and `--no-push`
+   doesn't.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that
    machine knows. `thyra node flash <name>` writes one to a USB stick, an SD card or
    an eMMC in an adapter (it lists the external disks to pick from), and reads it back.

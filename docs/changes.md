@@ -120,8 +120,8 @@ the Talos version every machine runs and its `KubernetesUpgrade` the Kubernetes 
 upgrades one machine at a time behind its own health checks, and Kubernetes in the order
 Kubernetes needs (every API server before any kubelet, then CoreDNS and kube-proxy), as
 `talosctl upgrade-k8s` does. `--tuppr` on `thyra init` grants it the Talos API, and with
-`--flux-operator` writes it for Flux to install. Without Flux, `thyra init` leaves it out
-unless you ask for it, since you'd have to install it yourself:
+`--flux-operator` writes it for Flux to install. Without Flux you have to install
+it yourself, so there the default is to leave it out:
 
 ```
 machineconfig/controlplane/tuppr-talos-api-access.yaml   os:admin for pods in system-upgrade
@@ -222,16 +222,21 @@ the previous boot entry, and the rollout stops there.
 
 ## Etcd
 
-`thyra bootstrap` starts etcd on the first control plane in `machines/` (by file name), and the
-others join it. Starting it twice would make a second cluster, so it asks every control plane for
-etcd's members first, and leaves etcd alone if any has some. One that doesn't answer could run etcd
-already, so it stops there. Talos itself refuses too, on a machine that has etcd's data.
+`thyra bootstrap` starts etcd on the first control plane in `machines/`, sorted by file name, and the
+others then join it.
 
-`thyra etcd snapshot` saves a snapshot from the first control plane that answers. It mints a
-certificate with only the `os:etcd:backup` role, which can do nothing else. A snapshot has every
-Kubernetes Secret in it, so it goes to `.thyra/snapshots/`, which git ignores, unless `--out` names
-another file. `thyra backup` puts one in an encrypted file with the cluster's keys. How to go back
-to one is in [Backups](backup.md).
+Starting etcd twice would give us two clusters. To avoid this we first ask every control plane for
+its etcd members, and leave etcd alone if there are any. If a control plane doesn't answer, it might be
+running etcd already, so then we stop. Talos also refuses to start etcd on a machine that already has
+data for it.
+
+You can create a snapshot of etcd by running `thyra etcd snapshot`, which uses the first control plane that
+answers. The certificate for this only has the `os:etcd:backup` role, so it can't be used for anything else.
+
+Note that a snapshot contains every *Secret* in Kubernetes. It's therefore saved in `.thyra/snapshots/`,
+which git ignores, unless you pick another file with `--out`. To get an encrypted file with both a
+snapshot and the keys, use `thyra backup` instead. Restoring a snapshot is explained in
+[Backups](backup.md).
 
 ## Rendering
 
