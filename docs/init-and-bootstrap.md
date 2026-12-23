@@ -161,6 +161,7 @@ flowchart TD
 | | Which address can the machines reach Thyra at? Not asked if `.thyra/context.yaml` has it | `https://<this machine>:8443` |
 | | `--advanced`: NTP servers | `time.cloudflare.com` |
 | | Which CNI? 1. `cilium` (from `bootstrap/`, without kube-proxy), 2. `flannel` | `cilium` |
+| | `--advanced`, with Cilium: encrypt the traffic between pods on different machines? | no |
 | Security | Use Secure Boot with your own keys? | no |
 | | `--advanced`: post-quantum certificates for the Talos API? | yes from Talos 1.15 on |
 | | `--advanced`: the key type of the private CA | P-384 |

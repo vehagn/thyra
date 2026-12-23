@@ -28,6 +28,7 @@
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
 # tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
+# WALK_ENCRYPTION (true with Cilium: thyra init --pod-encryption; it needs tcpdump),
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
 # others being workers, or 3: thyra bootstrap --controlplanes), WALK_CABLE (the one to
 # pull: net0, which a machine reaches Thyra by, or net1, its other link's) and WALK_ADVANCED
@@ -51,6 +52,7 @@ else
   WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
   WALK_CABLE=${WALK_CABLE:-net0} WALK_ADVANCED=${WALK_ADVANCED:-later}
 fi
+[ "$WALK_CNI" = cilium ] && WALK_ENCRYPTION=${WALK_ENCRYPTION:-true} || WALK_ENCRYPTION=false
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
 # HeimdallOS keeps its API for.
 case $WALK_DISTRIBUTION in
@@ -249,6 +251,7 @@ fi
 for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do require_tool "$t" "see docs/developing.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
+[ "$WALK_ENCRYPTION" != true ] || require_tool tcpdump "install tcpdump: it shows whether the traffic between pods is encrypted"
 require_container_cli
 if [ -d "$WALK_DIR" ] || [ -d "$WALK_STATE" ]; then
   die "$WALK_DIR or $WALK_STATE exists: 'just lab walkthrough destroy' first"
@@ -288,6 +291,7 @@ installer="$LAB_GATEWAY:$registry_port/talos/installer"
 [ "$WALK_SECUREBOOT" != true ] || sbflags+=(--secure-boot)
 distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI" --addresses "$WALK_ADDRESSES")
 [ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
+[ "$WALK_ENCRYPTION" != true ] || distflags+=(--pod-encryption)
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
 pqcflags=()
@@ -604,11 +608,40 @@ reach() {
     [ "$own_installer" != true ] || kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$LAB_GATEWAY:$registry_port/v2/" || return 1
   done
 }
+# encrypted: with --pod-encryption, what a pod asks a pod on another machine can't be read on the
+# lab's network. What a pod on a machine's own network asks can, which shows that we'd have seen it.
+encrypted() {
+  [ "$WALK_ENCRYPTION" = true ] || return 0
+  local pod to ips peers bridge capture="$WALK_DIR/pods.pcap"
+  for pod in $(kubectl -n kube-system get pods -l k8s-app=cilium -o name); do
+    peers=$(kubectl -n kube-system exec "$pod" -c cilium-agent -- cilium-dbg encrypt status -o json | jq '[.wireguard.interfaces[]."peer-count"] | add')
+    [ "$peers" = $((WALK_NODES - 1)) ] || die "Cilium in $pod encrypts traffic to ${peers:-no} machines"
+  done
+  bridge=$(ip -o -4 addr show to "$LAB_GATEWAY" | awk '{print $2; exit}')
+  lab_sudo timeout 45 tcpdump -i "$bridge" -Z root -U -w - "udp port 8472 or udp port 51871" > "$capture" 2> "$capture.log" &
+  local tcpdump=$!
+  wait_for "tcpdump listens on $bridge" 10 grep -q "listening on" "$capture.log"
+  ips=$(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}')
+  for to in $ips; do
+    for pod in $(kubectl get pods -l app=reach -o name); do
+      kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-by-a-pod" || die "$pod doesn't reach $to"
+    done
+    for pod in $(kubectl -n kube-system get pods -l app=reach-host -o name); do
+      kubectl -n kube-system exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-by-a-machine" || die "$pod doesn't reach $to"
+    done
+  done
+  wait "$tcpdump" || true
+  grep -qa "asked-by-a-machine" "$capture" || { cat "$capture.log"; die "tcpdump didn't see what a machine asked a pod on another one"; }
+  ! grep -qa "asked-by-a-pod" "$capture" || die "the traffic between pods isn't encrypted"
+  [ "$(tcpdump -nr - "udp port 51871" < "$capture" 2> /dev/null | wc -l)" -gt 0 ] || die "nothing went through WireGuard"
+  note "the traffic between pods on different machines is encrypted"
+}
 api_at() { kubectl --server "https://$1:6443" get --raw /readyz; }
 kubectl apply -f hack/lab/pods/reach.yaml
 kubectl rollout status daemonset/reach --timeout=5m
 kubectl -n kube-system rollout status daemonset/reach-host --timeout=5m
 wait_for "pods reach each other, a Service, and this machine" 120 reach
+encrypted
 
 if [ "$WALK_ADVANCED" = later ]; then
   names+=("$last")
@@ -683,6 +716,7 @@ kubectl rollout status deployment/guest --timeout=5m \
   || { kubectl describe pods -l app=guest | tail -n 30; kubectl -n kube-system logs daemonset/kube-multus-ds --tail=30; die "the pod in place of a VM doesn't start"; }
 wait_for "a pod in place of a VM answers on lan and on VLAN 30" 120 guest_answers
 wait_for "pods still reach each other, a Service, and this machine with Multus" 120 reach
+encrypted # also with the machines' addresses on a bridge
 
 if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   step "11. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"

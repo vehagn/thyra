@@ -45,7 +45,8 @@ type Module struct {
 	Choice string
 	// Flag turns the module on, and Usage is the flag's help.
 	Flag, Usage string
-	// Flags adds flags of its own.
+	// Flags adds flags of its own. With a Choice, they only work if the module is picked.
+	// It runs more than once, so the default has to be the variable's own value.
 	Flags func(fs *flag.FlagSet)
 
 	// Question is a yes or no question, with its default.
@@ -98,6 +99,8 @@ type Cluster struct {
 // is answered with its default.
 type UI interface {
 	Interactive() bool
+	// More says whether to ask about a flag that only --advanced asks for.
+	More(flag string) bool
 	YesNo(question string, def bool) (bool, error)
 	// Ask asks until check has nothing against the answer.
 	Ask(question, def string, check func(string) error) (string, error)

@@ -3,6 +3,7 @@ package cilium
 
 import (
 	"embed"
+	"flag"
 	"io/fs"
 	"strings"
 
@@ -20,18 +21,50 @@ const Version = "v1.20.6"
 // renovate: datasource=github-releases depName=cilium/cilium-cli
 const CLIVersion = "v0.20.3"
 
+type data struct {
+	Version, CLIVersion string
+	PodEncryption       bool
+}
+
 // New is the module.
 func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
+	d := &data{Version: Version, CLIVersion: CLIVersion}
 
 	return &modules.Module{
 		Name: "cilium", Title: "Cilium", About: "Cilium " + Version + ", which also replaces kube-proxy",
 		Stage: modules.Network, Choice: "cni",
 		Usage: "which bootstrap/10-cilium.yaml installs once, and also replaces kube-proxy",
-		Files: content, Data: struct{ Version, CLIVersion string }{Version, CLIVersion},
+		Flags: func(fs *flag.FlagSet) {
+			fs.BoolVar(&d.PodEncryption, encryptionFlag, d.PodEncryption, "have Cilium encrypt the traffic between pods on different machines, with WireGuard. It costs some CPU and speed, and leaves out pods on the machines' own network (only with --cni cilium)")
+		},
+		Setup: func(ui modules.UI, _ *modules.Cluster) (err error) {
+			if !ui.More(encryptionFlag) {
+				return nil
+			}
+
+			ui.Hint("Kubernetes, etcd, and the Talos API are always encrypted. Traffic between pods on different machines")
+			ui.Hint("isn't, unless the apps do it themselves. Cilium can encrypt that with WireGuard. It costs some CPU and")
+			ui.Hint("speed, which you may notice at 10 Gb/s, and leaves out pods on the machines' own network (e.g. Ceph,")
+			ui.Hint("if you run it there)")
+
+			d.PodEncryption, err = ui.YesNo("Encrypt the traffic between pods on different machines?", d.PodEncryption)
+
+			return err
+		},
+		Summary: func(*modules.Cluster) string {
+			if d.PodEncryption {
+				return "Cilium, which encrypts the traffic between pods (WireGuard)"
+			}
+
+			return "Cilium"
+		},
+		Files: content, Data: d,
 		Networks: networks,
 	}
 }
+
+const encryptionFlag = "pod-encryption"
 
 func networks(n modules.Networks) modules.NetworkChange {
 	var s string
