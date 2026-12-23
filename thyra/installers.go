@@ -137,7 +137,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 		switch {
 		case err != nil && o.unreachable:
-			warnf("Can't reach %s from here (%v). Make sure the machines can find %s there", registryHost(spec.Talos.Installer), err, t.ref)
+			warnf("We can't reach %s from here (%v). Make sure that %s exists, and that the machines can reach it", registryHost(spec.Talos.Installer), err, t.ref)
 
 			return nil
 		case err != nil:
@@ -145,18 +145,18 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 			// the machines, where it is harder to see why.
 			hint := "Check the address and your login"
 			if inZot(w, spec.Talos.Installer) {
-				hint = "Start zot there first (make a folder with all it needs with thyra zot bundle <folder>)"
+				hint = "Start zot there first (you can create a folder with everything it needs with thyra zot bundle <folder>)"
 			}
 
 			return fmt.Errorf("can't reach %s, which the machines install from (%w). %s, and try again. "+
 				"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
 				registryHost(spec.Talos.Installer), err, hint)
 		case ok:
-			okf("The registry has %s", ui.style(styleBold, t.ref))
+			okf("%s is already in the registry", ui.style(styleBold, t.ref))
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
 			if signed, err := signedHere(askCtx, w, t.ref, registryOptions(w, spec.Talos.Installer)...); err == nil && !signed {
-				hintf("It isn't signed with your key. You can sign it with %s", code("thyra talos sign"))
+				hintf("It isn't signed with your key, though you can do that with %s", code("thyra talos sign"))
 			}
 
 			return nil
@@ -180,7 +180,7 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 	}
 
 	if got != t.id {
-		return fmt.Errorf("the Image Factory says %s schematic is %s, though we worked out %s", t.whose(), got, t.id)
+		return fmt.Errorf("the Image Factory says that %s schematic is %s, but we expected %s", t.whose(), got, t.id)
 	}
 
 	okf("The Image Factory builds %s installer, %s", t.whose(), ui.style(styleBold, t.ref))
@@ -250,7 +250,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	}
 
 	if spec.Talos.Installer != base {
-		warnf("The machines pull from %s (spec.talos.installer), so make sure that's this same repository, at the address they can reach it", spec.Talos.Installer)
+		warnf("The machines pull from %s (spec.talos.installer). Make sure that it's the same repository, only with an address that the machines can reach", spec.Talos.Installer)
 	}
 
 	return nil
@@ -324,9 +324,9 @@ func checkSyncInstallers(ctx context.Context, p *plan.Plan) error {
 	for _, c := range checkPlanInstallers(ctx, p, true) {
 		switch {
 		case c.err != nil:
-			warnf("Can't check if %s is there (%v). Make sure the machines can find it", c.ref, c.err)
+			warnf("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.ref, c.err)
 		case !c.ok:
-			return fmt.Errorf("%s would install from %s, which isn't there. %s, and sync again",
+			return fmt.Errorf("%s would install from %s, which doesn't exist. %s, and try again",
 				strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
 		}
 	}

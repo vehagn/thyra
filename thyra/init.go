@@ -17,7 +17,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-const initUsage = `thyra init [folder] [flags]: start a cluster repository, or add Thyra to one
+const initUsage = `thyra init [folder] [flags]: set up a repository for a new cluster
 
 We set up the following in the folder's git checkout. If it isn't one yet, we run git init, or
 clone the repository you give with --clone.
@@ -196,17 +196,17 @@ func keysElsewhere(p *prompter, g gitRepo, o *bootstrapOptions) error {
 	}
 
 	keys := path.Join(workspace.DirName, workspace.SecretsBundle)
-	copyIt := fmt.Sprintf("copy the whole %s/ here from the computer that you set the cluster up on, or get it back from a backup with thyra restore, and run this again", workspace.DirName)
+	copyIt := fmt.Sprintf("copy the whole %s/ folder from the computer that you set the cluster up on, or restore it from a backup with thyra restore, and run this again", workspace.DirName)
 
 	if !p.interactive() {
-		return fmt.Errorf("git has %s, though their keys aren't here (%s), since git ignores those. To use them, %s", listed(names, "machines"), keys, copyIt)
+		return fmt.Errorf("the repository has %s, but the keys aren't here (%s), since git ignores them. To use them, %s", listed(names, "machines"), keys, copyIt)
 	}
 
-	warnf("Git has %s, though their keys aren't here (%s), since git ignores those", listed(names, "machines"), keys)
+	warnf("The repository has %s, but the keys aren't here (%s), since git ignores them", listed(names, "machines"), keys)
 	hintf("To use them, %s", copyIt)
-	hintf("With new keys, we can't reach those machines any more. You'd have to wipe each one from its boot medium")
+	hintf("If you create new keys, we can't reach those machines any more, and you have to wipe each one from its boot medium")
 
-	ok, err := p.yesNo("Make new keys?", false)
+	ok, err := p.yesNo("Create new keys?", false)
 	if err == nil && !ok {
 		err = errNoOK
 	}

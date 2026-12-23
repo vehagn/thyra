@@ -13,7 +13,7 @@ func TestResolve(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 
-	if _, err := Resolve(catalogue, []string{"intel-ucod"}); err == nil || !strings.Contains(err.Error(), "did you mean siderolabs/intel-ucode") {
+	if _, err := Resolve(catalogue, []string{"intel-ucod"}); err == nil || !strings.Contains(err.Error(), "Did you mean siderolabs/intel-ucode") {
 		t.Fatalf("typo: %v", err)
 	}
 

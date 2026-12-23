@@ -6,14 +6,14 @@ A change is a commit. Edit the documents in `machineconfig/`, commit, and run `t
 
 ```
 $ thyra sync
-   … Asking the machines what they run
+   … Asking the machines what they're running
 
 == Sync home with e27319a39e92 feat(home): less swapping
      MACHINE  ROLE           SYNC
      node-1   control plane  new config
      node-2   worker         new config
      node-3   worker         new config
-Go ahead? (d: show the diff) [Y/n/d]
+Apply these changes? (d: show the diff) [Y/n/d]
 ```
 
 We first ask every machine what it runs, and compare that to the last commit. This also finds a

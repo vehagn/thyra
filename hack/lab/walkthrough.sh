@@ -812,7 +812,7 @@ run restore "$backup" <<< "$passphrase"
 snapshot=$(cd "$repo" && echo .thyra/snapshots/*.snapshot)
 start restored bootstrap --restore-etcd "$snapshot" --timeout 40m
 finish restored
-said restored "with what Kubernetes knew when the snapshot was made"
+said restored "Kubernetes is back to how it was when the snapshot was created"
 export TALOSCONFIG="$repo/.thyra/talosconfig" KUBECONFIG="$repo/.thyra/kubeconfig"
 in_cluster "$first"
 kubectl get configmap before-the-backup
@@ -820,7 +820,7 @@ kubectl get configmap before-the-backup
 kubectl -n kube-system rollout status daemonset/photos --timeout=5m
 for a in $(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done); do booted "$a"; done
 if run bootstrap --restore-etcd "$snapshot" --yes > "$WALK_DIR/restored-again.log" 2>&1; then die "it restored etcd over one that runs"; fi
-[[ "$(unwrapped restored-again)" == *"tcd still runs on node-1"* ]] || { cat "$WALK_DIR/restored-again.log"; die "the refusal didn't say why"; }
+[[ "$(unwrapped restored-again)" == *"tcd is still running on node-1"* ]] || { cat "$WALK_DIR/restored-again.log"; die "the refusal didn't say why"; }
 # The machines are new, so Multus had to put its file there again, and a pod may have been faster (step
 # 10). If the pod in place of a VM has its networks and doesn't answer, that's something else.
 mapfile -t addrs < <(cd "$machines" && for f in *.yaml; do yq '.spec.address' "$f"; done)

@@ -25,7 +25,7 @@ import (
 func cmdZotCluster(args []string) error {
 	fs := flag.NewFlagSet("zot cluster", flag.ContinueOnError)
 	address := fs.String("address", "", "the LoadBalancer address the machines will reach zot at, IP or IP:port (port "+zot.DefaultPort+")")
-	storageClass := fs.String("storage-class", "", "a storage class for a volume that keeps the cache across restarts (default: none, a new pod starts empty)")
+	storageClass := fs.String("storage-class", "", "a storage class for keeping the cache on a volume (default: none, so a new pod starts with an empty cache)")
 	size := fs.String("size", "20Gi", "the volume's size, with --storage-class")
 	out := fs.String("out", "", "folder for the manifests (default: clusters/<name>/zot when Flux syncs clusters/<name>, else deploy/zot)")
 
@@ -100,16 +100,16 @@ func cmdZotCluster(args []string) error {
 
 	if err := applyZotSecret(w, inv); err != nil {
 		warnf("Couldn't put the Secret %s/%s in the cluster (%v)", zot.Namespace, zot.SecretName, err)
-		hintf("Run %s again once the cluster answers", code("thyra zot cluster --address "+*address))
+		hintf("Once the cluster answers, run %s again", code("thyra zot cluster --address "+*address))
 	} else {
-		okf("Put the Secret %s/%s in the cluster, with zot's config, logins, and certificate", zot.Namespace, zot.SecretName)
+		okf("Created the Secret %s/%s in the cluster, with the config, logins, and certificate for zot", zot.Namespace, zot.SecretName)
 	}
 
 	box("Next",
-		"1. Commit and push "+file+" and "+filepath.Join(w.Path(), "common", mirrorsFile),
-		"2. Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync`, so that the machines use it",
-		"3. If you build your own installer, run `thyra talos installer` to push it there",
-		"4. Stop the zot on this computer with `thyra zot down`, once you don't need it any more",
+		"Start by committing and pushing "+file+" and "+filepath.Join(w.Path(), "common", mirrorsFile)+".",
+		"Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync` to make the machines use it.",
+		"If you build your own installer, you also have to push it there with `thyra talos installer`.",
+		"Lastly, you can stop the zot on this computer with `thyra zot down`.",
 	)
 
 	return nil

@@ -213,7 +213,7 @@ func (s *Source) open(ctx context.Context) error {
 	if errors.Is(err, transport.ErrEmptyRemoteRepository) {
 		os.RemoveAll(dir)
 
-		return fmt.Errorf("the branch %s has no commits yet, and we go by commits only. thyra bootstrap makes the first one", s.Branch)
+		return fmt.Errorf("the branch %s doesn't have any commits yet, and we only use what's committed. thyra bootstrap creates the first commit for you", s.Branch)
 	}
 
 	if err != nil {
@@ -258,7 +258,7 @@ func (s *Source) url() string {
 // descends refuses a head that doesn't have after in its history: the branch was reset
 // or force-pushed to something older, and following it would undo applied changes.
 func (s *Source) descends(head *object.Commit, after string) error {
-	gone := fmt.Errorf("it doesn't descend from %s, the last commit that was applied, which %s no longer has. Was that amended, rebased, or reset?", short(after), s.Branch)
+	gone := fmt.Errorf("the last synced commit, %s, is no longer in %s. It might have been amended, rebased, or reset", short(after), s.Branch)
 
 	prev, err := s.repo.CommitObject(plumbing.NewHash(after))
 	if err != nil {

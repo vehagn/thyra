@@ -243,9 +243,9 @@ func configureZot(w *workspace.Workspace, address string, extra []string) (strin
 
 	rel, _ := filepath.Rel(w.Root, mirrorsPath)
 
-	item(rel, "the machines pull through zot at "+addr+", or straight from the registries if it's down")
-	item(".thyra/zot/", "zot's config, certificate, and logins (yours is in admin-password)")
-	item(".thyra/"+workspace.RegistryAuth, "zot's read-only login for the machines")
+	item(rel, "makes the machines pull through zot at "+addr+", or straight from the registries if it's down")
+	item(".thyra/zot/", "the config, certificate, and logins for zot (your password is in admin-password)")
+	item(".thyra/"+workspace.RegistryAuth, "the machines' read-only login for zot")
 	infof("It caches %s", strings.Join(hosts, ", "))
 
 	return addr, nil
@@ -395,7 +395,7 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 	}
 
 	s.succeed("zot is running at %s, and the machines reach it at %s", local, w.Context.Spec.Zot.Address)
-	hintf("It keeps running, also after a restart, until you run %s", code("thyra zot down"))
+	hintf("It keeps running until you stop it with %s, even if you restart this machine", code("thyra zot down"))
 
 	return nil
 }
@@ -535,7 +535,7 @@ func cmdZotDown(args []string) error {
 	}
 
 	okf("Stopped zot. Its images are still in .thyra/zot/data")
-	hintf("The machines pull straight from the registries now. If you don't want to use zot any more, delete %s, commit, and sync", filepath.Join(w.Path(), "common", mirrorsFile))
+	hintf("The machines now pull straight from the registries. If you don't want to use zot any more, delete %s, commit the change, and run thyra sync", filepath.Join(w.Path(), "common", mirrorsFile))
 
 	return nil
 }
@@ -554,21 +554,21 @@ func cmdZotStatus(args []string) error {
 	}
 
 	if w.Context.Spec.Zot == nil {
-		return errors.New("this cluster has no registry cache yet. To run one here, use thyra zot up, or for another host, thyra zot bundle")
+		return errors.New("this cluster doesn't have a registry cache yet. You can run one here with thyra zot up, or on another host with thyra zot bundle")
 	}
 
 	ctx, stop := signalContext()
 	defer stop()
 
 	addr := w.Context.Spec.Zot.Address
-	say("zot for the machines at %s", addr)
+	say("The machines reach zot at %s", addr)
 
 	if engine, err := imager.Engine(); err == nil {
 		state, err := exec.CommandContext(ctx, engine, "inspect", "-f", "{{.State.Status}}", zotContainer(w)).Output()
 		if err != nil {
-			infof("It doesn't run on this computer")
+			infof("It isn't running on this computer")
 		} else {
-			infof("It runs on this computer, in the container %s (%s)", zotContainer(w), strings.TrimSpace(string(state)))
+			infof("It's on this computer, in the container %s (%s)", zotContainer(w), strings.TrimSpace(string(state)))
 		}
 	}
 
@@ -597,7 +597,7 @@ func cmdZotStatus(args []string) error {
 		return nil
 	}
 
-	okf("zot answers at %s and holds %d %s", addr, len(catalog.Repositories), plural(len(catalog.Repositories), "repository", "repositories"))
+	okf("zot answers at %s, and has %d %s", addr, len(catalog.Repositories), plural(len(catalog.Repositories), "repository", "repositories"))
 
 	for _, r := range catalog.Repositories {
 		infof("%s", r)
@@ -672,9 +672,9 @@ func cmdZotBundle(args []string) error {
 		return err
 	}
 
-	item(out+"/", "copy it to that host and run "+code("docker compose up -d")+" (or podman compose) there")
-	warnf("It has zot's logins and the key to its certificate, so copy it over ssh, and keep it to yourself")
-	hintf("Then commit %s and run thyra sync, so that the machines use it", filepath.Join(w.Path(), "common", mirrorsFile))
+	item(out+"/", "copy this folder to that host, and run "+code("docker compose up -d")+" (or podman compose) there")
+	warnf("It contains the logins and the certificate key for zot, so make sure to copy it over e.g. ssh, and to keep it to yourself")
+	hintf("Next, commit %s, and run thyra sync to make the machines use it", filepath.Join(w.Path(), "common", mirrorsFile))
 
 	return nil
 }

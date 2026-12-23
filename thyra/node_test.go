@@ -275,7 +275,7 @@ func TestNodeRemove(t *testing.T) {
 	refused("node-3", "etcd isn't healthy without node-3")
 
 	l.broken = "nodes"
-	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 is left as it is, since not every rollout gate passes") {
+	if err := byItself("node-3"); err == nil || !strings.Contains(err.Error(), "node-3 is left as it is, since the cluster isn't healthy") {
 		t.Errorf("with a broken gate: %v", err)
 	}
 

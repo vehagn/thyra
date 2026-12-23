@@ -111,10 +111,10 @@ func cmdNodeReset(args []string) error {
 	if left := len(c.res.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
 		switch {
 		case left == 0:
-			warnf("%s is the only control plane, so this ends the cluster: all that Kubernetes knows is in its etcd", name)
-			hintf("%s keeps a copy of that", code("thyra etcd snapshot"))
+			warnf("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
+			hintf("You can save a copy of that first with %s", code("thyra etcd snapshot"))
 		case left == 1 && !o.Graceful:
-			warnf("Without %s, etcd has one member of two, and stops until it's back. Without --graceful=false, it leaves etcd first", name)
+			warnf("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
 		}
 	}
 
@@ -165,7 +165,7 @@ func cmdNodeReset(args []string) error {
 	}
 
 	if err := stops(ctx, node, name+" stops and is wiped", *timeout, 5*time.Second); err != nil {
-		return fmt.Errorf("%w. Its screen and talosctl dmesg should say why", err)
+		return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg", err)
 	}
 
 	if *wait {

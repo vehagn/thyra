@@ -47,7 +47,7 @@ const (
 func Engine() (string, error) {
 	if e := os.Getenv("CONTAINER_CLI"); e != "" {
 		if _, err := exec.LookPath(e); err != nil {
-			return "", fmt.Errorf("CONTAINER_CLI is %s, which is not installed", e)
+			return "", fmt.Errorf("CONTAINER_CLI is set to %s, which isn't installed", e)
 		}
 
 		return e, nil
@@ -59,9 +59,9 @@ func Engine() (string, error) {
 		}
 	}
 
-	return "", errors.New("no container engine to run the Talos imager: install podman or docker " +
+	return "", errors.New("we need either podman or docker to run the Talos imager, and couldn't find any of them. Install one " +
 		"(on macOS: brew install podman && podman machine init --rootful && podman machine start), " +
-		"or set CONTAINER_CLI to the one you have")
+		"or set CONTAINER_CLI if you have another one")
 }
 
 // Ready checks that the container engine runs. podman on macOS and docker need more than being
@@ -90,7 +90,7 @@ func Ready(ctx context.Context) error {
 		start = "start it, e.g. with sudo systemctl start docker, and make sure that you may use it"
 	}
 
-	return fmt.Errorf("%s is installed, though it doesn't answer, and we need it to build the boot ISOs. Please %s", e, start)
+	return fmt.Errorf("we need %s to build the boot ISOs, but it doesn't answer. Please %s", e, start)
 }
 
 // Build is one run of the imager.
@@ -162,7 +162,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 	if b.SecureBoot() {
 		if b.SecureBootDir == "" {
-			return "", errors.New("a Secure Boot image needs the signing keys (thyra talos keys)")
+			return "", errors.New("we need the signing keys to build an image for Secure Boot. You can create them with thyra talos keys")
 		}
 
 		keys, err := filepath.Abs(b.SecureBootDir)
@@ -172,7 +172,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 		for _, f := range []string{"uki-signing-key.pem", "uki-signing-cert.pem", "pcr-signing-key.pem"} {
 			if _, err := os.Stat(filepath.Join(keys, f)); err != nil {
-				return "", fmt.Errorf("Secure Boot keys: %w (thyra talos keys makes them)", err)
+				return "", fmt.Errorf("couldn't read the Secure Boot keys, which you can create with thyra talos keys: %w", err)
 			}
 		}
 
@@ -191,7 +191,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 	file := filepath.Join(out, b.File())
 	if _, err := os.Stat(file); err != nil {
-		return "", fmt.Errorf("the imager did not write %s: %w", b.File(), err)
+		return "", fmt.Errorf("the Talos imager didn't write %s: %w", b.File(), err)
 	}
 
 	return file, nil
@@ -234,7 +234,7 @@ func ExtensionImages(ctx context.Context, extensionsVersion string, names []stri
 	for _, n := range names {
 		ref, ok := catalog["ghcr.io/"+n]
 		if !ok {
-			return nil, fmt.Errorf("extension %s is not in the siderolabs/extensions %s catalog", n, extensionsVersion)
+			return nil, fmt.Errorf("there's no extension %s in siderolabs/extensions %s", n, extensionsVersion)
 		}
 
 		refs = append(refs, ref)
@@ -393,7 +393,7 @@ func CanPush(ctx context.Context, repo string, extra ...crane.Option) error {
 
 	var terr *transport.Error
 	if errors.As(err, &terr) && (terr.StatusCode == http.StatusUnauthorized || terr.StatusCode == http.StatusForbidden) {
-		return errors.New("not logged in there, or that login may not push to it")
+		return errors.New("you're either not logged in, or not allowed to push there")
 	}
 
 	return err

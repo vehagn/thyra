@@ -141,7 +141,7 @@ func TestInspectReinstall(t *testing.T) {
 	// Its config says the new installer by now, though it still runs without the extension.
 	f.machines.live["192.0.2.11"], _ = f.config(t, "node-1")
 
-	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionUpgrade || m.Reasons[0] != "runs without siderolabs/i915" {
+	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionUpgrade || m.Reasons[0] != "it's running without siderolabs/i915" {
 		t.Fatalf("%s %q", m.Action, m.Reasons)
 	}
 }
@@ -285,7 +285,7 @@ func TestSkipGates(t *testing.T) {
 
 	f.gates.ok = func() bool { return false }
 
-	if _, _, err := f.sync(t); err == nil || !strings.Contains(err.Error(), "before the change, not every gate passes") {
+	if _, _, err := f.sync(t); err == nil || !strings.Contains(err.Error(), "the cluster isn't healthy before the change") {
 		t.Fatal(err)
 	}
 

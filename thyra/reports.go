@@ -61,7 +61,7 @@ func (r *reports) Publish(ctx context.Context, req *events.EventRequest) (*event
 	switch phase.GetPhase() {
 	case "haltIfInstalled": // a phase of its boot that is only there if the machine does stop
 		r.store.MarkStopped(addr)
-		r.log.Warn("machine stopped: Talos is on one of its disks already", "remote", addr)
+		r.log.Warn("the machine stopped, since Talos is already installed on one of its disks", "remote", addr)
 	case "config": // the one after that
 		r.store.UnmarkStopped(addr)
 

@@ -29,12 +29,12 @@ func signImage(ctx context.Context, w *workspace.Workspace, ref string) error {
 	}
 
 	if made {
-		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key that signs your installers, and "+keys.ImageSigningPub+", which checks them. Make sure to back it up")
+		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key for signing your installers, and "+keys.ImageSigningPub+", which verifies them. Make sure to back it up")
 	}
 
 	if inZot(w, ref) {
 		if err := trustInZot(ctx, w, &key.PublicKey); err != nil {
-			warnf("zot's web UI can't tell whose signature it is yet: %v", err)
+			warnf("zot's web UI can't verify the signatures yet: %v", err)
 		}
 	}
 
@@ -89,7 +89,7 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 		return nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		// A zot from before thyra had it check signatures.
-		return fmt.Errorf("zot runs with older settings. Run %s, then %s", code("thyra zot up"), code("thyra talos sign"))
+		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", code("thyra zot up"), code("thyra talos sign"))
 	default:
 		return fmt.Errorf("zot answered %s", resp.Status)
 	}
@@ -121,8 +121,8 @@ func cmdSign(args []string) error {
 	}
 
 	if base == "" {
-		return errors.New("the machines install from the Image Factory, which signs its own installers. " +
-			"We only sign the ones we build, which are in spec.talos.installer")
+		return errors.New("there's nothing to sign, since the machines install from the Image Factory, which signs its own installers. " +
+			"We only sign the installers we've built ourselves (spec.talos.installer)")
 	}
 
 	targets, err := installerTargets(inv)
@@ -148,7 +148,7 @@ func cmdSign(args []string) error {
 		if !ok {
 			missing++
 
-			warnf("%s isn't there. %s", ref, installerFix(ref))
+			warnf("%s doesn't exist. %s", ref, installerFix(ref))
 
 			continue
 		}

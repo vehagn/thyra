@@ -80,7 +80,7 @@ func TestSecretsStayOutOfGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(said.String(), "build/node-1.yaml holds the cluster's private keys, and git doesn't ignore it") {
+	if !strings.Contains(said.String(), "build/node-1.yaml contains the cluster's private keys, and git doesn't ignore it") {
 		t.Errorf("no warning about build/: %q", said)
 	}
 

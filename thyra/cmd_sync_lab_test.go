@@ -56,7 +56,7 @@ func TestSyncAsks(t *testing.T) {
 	}
 
 	l.wantHolds("the question", out, "less swapping", "node-1   control plane  new config\n", "node-2   worker         new config\n",
-		"machineconfig/common/more.yaml has changes that aren't committed", `+    vm.swappiness: "10"`)
+		"machineconfig/common/more.yaml has uncommitted changes", `+    vm.swappiness: "10"`)
 
 	if strings.Contains(out, l.keys.Cluster.Secret) {
 		t.Error("the diff has the cluster's secret")
@@ -75,7 +75,7 @@ func TestSyncAsks(t *testing.T) {
 		t.Fatal("it synced a machine that is off")
 	}
 
-	l.wantHolds("the error", err.Error(), "node-2 doesn't answer, and git has a change for it", "Nothing has changed", "thyra sync node-1")
+	l.wantHolds("the error", err.Error(), "there's a change for node-2 in git, but it doesn't answer", "Nothing has changed", "thyra sync node-1")
 }
 
 // An amended commit isn't what was synced: that takes a yes of its own.
@@ -95,7 +95,7 @@ func TestSyncAmended(t *testing.T) {
 		t.Fatal("Enter is a no here")
 	}
 
-	l.wantHolds("the question", out, "doesn't descend from", "amended")
+	l.wantHolds("the question", out, "the last synced commit", "amended")
 
 	if ro, _, err := l.askSync(true, true, ""); err != nil || len(ro.Done) != 1 {
 		t.Fatalf("--rewritten: %+v, %v", ro, err)
@@ -114,7 +114,7 @@ func TestSyncInBackground(t *testing.T) {
 	l.git("commit", "-qam", "a GPU for node-1")
 
 	if err := l.bootstrapper("thyra node add").syncOnly(context.Background(), nil); err == nil ||
-		!strings.Contains(err.Error(), "node-1 needs a reinstall (") {
+		!strings.Contains(err.Error(), "node-1 has to be reinstalled (") {
 		t.Fatal(err)
 	}
 }
@@ -130,8 +130,8 @@ func TestNewTalosVersion(t *testing.T) {
 		t.Fatal("it didn't ask")
 	}
 
-	l.wantHolds("the question", out, "node-1   control plane  new config  runs Talos v1.15.0, not v1.15.1, which is up to tuppr",
-		"node-1 runs another version of Talos or Kubernetes than cluster.yaml says")
+	l.wantHolds("the question", out, "node-1   control plane  new config  it's running Talos v1.15.0 instead of v1.15.1, which tuppr takes care of",
+		"node-1 is running another version of Talos or Kubernetes than the one in cluster.yaml")
 }
 
 func TestStatus(t *testing.T) {
@@ -155,6 +155,6 @@ func TestStatus(t *testing.T) {
 
 	printStatus(&out, k, st, k.nodes(context.Background()))
 	printPlan(&planned, k.res.Plan, false)
-	l.wantHolds("status", out.String(), "last commit  ", "last sync    ", "node-2   worker         192.0.2.102  no answer", "nodes  no   broken", "There's nothing to sync to the machines that answer")
+	l.wantHolds("status", out.String(), "last commit  ", "last sync    ", "node-2   worker         192.0.2.102  no answer", "nodes  no   broken", "All the machines that answer are in sync")
 	l.wantHolds("plan", planned.String(), "node-2   worker         nothing?  doesn't answer: ")
 }

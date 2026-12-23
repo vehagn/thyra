@@ -36,8 +36,8 @@ func openAccess(name string, args []string, extra func(*flag.FlagSet)) (*access,
 	fs := flag.NewFlagSet(name, flag.ExitOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
-	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h: it can't be revoked)")
-	out := fs.String("out", "", "file to write, readable only by you (default: in a cluster repository on a terminal, .thyra/, else standard output)")
+	ttl := fs.Duration("ttl", 12*time.Hour, "how long the certificate is valid (at most 168h, since it can't be revoked)")
+	out := fs.String("out", "", "where to save it, readable only by you (default: .thyra/ if you're on a terminal in a cluster repository, otherwise standard output)")
 
 	if extra != nil {
 		extra(fs)
@@ -119,7 +119,7 @@ func cmdTalosConfig(args []string) error {
 
 	cps := a.inv.ControlPlaneAddresses()
 	if len(cps) == 0 {
-		return errors.New("there's no control plane with an address yet. thyra bootstrap gets you there")
+		return errors.New("there's no control plane with an address yet. You can set up the first one with thyra bootstrap")
 	}
 
 	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(*roleName))
@@ -146,7 +146,7 @@ func cmdKubeConfig(args []string) error {
 	}
 
 	if a.inv.Cluster.Endpoint == "" {
-		return errors.New("there's no Kubernetes yet: cluster.yaml has no endpoint, and no control plane has joined. thyra bootstrap gets you there")
+		return errors.New("Kubernetes isn't running yet, since there's no endpoint in cluster.yaml, and no control planes. You can set it up with thyra bootstrap")
 	}
 
 	rc, err := rollout.AdminKubeConfigFor(a.bundle, a.inv.Cluster.Endpoint, a.ttl)

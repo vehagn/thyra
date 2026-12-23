@@ -14,7 +14,7 @@ func missing(what, usage string) error {
 	line, _, _ := strings.Cut(usage, "\n")
 	line = strings.TrimPrefix(line, "usage: ")
 
-	return fmt.Errorf("we need %s: %s (--help says more)", what, line)
+	return fmt.Errorf("we need %s: %s (add --help for more)", what, line)
 }
 
 // whichMachine is missing for a command on one of the cluster's machines, and says which there are.
@@ -47,7 +47,7 @@ func machineNames() []string {
 // unknownMachine is the error for a name that no machine in where has.
 func unknownMachine(name, where string, names []string) error {
 	if len(names) == 0 {
-		return fmt.Errorf("there's no machine %s in %s, nor any other", name, where)
+		return fmt.Errorf("there's no machine %s in %s, and no other machines either", name, where)
 	}
 
 	return fmt.Errorf("there's no machine %s in %s, only %s", name, where, listed(names, "others"))

@@ -26,7 +26,7 @@ func (r *Runner) Drain(ctx context.Context, node string, timeout time.Duration) 
 	log := r.log().With("machine", node)
 
 	if r.Kube == nil {
-		return false, fmt.Errorf("couldn't drain %s: there's no access to Kubernetes", node)
+		return false, fmt.Errorf("couldn't drain %s, since we don't have access to Kubernetes", node)
 	}
 
 	n, err := r.Kube.CoreV1().Nodes().Get(ctx, node, metav1.GetOptions{})
@@ -125,7 +125,7 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("couldn't drain %s in %s. It still has %s", node, timeout, strings.Join(waiting, ", "))
+			return fmt.Errorf("couldn't drain %s within %s. These pods are still running: %s", node, timeout, strings.Join(waiting, ", "))
 		}
 
 		select {

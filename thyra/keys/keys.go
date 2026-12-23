@@ -98,7 +98,7 @@ func ParseKeyType(s string) (KeyType, error) {
 		}
 	}
 
-	return "", fmt.Errorf("key type %q: ecdsa-p256 or ecdsa-p384", s)
+	return "", fmt.Errorf("the key type has to be ecdsa-p256 or ecdsa-p384, not %q", s)
 }
 
 func (k KeyType) curve() elliptic.Curve {
@@ -155,7 +155,7 @@ func PrivateCA(dir string, kt KeyType, names ...string) error {
 // cache) in theirs.
 func IssueCert(caDir, outDir string, kt KeyType, names ...string) error {
 	if len(names) == 0 {
-		return errors.New("name the server: a DNS name or an IP address")
+		return errors.New("we need a DNS name or an IP address for the server")
 	}
 
 	for _, d := range []string{caDir, outDir} {
@@ -396,7 +396,7 @@ const (
 // machines that enrolled them boot nothing else.
 func SecureBootKeys(dir, commonName string) error {
 	if _, err := os.Stat(filepath.Join(dir, UKISigningKey)); err == nil {
-		return fmt.Errorf("%s already has keys; they can't be replaced on machines that enrolled them", dir)
+		return fmt.Errorf("%s already has keys, and we don't overwrite them, since machines that have enrolled them only boot what they've signed", dir)
 	}
 
 	if err := os.MkdirAll(dir, 0o700); err != nil {

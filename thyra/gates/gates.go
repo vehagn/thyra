@@ -88,7 +88,7 @@ func Load(dir string) (*Rollout, error) {
 	case 1:
 		r = &policies[0].Spec
 	default:
-		return nil, fmt.Errorf("%s: one RolloutPolicy, not %d", File, len(policies))
+		return nil, fmt.Errorf("%s has to have one RolloutPolicy, not %d", File, len(policies))
 	}
 
 	if r.Drain == nil {
@@ -139,7 +139,7 @@ func Load(dir string) (*Rollout, error) {
 		}
 
 		if seen[g.Name] {
-			return nil, fmt.Errorf("%s: two gates named %q", File, g.Name)
+			return nil, fmt.Errorf("%s has two gates named %q", File, g.Name)
 		}
 
 		seen[g.Name] = true
@@ -191,7 +191,7 @@ func Always(name string, check func(context.Context, *Checker) (string, error)) 
 
 // ErrNoKubernetes is a gate's answer without a client: before the cluster has an endpoint,
 // or on a machine that holds neither of these.
-var ErrNoKubernetes = errors.New("we can't ask Kubernetes: cluster.yaml has no endpoint yet, or the cluster's keys aren't here")
+var ErrNoKubernetes = errors.New("we can't ask Kubernetes, since there's no endpoint in cluster.yaml yet, or the cluster's keys aren't here")
 
 // Checker runs gates. A nil client makes the gates that need it fail with a reason,
 // which is the honest answer before the cluster exists.
@@ -318,16 +318,16 @@ func (c *Checker) etcd(ctx context.Context) (string, error) {
 	}
 
 	if missing := len(c.ControlPlanes) - len(resp.GetMessages()); missing > 0 {
-		bad = append(bad, fmt.Sprintf("%d control plane(s) did not answer", missing))
+		bad = append(bad, fmt.Sprintf("%d of the control planes didn't answer", missing))
 	}
 
 	if len(bad) > 0 {
-		return "", fmt.Errorf("%d of %d members healthy: %s", healthy, len(c.ControlPlanes), strings.Join(bad, ", "))
+		return "", fmt.Errorf("%d of %d members are healthy: %s", healthy, len(c.ControlPlanes), strings.Join(bad, ", "))
 	}
 
-	detail := fmt.Sprintf("%d of %d members healthy", healthy, len(c.ControlPlanes))
+	detail := fmt.Sprintf("%d of %d members are healthy", healthy, len(c.ControlPlanes))
 	if healthy < 3 {
-		detail += " (no quorum margin: a reboot pauses etcd)"
+		detail += ", so etcd stops while one of them restarts"
 	}
 
 	return detail, nil
@@ -356,10 +356,10 @@ func (c *Checker) nodes(ctx context.Context) (string, error) {
 	}
 
 	if len(notReady) > 0 {
-		return "", fmt.Errorf("not Ready: %s", strings.Join(notReady, ", "))
+		return "", fmt.Errorf("these nodes aren't Ready: %s", strings.Join(notReady, ", "))
 	}
 
-	return fmt.Sprintf("%d nodes Ready", len(list.Items)), nil
+	return fmt.Sprintf("%d Ready", len(list.Items)), nil
 }
 
 // NodeReady reports whether a Kubernetes node is Ready.

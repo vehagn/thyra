@@ -24,26 +24,27 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-const backupUsage = `thyra backup [file or folder] [flags]: save what git doesn't have of the cluster in one encrypted file
+const backupUsage = `thyra backup [file or folder] [flags]: back up the cluster's keys and etcd to an encrypted file
 
-The backup has the cluster's keys (.thyra/), and a snapshot of etcd, which has all that Kubernetes
-knows. Together with the git repository, that's enough to manage the cluster from another computer,
-or to set it up again from scratch. What your pods keep on their volumes isn't in it.
+The backup contains the cluster's keys (.thyra/) and a snapshot of etcd, which has the state of
+Kubernetes. Together with the git repository, you can use it to manage the cluster from another
+computer, or to set it up again from scratch. The data your pods keep on volumes isn't included, and
+needs a backup of its own.
 
-It's encrypted with a passphrase. In a script, give us that on standard input. By default, the
-backup goes to your home folder. It can't be in the repository, where git would pick it up.
+We ask for a passphrase to encrypt the backup with. A script can supply it on standard input. The
+backup is saved in your home folder, unless you pick another file or folder outside the repository.
 
-thyra restore opens it again. Without Thyra, age and tar do the same:
+To restore it, use thyra restore. You can also open it without Thyra by running
 age -d <file> | tar xz
 `
 
-const restoreUsage = `thyra restore <file>: get the cluster's keys back from a backup
+const restoreUsage = `thyra restore <file>: restore the cluster's keys from a backup
 
-Run it in a clone of the cluster's repository. It puts .thyra/ back as it was when thyra backup
-made the file, and never replaces keys that are there already.
+Run this in a clone of the cluster's repository to get .thyra/ back as it was when the backup was
+created. Existing keys are never overwritten.
 
-If the cluster still runs, that's all it takes. If its machines are gone or wiped, start it again
-with what Kubernetes knew at the time of the backup with thyra bootstrap --restore-etcd.
+If the cluster is still running, this is all you need to do. If the machines are gone or have been
+wiped, you can then restore etcd as well with thyra bootstrap --restore-etcd.
 `
 
 // notBackedUp are what a backup leaves out of .thyra/: what we can make again, and what is of no
@@ -63,7 +64,7 @@ var backupWork = 18
 
 func cmdBackup(args []string) error {
 	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
-	keysOnly := fs.Bool("keys-only", false, "leave out the snapshot of etcd, e.g. when the cluster doesn't answer")
+	keysOnly := fs.Bool("keys-only", false, "only back up the keys, e.g. when the cluster doesn't answer")
 	opts := addGitFlags(fs)
 
 	pos, err := parseArgs(fs, args)
@@ -72,7 +73,7 @@ func cmdBackup(args []string) error {
 	}
 
 	if len(pos) > 1 {
-		return errors.New("a backup is one file: thyra backup [file or folder]")
+		return errors.New("there can only be one file or folder: thyra backup [file or folder]")
 	}
 
 	w, err := needWorkspace()
@@ -112,10 +113,10 @@ func cmdBackup(args []string) error {
 
 		from, err := backupEtcd(ctx, opts, filepath.Join(tmp, name))
 		if err != nil {
-			return fmt.Errorf("%w. To back up only the keys, use --keys-only", err)
+			return fmt.Errorf("%w. You can back up the keys without etcd by using --keys-only", err)
 		}
 
-		okf("Got a snapshot of etcd from %s", from)
+		okf("Created a snapshot of etcd on %s", from)
 
 		extra[path.Join(workspace.SnapshotsDir, name)] = filepath.Join(tmp, name)
 	}
@@ -134,7 +135,7 @@ func cmdBackup(args []string) error {
 
 	n := 0
 	if err := readBackup(file, pass, func(*tar.Header, io.Reader) error { n++; return nil }); err != nil {
-		return fmt.Errorf("we wrote %s, though it doesn't open: %w", file, err)
+		return fmt.Errorf("we saved the backup to %s, but couldn't open it again: %w", file, err)
 	}
 
 	if st, err := os.Stat(file); err == nil {
@@ -147,10 +148,10 @@ func cmdBackup(args []string) error {
 	}
 
 	okf("Saved %s to %s (%d files, %s)", what, file, n, humanize.Bytes(uint64(size))) //nolint:gosec // never negative
-	hintf("Copy it to another computer or a disk, and keep the passphrase somewhere else, e.g. in a password manager")
+	hintf("Make sure to copy it to another computer or disk, and to keep the passphrase somewhere else, e.g. in a password manager")
 
 	if len(extra) > 0 {
-		hintf("Make a new one now and then, since etcd in it is from today. What your pods keep on their volumes needs a backup of its own")
+		hintf("The state of Kubernetes changes all the time, so remember to create a new backup now and then. The data your pods keep on volumes isn't included")
 	}
 
 	return nil
@@ -175,7 +176,7 @@ func backupFile(w *workspace.Workspace, arg, cluster string, at time.Time) (stri
 	if arg == "" {
 		home, err := os.UserHomeDir()
 		if err != nil {
-			return "", fmt.Errorf("we need to know where the backup should go: thyra backup <file or folder> (%w)", err)
+			return "", fmt.Errorf("we couldn't find your home folder, so tell us where to save the backup: thyra backup <file or folder> (%w)", err)
 		}
 
 		arg = home
@@ -201,15 +202,15 @@ func backupFile(w *workspace.Workspace, arg, cluster string, at time.Time) (stri
 	}
 
 	if rel, err := filepath.Rel(root, folder); err == nil && filepath.IsLocal(rel) {
-		return "", fmt.Errorf("%s is in the cluster's repository, and a backup in there is lost along with it. Choose a folder elsewhere", file)
+		return "", fmt.Errorf("%s is inside the cluster's repository, so you'd lose both at the same time. Pick a folder somewhere else", file)
 	}
 
 	if (gitRepo{dir: folder}).tracks(file) {
-		return "", fmt.Errorf("git would pick up %s. Choose a folder that isn't in a repository", file)
+		return "", fmt.Errorf("%s is inside a git repository, so it could end up in a commit. Pick a folder somewhere else", file)
 	}
 
 	if fileExists(file) {
-		return "", fmt.Errorf("%s is already there. Choose another name", file)
+		return "", fmt.Errorf("%s already exists. Pick another name", file)
 	}
 
 	return file, nil
@@ -217,22 +218,22 @@ func backupFile(w *workspace.Workspace, arg, cluster string, at time.Time) (stri
 
 // newPassphrase asks for a passphrase, twice on a terminal.
 func newPassphrase(p *prompter) (string, error) {
-	pass, err := p.secret(fmt.Sprintf("Passphrase for the backup? (At least %d characters. Without it, nobody can open the backup, you neither)", leastPassphrase))
+	pass, err := p.secret(fmt.Sprintf("Which passphrase should we use? (At least %d characters. You can't open the backup without it)", leastPassphrase))
 	if err != nil {
 		return "", err
 	}
 
 	if len(pass) < leastPassphrase {
-		return "", fmt.Errorf("the passphrase has to be at least %d characters long. In a script, give it on standard input", leastPassphrase)
+		return "", fmt.Errorf("the passphrase has to be at least %d characters long. A script can supply it on standard input", leastPassphrase)
 	}
 
 	if !p.interactive() {
 		return pass, nil
 	}
 
-	again, err := p.secret("The same passphrase again?")
+	again, err := p.secret("Type the passphrase again")
 	if err == nil && again != pass {
-		err = errors.New("those two aren't the same. Nothing has been saved")
+		err = errors.New("the passphrases don't match. Nothing has been saved")
 	}
 
 	return pass, err
@@ -312,7 +313,7 @@ func writeBackup(file, dir string, extra map[string]string, pass string) (err er
 			return nil
 		}
 
-		return fmt.Errorf("%s isn't a file. We only back up files, so put a copy of it there", p)
+		return fmt.Errorf("%s isn't an ordinary file, so we can't back it up. Replace it with a copy of the file", p)
 	}); err != nil {
 		return err
 	}
@@ -354,9 +355,9 @@ func readBackup(file, pass string, each func(*tar.Header, io.Reader) error) erro
 
 	switch {
 	case errors.Is(err, age.ErrIncorrectIdentity):
-		return errors.New("that's not the passphrase of this backup")
+		return errors.New("that's the wrong passphrase for this backup")
 	case err != nil:
-		return fmt.Errorf("%s isn't a backup from thyra backup: %w", file, err)
+		return fmt.Errorf("%s isn't a backup from Thyra: %w", file, err)
 	}
 
 	zip, err := gzip.NewReader(plain)
@@ -380,7 +381,7 @@ func readBackup(file, pass string, each func(*tar.Header, io.Reader) error) erro
 
 		name, ours := strings.CutPrefix(h.Name, workspace.DirName+"/")
 		if !ours || !filepath.IsLocal(name) || h.Typeflag != tar.TypeReg {
-			return fmt.Errorf("%s has %q in it, which thyra backup doesn't write", file, h.Name)
+			return fmt.Errorf("%s contains %q, which doesn't belong in a backup from Thyra", file, h.Name)
 		}
 
 		h.Name = name
@@ -413,17 +414,17 @@ func cmdRestore(args []string) error {
 
 	root, err := (gitRepo{dir: "."}).run("rev-parse", "--show-toplevel")
 	if err != nil {
-		return errors.New("this isn't a git repository. Clone the cluster's repository, and run this in there")
+		return errors.New("this isn't a git repository. Clone the cluster's repository first, and run this inside it")
 	}
 
 	root = strings.TrimSpace(root)
 	w := &workspace.Workspace{Root: root}
 
 	if (gitRepo{dir: root}).tracks(w.File(workspace.SecretsBundle)) {
-		return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore first", workspace.DirName, workspace.DirName)
+		return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
 	}
 
-	pass, err := newPrompter(false).secret("Passphrase of the backup?")
+	pass, err := newPrompter(false).secret("What's the passphrase for the backup?")
 	if err != nil {
 		return err
 	}
@@ -461,13 +462,13 @@ func cmdRestore(args []string) error {
 
 	switch {
 	case w.Context == nil:
-		return fmt.Errorf("%s has no %s in it, so it isn't a backup of a cluster", pos[0], workspace.ContextFile)
+		return fmt.Errorf("%s doesn't contain %s, so it isn't a complete backup of a cluster", pos[0], workspace.ContextFile)
 	case !fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)):
-		return fmt.Errorf("the backup is of a cluster in %s/, and there's no %s/%s here. Run this in a clone of its repository", w.Path(), w.Path(), render.ClusterFile)
+		return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
 	case len(there) > 0:
 		aside := workspace.DirName + ".before"
 
-		return fmt.Errorf("%s/ has files already that the backup has too, e.g. %s. If you want those from the backup, move it aside first with mv %s %s",
+		return fmt.Errorf("%s/ already has some of the files in the backup, e.g. %s, and we don't overwrite them. To use the ones from the backup, first move the folder with mv %s %s",
 			workspace.DirName, there[0], filepath.Join(root, workspace.DirName), filepath.Join(root, aside))
 	}
 
@@ -483,16 +484,16 @@ func cmdRestore(args []string) error {
 		return err
 	}
 
-	okf("The cluster's keys are back in %s", w.Dir())
+	okf("Restored the cluster's keys to %s", w.Dir())
 
 	if snapshot == "" {
-		hintf("The backup has no snapshot of etcd. If the cluster still runs, you can see how it's doing with %s", code("thyra status"))
+		hintf("The backup doesn't have a snapshot of etcd. If the cluster is still running, you can take a look at it with %s", code("thyra status"))
 
 		return nil
 	}
 
-	hintf("If the cluster still runs, you can see how it's doing with %s", code("thyra status"))
-	hintf("If its machines are gone or wiped, start it again as it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
+	hintf("If the cluster is still running, you can take a look at it with %s", code("thyra status"))
+	hintf("If the machines are gone or have been wiped, you can bring the cluster back to how it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
 		code("thyra bootstrap --restore-etcd "+path.Join(workspace.DirName, snapshot)))
 
 	return nil

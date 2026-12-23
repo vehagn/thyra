@@ -101,7 +101,7 @@ func TestBackupAndRestore(t *testing.T) {
 	giveStdin(t, testPassphrase+"\n")
 
 	for _, in := range []string{".", "machineconfig", "keys.age"} {
-		if err := dispatch([]string{"backup", in}); err == nil || !strings.Contains(err.Error(), "in the cluster's repository") {
+		if err := dispatch([]string{"backup", in}); err == nil || !strings.Contains(err.Error(), "inside the cluster's repository") {
 			t.Fatalf("a backup in %s: %v", in, err)
 		}
 	}
@@ -141,7 +141,7 @@ func TestBackupAndRestore(t *testing.T) {
 	t.Chdir(clone)
 	giveStdin(t, "not the passphrase\n")
 
-	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "not the passphrase") {
+	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "wrong passphrase") {
 		t.Fatalf("the wrong passphrase: %v", err)
 	}
 
@@ -173,7 +173,7 @@ func TestBackupAndRestore(t *testing.T) {
 	// What is there already is never replaced.
 	giveStdin(t, testPassphrase+"\n")
 
-	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "move it aside first") {
+	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "first move the folder") {
 		t.Fatalf("over keys that are there: %v", err)
 	}
 }
@@ -234,7 +234,7 @@ func TestRestoreEtcdNeedsKeys(t *testing.T) {
 	dir := t.TempDir()
 
 	snapshot := filepath.Join(dir, "etcd.snapshot")
-	if err := canRestore(&bootstrapOptions{folder: dir, restoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "isn't there") {
+	if err := canRestore(&bootstrapOptions{folder: dir, restoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "couldn't find the snapshot") {
 		t.Errorf("no snapshot: %v", err)
 	}
 

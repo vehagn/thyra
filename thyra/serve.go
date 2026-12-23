@@ -33,11 +33,11 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 		certFile     = fs.String("cert", env("THYRA_TLS_CERT", ""), "the certificate, with --tls files")
 		keyFile      = fs.String("key", env("THYRA_TLS_KEY", ""), "its key, with --tls files")
 		adminHash    = fs.String("admin-token-sha256", env("THYRA_ADMIN_TOKEN_SHA256", ""), "hex sha256 of the admin bearer token")
-		maxEntries   = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "size of the machine table")
+		maxEntries   = fs.Int("max-machines", envInt("THYRA_MAX_MACHINES", 256), "how many machines to keep track of")
 		interval     = fs.Duration("interval", envDuration("THYRA_INTERVAL", time.Minute), "how often to read the checkout again")
 		gitOpts      = addGitFlags(fs)
 		registryAuth = registryAuthFlag(fs)
-		hold         = fs.Duration("hold", envDuration("THYRA_HOLD", 12*time.Hour), "how long serve keeps the secrets before it drops them and only records machines (THYRA_HOLD)")
+		hold         = fs.Duration("hold", envDuration("THYRA_HOLD", 12*time.Hour), "how long to keep the secrets in memory. After that, we only take note of new machines (THYRA_HOLD)")
 	)
 
 	if pos, err := parseArgs(fs, args); err != nil {
@@ -51,7 +51,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	*adminHash = strings.ToLower(strings.TrimSpace(*adminHash))
 	if !sha256Pattern.MatchString(*adminHash) {
 		if *adminHash == "" {
-			return errors.New("this isn't a cluster repository, since there's no .thyra/ here. Go to yours, start one with thyra init, " +
+			return errors.New("this isn't a cluster repository, since there's no .thyra/ here. Go to the one you have, set up a new one with thyra init, " +
 				"or set THYRA_ADMIN_TOKEN_SHA256 to the hex sha256 of an admin token")
 		}
 
@@ -86,7 +86,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 
 			log.Info("holding the secrets", "until", held.hold(bundle, docs, *hold))
 		} else {
-			log.Warn("no secrets bundle (THYRA_SECRETS): machines are recorded, but get no config")
+			log.Warn("there's no secrets bundle (THYRA_SECRETS), so we take note of new machines, but can't give them a config")
 		}
 
 		watchCtx, cancel := context.WithCancel(ctx)
@@ -124,7 +124,7 @@ func serveContext(ctx context.Context, args []string, logOut io.Writer) error {
 	case "files":
 		certs, err = fileCerts(ctx, log, *certFile, *keyFile, time.Hour)
 	case "off":
-		log.Warn("TLS is off: configs travel in clear text, use only for testing")
+		log.Warn("TLS is off, so configs are sent unencrypted. Only use this for testing")
 	default:
 		return fmt.Errorf("--tls has to be files or off, not %q", *tlsMode)
 	}

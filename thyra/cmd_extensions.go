@@ -33,7 +33,7 @@ var (
 // carry them, and what each machine runs.
 func cmdExtensionsList(args []string) error {
 	fs := flag.NewFlagSet("talos extensions list", flag.ContinueOnError)
-	offline := fs.Bool("offline", false, "don't ask the registry or the machines")
+	offline := fs.Bool("offline", false, "list them without asking the registry or the machines")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -77,7 +77,7 @@ func cmdExtensionsList(args []string) error {
 
 		for _, name := range t.machines {
 			if r, ok := running[name]; ok {
-				hintf("%s runs %s%s", name, orNone(r), missingNote(exts, r))
+				hintf("%s is running %s%s", name, orNone(r), missingNote(exts, r))
 			}
 		}
 	}
@@ -99,7 +99,7 @@ func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inv
 
 	switch {
 	case err != nil:
-		return ui.style(styleDim, " (we can't check if it's there: "+dialError(err)+")")
+		return ui.style(styleDim, " (we couldn't check if it exists: "+dialError(err)+")")
 	case ok:
 		return " " + ui.style(styleOK, "✓")
 	case inv.Spec.Talos.Installer == "":
@@ -122,7 +122,7 @@ func missingNote(want, running []string) string {
 		return ""
 	}
 
-	return ui.style(styleWarn, " (not "+strings.Join(missing, ", ")+" yet, thyra sync reinstalls it with that)")
+	return ui.style(styleWarn, " (without "+strings.Join(missing, ", ")+" until you reinstall it with thyra sync)")
 }
 
 func orNone(s []string) string {
@@ -271,8 +271,8 @@ type extensionsOptions struct {
 func extensionsFlags(name string) (*flag.FlagSet, *extensionsOptions) {
 	fs := flag.NewFlagSet("talos extensions "+name, flag.ContinueOnError)
 	o := &extensionsOptions{}
-	fs.StringVar(&o.machine, "machine", "", "only this machine (spec.extensions in its Machine), and not every machine (cluster.yaml)")
-	fs.BoolVar(&o.noBuild, "no-build", false, "don't make the installer now (thyra talos installer --missing does it later)")
+	fs.StringVar(&o.machine, "machine", "", "only for this machine (spec.extensions in its Machine), instead of for every machine (cluster.yaml)")
+	fs.BoolVar(&o.noBuild, "no-build", false, "don't build the installer now (you can do that later with thyra talos installer --missing)")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask")
 
 	return fs, o
@@ -363,7 +363,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 
 		message = commitMessage(before, "feat", "add "+listed(names, "extensions")+prefixed(" to ", o.machine))
 
-		section("What they need")
+		section("Config for the extensions")
 
 		for _, n := range names {
 			if err := writeExtensionConfig(w, o.machine, n, before.Spec.Talos.ExtensionsVersionOrDefault()); err != nil {
@@ -408,7 +408,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 	if !o.noBuild {
 		ok := o.yes
 		if !ok {
-			ok, err = newPrompter(false).yesNo("Make the installer now? (The machines install from it)", true)
+			ok, err = newPrompter(false).yesNo("Build the installer now? (The machines install from it)", true)
 			if err != nil {
 				return err
 			}
@@ -423,18 +423,18 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 
 	reinstalls := reinstalled(before, after)
 
-	section("What thyra sync does")
+	section("Next sync")
 
 	if len(reinstalls) == 0 {
-		hintf("No machine has to be installed again")
+		hintf("None of the machines have to be reinstalled")
 	} else {
-		hintf("It installs %s again%s, with the same Talos version. That means a drain and a restart, and we",
+		hintf("To apply this, thyra sync has to drain, reinstall, and restart %s%s. The Talos version",
 			listed(reinstalls, "machines"), plural(len(reinstalls), "", ", one at a time"))
-		hintf("stop if a machine comes back without its extensions")
+		hintf("stays the same. If a machine comes back without its extensions, we stop there")
 	}
 
 	box("Next",
-		"Look it over, commit it, and sync:",
+		"Take a look at the changes, before you commit and sync them by running",
 		"  `git add "+w.Path()+" && git commit -m \""+message+"\"`",
 		"  `thyra sync`")
 
@@ -541,7 +541,7 @@ func ownName(inv *render.Inventory, machine, typed string) (string, error) {
 	if machine == "" {
 		for _, m := range inv.Machines {
 			if _, err := extensions.Resolve(m.Extensions, []string{typed}); err == nil {
-				return "", fmt.Errorf("only %s has %s. To remove it there, add --machine %s", m.Name, typed, m.Name)
+				return "", fmt.Errorf("only %s has %s. To remove it from there, add --machine %s", m.Name, typed, m.Name)
 			}
 		}
 	} else if _, err := extensions.Resolve(cluster, []string{typed}); err == nil {
@@ -574,7 +574,7 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 		file := filepath.Join(w.ClusterDir(), "common", base+".yaml")
 
 		if _, err := os.Stat(file); err == nil {
-			infof("Kept the config for %s that's already in %s", name, relPath(w, file))
+			infof("There's already a config for %s in %s, so we'll use that", name, relPath(w, file))
 
 			return nil
 		}
@@ -593,7 +593,7 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 		}
 
 		if !added {
-			infof("Kept the config for %s that's already in %s's spec.patches", name, machine)
+			infof("There's already a config for %s in spec.patches for %s, so we'll use that", name, machine)
 
 			return nil
 		}
@@ -602,7 +602,7 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 	}
 
 	if c.Secret {
-		warnf("Fill in what says CHANGE-ME for %s before you commit. Note that it ends up in git", name)
+		warnf("Replace everything that says CHANGE-ME for %s before you commit. Note that it ends up in git", name)
 	}
 
 	if readme != "" {
@@ -619,7 +619,7 @@ func leftConfig(w *workspace.Workspace, machine, name string) {
 	if machine == "" {
 		file := filepath.Join(w.ClusterDir(), "common", base+".yaml")
 		if _, err := os.Stat(file); err == nil {
-			warnf("%s still has the config for %s, so remove that file in the same commit", relPath(w, file), name)
+			warnf("The config for %[2]s is still in %[1]s, so make sure to remove that file in the same commit", relPath(w, file), name)
 		}
 
 		return
@@ -627,7 +627,7 @@ func leftConfig(w *workspace.Workspace, machine, name string) {
 
 	if c, ok := extensions.ConfigFor(name); ok {
 		if has, _ := hasPatches(machineFile(w.ClusterDir(), machine), c.Docs); has {
-			warnf("%s's spec.patches still have the config for %s, so remove that in the same commit", machine, name)
+			warnf("The config for %[2]s is still in spec.patches for %[1]s, so make sure to remove it in the same commit", machine, name)
 		}
 	}
 }

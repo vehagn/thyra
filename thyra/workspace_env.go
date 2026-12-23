@@ -129,7 +129,7 @@ func secretFolder(name, fallback string) (string, error) {
 func warnTracked(file, what string) {
 	abs, err := filepath.Abs(file)
 	if err == nil && (gitRepo{dir: filepath.Dir(abs)}).tracks(abs) {
-		warnf("%s holds %s, and git doesn't ignore it: keep it out of commits", file, what)
+		warnf("%s contains %s, and git doesn't ignore it, so make sure to keep it out of your commits", file, what)
 	}
 }
 

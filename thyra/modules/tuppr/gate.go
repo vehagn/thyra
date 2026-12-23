@@ -82,5 +82,5 @@ func gate(ctx context.Context, c *gates.Checker) (string, error) {
 		return "tuppr isn't installed", nil
 	}
 
-	return "no tuppr upgrade in flight", nil
+	return "tuppr isn't upgrading anything", nil
 }

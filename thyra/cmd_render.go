@@ -21,10 +21,10 @@ func cmdRender(args []string) error {
 	fs := flag.NewFlagSet("render", flag.ExitOnError)
 	dir := fs.String("dir", clusterDir(), "the folder with cluster.yaml (THYRA_DIR, else THYRA_PATH; in a workspace, its own)")
 	secretsFile := fs.String("secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle (THYRA_SECRETS)")
-	throwaway := fs.Bool("throwaway-secrets", false, "use made-up secrets, for a check (never for real machines)")
+	throwaway := fs.Bool("throwaway-secrets", false, "use made-up secrets, which is enough to check the configs, but not for real machines")
 	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render in a cluster repository, else build)")
 	endpoint := fs.String("talosconfig-endpoint", "", "also write a talosconfig with this endpoint and node")
-	check := fs.Bool("check", false, "only check them, and write nothing")
+	check := fs.Bool("check", false, "only check the configs, without writing them")
 	all := fs.Bool("all", false, "every machine in machines/")
 	registryAuth := registryAuthFlag(fs)
 
@@ -119,7 +119,7 @@ func cmdRender(args []string) error {
 func renderTarget(r *render.Renderer, inv *render.Inventory, target string) (*render.Result, error) {
 	m, ok := inv.Machine(target)
 	if !ok {
-		return nil, errors.New("no such machine in machines/")
+		return nil, errors.New("there's no such machine in machines/")
 	}
 
 	return r.Machine(inv.Cluster, m)
@@ -140,7 +140,7 @@ func loadSecrets(path string, throwaway bool, talosVersion string) (*secrets.Bun
 	case throwaway:
 		return render.ThrowawaySecrets(talosVersion)
 	case path == "":
-		return nil, errors.New("we need the cluster's secrets for this. Name them with --secrets, or use --throwaway-secrets for a check")
+		return nil, errors.New("we need the cluster's secrets for this. Point to them with --secrets, or use --throwaway-secrets if you only want to check the configs")
 	default:
 		return secrets.LoadBundle(path)
 	}

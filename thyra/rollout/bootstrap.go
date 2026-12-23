@@ -77,7 +77,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			dont, them = "doesn't", "it"
 		}
 
-		return "", fmt.Errorf("%s %s answer, and may have an etcd already. Turn %s on, or take %s out of machines/ and commit that, and run this again",
+		return "", fmt.Errorf("%s %s answer, and might already be running etcd. Turn %s on, or remove %s from machines/ and commit the change, and then run this again",
 			strings.Join(unreachable, ", "), dont, them, them)
 	}
 

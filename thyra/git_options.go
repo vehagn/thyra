@@ -42,9 +42,9 @@ func addGitFlags(fs *flag.FlagSet) *gitOptions {
 	fs.StringVar(&o.branch, "branch", env("THYRA_BRANCH", "main"), "the branch to use (THYRA_BRANCH)")
 	fs.StringVar(&o.path, "path", env("THYRA_PATH", plan.DefaultPath), "the folder in the repository that has cluster.yaml (THYRA_PATH)")
 	fs.StringVar(&o.stateDir, "state-dir", env("THYRA_STATE_DIR", ""), "the folder for Thyra's state (THYRA_STATE_DIR)")
-	fs.StringVar(&o.secrets, "secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle, which we make our access to the cluster from (THYRA_SECRETS)")
-	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "a talosconfig for the checks that thyra plan and thyra status show, instead of access made from --secrets (THYRA_TALOSCONFIG. One with os:reader is enough)")
-	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", ""), "a kubeconfig for the checks, and for draining machines, instead of access made from --secrets (THYRA_KUBECONFIG. We never use your shell's KUBECONFIG)")
+	fs.StringVar(&o.secrets, "secrets", env("THYRA_SECRETS", ""), "the cluster's Talos secrets bundle, which we use to access the cluster (THYRA_SECRETS)")
+	fs.StringVar(&o.talosconfig, "talosconfig", env("THYRA_TALOSCONFIG", ""), "a talosconfig to use instead of --secrets for the checks in thyra plan and thyra status. The role os:reader is enough (THYRA_TALOSCONFIG)")
+	fs.StringVar(&o.kubeconfig, "kubeconfig", env("THYRA_KUBECONFIG", ""), "a kubeconfig to use instead of --secrets for the checks and for draining machines. We never use KUBECONFIG from your shell (THYRA_KUBECONFIG)")
 
 	return o
 }
@@ -57,7 +57,7 @@ func (o *gitOptions) planner(ctx context.Context) (*plan.Planner, error) {
 	if o.repo == "" {
 		_, err := needWorkspace()
 
-		return nil, cmp.Or(err, errors.New("we need to know which repository to use, with --repo (THYRA_REPO)"))
+		return nil, cmp.Or(err, errors.New("we need to know which repository to use. Set it with --repo or THYRA_REPO"))
 	}
 
 	src := &source.Source{

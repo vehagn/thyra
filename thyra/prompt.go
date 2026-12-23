@@ -235,7 +235,7 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 
 		switch {
 		case !errors.Is(err, io.EOF):
-			warnf("Type a number from 1 to %d, or a name", len(options))
+			warnf("Type a number from 1 to %d, or one of the names", len(options))
 		case def != "":
 			return def, nil
 		default:

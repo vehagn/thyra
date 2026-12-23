@@ -271,7 +271,7 @@ func (d Dir) Lock() (unlock func(), err error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 
-		return nil, errors.New("another sync is running here. thyra status shows how far it is")
+		return nil, errors.New("another sync is already running. You can see how far it has come with thyra status")
 	}
 
 	return func() {

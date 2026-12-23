@@ -131,11 +131,11 @@ func (o *gitOptions) warnings(p *plan.Plan) {
 	g := gitRepo{dir: o.repo}
 
 	if now := g.branch(); now != "" && now != o.branch {
-		warnf("You're on the branch %s, and we go by %s", now, o.branch)
+		warnf("You're on the branch %s, but we use what's on %s", now, o.branch)
 	}
 
 	if files := g.uncommitted(o.path); len(files) > 0 {
-		warnf("%s %s changes that aren't committed, and we go by commits only", listed(files, "files"), plural(len(files), "has", "have"))
+		warnf("%s %s uncommitted changes, which we don't include", listed(files, "files"), plural(len(files), "has", "have"))
 	}
 
 	if p.Rewritten != "" {
@@ -151,8 +151,8 @@ func (o *gitOptions) warnings(p *plan.Plan) {
 	}
 
 	if len(behind) > 0 {
-		infof("%s %s another version of Talos or Kubernetes than cluster.yaml says, and thyra sync leaves that as it is", listed(behind, "machines"), plural(len(behind), "runs", "run"))
-		hintf("Upgrades are up to tuppr, or to talosctl if you don't use it: https://github.com/vehagn/thyra/blob/main/docs/changes.md#upgrades")
+		infof("%s %s another version of Talos or Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", listed(behind, "machines"), plural(len(behind), "is running", "are running"))
+		hintf("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#upgrades")
 	}
 }
 
@@ -172,7 +172,7 @@ func syncWords(m plan.Machine) (cell, string) {
 	if m.Live != nil {
 		switch {
 		case m.Live.Silent != "" && m.Action == plan.ActionInstall:
-			why = []string{m.Reasons[0] + ". It takes " + code("thyra node add "+m.Name)}
+			why = []string{m.Reasons[0] + ". To install it, run " + code("thyra node add "+m.Name)}
 		case m.Live.Silent != "":
 			why = append(why, "doesn't answer: "+m.Live.Silent)
 		case m.Live.Problem != "":
@@ -216,17 +216,17 @@ func phaseWords(p *plan.Plan) string {
 
 	switch {
 	case p.Phase == state.PhasePaused:
-		return "There are changes, though rollout.yaml says paused: true, so thyra sync leaves them for now"
+		return "There are changes, but thyra sync won't apply them as long as rollout.yaml has paused: true"
 	case p.Phase == state.PhaseWaitingForSync && !touched(p.Machines):
-		return "There's nothing to sync to the machines that are installed"
+		return "All the installed machines are in sync"
 	case p.Phase == state.PhaseWaitingForSync:
-		return "thyra sync applies this"
+		return "To apply this, run thyra sync"
 	case silent:
-		return "There's nothing to sync to the machines that answer"
+		return "All the machines that answer are in sync"
 	case len(p.Machines) == 0:
-		return "There are no machines yet. thyra bootstrap brings up the first ones"
+		return "There are no machines yet. You can set up the first ones with thyra bootstrap"
 	default:
-		return "There's nothing to sync"
+		return "Everything is in sync"
 	}
 }
 
@@ -248,7 +248,7 @@ func needSecrets(file string) error {
 		return err
 	}
 
-	return fmt.Errorf("the cluster's keys aren't here: there's no %s. They're not in git, so copy .thyra/ from the computer that the cluster was made on, or get them back from a backup with thyra restore",
+	return fmt.Errorf("the cluster's keys aren't here, since there's no %s. Git ignores them, so you have to copy .thyra/ from the computer that you set the cluster up on, or restore it from a backup with thyra restore",
 		relPath(w, w.File(workspace.SecretsBundle)))
 }
 

@@ -49,14 +49,14 @@ func resolve(catalogue []string, t string) (string, error) {
 	}
 
 	if len(ends) > 1 {
-		return "", fmt.Errorf("%s could be %s: name one", t, strings.Join(ends, " or "))
+		return "", fmt.Errorf("%s could be either %s. Type the full name", t, strings.Join(ends, " or "))
 	}
 
 	if s := Suggest(catalogue, t); len(s) > 0 {
-		return "", fmt.Errorf("no extension %s in the catalogue; did you mean %s?", t, strings.Join(s, ", "))
+		return "", fmt.Errorf("there's no extension %s. Did you mean %s?", t, strings.Join(s, ", "))
 	}
 
-	return "", fmt.Errorf("no extension %s in the catalogue (thyra talos extensions available lists them)", t)
+	return "", fmt.Errorf("there's no extension %s. You can list them all with thyra talos extensions available", t)
 }
 
 // Suggest is up to three catalogue names close to typed: those that contain it, then

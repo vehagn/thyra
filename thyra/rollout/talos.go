@@ -282,7 +282,7 @@ func (n *talosNode) Upgrade(ctx context.Context, image string, powercycle bool) 
 
 	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image), talosclient.WithUpgradeRebootMode(mode))
 	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("the machine didn't pull and check %s within %s: can it reach that registry, with a login it accepts? (%w)", image, upgradeTimeout, err)
+		return fmt.Errorf("the machine didn't manage to pull %s within %s. Make sure that it can reach the registry, and that its login works (%w)", image, upgradeTimeout, err)
 	}
 
 	return err

@@ -254,7 +254,7 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 	for name, old := range st.Machines {
 		if _, ok := inv.Machine(name); !ok {
 			plan.Machines = append(plan.Machines, Machine{Name: name, Role: old.Role, Action: ActionRemove,
-				Reasons: []string{"no longer among the machines"}})
+				Reasons: []string{"it's no longer in git"}})
 		}
 	}
 
@@ -320,26 +320,26 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 	switch {
 	case old.SchematicID != pm.state.SchematicID:
 		pm.Action = ActionUpgrade
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("schematic %s → %s%s: reinstall at the same Talos version",
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("the extensions or kernel arguments have changed, schematic %s → %s%s",
 			short(old.SchematicID), short(pm.state.SchematicID), inBrackets(ExtensionChange(old.Extensions, pm.state.Extensions))))
 	case old.Installer != "" && render.ImageRepository(old.Installer) != render.ImageRepository(pm.state.Installer):
 		pm.Action = ActionUpgrade
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("installer %s → %s: reinstall at the same Talos version",
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("the installer has changed, %s → %s",
 			render.ImageRepository(old.Installer), render.ImageRepository(pm.state.Installer)))
 	}
 
 	if old.TalosVersion != pm.state.TalosVersion {
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Talos %s → %s: new machines install it; a TalosUpgrade (tuppr) moves running ones",
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Talos %s → %s, which only applies to new machines, since tuppr upgrades the others",
 			old.TalosVersion, pm.state.TalosVersion))
 	}
 
 	if old.KubernetesVersion != "" && old.KubernetesVersion != pm.state.KubernetesVersion {
-		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Kubernetes %s → %s: new machines get it; a KubernetesUpgrade (tuppr) moves running ones, and Thyra keeps their version",
+		pm.Reasons = append(pm.Reasons, fmt.Sprintf("Kubernetes %s → %s, which only applies to new machines, since tuppr upgrades the others",
 			old.KubernetesVersion, pm.state.KubernetesVersion))
 	}
 
 	if old.UUID != m.UUID {
-		pm.Reasons = append(pm.Reasons, "uuid changed: this is another machine now")
+		pm.Reasons = append(pm.Reasons, "the UUID has changed, so this is another machine")
 	}
 
 	if old.ConfigSHA256 != pm.state.ConfigSHA256 {

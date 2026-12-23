@@ -83,7 +83,7 @@ func Get(name string) (Distribution, error) {
 
 	i := slices.IndexFunc(all, func(d Distribution) bool { return d.Name == name })
 	if i < 0 {
-		return Distribution{}, fmt.Errorf("distribution %q: want %s", name, strings.Join(Names(), " or "))
+		return Distribution{}, fmt.Errorf("there's no distribution %q. Pick either %s", name, strings.Join(Names(), " or "))
 	}
 
 	return all[i], nil

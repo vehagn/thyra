@@ -19,7 +19,7 @@ import (
 const NewConfig = "new config"
 
 // UpToTuppr ends the reason for a version that differs from git's: a sync leaves that alone.
-const UpToTuppr = "which is up to tuppr"
+const UpToTuppr = "which tuppr takes care of"
 
 // Inspect asks every machine in a plan for what it runs, all at once, and corrects the plan by
 // it. The state folder only knows what the last sync did: not that a machine was installed again
@@ -87,12 +87,12 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 
 	running, err := node.Extensions(ctx)
 	if err != nil {
-		return fmt.Errorf("its extensions: %w", err)
+		return fmt.Errorf("couldn't read its extensions: %w", err)
 	}
 
 	changed, err := node.DryRun(ctx, config)
 	if err != nil {
-		return fmt.Errorf("it doesn't take the config that git has for it: %w", err)
+		return fmt.Errorf("it doesn't accept the config from git: %w", err)
 	}
 
 	recorded, reasons := m.Action, m.Reasons
@@ -103,18 +103,18 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 		m.Action, m.Reasons = recorded, reasons[:1]
 	case from != "" && render.ImageRepository(from) != render.ImageRepository(m.Installer):
 		m.Action = plan.ActionUpgrade
-		m.Reasons = append(m.Reasons, orElse(plan.ExtensionChange(m.Known(running), m.Extensions), "another installer: "+shortImage(m.Installer)))
+		m.Reasons = append(m.Reasons, orElse(plan.ExtensionChange(m.Known(running), m.Extensions), "the installer has changed to "+shortImage(m.Installer)))
 	case len(missing) > 0:
 		m.Action = plan.ActionUpgrade
-		m.Reasons = append(m.Reasons, "runs without "+strings.Join(missing, ", "))
+		m.Reasons = append(m.Reasons, "it's running without "+strings.Join(missing, ", "))
 	}
 
 	if target := res.Vars["TALOS_VERSION"]; m.Live.Talos != target {
-		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Talos %s, not %s, "+UpToTuppr, m.Live.Talos, target))
+		m.Reasons = append(m.Reasons, fmt.Sprintf("it's running Talos %s instead of %s, "+UpToTuppr, m.Live.Talos, target))
 	}
 
 	if kube != want {
-		m.Reasons = append(m.Reasons, fmt.Sprintf("runs Kubernetes %s, not %s, "+UpToTuppr, kube, want))
+		m.Reasons = append(m.Reasons, fmt.Sprintf("it's running Kubernetes %s instead of %s, "+UpToTuppr, kube, want))
 	}
 
 	if !changed {
@@ -125,7 +125,7 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	if m.Action == plan.ActionNone {
 		if m.Action = plan.ActionApply; recorded == plan.ActionNone {
 			// Git has nothing new since the last sync, so the machine has moved.
-			why = "changed outside git, and goes back to what git has"
+			why = "it was changed outside git, and goes back to the config in git"
 		}
 	}
 
@@ -189,7 +189,7 @@ func configDiff(name string, live, next []byte) string {
 	}
 
 	if was == will {
-		return name + ": only secrets differ, which we don't show here\n"
+		return name + ": only the secrets have changed, which we don't show\n"
 	}
 
 	return plan.Diff(name+" (runs)", name+" (git)", was, will)

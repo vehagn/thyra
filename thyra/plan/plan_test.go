@@ -147,7 +147,7 @@ func TestPlan(t *testing.T) {
 		t.Fatalf("actions: %v", a)
 	}
 
-	if r := strings.Join(res.Plan.Machines[0].Reasons, "; "); !strings.Contains(r, "TalosUpgrade (tuppr)") {
+	if r := strings.Join(res.Plan.Machines[0].Reasons, "; "); !strings.Contains(r, "tuppr upgrades the others") {
 		t.Errorf("the reasons don't say tuppr moves the version: %s", r)
 	}
 
@@ -177,7 +177,7 @@ func TestPlan(t *testing.T) {
 	f.repo.Reset(first)
 
 	res = f.plan(t)
-	if res.Plan.Phase != state.PhaseRefused || !strings.Contains(res.Plan.Error, "descend") {
+	if res.Plan.Phase != state.PhaseRefused || !strings.Contains(res.Plan.Error, "the last synced commit") {
 		t.Errorf("backwards: %s %q", res.Plan.Phase, res.Plan.Error)
 	}
 }

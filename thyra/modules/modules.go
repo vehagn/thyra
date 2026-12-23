@@ -62,7 +62,7 @@ type Module struct {
 	// Files are what it adds to the repository. The folder at the top says where they go:
 	//
 	//	machineconfig/   Talos documents, in the cluster's folder
-	//	bootstrap/       manifests that thyra bootstrap applies once, in order of name
+	//	bootstrap/       manifests that thyra bootstrap applies once, in alphabetical order
 	//	flux/            what Flux applies, in the folder that it syncs
 	//	infrastructure/  the same, in infrastructure/<name>/, for a Kustomization in flux/ to apply
 	//

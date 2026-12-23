@@ -57,7 +57,7 @@ func askSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, known
 		section("Settings")
 		a.show()
 
-		ok, err := p.yesNo("Use these settings? (Nothing is written yet. With n, we go through the questions again)", true)
+		ok, err := p.yesNo("Use these settings? (Nothing is written yet, and n takes you through the questions again)", true)
 		if err != nil || ok {
 			return a.c, err
 		}
@@ -136,7 +136,7 @@ func (a *asker) versions() (err error) {
 	}
 
 	if d.Extensions != "" && a.more("extensions-version") {
-		hintf("System extensions come from the siderolabs/extensions release that fits its kernel")
+		hintf("The system extensions come from siderolabs/extensions, and the release has to fit the kernel")
 
 		if o.extensions, err = p.askValid("Which siderolabs/extensions release?", o.extensions, checkVersion); err != nil {
 			return err

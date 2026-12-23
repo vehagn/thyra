@@ -41,7 +41,7 @@ func clientTransport(caFile string) (*http.Transport, error) {
 	}
 
 	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("THYRA_CA_CERT: no PEM certificate in %s", caFile)
+		return nil, fmt.Errorf("there's no PEM certificate in %s (THYRA_CA_CERT)", caFile)
 	}
 
 	transport.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
@@ -59,7 +59,7 @@ func (c *client) do(method, path string, body io.Reader) ([]byte, error) {
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("Thyra doesn't answer at %s (%s). It only runs during thyra bootstrap and thyra node add, or with thyra serve", c.base, dialError(err))
+		return nil, fmt.Errorf("Thyra doesn't answer at %s (%s). It's only running during thyra bootstrap and thyra node add, or if you start it with thyra serve", c.base, dialError(err))
 	}
 	defer resp.Body.Close()
 

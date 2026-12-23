@@ -156,7 +156,7 @@ type Runner struct {
 }
 
 // TryingNetwork is what a Runner logs when a config changes a machine's network.
-const TryingNetwork = "trying its new network: Talos goes back to the old one if Thyra doesn't reach the machine on it"
+const TryingNetwork = "trying the new network, and going back to the old one if we can't reach the machine"
 
 // InstallerImage is the installer an upgrade boots into, the same one machines install
 // from (render.InstallerImage).
@@ -273,14 +273,14 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	if m.Address == "" {
 		if m.Action == plan.ActionInstall {
-			log.Info("skipped: no address in its Machine; its config is served when it enrols")
+			log.Info("skipped, since there's no address in its Machine. It gets its config when it enrols")
 
 			outcome.Skip[m.Name] = true
 
 			return nil
 		}
 
-		return errors.New("no address in its Machine")
+		return errors.New("there's no address in its Machine")
 	}
 
 	listed, _ := res.Inventory.Machine(m.Name)
@@ -288,7 +288,7 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	switch {
 	case errors.Is(err, ErrNotReachable) && m.Action == plan.ActionInstall:
-		log.Info("skipped: not installed yet; its config is served when it enrols", "err", err)
+		log.Info("skipped, since it isn't installed yet. It gets its config when it enrols", "err", err)
 
 		outcome.Skip[m.Name] = true
 
@@ -309,8 +309,8 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	}
 
 	if upgrade && version != target {
-		return fmt.Errorf("runs Talos %s, and cluster.yaml says %s: a new schematic or installer is installed at the version a machine runs, "+
-			"and versions are tuppr's to move. Let its TalosUpgrade finish (or set cluster.yaml back to %s), then sync again",
+		return fmt.Errorf("it's running Talos %s, but cluster.yaml has %s, and we can't reinstall and upgrade at the same time. "+
+			"Let tuppr upgrade it first, or change cluster.yaml back to %s, and then sync again",
 			version, target, version)
 	}
 
@@ -371,7 +371,7 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 			}
 		}
 	} else {
-		log.Info("live config already matches")
+		log.Info("the config is already up to date")
 	}
 
 	if upgrade || changed {
@@ -394,8 +394,8 @@ func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, 
 	case err != nil:
 		return node, err
 	case change.Issuer != "":
-		return node, fmt.Errorf("the cluster's pods have tokens from %s, and with this config, the API server would turn those down for up to an hour. "+
-			"To keep them valid, name it as the issuer in controlplane/issuer.yaml (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit that, and run thyra sync again", change.Issuer)
+		return node, fmt.Errorf("this config changes the issuer of the pods' tokens. The API server would then reject the ones they already have, from %s, for up to an hour. "+
+			"To keep them valid, add the old issuer to controlplane/issuer.yaml (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit the change, and run thyra sync again", change.Issuer)
 	case !change.Network:
 		return node, node.Apply(ctx, config)
 	}
@@ -426,10 +426,10 @@ func (r *Runner) keepKubernetes(ctx context.Context, log *slog.Logger, res *plan
 	}
 
 	if r.Rerender == nil {
-		return nil, fmt.Errorf("runs Kubernetes %s, not %s, and this sync can't render it for another version", live, want)
+		return nil, fmt.Errorf("it's running Kubernetes %s instead of %s, and we can't render its config for that version", live, want)
 	}
 
-	log.Info("keeping the Kubernetes version it runs: a KubernetesUpgrade (tuppr) moves running machines", "runs", live, "cluster", want)
+	log.Info("keeping the version of Kubernetes it's running, since tuppr takes care of upgrades", "runs", live, "cluster", want)
 
 	return r.Rerender(m.Name, live)
 }
@@ -552,7 +552,7 @@ func (r *Runner) wasReady(ctx context.Context, log *slog.Logger, res *plan.Resul
 	}
 
 	if why != "" {
-		log.Info("not ready before the change: it won't be waited for after it", "why", why)
+		log.Info("it wasn't ready before the change, so we won't wait for it afterwards", "why", why)
 
 		return false
 	}
@@ -605,10 +605,10 @@ func (r *Runner) settle(ctx context.Context, log *slog.Logger, res *plan.Result,
 
 		if now.After(deadline) {
 			if why == "" {
-				why = "ready, but not for " + want.String() + " in a row"
+				why = "ready, but not yet for " + want.String() + " in a row"
 			}
 
-			return fmt.Errorf("not ready for %s in a row within %s: %s", want, r.rebootTimeout(), why)
+			return fmt.Errorf("it wasn't ready for %s in a row within %s: %s", want, r.rebootTimeout(), why)
 		}
 
 		select {
@@ -632,7 +632,7 @@ func (r *Runner) uncordon(ctx context.Context, node string) error {
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("uncordon: still failing after %s, %s stays cordoned: %w", r.rebootTimeout(), node, err)
+			return fmt.Errorf("couldn't uncordon it within %s, so %s is still cordoned: %w", r.rebootTimeout(), node, err)
 		}
 
 		r.log().Info("waiting for the Kubernetes API to uncordon", "machine", node, "err", err)
@@ -673,7 +673,7 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			}
 
 			if err == nil {
-				return fmt.Errorf("rebooted on Talos %s, not %s: the upgrade didn't take (Talos rolls back a failed boot)", version, target)
+				return fmt.Errorf("it's running Talos %s instead of %s after the restart, so the install must have failed. Talos goes back to the old version if the new one doesn't boot", version, target)
 			}
 		}
 
@@ -686,13 +686,13 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			case err != nil:
 				log.Info("waiting for the machine to come back", "after", time.Since(start).Round(time.Second), "err", err)
 			default:
-				log.Info("waiting for the machine to reboot: same boot as before the upgrade (still pulling the installer?)",
+				log.Info("waiting for the machine to restart. It might still be pulling the installer",
 					"after", time.Since(start).Round(time.Second))
 			}
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("not back on Talos %s after %s", target, timeout)
+			return fmt.Errorf("it didn't come back with Talos %s within %s", target, timeout)
 		}
 	}
 }
@@ -723,10 +723,10 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 		}
 
 		if time.Now().After(deadline) {
-			return fmt.Errorf("%s, not every gate passes after %s: %s", when(step), time.Duration(res.Rollout.GateTimeout), gates.Failing(ro.Gates))
+			return fmt.Errorf("the cluster isn't healthy %s. We waited %s for these gates: %s", when(step), time.Duration(res.Rollout.GateTimeout), gates.Failing(ro.Gates))
 		}
 
-		r.log().Info("waiting for gates", "machine", ro.Node, "step", step, "failing", gates.Failing(ro.Gates))
+		r.log().Info("waiting for the cluster to be healthy", "machine", ro.Node, "step", step, "failing", gates.Failing(ro.Gates))
 
 		select {
 		case <-ctx.Done():
@@ -785,12 +785,12 @@ func (r *Runner) release(ctx context.Context, ro *state.Rollout) {
 	log := r.log().With("machine", ro.Drained)
 
 	if err := r.Uncordon(ctx, ro.Drained); err != nil && !errors.Is(err, errNoNode) {
-		log.Warn("still cordoned since an earlier sync drained it, and Kubernetes doesn't answer", "err", err)
+		log.Warn("it's still cordoned after an earlier sync, and Kubernetes doesn't answer", "err", err)
 
 		return
 	}
 
-	log.Info("pods can run there again: an earlier sync had drained it")
+	log.Info("uncordoned it, since an earlier sync had left it drained")
 
 	ro.Drained = ""
 }
@@ -826,8 +826,8 @@ func checkExtensions(ctx context.Context, node Node, want []string) error {
 	}
 
 	if missing := missingExtensions(running, want); len(missing) > 0 {
-		return fmt.Errorf("came back without %s (it runs %s): its installer lacks them. "+
-			"thyra talos installer builds it again; then sync again", strings.Join(missing, ", "), orNone(running))
+		return fmt.Errorf("it came back without %s (it runs %s), which its installer doesn't have. "+
+			"Build it again with thyra talos installer, and then sync again", strings.Join(missing, ", "), orNone(running))
 	}
 
 	return nil

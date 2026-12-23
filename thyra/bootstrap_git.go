@@ -98,12 +98,12 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		if who, err := b.pulls(); err != nil {
 			return err
 		} else if who != "" {
-			hintf("%s pulls from origin, so we ask to push before it starts", who)
+			hintf("%s pulls from origin, so we'll ask you to push before we start it", who)
 
 			return nil
 		}
 
-		hintf("Thyra reads this checkout, so you don't need to push for the machines")
+		hintf("Thyra reads the local repository, so you don't have to push for the machines' sake")
 
 		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin?", false)
 		if err != nil || !ok {
@@ -159,7 +159,7 @@ func (b *bootstrapper) canPull(who string) (bool, error) {
 	branch := b.w.Branch()
 
 	if b.g.remoteURL() == "" {
-		warnf("%s isn't started yet, since it pulls this repository from a remote, and there's none.", who)
+		warnf("We haven't started %s yet, since it needs a remote to pull this repository from.", who)
 		warnf("Add origin, push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
@@ -179,7 +179,7 @@ func (b *bootstrapper) canPull(who string) (bool, error) {
 	}
 
 	if !push {
-		warnf("%s isn't started yet. Push %s, and run thyra bootstrap again", who, branch)
+		warnf("We haven't started %s yet. Push %s, and run thyra bootstrap again", who, branch)
 
 		return false, nil
 	}

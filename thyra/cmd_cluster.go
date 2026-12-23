@@ -61,7 +61,7 @@ func (c *clusterCommand) Close() {
 func cmdEtcdSnapshot(args []string) error {
 	fs := flag.NewFlagSet("etcd snapshot", flag.ExitOnError)
 	opts := addGitFlags(fs)
-	out := fs.String("out", "", "file to write (default: etcd-<cluster>-<time>.snapshot, in .thyra/snapshots in a cluster repository, else in the current folder)")
+	out := fs.String("out", "", "where to save the snapshot (default: .thyra/snapshots/etcd-<cluster>-<time>.snapshot in a cluster repository, otherwise the current folder)")
 
 	if _, err := parseArgs(fs, args); err != nil {
 		return err
@@ -78,7 +78,7 @@ func cmdEtcdSnapshot(args []string) error {
 
 	inv := c.res.Inventory
 	if len(inv.ControlPlaneAddresses()) == 0 {
-		return errors.New("there's no control plane to take a snapshot of yet. thyra bootstrap brings up the first one")
+		return errors.New("there's no control plane to create a snapshot from yet. You can set up the first one with thyra bootstrap")
 	}
 
 	if *out == "" {
@@ -93,8 +93,8 @@ func cmdEtcdSnapshot(args []string) error {
 	}
 
 	okf("Saved a snapshot from %s to %s (%s)", from, *out, humanize.Bytes(uint64(n))) //nolint:gosec // never negative
-	hintf("It has every Kubernetes Secret, so keep it to yourself. %s puts one in an encrypted file, with the cluster's keys", code("thyra backup"))
-	warnTracked(*out, "every Kubernetes Secret")
+	hintf("It contains every Secret in Kubernetes, so make sure to keep it to yourself. To get an encrypted file with both a snapshot and the cluster's keys, use %s", code("thyra backup"))
+	warnTracked(*out, "every Secret in Kubernetes")
 
 	return nil
 }
@@ -126,7 +126,7 @@ func (c *clusterCommand) snapshot(ctx context.Context, out string) (from string,
 		errs = append(errs, fmt.Errorf("%s: %w", m.Name, err))
 	}
 
-	return "", 0, errors.Join(append([]error{errors.New("we couldn't get a snapshot from any control plane")}, errs...)...)
+	return "", 0, errors.Join(append([]error{errors.New("we couldn't create a snapshot on any of the control planes")}, errs...)...)
 }
 
 // snapshotFile is where a snapshot goes when no flag says: it holds every Kubernetes

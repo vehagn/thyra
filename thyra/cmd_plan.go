@@ -32,12 +32,12 @@ func checkOutput(o string) error {
 
 const planUsage = `usage: thyra plan [--diff] [--offline] [--output text|json]
 
-Show what thyra sync would do: ask every machine what it runs, and compare that to the last
-commit. That finds changes in git as well as machines that were changed some other way. Nothing
-is changed, here or on the machines.
+Show what thyra sync would do, without changing anything. We ask every machine what it's running,
+and compare that to the last commit. This way we find changes in git, as well as machines that
+have been changed in some other way.
 
-  · Without the cluster's secrets, or with --offline, we compare to what the last sync left
-  · --detailed-exitcode is for scripts: it exits with 2 when there's something to sync`
+Without the cluster's keys, or with --offline, we compare the last commit to the last sync instead.
+In a script you can use --detailed-exitcode, which exits with 2 if there's something to sync.`
 
 // cmdPlan shows what a sync would change. It only reads: nothing is applied and the state is
 // left as it was.
@@ -46,14 +46,14 @@ func cmdPlan(args []string) error {
 	opts := addGitFlags(fs)
 	output := outputFlag(fs)
 	registryAuth := registryAuthFlag(fs)
-	showDiff := fs.Bool("diff", false, "show each machine's config diff (json always has it)")
-	offline := fs.Bool("offline", false, "don't ask the machines, Kubernetes, or the registry, and compare to what the last sync left")
-	detailed := fs.Bool("detailed-exitcode", false, "exit 2 when a machine would change, 0 when none would, 1 on errors (as tofu plan does)")
+	showDiff := fs.Bool("diff", false, "show the diff for each machine's config (always included with json)")
+	offline := fs.Bool("offline", false, "compare to the last sync, instead of asking the machines, Kubernetes, and the registry")
+	detailed := fs.Bool("detailed-exitcode", false, "exit with 2 if a machine would change, 0 if not, and 1 on errors (like tofu plan)")
 
 	if pos, err := parseArgs(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
-		return errors.New("thyra plan is for all machines, so it takes no names. thyra sync does")
+		return errors.New("thyra plan always shows all the machines, so you can't name any. You can do that with thyra sync")
 	}
 
 	if err := checkOutput(*output); err != nil {
@@ -68,7 +68,7 @@ func cmdPlan(args []string) error {
 			return opts.lookAway(ctx, false)
 		}
 
-		s := begin("Asking the machines what they run")
+		s := begin("Asking the machines what they're running")
 		defer s.end()
 
 		return opts.look(ctx, *registryAuth)
@@ -113,9 +113,9 @@ const errChanges = exitCode(2)
 
 const statusUsage = `usage: thyra status [--output text|json]
 
-Show how the cluster is doing: the last commit and the last sync, each machine as it, Kubernetes
-and git see it, and whether the cluster is healthy (the gates in rollout.yaml). While a sync runs
-in another terminal, it says how far that is.`
+Show how the cluster is doing. This includes the last commit, the last sync, the machines, and the
+health checks (the gates in rollout.yaml). If a sync is running in another terminal, you can also
+see how far it has come.`
 
 // cmdStatus shows the cluster: worked out here from the repository, or from the state folder
 // alone.
@@ -149,7 +149,7 @@ func cmdStatus(args []string) error {
 	ctx, stop := signalContext()
 	defer stop()
 
-	s := begin("Asking the machines, and Kubernetes")
+	s := begin("Asking the machines and Kubernetes")
 	defer s.end()
 
 	l, err := opts.look(ctx, env("THYRA_REGISTRY_AUTH", ""))
@@ -172,7 +172,7 @@ func cmdStatus(args []string) error {
 		if unlock, err := l.planner.State.Lock(); err == nil {
 			unlock()
 
-			r.Phase, r.Error = state.PhaseFailed, "it was cut short"
+			r.Phase, r.Error = state.PhaseFailed, "it was interrupted"
 		}
 	}
 
@@ -219,7 +219,7 @@ func lastSync(st *state.State) string {
 		}
 
 		if r.Phase == state.PhaseBlocked {
-			what += ", which waits for " + gates.Failing(r.Gates)
+			what += ", waiting for " + gates.Failing(r.Gates)
 		}
 
 		return what
@@ -458,11 +458,11 @@ func printInstallers(ctx context.Context, p *plan.Plan) {
 	for _, c := range checkPlanInstallers(ctx, p, false) {
 		switch {
 		case c.err != nil:
-			warnf("Can't check if the installer %s is there: %v", c.ref, c.err)
+			warnf("Couldn't check if the installer %s exists: %v", c.ref, c.err)
 		case !c.ok && c.reinstall:
-			warnf("%s would install from %s, which isn't there, so thyra sync won't start. %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
+			warnf("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
 		case !c.ok:
-			warnf("The installer %s (%s) isn't there, though new machines and upgrades need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
+			warnf("The installer %s (%s) doesn't exist, and it's needed for new machines and upgrades. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
 		}
 	}
 }

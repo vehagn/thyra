@@ -103,7 +103,7 @@ func knownCommand(c *cobra.Command, args []string) error {
 		return fmt.Errorf("%w. Did you mean %s %s?", err, c.CommandPath(), like[0])
 	}
 
-	return fmt.Errorf("%w. %s --help shows them all", err, c.CommandPath())
+	return fmt.Errorf("%w. You can list them all with %s --help", err, c.CommandPath())
 }
 
 func group(use, short string, subs ...*cobra.Command) *cobra.Command {
@@ -137,22 +137,22 @@ func newRoot() *cobra.Command {
 		Use:   "thyra",
 		Short: "Talos clusters from a git repository",
 		Long: `Thyra sets up a Kubernetes cluster on Talos machines from a git repository on your computer,
-and keeps the machines in line with what you commit there.
+and keeps the machines in sync with what you commit there.
 
-Run it in your cluster repository, which is the folder with .thyra/. That has the cluster's keys,
-and git ignores it, so make sure to keep a backup (thyra backup).`,
+Run it in the cluster's repository, which is the folder with .thyra/. The cluster's keys are in
+there, and git ignores them, so make sure to back them up with thyra backup.`,
 		Example: `# A cluster from scratch, in a new or existing git repository
 thyra init my-cluster
 thyra bootstrap my-cluster
 
-# How is it doing?
+# Take a look at the cluster
 thyra status
 
-# Change something: edit it, commit it, and bring the machines in line
+# Apply a change after you've edited and committed it
 thyra plan
 thyra sync
 
-# Another machine
+# Add another machine
 thyra node add node-4`,
 		Args: knownCommand,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -178,52 +178,52 @@ thyra node add node-4`,
 		&cobra.Group{ID: "thyra", Title: "Thyra itself"},
 	)
 
-	initCmd := leaf("init [folder]", "Start a cluster repository, or add Thyra to one", cmdInit)
+	initCmd := leaf("init [folder]", "Set up a repository for a new cluster", cmdInit)
 	initCmd.Long = strings.TrimSpace(initUsage[strings.Index(initUsage, "\n"):])
 
 	bootstrap := leaf("bootstrap [folder]", "Bring up a cluster from scratch", cmdBootstrap)
 	bootstrap.Long = strings.TrimSpace(bootstrapUsage[strings.Index(bootstrapUsage, "\n"):])
 
-	reset := leaf("reset", "Start over in this repository, with the old files moved aside", cmdReset)
+	reset := leaf("reset", "Move the old files aside and start over in this repository", cmdReset)
 	reset.Long = strings.TrimSpace(resetUsage[strings.Index(resetUsage, "\n"):])
 
 	root.AddCommand(in("start", initCmd, bootstrap, reset)...)
 	root.AddCommand(in("run",
 		long(leaf("status", "Show how the cluster is doing", cmdStatus), statusUsage),
 		long(leaf("plan", "Show what a sync would change", cmdPlan), planUsage),
-		aboutMachines(long(leaf("sync [machine...]", "Bring the machines in line with the last commit", cmdSync), syncUsage)),
+		aboutMachines(long(leaf("sync [machine...]", "Apply the last commit to the machines", cmdSync), syncUsage)),
 		nodeGroup(),
 		leaf("kubeconfig", "Get access to Kubernetes, for kubectl", cmdKubeConfig),
 		leaf("talosconfig", "Get access to the machines, for talosctl", cmdTalosConfig),
-		long(leaf("backup [file or folder]", "Save the cluster's keys and etcd in one encrypted file", cmdBackup), backupUsage),
-		long(leaf("restore <file>", "Get the cluster's keys back from a backup", cmdRestore), restoreUsage),
-		group("etcd", "Save a snapshot of etcd, which has all that Kubernetes knows",
+		long(leaf("backup [file or folder]", "Back up the cluster's keys and etcd to an encrypted file", cmdBackup), backupUsage),
+		long(leaf("restore <file>", "Restore the cluster's keys from a backup", cmdRestore), restoreUsage),
+		group("etcd", "Save a snapshot of etcd, which has the state of Kubernetes",
 			leaf("snapshot", "Save an etcd snapshot", cmdEtcdSnapshot),
 		),
 	)...)
 	root.AddCommand(in("talos",
 		group("talos", "The machines' Talos images: installers, extensions, and signing keys",
 			extensionsGroup(),
-			leaf("installer", "Build and push our own installers, one per set of extensions", cmdInstaller),
-			leaf("sign", "Sign the installers that the registry has already", cmdSign),
-			leaf("keys", "Make the Secure Boot signing keys, once", cmdTalosKeys),
+			leaf("installer", "Build and push your own installers, one for each set of extensions", cmdInstaller),
+			leaf("sign", "Sign the installers that are already in the registry", cmdSign),
+			leaf("keys", "Create the signing keys for Secure Boot", cmdTalosKeys),
 			leaf("schematic", "Show the cluster's Image Factory schematic and its ID, or register it", cmdSchematic),
-			leaf("registry-login <host>", "Keep a login that the machines pull images with", cmdRegistryLogin),
+			leaf("registry-login <host>", "Save a login that the machines can pull images with", cmdRegistryLogin),
 		),
 		group("zot", "A registry cache for the machines",
-			leaf("up", "Set zot up, and run it here with podman or docker", cmdZotUp),
-			leaf("down", "Stop it here. Its images are kept", cmdZotDown),
-			leaf("status", "Show if it runs, and what it has", cmdZotStatus),
-			leaf("config", "Write its settings and the machines' mirrors, without running it", cmdZotConfig),
-			leaf("bundle <folder>", "Make a folder that runs it on another host, e.g. a NAS", cmdZotBundle),
-			leaf("cluster", "Run it in the cluster, with Flux or helm", cmdZotCluster),
+			leaf("up", "Set up zot, and run it here with podman or docker", cmdZotUp),
+			leaf("down", "Stop zot here, and keep its images", cmdZotDown),
+			leaf("status", "Show if zot is running, and which images it has", cmdZotStatus),
+			leaf("config", "Write the settings for zot and the machines without starting it", cmdZotConfig),
+			leaf("bundle <folder>", "Create a folder for running zot on another host, e.g. a NAS", cmdZotBundle),
+			leaf("cluster", "Run zot in the cluster, with Flux or helm", cmdZotCluster),
 		),
 		aboutMachines(leaf("render <machine>...", "Render and check machine configs", cmdRender)),
 	)...)
 	root.AddCommand(in("thyra",
-		leaf("ca [name or IP...]", "Make a private CA, once, and Thyra's certificate", cmdCA),
+		leaf("ca [name or IP...]", "Create a private CA and a certificate for Thyra", cmdCA),
 		leaf("serve", "Run Thyra here until you stop it, for machines that install unattended", serve),
-		leaf("version", "Show Thyra's version, and the Talos version it knows", cmdVersion),
+		leaf("version", "Show the version of Thyra, and the Talos version it's made for", cmdVersion),
 	)...)
 
 	root.SetHelpCommandGroupID("thyra")
@@ -235,16 +235,16 @@ thyra node add node-4`,
 }
 
 func extensionsGroup() *cobra.Command {
-	list := leaf("list", "What every machine and each one alone gets, their installers, and what each runs", cmdExtensionsList)
+	list := leaf("list", "List the extensions and installer of each machine, and what it's running", cmdExtensionsList)
 	list.Aliases = []string{"ls"}
 
-	remove := leaf("remove <name>...", "Take extensions off every machine, or one (--machine)", cmdExtensionsRemove)
+	remove := leaf("remove <name>...", "Remove extensions from every machine, or from one with --machine", cmdExtensionsRemove)
 	remove.Aliases = []string{"rm"}
 
-	return group("extensions", "System extensions: every machine's (cluster.yaml) and a machine's own",
+	return group("extensions", "System extensions for all the machines, or for one of them",
 		list,
-		leaf("available [word]", "The official extensions of the cluster's extensions release", cmdExtensionsAvailable),
-		leaf("add <name>...", "Add extensions to every machine, or one (--machine); writes what they need, builds the installer", cmdExtensionsAdd),
+		leaf("available [word]", "List the official extensions you can add", cmdExtensionsAvailable),
+		leaf("add <name>...", "Add extensions to every machine, or to one with --machine", cmdExtensionsAdd),
 		remove,
 	)
 }
@@ -276,7 +276,7 @@ func nodeGroup() *cobra.Command {
 		aboutMachines(c)
 	}
 
-	return group("node", "Add, replace, and remove machines, and make their boot media",
+	return group("node", "Add, replace, and remove machines, and create their boot media",
 		list, add, replace, remove, address, reset,
 		leaf("iso <name>", "Build a machine's boot ISO", cmdNodeISO),
 		flash,

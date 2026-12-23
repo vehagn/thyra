@@ -51,19 +51,19 @@ doesn't have the keys, so there you have to run `thyra restore` first.
 
 ## Day two
 
-To change something, edit it in `machineconfig/`, commit it, and run `thyra sync`. We ask every
-machine what it runs, show what would change, and ask before we change anything:
+To change something, edit it in `machineconfig/`, commit it, and run `thyra sync`. We first show
+what would change, and ask before we do anything:
 
 ```
 $ thyra sync
-   … Asking the machines what they run
+   … Asking the machines what they're running
 
 == Sync home with e27319a39e92 feat(home): less swapping
      MACHINE  ROLE           SYNC
      node-1   control plane  new config
      node-2   worker         new config
      node-3   worker         new config
-Go ahead? (d: show the diff) [Y/n/d]
+Apply these changes? (d: show the diff) [Y/n/d]
 ```
 
 The machines are changed one at a time, and only while the cluster is healthy. You can read more
@@ -73,7 +73,7 @@ about that in [Changing a running cluster](docs/changes.md).
 |---|---|
 | see how the cluster is doing | `thyra status` |
 | see what a sync would change | `thyra plan` (`--diff` for each line) |
-| bring the machines in line with git | `thyra sync`, or `thyra sync node-2` for only that one |
+| apply the last commit | `thyra sync`, or `thyra sync node-2` for only that one |
 | add a machine | `thyra node add node-4` |
 | install a machine again, or put another one in its place | `thyra node replace node-2` |
 | take a machine out for good | `thyra node remove node-3` |

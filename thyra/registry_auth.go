@@ -220,7 +220,7 @@ func cmdRegistryLogin(args []string) error {
 	fs := flag.NewFlagSet("talos registry-login", flag.ContinueOnError)
 	username := fs.String("username", "", "user name (asked when not given)")
 	passwordStdin := fs.Bool("password-stdin", false, "read the password or token from standard input")
-	user := fs.Bool("user", false, "keep it in ~/.config/thyra, for every cluster's machines, not this cluster's .thyra")
+	user := fs.Bool("user", false, "save it in ~/.config/thyra for all your clusters, instead of in .thyra/ for this one")
 
 	pos, err := parseArgs(fs, args)
 	if err != nil {
@@ -236,7 +236,7 @@ func cmdRegistryLogin(args []string) error {
 	if !*user {
 		w, err := needWorkspace()
 		if err != nil {
-			return fmt.Errorf("%w (or --user, for every cluster)", err)
+			return fmt.Errorf("%w (or use --user to save it for all your clusters)", err)
 		}
 
 		file = w.File(workspace.RegistryAuth)
@@ -259,7 +259,7 @@ func cmdRegistryLogin(args []string) error {
 		return err
 	}
 
-	item(file, "the machines' login for "+host+"; kept with the secrets bundle, never in git")
+	item(file, "the machines' login for "+host+". It's saved with the secrets bundle, and isn't in git")
 
 	return nil
 }

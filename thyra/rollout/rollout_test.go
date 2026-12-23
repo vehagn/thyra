@@ -963,7 +963,7 @@ func TestEndpointMoves(t *testing.T) {
 	f.repo.Commit("another endpoint", map[string]string{testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.9:6443", "v1.15.0")})
 
 	ro, _, err := f.sync(t)
-	if err == nil || !strings.Contains(ro.Error, "node-1: apply: the cluster's pods have tokens from https://192.0.2.10:6443") || !slices.Equal(f.events, []string{"gates"}) {
+	if err == nil || !strings.Contains(ro.Error, "node-1: apply: this config changes the issuer of the pods' tokens") || !slices.Equal(f.events, []string{"gates"}) {
 		t.Fatalf("the pods' tokens: %v, rollout %+v: %v", f.events, ro, err)
 	}
 

@@ -40,7 +40,7 @@ func TestUnknownCommand(t *testing.T) {
 	for line, want := range map[string]string{
 		"sycn":           "Did you mean thyra sync?",
 		"node lits":      "Did you mean thyra node list?",
-		"zot frobnicate": "thyra zot --help shows them all",
+		"zot frobnicate": "You can list them all with thyra zot --help",
 	} {
 		if err := dispatch(strings.Fields(line)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("thyra %s: %v, want %q", line, err, want)
@@ -75,7 +75,7 @@ func TestInitInAClone(t *testing.T) {
 
 	bundle := filepath.Join(dir, workspace.DirName, workspace.SecretsBundle)
 
-	if err := dispatch([]string{"init", dir, "--yes"}); err == nil || !strings.Contains(err.Error(), "git has node-1, though their keys aren't here") || fileExists(bundle) {
+	if err := dispatch([]string{"init", dir, "--yes"}); err == nil || !strings.Contains(err.Error(), "the repository has node-1, but the keys aren't here") || fileExists(bundle) {
 		t.Fatalf("--yes: %v", err)
 	}
 

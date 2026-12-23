@@ -70,7 +70,7 @@ const (
 )
 
 // ErrNotFound means no .thyra folder in this folder or any above it.
-var ErrNotFound = errors.New("no " + DirName + " folder here or above: run thyra bootstrap first, or cd into your cluster's repository")
+var ErrNotFound = errors.New("no " + DirName + " folder here. Go to the cluster's repository, or set up a new one with thyra bootstrap")
 
 // Workspace is a repository checkout with a .thyra folder.
 type Workspace struct {

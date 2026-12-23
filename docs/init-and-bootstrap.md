@@ -109,7 +109,7 @@ flowchart TD
   sure -- no --> same([Stopped: nothing has been changed]):::stop
   sure -- yes --> aside["Move the old files to .thyra.reset-time/"] --> ask
   has -- yes --> files(["4. Files and keys"]):::go
-  has -- "no, e.g. in a fresh clone" --> fresh("Make new keys?"):::ask
+  has -- "no, e.g. in a fresh clone" --> fresh("Create new keys?"):::ask
   fresh -- yes --> files
   fresh -- no --> copy([Stopped: copy or restore .thyra/ first]):::stop
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c

@@ -78,7 +78,7 @@ func ParseUpstream(s string) (Upstream, error) {
 	u.Host = strings.TrimSuffix(u.Host, "/")
 
 	if u.Host == "" || strings.ContainsAny(u.Host, "/ ") {
-		return Upstream{}, fmt.Errorf("%q: want a registry, e.g. ghcr.io or http://192.0.2.1:5000", s)
+		return Upstream{}, fmt.Errorf("%q isn't a registry. It should look like ghcr.io or http://192.0.2.1:5000", s)
 	}
 
 	return u, nil
@@ -144,7 +144,7 @@ func Upstreams(extra ...string) ([]Upstream, error) {
 // SplitAddress is the host and port of host[:port], DefaultPort when none is given.
 func SplitAddress(address string) (host, port string, err error) {
 	if address == "" {
-		return "", "", fmt.Errorf("zot needs the address the machines reach it at, host or host:port")
+		return "", "", fmt.Errorf("we need the address that the machines can reach zot at, either host or host:port")
 	}
 
 	host, port, err = net.SplitHostPort(address)

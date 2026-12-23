@@ -45,8 +45,8 @@ func TestGate(t *testing.T) {
 		ok   bool
 		want string
 	}{
-		"done":            {dynamicClient(upgrade("TalosUpgrade", "cluster", "Completed"), upgrade("KubernetesUpgrade", "kubernetes", "Pending")), idle, true, "no tuppr upgrade in flight"},
-		"health checking": {dynamicClient(upgrade("TalosUpgrade", "cluster", "HealthChecking")), idle, true, "no tuppr upgrade in flight"},
+		"done":            {dynamicClient(upgrade("TalosUpgrade", "cluster", "Completed"), upgrade("KubernetesUpgrade", "kubernetes", "Pending")), idle, true, "tuppr isn't upgrading anything"},
+		"health checking": {dynamicClient(upgrade("TalosUpgrade", "cluster", "HealthChecking")), idle, true, "tuppr isn't upgrading anything"},
 		"rebooting":       {dynamicClient(upgrade("TalosUpgrade", "cluster", "Rebooting")), idle, false, "TalosUpgrade cluster is Rebooting"},
 		"kubernetes":      {dynamicClient(upgrade("KubernetesUpgrade", "kubernetes", "Upgrading")), idle, false, "KubernetesUpgrade kubernetes is Upgrading"},
 		"labelled node": {dynamicClient(), fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{

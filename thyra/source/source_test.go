@@ -76,7 +76,7 @@ func TestHead(t *testing.T) {
 			// Back to the first commit, behind what was applied.
 			r.Reset(first)
 
-			if _, err := s.Head(ctx, second); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "descend") {
+			if _, err := s.Head(ctx, second); !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "the last synced commit") {
 				t.Errorf("backwards: %v", err)
 			}
 		})

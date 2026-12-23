@@ -223,8 +223,8 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		okf("%s answers, and runs Talos %s", name, l.version)
 
 		if results := l.runner.Gates.Check(ctx, l.policy.Gates); !gates.AllOK(results) {
-			doubt = "not every rollout gate passes"
-			warnf("Not every rollout gate passes: %s", gates.Failing(results))
+			doubt = "the cluster isn't healthy"
+			warnf("The cluster isn't healthy, since these gates fail: %s", gates.Failing(results))
 		}
 
 		infof("We'll drain it and wipe its system disk, before it %s", map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
@@ -333,7 +333,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: b.o.reboot}); err != nil {
 		if drained { // it stays, so its pods may too
 			if still := l.runner.Uncordon(ctx, name); still != nil {
-				hintf("No new pods run on %s until you run %s", name, code("kubectl uncordon "+name))
+				hintf("%s is still drained, so it doesn't get any new pods until you run %s", name, code("kubectl uncordon "+name))
 			}
 		}
 
@@ -343,7 +343,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	err := stops(ctx, l.node, name+" is wiped and "+map[bool]string{true: "restarting", false: "turned off"}[b.o.reboot],
 		b.o.timeout, cmp.Or(l.runner.Interval, 5*time.Second))
 	if err != nil {
-		return fmt.Errorf("%w. Its screen and talosctl dmesg should say why. To wipe it as it is, run thyra node reset %s --graceful=false", err, name)
+		return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg. To wipe it anyway, run thyra node reset %s --graceful=false", err, name)
 	}
 
 	return nil

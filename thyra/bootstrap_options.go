@@ -90,7 +90,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	fs.StringVar(&o.keyType, "key-type", "", "the key type for a new private CA, which signs Thyra's and zot's certificates, either ecdsa-p384 (default, as Talos uses) or ecdsa-p256")
 	fs.BoolVar(&o.pqc, "pqc", false, "use post-quantum certificates (ML-DSA-65) for the Talos API, though etcd and Kubernetes stay on ECDSA. It's the default from Talos 1.15, and --pqc=false gives you ECDSA P-384 instead")
-	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and confirm every step")
+	fs.BoolVar(&o.yes, "yes", false, "don't ask, and use the defaults for everything, which also confirms every step")
 	fs.BoolVar(&o.advanced, "advanced", false, "also ask for what we otherwise fill in with defaults: the versions, architecture, NTP servers, install disk, workloads on control planes, and key type. Once the first machine has booted, we also ask about partitions for your own data, VLANs, bridges for VMs, a storage network, a shared address for the Kubernetes API, and the pod and service subnets")
 	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "the NTP servers for every machine, comma-separated (common/time.yaml)")
 	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). If it doesn't match exactly one disk on a machine, we ask you to pick one, or stop with --yes")
@@ -98,7 +98,7 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 
 	if full {
 		fs.StringVar(&o.nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
-		fs.StringVar(&o.restoreEtcd, "restore-etcd", "", "start etcd with this snapshot, from thyra backup or thyra etcd snapshot, when the machines of a cluster are gone or wiped. It needs the cluster's keys (thyra restore)")
+		fs.StringVar(&o.restoreEtcd, "restore-etcd", "", "restore etcd from this snapshot, when the machines in the cluster are gone or have been wiped. You need the cluster's keys as well, which you can get back with thyra restore")
 		controlPlanesFlag(fs, o)
 		enrolFlags(fs, o)
 	}

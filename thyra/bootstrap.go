@@ -192,11 +192,11 @@ func canRestore(o *bootstrapOptions) error {
 	}
 
 	if _, err := os.Stat(o.restoreEtcd); err != nil {
-		return fmt.Errorf("the snapshot of etcd isn't there: %w", err)
+		return fmt.Errorf("couldn't find the snapshot of etcd: %w", err)
 	}
 
 	if w, err := workspace.Open(o.folder); err != nil || !w.Has(workspace.SecretsBundle) {
-		return errors.New("a snapshot of etcd only works with the keys of the cluster that it's from, and they aren't here. If you have a backup, get them back with thyra restore <backup>")
+		return errors.New("a snapshot of etcd only works together with the keys from the same cluster, and they aren't here. If you have a backup, you can restore them with thyra restore <backup>")
 	}
 
 	return nil
@@ -214,7 +214,7 @@ func (b *bootstrapper) notRunning(ctx context.Context) error {
 		return err
 	}
 
-	return fmt.Errorf("etcd still runs on %s, and a snapshot can only be restored without it. To go back to the snapshot anyway, wipe each control plane first with thyra node reset <name> --graceful=false --reboot", on)
+	return fmt.Errorf("etcd is still running on %s, so we can't restore the snapshot. If you want to go back to it anyway, first wipe every control plane with thyra node reset <name> --graceful=false --reboot", on)
 }
 
 // etcdStarter starts the cluster's etcd, new or from a snapshot.
@@ -241,7 +241,7 @@ func canCommit(folder string) error {
 	}
 
 	if _, err := (gitRepo{dir: folder}).run("var", "GIT_COMMITTER_IDENT"); err != nil {
-		return errors.New(`git doesn't know who you are yet, and we make commits. Tell it with git config --global user.name "<your name>" and git config --global user.email <your address>`)
+		return errors.New(`we need to make commits, but git doesn't know who you are yet. You can fix that with git config --global user.name "<your name>" and git config --global user.email <your address>`)
 	}
 
 	return nil
@@ -508,9 +508,9 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 	case err != nil:
 		return err
 	case b.o.restoreEtcd != "":
-		okf("etcd runs on %s, with what Kubernetes knew when the snapshot was made", name)
+		okf("etcd is running on %s, and Kubernetes is back to how it was when the snapshot was created", name)
 	default:
-		okf("etcd runs on %s", name)
+		okf("etcd is running on %s", name)
 	}
 
 	if len(b.withRole(render.RoleControlPlane)) > 1 && err == nil {
@@ -606,7 +606,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 	a.ready = run.ready
 
-	hintf("We apply the files in %s/ once, in order of name. After that, what they install is up to Flux or you", scaffold.BootstrapPath)
+	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", scaffold.BootstrapPath)
 
 	return a.applyFolder(ctx, dir)
 }
@@ -735,13 +735,13 @@ func (b *bootstrapper) done() {
 	box("Next",
 		"You can use talosctl and kubectl for the next 12 hours by running",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
-		"After that, `thyra talosconfig` and `thyra kubeconfig` make new files.",
+		"After that, you can create new files with `thyra talosconfig` and `thyra kubeconfig`.",
 		"",
-		"Run `thyra backup`, and copy the file somewhere else. It has the cluster's keys, which",
-		"git ignores. Without them you can't manage the machines any more, only wipe them.",
+		"Make sure to create a backup with `thyra backup`, and copy it somewhere else. The cluster's",
+		"keys aren't in git, and without them you can no longer manage the machines, only wipe them.",
 		"",
-		"To change something, edit it, commit it, and run `thyra sync`, which shows what",
-		"would change and asks first. `thyra status` shows how the cluster is doing.",
+		"To change something, edit it, commit the change, and run `thyra sync`, which shows what",
+		"would change before it asks you to confirm. Use `thyra status` to see how the cluster is doing.",
 		"",
 		"To add a machine, run `thyra node add <name>`.",
 	)

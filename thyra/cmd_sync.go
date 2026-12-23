@@ -20,16 +20,18 @@ import (
 
 const syncUsage = `usage: thyra sync [machine...] [--yes] [--skip-gate <name>]
 
-Bring the machines in line with the last commit: all of them, or only the ones you name. We ask
-every machine what it runs, show what would change, and ask before we change anything.
+Apply the last commit to the machines, either all of them or only the ones you name. We first show
+what would change, and ask before we do anything.
 
-  · One machine at a time, and only while the cluster is healthy (the gates in rollout.yaml)
-  · A new config is applied without a restart. New extensions, or another installer, take a
-    reinstall: the machine is drained, installs, restarts, and has to be healthy before the next
-  · Talos and Kubernetes versions stay as they are, since upgrades are up to tuppr
-  · If it's interrupted, you can run it again to continue
-  · When a gate fails because of the very machine you want to fix, --skip-gate goes on without
-    that one, e.g. --skip-gate nodes`
+We change one machine at a time, and only while the cluster is healthy (the gates in rollout.yaml).
+A new config is applied without a restart. If the extensions or the installer have changed, we have
+to reinstall the machine. We then drain it first, and wait until it's healthy again before we
+continue with the next one.
+
+The versions of Talos and Kubernetes aren't changed, since tuppr takes care of upgrades.
+
+If the cluster is unhealthy because of the machine you're trying to fix, you can leave out the gate
+that fails, e.g. with --skip-gate nodes. If the sync is interrupted, you can run it again to continue.`
 
 // syncOptions say what a sync is for, and who follows it.
 type syncOptions struct {
@@ -52,8 +54,8 @@ func cmdSync(args []string) error {
 	output := outputFlag(fs)
 	registryAuth := registryAuthFlag(fs)
 	yes := fs.Bool("yes", false, "don't ask")
-	skip := fs.String("skip-gate", "", "gates to leave out this once, comma-separated, e.g. nodes")
-	rewritten := fs.Bool("rewritten", false, "with --yes, sync a branch that no longer has the commit that was synced last (amended, rebased, or reset)")
+	skip := fs.String("skip-gate", "", "gates to leave out this time, comma-separated, e.g. nodes")
+	rewritten := fs.Bool("rewritten", false, "with --yes, sync even if the last synced commit is no longer in the branch (amended, rebased, or reset)")
 
 	machines, err := parseArgs(fs, args)
 	if err != nil {
@@ -75,7 +77,7 @@ func cmdSync(args []string) error {
 	}
 
 	ask := &syncQuestion{p: newPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
-	ask.wait = begin("Asking the machines what they run")
+	ask.wait = begin("Asking the machines what they're running")
 	o.approve = ask.approve
 
 	stayAwake()
@@ -101,7 +103,7 @@ func cmdSync(args []string) error {
 	case ro.Phase == state.PhasePaused:
 		warnf("Nothing has changed, since rollout.yaml says paused: true")
 	case len(ro.Done) == 0:
-		okf("Nothing to change%s", prefixed(" at ", shortHash(ro.Commit)))
+		okf("Everything is already in sync%s", prefixed(" at ", shortHash(ro.Commit)))
 	default:
 		okf("%s %s in sync%s", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
 	}
@@ -119,16 +121,16 @@ func leftBehind(ro *state.Rollout, interrupted bool) {
 		switch ro.Step {
 		case "":
 		case state.StepReboot:
-			infof("%s goes on without us: Talos installs, and restarts it", ro.Node)
+			infof("%s continues by itself, and restarts once Talos is installed", ro.Node)
 		case state.StepSettle, state.StepGateAfter:
-			infof("%s has its change, though we didn't see if it stays healthy", ro.Node)
+			infof("%s has been changed, though we didn't get to check that it stays healthy", ro.Node)
 		default:
-			infof("%s is as it was", ro.Node)
+			infof("%s hasn't been changed", ro.Node)
 		}
 	}
 
 	if ro.Drained != "" {
-		warnf("No new pods run on %s, since we drained it. The next %s takes care of that, and so does %s", ro.Drained, code("thyra sync"), code("kubectl uncordon "+ro.Drained))
+		warnf("%s is still drained, so it doesn't get any new pods. To fix this, run either %s or %s", ro.Drained, code("thyra sync"), code("kubectl uncordon "+ro.Drained))
 	}
 }
 
@@ -177,7 +179,7 @@ func syncHead(ctx context.Context, opts *gitOptions, o syncOptions) (*state.Roll
 		if i := slices.IndexFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }); i >= 0 && o.approve == nil {
 			m := part.Machines[i]
 
-			return nil, fmt.Errorf("%s needs a reinstall (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
+			return nil, fmt.Errorf("%s has to be reinstalled (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
 		}
 
 		if o.approve != nil && touched(part.Machines) {
@@ -254,11 +256,11 @@ func canSync(ctx context.Context, l *clusterLook, part *plan.Plan) error {
 
 		switch target := l.res.Vars["TALOS_VERSION"]; {
 		case live.Silent != "" && (changes || live.Other):
-			errs = append(errs, fmt.Errorf("%s doesn't answer, and git has a change for it: %s", m.Name, live.Silent))
+			errs = append(errs, fmt.Errorf("there's a change for %s in git, but it doesn't answer: %s", m.Name, live.Silent))
 		case live.Problem != "":
 			errs = append(errs, fmt.Errorf("%s: %s", m.Name, live.Problem))
 		case m.Action == plan.ActionUpgrade && live.Talos != "" && live.Talos != target:
-			errs = append(errs, fmt.Errorf("%s runs Talos %s, and cluster.yaml says %s. A reinstall keeps the version, so let tuppr upgrade it first, or set the version back", m.Name, live.Talos, target))
+			errs = append(errs, fmt.Errorf("%s is running Talos %s, but cluster.yaml has %s. We can't reinstall and upgrade at the same time, so let tuppr upgrade it first, or change the version back", m.Name, live.Talos, target))
 		default:
 			if live.Silent == "" {
 				others = append(others, m.Name)
@@ -302,17 +304,17 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 	failing := slices.DeleteFunc(slices.Clone(part.Gates), func(g state.GateResult) bool { return g.OK || slices.Contains(q.skipped, g.Name) })
 	if len(failing) > 0 {
 		limit := shortly(time.Duration(l.res.Rollout.GateTimeout))
-		warnf("The cluster isn't healthy: %s", gates.Failing(failing))
-		hintf("We wait up to %s for that before each machine. If this is what you want to fix, go on without that gate with --skip-gate %s", limit, failing[0].Name)
+		warnf("The cluster isn't healthy, since these gates fail: %s", gates.Failing(failing))
+		hintf("We wait up to %s for the cluster to become healthy before we change a machine. If that's what you're trying to fix, you can leave out the gate with --skip-gate %s", limit, failing[0].Name)
 	}
 
 	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
-		infof("A reinstall moves the machine's pods away, and restarts it. Its data is kept")
+		infof("To reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
 	}
 
 	switch {
 	case q.p.yes && part.Rewritten != "" && !q.rewritten:
-		return errors.New("the branch no longer has the commit that was synced last, so --yes isn't enough. Take a look at thyra plan --diff, and add --rewritten if that's what you want")
+		return errors.New("the last synced commit is no longer in the branch, so --yes isn't enough. Take a look at the changes with thyra plan --diff, and add --rewritten if they're what you want")
 	case q.p.yes:
 		return nil
 	case !q.p.interactive():
@@ -325,7 +327,7 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 	}
 
 	for {
-		answer, err := q.p.letter("Go ahead? (d: show the diff)", letters)
+		answer, err := q.p.letter("Apply these changes? (d: show the diff)", letters)
 		if err != nil {
 			return err
 		}
@@ -357,9 +359,9 @@ type syncProgress struct {
 var syncSteps = map[string][2]string{
 	state.StepGateBefore: {"Checking the cluster before we change %s", ""},
 	state.StepDrain:      {"Moving the pods away from %s", "The pods have moved away from %s"},
-	state.StepReboot:     {"Installing %s, and restarting it", "%s is installed, and has restarted"},
-	state.StepApply:      {"Giving %s its new config", "%s has its new config"},
-	state.StepSettle:     {"Waiting for %s to be healthy, and stay so", "%s is healthy"},
+	state.StepReboot:     {"Reinstalling and restarting %s", "%s has been reinstalled and restarted"},
+	state.StepApply:      {"Applying the new config to %s", "%s has its new config"},
+	state.StepSettle:     {"Making sure that %s is healthy, and stays that way", "%s is healthy"},
 	state.StepGateAfter:  {"Checking the cluster after the change to %s", ""},
 }
 
@@ -419,7 +421,7 @@ func (l *syncLog) Handle(ctx context.Context, r slog.Record) error {
 	})
 
 	if l.step != nil && r.Message == rollout.TryingNetwork {
-		l.step.update("%s. If we can't reach it on its new network, it goes back to the old one", l.msg)
+		l.step.update("%s. If we can't reach it on the new network, it goes back to the old one", l.msg)
 	}
 
 	return nil

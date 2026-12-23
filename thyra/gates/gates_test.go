@@ -171,7 +171,7 @@ func TestCheck(t *testing.T) {
 		detail string
 	}{
 		"etcd":  {false, "we can't ask the machines"},
-		"nodes": {false, "not Ready: node-2"},
+		"nodes": {false, "these nodes aren't Ready: node-2"},
 		"ceph":  {false, `"HEALTH_WARN", want "HEALTH_OK"`},
 		"up":    {true, "answered 200"},
 		"down":  {false, "answered 503"},
