@@ -133,7 +133,7 @@ func TestNodeAddDifferent(t *testing.T) {
 
 	check("node-2", m)
 
-	if s := out.String(); !strings.Contains(s, "node-2 has no port with that name, so it doesn't join that network") {
+	if s := out.String(); !strings.Contains(s, "node-2 doesn't have a port with that name, so it can't join it") {
 		t.Errorf("it doesn't say that iot is out of reach:\n%s", s)
 	}
 
