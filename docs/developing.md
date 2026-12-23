@@ -120,6 +120,7 @@ environments (their ADR 003), and borrows from their akkurat-nok-nett workshop: 
 boot a fixed ISO, ask an HTTP service what to do, and install.
 
 ```mermaid
+%%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TB
   subgraph l0["Unit tests (every push)"]
     u["go test: fakes for Talos,<br/>client-go fake clientset, httptest"]
@@ -141,6 +142,7 @@ flowchart TB
     hw["your machines: their boot medium,<br/>NICs and real disks"]
   end
   l0 --> l2 --> l3
+  linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
 *The layers of testing. The lab talks to Thyra the way you do, through the CLI and HTTP.*

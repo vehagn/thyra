@@ -1,8 +1,57 @@
 # thyra init and thyra bootstrap, as decision trees
 
-What `thyra init` and `thyra bootstrap` ask and do, one stage at a time. Green boxes are questions
-for you, and boxes with a point on each side are what we look up ourselves. A red box is where a run
-stops. The dark ones are where it starts, and which stage comes next.
+What `thyra init` and `thyra bootstrap` ask and do. We start with both of them at a glance, and then
+look at one stage at a time.
+
+## Overview
+
+```mermaid
+%%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
+flowchart TD
+  init([thyra init]):::go --> s1["<b>1. The folder</b><br/>a git checkout, on the right branch"]
+  s1 --> s2["<b>2. What is there already</b><br/>keep what an earlier run left, or start over"]
+  s2 -- "nothing yet, or start over" --> s3("<b>3. The questions</b><br/>cluster, network, security, images,<br/>and add-ons"):::ask
+  s2 -- "keep the settings" --> s4
+  s3 -- "yes to all the settings" --> s4["<b>4. Files and keys</b><br/>on this computer only, so far"]
+  s4 --> boot([thyra bootstrap does 1 to 4 first, and goes on]):::go
+  boot --> s5("<b>5. Which machines</b><br/>how many, and how many control planes"):::ask
+  s5 -- "--advanced, and<br/>the cluster runs" --> s6("<b>6. Networks for a cluster that already runs</b><br/>VLANs, bridges, and a storage network"):::ask
+  s5 --> s7
+  s6 -- "new machines too" --> s7("<b>7. Commit and boot</b><br/>the machines start from their boot media"):::ask
+  s6 --> sync([Next: thyra sync]):::go
+  s7 -- "each new machine" --> s8("<b>8. Disks</b><br/>where to install, and volumes"):::ask
+  s7 -- "no new machines" --> s12
+  s8 --> s9("<b>9. Network ports</b><br/>their names, and the machine's address"):::ask
+  s9 -- "the next machine" --> s8
+  s9 --> s10("<b>10. The last questions</b><br/>extensions, watchdog, and the wipe"):::ask
+  s10 -- "yes to the wipe" --> s11["<b>11. Install</b><br/>Talos goes on the disks"]
+  s11 --> s12["<b>12. etcd and Kubernetes</b><br/>then Cilium and Flux from bootstrap/"]
+  s12 --> up([The cluster is up]):::go
+  classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
+  classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
+  classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
+  linkStyle default stroke:#857d69,stroke-width:2px
+```
+
+Green boxes are questions for you. In the overview, they're the stages that have some when you set up
+a new cluster. We write none of its files before your yes at the end of stage 3, and touch no disk
+before your yes in stage 10.
+
+[1. The folder](#1-the-folder) ·
+[2. What is there already](#2-what-is-there-already) ·
+[3. The questions](#3-the-questions) ·
+[4. Files and keys](#4-files-and-keys) ·
+[5. Which machines](#5-which-machines) ·
+[6. Networks for a cluster that already runs](#6-networks-for-a-cluster-that-already-runs) ·
+[7. Commit and boot](#7-commit-and-boot) ·
+[8. Disks](#8-disks) ·
+[9. Network ports](#9-network-ports) ·
+[10. The last questions](#10-the-last-questions) ·
+[11. Install](#11-install) ·
+[12. etcd and Kubernetes](#12-etcd-and-kubernetes)
+
+In the trees below, boxes with a point on each side are what we look up ourselves, and a red box is
+where a run stops. The dark ones have the number of the stage that you're in, or that comes next.
 
 Every question takes a flag instead (`--name`, `--secure-boot`, `--zot`, ...), and
 many read an environment variable too (`thyra init --help`). With `--yes`, or without
@@ -17,7 +66,7 @@ was about. A second Ctrl-C during a slow step ends it at once.
 
 `thyra bootstrap` starts with these same steps.
 
-### The folder
+### 1. The folder
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -25,7 +74,7 @@ flowchart TD
   start([thyra init]):::go --> repo{{Is the folder a git checkout?}}
   repo -- yes --> branch
   repo -- no --> new["git init,<br/>or git clone with --clone"] --> branch{{Does the branch in --branch exist?}}
-  branch -- "yes, or none given" --> on([What is there already]):::go
+  branch -- "yes, or none given" --> on(["2. What is there already"]):::go
   branch -- "no, with --new-branch" --> make[Create it] --> on
   branch -- no --> err([Error: add --new-branch]):::stop
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
@@ -34,13 +83,14 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-### What is there already
+### 2. What is there already
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["2. What is there already"]):::go --> here
   here{{Is there a machineconfig/cluster.yaml?}}
-  here -- no --> ask([The questions]):::go
+  here -- no --> ask(["3. The questions"]):::go
   here -- yes --> keep("Here are the settings:<br/>keep them, or start over?"):::ask
   here -- "yes, but it's broken" --> broken("Here is what's wrong:<br/>stop, or start over?"):::ask
   broken -- stop --> fix([Error: fix it first]):::stop
@@ -52,7 +102,7 @@ flowchart TD
   known -- yes --> sure("Start over?"):::ask
   sure -- no --> same([Stopped: nothing has changed]):::stop
   sure -- yes --> aside["Move it all to .thyra.reset-time/"] --> ask
-  has -- yes --> files([Files and keys]):::go
+  has -- yes --> files(["4. Files and keys"]):::go
   has -- "no, e.g. in a clone" --> fresh("Make new keys?"):::ask
   fresh -- yes --> files
   fresh -- no --> copy([Stopped: copy .thyra/ here,<br/>or thyra restore a backup]):::stop
@@ -74,13 +124,14 @@ flowchart TD
   same as a command.
 - "Make new keys?" is no by default, since we couldn't reach the machines in git with them.
 
-### The questions
+### 3. The questions
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["3. The questions"]):::go --> name
   name("What should the cluster be called?"):::ask --> dist("Which distribution?"):::ask
-  dist --> addr("How should the machines get their addresses?"):::ask
+  dist --> addr("How should the machines<br/>get their addresses?"):::ask
   addr --> url("Which address can the machines<br/>reach Thyra at?"):::ask
   url --> cni("Which CNI?"):::ask
   cni --> sb("Use Secure Boot with your own keys?"):::ask
@@ -91,8 +142,8 @@ flowchart TD
   flux -- "yes, without a remote" --> remote("Where can Flux pull from?"):::ask --> tuppr
   flux --> tuppr("Let tuppr upgrade Talos and Kubernetes?"):::ask
   tuppr --> all("All the settings. Use them?"):::ask
-  all -- yes --> files([Files and keys]):::go
-  all -- "no: your answers<br/>are the defaults now" --> again([The questions again]):::go
+  all -- yes --> files(["4. Files and keys"]):::go
+  all -- "no: your answers<br/>are the defaults now" --> again(["3. The questions, again"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -124,11 +175,12 @@ flowchart TD
 Then you see all the settings, before anything is written. With n you go through the questions again,
 and what you answered is the default, so one mistake doesn't cost you the rest.
 
-### Files and keys
+### 4. Files and keys
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["4. Files and keys"]):::go --> new
   new{{Are the settings new?}}
   new -- no --> keys
   new -- yes --> write["Write the settings, machineconfig/,<br/>and what each module adds"] --> other{{Is the installer in another registry?}}
@@ -156,14 +208,14 @@ flowchart TD
 
 ## thyra bootstrap
 
-### Which machines
+### 5. Which machines
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
   start([thyra bootstrap]):::go --> tools{{"Do podman or Docker, and git, work?"}}
   tools -- no --> err([Error: what is missing]):::stop
-  tools -- yes --> init["thyra init, as above"] --> new{{Are the settings new?}}
+  tools -- yes --> init["thyra init, stages 1 to 4"] --> new{{Are the settings new?}}
   new -- yes --> begin("Start the bootstrap?"):::ask
   begin -- no --> later([Stopped: run it again when you're ready]):::stop
   begin -- yes --> left
@@ -173,8 +225,10 @@ flowchart TD
   many --> choice{{"Is the number of control planes open?"}}
   choice -- yes --> cps("How many control planes?"):::ask --> alive
   choice -- no --> alive{{Does every installed machine answer?}}
-  alive -- no --> wiped("Was it wiped?"):::ask --> on
-  alive -- yes --> on([Commit and boot]):::go
+  alive -- no --> wiped("Was it wiped?"):::ask --> adv
+  alive -- yes --> adv{{"--advanced, and a cluster that runs?"}}
+  adv -- no --> on(["7. Commit and boot"]):::go
+  adv -- yes --> nets(["6. Networks for a cluster that already runs"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -192,16 +246,17 @@ flowchart TD
 - "Was it wiped?" is no by default, since it may just be turned off. With `--restore-etcd` it's yes.
   A wiped machine is installed again, with what its file says.
 
-### Networks for a cluster that already runs
+### 6. Networks for a cluster that already runs
 
 This stage only comes with `--advanced`, or if you asked for it in `thyra init`, and when `common/`
-doesn't have networks yet. A new cluster gets the same questions under [Network ports](#network-ports).
+doesn't have networks yet. A new cluster gets the same questions under [9. Network ports](#9-network-ports).
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["6. Networks for a cluster that already runs"]):::go --> want
   want("Set up VLANs, bridges for VMs,<br/>or a storage network?"):::ask
-  want -- no --> on([Commit and boot]):::go
+  want -- no --> on(["7. Commit and boot"]):::go
   want -- yes --> read["Read each machine's ports and addresses"]
   read -- "one doesn't answer" --> err([Error: nothing has changed]):::stop
   read --> nets("The questions about networks,<br/>and each machine's address on each"):::ask
@@ -219,11 +274,12 @@ of Kubernetes and etcd. The endpoint stays as it is, and `controlplane/issuer.ya
 tokens valid. What's left to do is Cilium's values, `thyra sync`, and then the shared address as the
 endpoint. [networks-and-disks.md](networks-and-disks.md) has the steps.
 
-### Commit and boot
+### 7. Commit and boot
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["7. Commit and boot"]):::go --> try
   try["Render a config for each new machine"] -- "a mistake in it" --> err([Error: fix it]):::stop
   try --> msg("Commit message?"):::ask
   msg -- "n: stop" --> staged([Stopped: the changes stay staged]):::stop
@@ -233,7 +289,7 @@ flowchart TD
   zot --> iso["Build the boot ISOs that are missing"] --> thyra["Run Thyra here, or use the one<br/>that answers at its URL"]
   thyra --> wait["Wait for each machine to boot and ask"]
   wait -- "time is up" --> out([Error: a new run keeps waiting]):::stop
-  wait --> on([Disks]):::go
+  wait --> on(["8. Disks"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -249,7 +305,7 @@ flowchart TD
 - A machine has `--timeout` to ask for its config, with its own token. If one stops because of an old
   install on a disk, we say so, and after two minutes we say why one may be silent.
 
-### Disks
+### 8. Disks
 
 From here until the wipe, each machine runs from its boot medium with a config that matches no disk.
 We read its hardware over the Talos API: CPU, memory, Secure Boot, disks and what's on them, and
@@ -258,13 +314,14 @@ network ports.
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["8. Disks"]):::go --> read
   read["Read the machine's hardware, and show it"] --> one{{Does the selector pick exactly one disk?}}
   one -- "no, with --yes" --> err([Error: no disk has been touched]):::stop
   one -- no --> disk("Install on which disk?"):::ask --> first
   one -- yes --> first{{"--advanced, and the first machine<br/>of a new cluster?"}}
   first -- yes --> vols("How much of it should Talos use?<br/>Add a volume?"):::ask --> room
   first -- no --> room{{Is there room for each volume?}}
-  room -- yes --> on([Network ports]):::go
+  room -- yes --> on(["9. Network ports"]):::go
   room -- "its disk has something on it" --> wipe("Wipe it as well?"):::ask --> room
   room -- no --> without("Continue without it on this machine?"):::ask
   without -- yes --> room
@@ -281,11 +338,12 @@ flowchart TD
   volume has a name, a disk, a size, and a filesystem or `raw`, and goes in `common/volumes.yaml`.
 - "Wipe it as well?" is no by default.
 
-### Network ports
+### 9. Network ports
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["9. Network ports"]):::go --> named
   named{{Do the ports have names already?}}
   named -- yes --> static
   named -- no --> list["List the ports, the one<br/>that reached Thyra first"] --> pull("Pull a cable out, or plug one in"):::ask
@@ -299,7 +357,7 @@ flowchart TD
   adv -- yes --> nets("The questions about networks"):::ask --> try
   adv -- no --> try["The machine tries its network for a minute"]
   try -- "we can't reach it:<br/>it goes back" --> static
-  try -- "we can reach it" --> on([The last questions]):::go
+  try -- "we can reach it" --> on(["10. The last questions"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -317,11 +375,12 @@ flowchart TD
   endpoint, and Cilium's values. Each machine is then asked for its address on each network.
 - Only a machine with more than DHCP on every port has to try its network.
 
-### The last questions
+### 10. The last questions
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["10. The last questions"]):::go --> ext
   ext{{"Does the hardware want extensions<br/>that aren't there?"}}
   ext -- yes --> add("Add them?"):::ask --> dog
   ext -- no --> dog{{Is there a hardware watchdog,<br/>in a new cluster?}}
@@ -329,7 +388,7 @@ flowchart TD
   dog -- no --> wipe("These disks will be wiped. Wipe them?"):::ask
   wipe -- "p: others" --> pick("Which disks?"):::ask --> wipe
   wipe -- no --> stop([Stopped: no disk has been touched]):::stop
-  wipe -- yes --> write["Write machines/name.yaml for each"] --> msg("Commit message?<br/>Push to origin?"):::ask --> on([Install]):::go
+  wipe -- yes --> write["Write machines/name.yaml for each"] --> msg("Commit message?<br/>Push to origin?"):::ask --> on(["11. Install"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -343,11 +402,12 @@ flowchart TD
 - The endpoint is the first control plane, unless you gave it an address. A new cluster with Flux isn't
   pushed here, since we ask before Flux starts.
 
-### Install
+### 11. Install
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["11. Install"]):::go --> own
   own{{Do we build the installer?}}
   own -- "no: the Image Factory does" --> reg["Register each schematic there"] --> install
   own -- yes --> has{{Does its registry have it?}}
@@ -356,7 +416,7 @@ flowchart TD
   has -- "we can't reach it" --> allow{{--allow-unreachable-installer?}}
   allow -- no --> err([Error: the machines install from it]):::stop
   allow -- yes --> install["Give each machine its real config.<br/>It installs, and restarts from its disk"]
-  install --> on([etcd and Kubernetes]):::go
+  install --> on(["12. etcd and Kubernetes"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea
@@ -366,11 +426,12 @@ flowchart TD
 We wait until the control planes run from their disks and have their volumes. With
 `--allow-unreachable-installer`, the installer has to be in the registry already.
 
-### etcd and Kubernetes
+### 12. etcd and Kubernetes
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
+  this(["12. etcd and Kubernetes"]):::go --> runs
   runs{{Does etcd run already?}}
   runs -- no --> etcd["Start it on the first control plane,<br/>empty or from a snapshot"] --> workers
   runs -- yes --> workers["Wait for the workers, and for Kubernetes"]

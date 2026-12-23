@@ -183,31 +183,34 @@ about any installer the machines need that isn't there yet, also the one for a n
 `version` in `cluster.yaml` that a tuppr `TalosUpgrade` will pull.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
 sequenceDiagram
   participant T as Thyra
   participant K as Kubernetes API
   participant N as Machine
 
-  T->>K: gates pass? (tuppr idle too)
-  T->>K: cordon
-  loop until no pods left, or drainTimeout
-    T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
+  rect rgb(251, 250, 245)
+    T->>K: gates pass? (tuppr idle too)
+    T->>K: cordon
+    loop until no pods left, or drainTimeout
+      T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
+    end
+    T->>N: read boot_id
+    T->>N: upgrade to the new installer, same version
+    Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
+    N->>N: install, reboot
+    loop until a new boot_id on the same version, or 30 min
+      T->>N: boot_id, version?
+    end
+    loop until ready for readyFor in a row
+      T->>N: machine status, static pods?
+    end
+    loop until the API answers
+      T->>K: uncordon
+    end
+    T->>N: dry-run, apply if the config differs
+    T->>K: gates pass?
   end
-  T->>N: read boot_id
-  T->>N: upgrade to the new installer, same version
-  Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
-  N->>N: install, reboot
-  loop until a new boot_id on the same version, or 30 min
-    T->>N: boot_id, version?
-  end
-  loop until ready for readyFor in a row
-    T->>N: machine status, static pods?
-  end
-  loop until the API answers
-    T->>K: uncordon
-  end
-  T->>N: dry-run, apply if the config differs
-  T->>K: gates pass?
 ```
 
 *A reinstall of one machine. DaemonSet, static and finished Pods are left on the node.*
@@ -237,10 +240,12 @@ to one is in [Backups](backup.md).
 it in this order:
 
 ```mermaid
+%%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart LR
   bundle["secrets bundle"] --> v1["v1alpha1 document<br/>(talosctl gen config, in Go)"]
   v1 --> common["common/"] --> host["HostnameConfig<br/>(the Machine's name)"] --> role["controlplane/<br/>or worker/"] --> classes["classes/&lt;class&gt;/<br/>(spec.classes, in order)"] --> node["the Machine's<br/>spec.patches"]
   node --> vars["fill in ${VARIABLES}<br/>from the Cluster"] --> validate["validate<br/>(strict, metal)"] --> cfg["machine config"]
+  linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
 A class is a folder under `classes/` that a Machine names in `spec.classes`; a class

@@ -20,6 +20,7 @@ while it boots. A machine that has Talos on a disk already stops before it asks 
 anything, and this way `thyra bootstrap` can say so.
 
 ```mermaid
+%%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
 sequenceDiagram
   autonumber
   participant N as New machine (boot ISO)
@@ -27,17 +28,19 @@ sequenceDiagram
   participant G as git (machines/)
   participant Y as You
 
-  N->>T: GET /v1/config?uuid, serial, mac, token
-  T-->>N: 503 (pending), so Talos backs off and asks again
-  T->>Y: thyra bootstrap found it, with serial, MAC and address
-  Y->>G: its Machine, with the token's sha256 (bootstrap writes and commits it)
-  T->>G: read the checkout's head
-  T->>T: render its config with the bundle it holds, approve it
-  N->>T: GET /v1/config (next try)
-  T->>T: sha256(token) matches?
-  T-->>N: 200, the config, once. Deleted from memory.
-  N->>N: install onto the OS disk, reboot
-  T->>N: next sync adopts it through the Talos API
+  rect rgb(251, 250, 245)
+    N->>T: GET /v1/config?uuid, serial, mac, token
+    T-->>N: 503 (pending), so Talos backs off and asks again
+    T->>Y: thyra bootstrap found it, with serial, MAC and address
+    Y->>G: its Machine, with the token's sha256 (bootstrap writes and commits it)
+    T->>G: read the checkout's head
+    T->>T: render its config with the bundle it holds, approve it
+    N->>T: GET /v1/config (next try)
+    T->>T: sha256(token) matches?
+    T-->>N: 200, the config, once. Deleted from memory.
+    Note over N: install onto<br/>the OS disk, reboot
+    T->>N: next sync adopts it through the Talos API
+  end
 ```
 
 *A machine is approved by being listed in git while `thyra serve` (or bootstrap) runs

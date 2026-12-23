@@ -103,16 +103,17 @@ about that in [Changing a running cluster](docs/changes.md).
 ## How it works
 
 ```mermaid
+%%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart LR
-  subgraph git["git: your cluster's repository"]
-    talos["machineconfig/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
-    flux["clusters/(name)/<br/>(everything in Kubernetes)"]
-  end
-
   subgraph ws["Your machine"]
     secrets[".thyra/<br/>Talos secrets bundle, admin token,<br/>node tokens, registry logins"]
     user["~/.config/thyra/<br/>shared logins"]
     cli["thyra CLI"]
+  end
+
+  subgraph git["git: your cluster's repository"]
+    talos["machineconfig/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
+    flux["clusters/(name)/<br/>(everything in Kubernetes)"]
   end
 
   thyra["thyra serve and thyra sync<br/>(on your machine, while they run)"]
@@ -122,8 +123,8 @@ flowchart LR
   k8s["Kubernetes API"]
   fluxc["Flux"]
 
-  talos -- "read the checkout's<br/>head commit" --> thyra
   cli -- "the bundle and logins,<br/>in memory while it runs" --> thyra
+  talos -- "read the checkout's<br/>head commit" --> thyra
   secrets --- cli
   user --- cli
   nodes -- "pull images<br/>(mirrors, TLS, login)" --> zot
@@ -133,6 +134,7 @@ flowchart LR
   thyra -- "Talos API: dry-run, apply,<br/>upgrade, bootstrap" --> nodes
   thyra -- "gates, drain" --> k8s
   flux --> fluxc --> k8s
+  linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
 *Thyra and Flux split the repository by layer. Each has its own folders, and never writes to the
