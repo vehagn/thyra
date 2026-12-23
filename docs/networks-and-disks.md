@@ -161,7 +161,7 @@ keep. WireGuard is in Talos's kernel already. The machines need to reach each ot
 It costs some CPU and speed. We haven't measured how much, though it's most likely to show on a fast
 network, e.g. 10 Gb/s. Note that it leaves out
 
-- traffic to or from a machine's own network, which includes pods with `hostNetwork: true`. Ceph is one
+- traffic to a machine's own address, which includes pods with `hostNetwork: true`. Ceph is one
   of those if you run it that way, and has its own setting for encryption. Cilium can include the
   machines with `nodeEncryption`, though that's in beta, and it skips the control planes.
 - the VMs' and pods' other networks, i.e. those that they join through a bridge and Multus.

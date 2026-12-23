@@ -32,7 +32,8 @@ spec:
   ports:
     - port: 8080
 ---
-# Multus's daemon asks the Kubernetes API from there, at its Service.
+# Multus's daemon asks the Kubernetes API from there, at its Service. The web server is for the check
+# of the encryption between pods, which leaves out the machines' own network.
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -54,4 +55,4 @@ spec:
       containers:
         - name: shell
           image: docker.io/library/busybox:1.37.0
-          command: [sleep, infinity]
+          command: [httpd, -f, -p, "8081", -h, /etc]

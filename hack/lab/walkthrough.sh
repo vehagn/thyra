@@ -609,30 +609,29 @@ reach() {
   done
 }
 # encrypted: with --pod-encryption, what a pod asks a pod on another machine can't be read on the
-# lab's network. What a pod on a machine's own network asks can, which shows that we'd have seen it.
+# lab's network. What it asks a machine itself can, which shows that we'd have seen the other.
 encrypted() {
   [ "$WALK_ENCRYPTION" = true ] || return 0
-  local pod to ips peers bridge capture="$WALK_DIR/pods.pcap"
+  local pod to peers bridge capture="$WALK_DIR/pods.pcap"
   for pod in $(kubectl -n kube-system get pods -l k8s-app=cilium -o name); do
     peers=$(kubectl -n kube-system exec "$pod" -c cilium-agent -- cilium-dbg encrypt status -o json | jq '[.wireguard.interfaces[]."peer-count"] | add')
     [ "$peers" = $((WALK_NODES - 1)) ] || die "Cilium in $pod encrypts traffic to ${peers:-no} machines"
   done
   bridge=$(ip -o -4 addr show to "$LAB_GATEWAY" | awk '{print $2; exit}')
-  lab_sudo timeout 45 tcpdump -i "$bridge" -Z root -U -w - "udp port 8472 or udp port 51871" > "$capture" 2> "$capture.log" &
+  lab_sudo timeout 45 tcpdump -i "$bridge" -Z root -U -w - "udp or tcp port 8080 or tcp port 8081" > "$capture" 2> "$capture.log" &
   local tcpdump=$!
   wait_for "tcpdump listens on $bridge" 10 grep -q "listening on" "$capture.log"
-  ips=$(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}')
-  for to in $ips; do
-    for pod in $(kubectl get pods -l app=reach -o name); do
-      kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-by-a-pod" || die "$pod doesn't reach $to"
+  for pod in $(kubectl get pods -l app=reach -o name); do
+    for to in $(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}'); do
+      kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-of-a-pod" || die "$pod doesn't reach $to"
     done
-    for pod in $(kubectl -n kube-system get pods -l app=reach-host -o name); do
-      kubectl -n kube-system exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-by-a-machine" || die "$pod doesn't reach $to"
+    for to in $(kubectl -n kube-system get pods -l app=reach-host -o jsonpath='{.items[*].status.podIP}'); do
+      kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8081/hostname?asked-of-a-machine" || die "$pod doesn't reach $to"
     done
   done
   wait "$tcpdump" || true
-  grep -qa "asked-by-a-machine" "$capture" || { cat "$capture.log"; die "tcpdump didn't see what a machine asked a pod on another one"; }
-  ! grep -qa "asked-by-a-pod" "$capture" || die "the traffic between pods isn't encrypted"
+  grep -qa "asked-of-a-machine" "$capture" || { cat "$capture.log"; die "tcpdump didn't see what a pod asked another machine"; }
+  ! grep -qa "asked-of-a-pod" "$capture" || die "the traffic between pods isn't encrypted"
   [ "$(tcpdump -nr - "udp port 51871" < "$capture" 2> /dev/null | wc -l)" -gt 0 ] || die "nothing went through WireGuard"
   note "the traffic between pods on different machines is encrypted"
 }
