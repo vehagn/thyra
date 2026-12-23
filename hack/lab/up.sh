@@ -40,7 +40,7 @@ esac
 echo "2. Schematics and the boot ISO ($LAB_ARCH, schematic ${LAB_SCHEMATIC:-vanilla})"
 install_schematic='customization: {}'
 [ -z "$LAB_SCHEMATIC" ] || install_schematic=$(cat "$LAB_SCHEMATIC")
-schematic_id() { curl -fsS -X POST --data-binary @- "$LAB_FACTORY/schematics" | jq -r .id; }
+schematic_id() { curl -fsS --retry 5 --retry-all-errors -X POST --data-binary @- "$LAB_FACTORY/schematics" | jq -r .id; }
 install_id=$(printf '%s\n' "$install_schematic" | schematic_id)
 # The upgrade scenario moves the nodes to this one: the same Talos with one more kernel
 # argument, so an upgrade needs no second Talos release and is easy to see in /proc/cmdline.
@@ -60,7 +60,7 @@ fi
 boot_id=$(printf '%s\n' "$install_schematic" | KARG="$kernel_arg" EARLY="$early" yq "$boot_args" | schematic_id)
 iso="$LAB_CACHE/boot-$boot_id-$TALOS_VERSION-$LAB_ARCH.iso"
 if [ ! -f "$iso" ]; then
-  curl -fL --progress-bar -o "$iso.part" "$LAB_FACTORY/image/$boot_id/$TALOS_VERSION/metal-$LAB_ARCH.iso"
+  curl -fL --retry 5 --retry-all-errors --progress-bar -o "$iso.part" "$LAB_FACTORY/image/$boot_id/$TALOS_VERSION/metal-$LAB_ARCH.iso"
   mv "$iso.part" "$iso"
 fi
 echo "   install schematic $install_id, upgrade schematic $upgrade_id, boot ISO $iso"

@@ -170,9 +170,8 @@ func TestISOReports(t *testing.T) {
 
 	// The imager, which puts what it is asked for in the ISO.
 	engine := filepath.Join(t.TempDir(), "engine")
-	if err := os.WriteFile(engine, []byte("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"${5%:/out}/metal-amd64.iso\"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeScript(t, engine, `printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"`)
+
 
 	t.Setenv("CONTAINER_CLI", engine)
 

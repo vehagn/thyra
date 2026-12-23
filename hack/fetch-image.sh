@@ -41,7 +41,7 @@ hash_file() {
 fetch() {
   command -v curl > /dev/null 2>&1 || die "curl is needed to download $1"
   say "Downloading $1"
-  curl -fL --proto '=https,http' --progress-bar -o "$2.part" "$1" || { rm -f "$2.part"; die "download of $1 failed"; }
+  curl -fL --retry 5 --retry-all-errors --proto '=https,http' --progress-bar -o "$2.part" "$1" || { rm -f "$2.part"; die "download of $1 failed"; }
   mv "$2.part" "$2"
 }
 
@@ -60,7 +60,7 @@ if [ -n "$checksum" ]; then
     # A checksum list: GNU style "<hex>  name" / "<hex> *name", or BSD style "SHA256 (name) = <hex>".
     if is_url "$checksum"; then
       command -v curl > /dev/null 2>&1 || die "curl is needed to download $checksum"
-      list=$(curl -fsSL --proto '=https,http' "$checksum") || die "could not download $checksum"
+      list=$(curl -fsSL --retry 5 --retry-all-errors --proto '=https,http' "$checksum") || die "could not download $checksum"
     else
       [ -f "$checksum" ] || die "checksum $checksum is neither a sha256/sha512 hash nor a file or URL"
       list=$(cat "$checksum")

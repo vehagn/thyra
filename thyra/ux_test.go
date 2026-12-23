@@ -104,9 +104,7 @@ func TestCanBootstrap(t *testing.T) {
 	engine := func(script string) {
 		t.Helper()
 
-		if err := os.WriteFile(filepath.Join(bin, "podman"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		writeScript(t, filepath.Join(bin, "podman"), script)
 	}
 
 	t.Setenv("CONTAINER_CLI", filepath.Join(bin, "podman"))
