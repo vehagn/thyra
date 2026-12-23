@@ -99,7 +99,7 @@ This is enough for most modules. For those that need more, you can also set the 
 | `Choice` | picking one of several modules, e.g. a CNI |
 | `Ask` | asking in another way than with a yes or no question |
 | `Setup` | asking for more if the answer is yes |
-| `Flags` | more flags than the one that turns it on |
+| `Flags` | more flags than the one that turns it on. With `ui.More` you only ask about one if `--advanced` is used |
 | `Kubernetes` | anything that has to be done once Kubernetes answers, e.g. creating a *Secret* |
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
@@ -235,11 +235,11 @@ which must come back with the settings it had and what was on its second disk, a
 `thyra node remove` takes it out. That one comes back with an old install on another disk, and
 Thyra must say that it stopped. In the end every machine is wiped, and a new clone of the repository
 and a `thyra backup` must be enough to get the cluster back, with Kubernetes back to how it was at the
-time of the backup. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
+time of the backup. It needs Linux on amd64 with KVM, `swtpm`, `tcpdump`, `crane`,
 `kubectl` and a container engine that can run privileged containers, and CI runs it next to the
 lab: once on Talos Linux with three control planes, Flannel and DHCP, and with partitions and
 these networks from the start, and once on HeimdallOS with one control plane and two workers,
-Cilium and static addresses, where the volume (written by hand) and the networks come once the
+Cilium with encryption between pods, and static addresses, where the volume (written by hand) and the networks come once the
 cluster is up (`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also
 run that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
 `just lab walkthrough destroy` removes everything.

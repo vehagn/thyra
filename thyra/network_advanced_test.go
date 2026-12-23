@@ -133,7 +133,7 @@ func TestNetworks(t *testing.T) {
 	want := map[string]any{"bpf": map[string]any{"vlanBypass": []any{0}}, "cni": map[string]any{"exclusive": false},
 		"socketLB": map[string]any{"hostNamespaceOnly": true}, "devices": "br-lan"}
 
-	values := ciliumValuesOf(t, l)
+	values := ciliumValues(t, l.dir)
 	for k, v := range want {
 		if fmt.Sprint(values[k]) != fmt.Sprint(v) {
 			t.Errorf("Cilium's %s is %v, want %v", k, values[k], v)
@@ -185,11 +185,11 @@ func TestNetworks(t *testing.T) {
 	wantNetworks(t, &bootedMachine{config: res.Config}, "br-iot, bridge of iot", "br-lan, bridge of lan, "+mac+", 192.0.2.101/24", "ceph, 10.10.10.11/24", "iot, VLAN 30 on lan")
 }
 
-// ciliumValuesOf are the values that bootstrap/ installs Cilium with.
-func ciliumValuesOf(t *testing.T, l *lab) map[string]any {
+// ciliumValues are the values that bootstrap/ installs Cilium with.
+func ciliumValues(t *testing.T, root string) map[string]any {
 	t.Helper()
 
-	f, err := os.Open(filepath.Join(l.dir, "bootstrap/10-cilium.yaml"))
+	f, err := os.Open(filepath.Join(root, "bootstrap/10-cilium.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

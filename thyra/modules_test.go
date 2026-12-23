@@ -41,7 +41,7 @@ func everyModule(t *testing.T) (root string, written []string) {
 
 	for _, m := range o.modules {
 		if m.Setup != nil {
-			if err := m.Setup(moduleUI{&prompter{yes: true}}, c); err != nil {
+			if err := m.Setup(moduleUI{&prompter{yes: true}, o}, c); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -383,7 +383,7 @@ func TestAskInstallerElsewhere(t *testing.T) {
 // --advanced asks for more in each part.
 func TestAskAdvanced(t *testing.T) {
 	o, c, out := settle(t, "", "home\ntalos\n1.15.1\n1.35.3\narm64\n"+ // the cluster
-		"\n\nntp.example.com\n\n"+ // network
+		"\n\nntp.example.com\n\ny\n"+ // network
 		"\nn\n2\n"+ // security
 		"\n"+ // no cache
 		"\nn\n"+ // machines
@@ -392,6 +392,52 @@ func TestAskAdvanced(t *testing.T) {
 	if o.pqc || o.keyType != "ecdsa-p256" || c.TalosVersion != "v1.15.1" || c.KubernetesVersion != "v1.35.3" || c.Arch != "arm64" ||
 		!slices.Equal(c.NTPServers, []string{"ntp.example.com"}) || !c.NoControlPlaneWorkloads {
 		t.Errorf("%+v, pqc %t, key %s\n%s", c.Values, o.pqc, o.keyType, out)
+	}
+
+	if e := ciliumEncryption(t, o, c); e["enabled"] != true || e["type"] != "wireguard" {
+		t.Errorf("Cilium's encryption is %v\n%s", e, out)
+	}
+}
+
+// ciliumEncryption is what Cilium's values say about it, once the files are written.
+func ciliumEncryption(t *testing.T, o *bootstrapOptions, c *modules.Cluster) map[string]any {
+	t.Helper()
+
+	if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...); err != nil {
+		t.Fatal(err)
+	}
+
+	encryption, _ := ciliumValues(t, c.Workspace.Root)["encryption"].(map[string]any)
+
+	return encryption
+}
+
+// Traffic between pods is only encrypted if you ask for it, and only Cilium can.
+func TestPodEncryption(t *testing.T) {
+	o, c, _ := settle(t, "", "", "--yes", "--pod-encryption")
+	if e := ciliumEncryption(t, o, c); e["enabled"] != true || e["type"] != "wireguard" {
+		t.Errorf("--pod-encryption: %v", e)
+	}
+
+	o, c, _ = settle(t, "", "", "--yes", "--advanced")
+	if e := ciliumEncryption(t, o, c); e != nil {
+		t.Errorf("nobody asked for it: %v", e)
+	}
+
+	// With Flannel, there's one question less.
+	o, _, out := settle(t, "", "home\ntalos\n\n\n\n"+"\n\n\nflannel\n"+strings.Repeat(enter, 9), "--advanced")
+	if !o.modules.on().has("flannel") || strings.Contains(out, "Encrypt the traffic") {
+		t.Errorf("modules %v\n%s", moduleNames(o.modules.on()), out)
+	}
+
+	var bad bootstrapOptions
+	if err := parseBootstrap(bootstrapFlags("init", initUsage, &bad, false), &bad, []string{"--yes", "--cni", "flannel", "--pod-encryption", t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := &workspace.Workspace{Root: bad.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
+	if _, err := askSettings(&prompter{yes: true}, w, &bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
+		t.Errorf("with Flannel: %v", err)
 	}
 }
 

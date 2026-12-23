@@ -197,7 +197,7 @@ jobs:
       - name: Install QEMU, swtpm, talosctl, just, yq and crane
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm zstd
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf swtpm tcpdump zstd
           fetch() { curl -fsSL "$1" -o "$3" && echo "$2  $3" | sha256sum -c -; }
           gh=https://github.com
           fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl

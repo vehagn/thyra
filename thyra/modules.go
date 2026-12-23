@@ -126,7 +126,7 @@ func (c moduleChoice) Set(name string) error {
 
 // ask asks about the modules of a stage, and sets those up that the cluster gets.
 func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, stage modules.Stage, again bool) error {
-	ui, picked := moduleUI{p}, map[string]bool{}
+	ui, picked := moduleUI{p, o}, map[string]bool{}
 
 	for _, m := range l {
 		if m.Stage != stage {
@@ -162,6 +162,14 @@ func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, st
 			var err error
 			if m.On, err = askModule(ui, m, c, again); err != nil {
 				return err
+			}
+		}
+
+		if m.Choice != "" && !m.On {
+			for _, f := range m.FlagNames() {
+				if o.set[f] {
+					return fmt.Errorf("--%s only works with --%s %s", f, m.Choice, m.Name)
+				}
 			}
 		}
 
@@ -244,9 +252,13 @@ func fluxFiles(folder, synced string) []string {
 }
 
 // moduleUI is the terminal, as a module sees it.
-type moduleUI struct{ p *prompter }
+type moduleUI struct {
+	p *prompter
+	o *bootstrapOptions
+}
 
-func (u moduleUI) Interactive() bool { return u.p.interactive() }
+func (u moduleUI) Interactive() bool     { return u.p.interactive() }
+func (u moduleUI) More(flag string) bool { return u.o.more(u.p, flag) }
 func (u moduleUI) YesNo(question string, def bool) (bool, error) {
 	return u.p.yesNo(question, def)
 }
