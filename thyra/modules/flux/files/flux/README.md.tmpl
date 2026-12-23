@@ -1,9 +1,9 @@
 # [[ .FluxPath ]]
 
-What Flux applies to the cluster [[ .Name ]]: Kustomizations, HelmReleases, plain
-manifests. `flux-system/flux-instance.yaml` is Flux itself: the FluxInstance syncs this
-folder from [[ .Module.URL ]] ([[ .Module.Branch ]]), itself included, so a change to it is a
-commit like any other. `[[ .BootstrapPath ]]/20-flux.yaml` only started it.
+This is what Flux applies to the cluster [[ .Name ]], e.g. *Kustomizations*, *HelmReleases*, and plain manifests.
 
-Thyra does not read this folder, and Flux does not read `[[ .TalosPath ]]/`: the machine
-config stays Thyra's, the cluster's workloads Flux's.
+Flux itself is described in `flux-system/flux-instance.yaml`. It syncs this folder from the branch [[ .Module.Branch ]] in
+[[ .Module.URL ]], including that file, so you can change Flux with a commit. `[[ .BootstrapPath ]]/20-flux.yaml` is only used to
+start it.
+
+Thyra doesn't use this folder, and Flux doesn't use `[[ .TalosPath ]]/`.

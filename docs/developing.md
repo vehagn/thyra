@@ -89,8 +89,9 @@ The top folder in `files/` decides where a file ends up
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
 | `infrastructure/` | `infrastructure/<module>/`, for a Kustomization in `flux/` to apply |
 
-Files ending in `.tmpl` are templates, though with `[[ ]]` instead of the usual curly braces. Here you can use the
-settings of the cluster, e.g. `[[ .Name ]]`, as well as the module's own `Data`, e.g. `[[ .Module.Version ]]`.
+Files ending in `.tmpl` are templates, though with `[[ ]]` instead of the usual curly braces. Here you can use
+the settings of the cluster, e.g. `[[ .Name ]]`, as well as the module's own `Data`, e.g.
+`[[ .Module.Version ]]`.
 
 This is enough for most modules. For those that need more, you can also set the following fields
 
@@ -104,35 +105,43 @@ This is enough for most modules. For those that need more, you can also set the 
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
 
-If a sync has to wait for the module, you can add a health gate for it with `gates.Always`. Take a look at the tuppr
-module for an example.
+If a sync has to wait for the module, you can add a health gate for it with `gates.Always`. Take a look at the
+tuppr module for an example.
 
-To check your new module you can run the tests. `TestModules` checks that all the modules have what they need, and
-`TestModulesRender` checks that Talos accepts the configuration with all of them turned on.
+To check your new module you can run the tests. `TestModules` checks that all the modules have what they need,
+and `TestModulesRender` checks that Talos accepts the configuration with all of them turned on.
 
 You can also add a distribution to the list in `thyra/distro`.
 
 ## Releasing Thyra
 
-`just release 0.2.0` tags main's head `thyra/v0.2.0`, signed with your git signing key
-(GnuPG or SSH), with the release notes in the tag's message: the commits since the last
-release, grouped into breaking changes, features, fixes and the rest by their
-conventional-commit type, opened in your editor to tidy. It asks before it pushes main
-and the tag. CI then runs the tests, builds `thyra-<os>-<arch>` for Linux and macOS
-(amd64 and arm64), checks that each says it is that release, and makes the GitHub
-release from the tag's notes with the binaries and `SHA256SUMS` attached. A version with
-a suffix, `0.2.0-rc.1`, is a pre-release. The tag is `thyra/v…` because the Go module is
-in `thyra/`. Nothing in the repository holds the version, so there is nothing to bump:
-the build takes it from the tag, and `thyra version` also names the commit it was built
-from.
+We can release a new version by running
+
+```sh
+just release 0.2.0
+```
+
+on an up-to-date `main` branch. This collects the commits since the last release, and groups them into breaking
+changes, features, fixes, and the rest. You can then edit the release notes, before they're saved in a tag
+signed with your git key. Lastly, you're asked if you want to push `main` and the tag.
+
+CI then runs the tests, builds the binaries for Linux and macOS (both amd64 and arm64), and creates the release
+on GitHub. A version with a suffix, e.g. `0.2.0-rc.1`, becomes a pre-release.
+
+The tag is named `thyra/v0.2.0`, since that's what Go expects when the module is in the folder `thyra/`. The
+build gets its version from the tag, so there's no version number to update in the code.
 
 ## Test lab
 
-`just lab up` starts Thyra on this machine and four Talos VMs shaped like small bare-metal nodes, and
-`just lab e2e` drives Thyra through all that it does against them. It is the "single-host
-virtualisation lab" layer of [Dataverket](https://github.com/dataverket-org)'s test
-environments (their ADR 003), and borrows from their akkurat-nok-nett workshop: machines
-boot a fixed ISO, ask an HTTP service what to do, and install.
+The test lab runs Thyra against real Talos machines, though virtual ones. We can start it, run all the tests,
+and remove it again by running
+
+```sh
+just lab up        # Thyra on port 18080, and virtual machines that wait for it
+just lab status    # the machines, and what Thyra has seen
+just lab e2e       # all the scenarios, or e.g. `just lab e2e enrol` for one of them
+just lab destroy   # downloaded ISOs are kept in build/lab-cache
+```
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -162,84 +171,103 @@ flowchart TB
 
 *The layers of testing. The lab talks to Thyra the way you do, through the CLI and HTTP.*
 
-```
-just lab up        # Thyra on :18080, and VMs that boot and wait as pending machines
-just lab status    # the VMs, and what Thyra has seen
-just lab e2e       # every scenario in order; `just lab e2e enrol` runs one
-just lab destroy   # stop Thyra, remove the VMs (downloaded ISOs stay in build/lab-cache)
-```
+The idea is borrowed from [Dataverket](https://github.com/dataverket-org)'s test environments, where this is
+called a "single-host virtualisation lab" (their ADR 003), and from their workshop akkurat-nok-nett.
 
-The VMs run the host's architecture, so nothing is nested or emulated:
+### What you need
 
-| Host | VMs | Extensions | Needs |
-|---|---|---|---|
-| Apple silicon Mac | arm64, QEMU with `hvf` | none, unless `LAB_SCHEMATIC` names a schematic file | `brew install qemu siderolabs/tap/talosctl just yq jq go zstd` |
-| x86_64 Linux | amd64, QEMU with KVM | the same | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, zstd, passwordless sudo |
+The machines have the same architecture as your computer, so nothing is emulated
 
-`talosctl cluster create` needs sudo on both, for the bridge and the VMs' network. With
-`LAB_HOST=<ssh host>`, the lab recipes copy this checkout to that machine and run there,
-so a Mac can drive the x86 lab. `.thyra/` and `build/` are not copied.
+| Computer | Machines | Needs |
+|---|---|---|
+| Mac with Apple silicon | arm64 | `brew install qemu siderolabs/tap/talosctl just yq jq go zstd` |
+| Linux on x86_64 | amd64 | `/dev/kvm`, QEMU, talosctl, just, yq, jq, go, zstd, and sudo without a password |
 
-Each VM has a virtio OS disk, an mmc disk in place of a boot medium, and an NVMe disk in
-place of a data drive. They boot an Image Factory ISO whose kernel arguments point
-`talos.config` at Thyra on the bridge gateway (`10.5.0.1`), the way a node's boot ISO does. One
-enrolment token, made fresh by `just lab up`, serves every VM. `talosctl` only makes the
-network and the VMs (`--skip-injecting-config`), and every config comes from Thyra.
+Both need `sudo` to create the network. If you have a Mac and would like to test on amd64, you can set
+`LAB_HOST` to a Linux machine that you can reach with SSH. The checkout is then copied there, except for
+`.thyra/` and `build/`, and the lab runs on that machine instead.
 
-Thyra serves HTTPS with a certificate from a private CA that `just lab up` makes for the lab
-(`build/lab/tls/`). The VMs trust it the way nodes do with `THYRA_TLS=files`: a
-`talos.config.early` kernel argument carries a `TrustedRootsConfig` with the CA, which
-Talos loads before it fetches `talos.config`. The scenarios trust it through
-`THYRA_CA_CERT`. `LAB_TLS=off` runs the lab over plain HTTP instead.
+You can change the lab with these environment variables
 
-The scenarios run in order, each building on the one before:
+| Variable | Default | Used for |
+|---|---|---|
+| `LAB_NODES` | `4` | the number of machines |
+| `LAB_MEMORY`, `LAB_CPUS` | `3GiB`, `2` | the size of each |
+| `LAB_ARCH` | that of your computer | the architecture |
+| `LAB_SCHEMATIC` | none | a file with a schematic, e.g. to add system extensions |
+| `LAB_TLS` | `private-ca` | `off` uses plain HTTP |
+| `LAB_THYRA_PORT` | `18080` | the port for Thyra |
+| `LAB_CIDR`, `LAB_GATEWAY` | `10.5.0.0/24`, `10.5.0.1` | the network |
 
-| Scenario | What it checks |
+### How it works
+
+Each machine has three disks. There's one for Talos, an mmc disk in place of a boot medium, and an NVMe disk in
+place of a data disk.
+
+`talosctl` only creates the network and the machines. They start from an ISO from the Image Factory that points
+to Thyra, in the same way as our own boot ISOs do, and all of their configuration comes from Thyra. To keep it
+simple, they share a single token.
+
+`just lab up` also creates a private CA in `build/lab/tls/`, which the machines trust in the same way as real
+ones do.
+
+### The scenarios
+
+The scenarios run in order, and each of them builds on the one before
+
+| Scenario | Checks that |
 |---|---|
-| `token` | Thyra serves an approved config only for the right token, and only once |
-| `enrol` | the VMs show up as pending. With a Machine and a rendered config, which the test hands to Thyra as bootstrap does, each fetches its config, installs onto its OS disk, comes back with its name, and leaves the boot medium and data disks alone |
-| `bootstrap` | etcd starts on lab-01. `talosctl health` passes and etcd has one member per VM |
-| `sync` | a change that isn't committed leaves the plan alone. The commit that sets a sysctl plans as an apply, `thyra sync` rolls it out, and every node has the value |
-| `gates` | an `http` gate held at 503 blocks the rollout at the first node's `gate_before` with nothing changed, and it finishes in node order once the gate opens. `paused: true` stops a sync until it is lifted |
-| `upgrade` | a second schematic at the same Talos version plans an upgrade (a reinstall) everywhere. `thyra sync` drains, reinstalls and uncordons one machine at a time, and each comes back on a new boot with the new kernel argument |
-| `serve` | a `thyra serve` holding the bundle rolls out a new commit by itself while it runs; stopped, it leaves a plan with nothing to do |
-| `reset` | `thyra node reset` wipes the last machine's STATE and EPHEMERAL partitions after it left etcd; it comes back in maintenance mode, and the next plan installs it again. Every plan in the lab also checks `--detailed-exitcode` |
+| `token` | Thyra only gives out a configuration for the right token, and only once |
+| `enrol` | the machines ask Thyra, get their configuration, and install on the right disk without touching the others |
+| `bootstrap` | etcd starts, every machine joins it, and `talosctl health` is happy |
+| `sync` | a change does nothing until it's committed, and that `thyra sync` then applies it to every machine |
+| `gates` | a failing gate stops the sync before anything is changed, and that it continues when the gate passes. Also that `paused: true` stops a sync |
+| `upgrade` | a new schematic reinstalls the machines one at a time, and that they start with the new kernel argument |
+| `serve` | `thyra serve` applies a new commit by itself |
+| `reset` | `thyra node reset` wipes a machine after it has left etcd, and that it can be installed again |
 
-They run on three amd64 VMs in CI, in about ten minutes. `reset` runs last, and leaves
-the lab with one control plane fewer.
-
-Settings, all from the environment: `LAB_NODES` (4), `LAB_MEMORY` (3GiB), `LAB_CPUS` (2),
-`LAB_ARCH`, `LAB_SCHEMATIC` (a schematic file; vanilla Talos without), `LAB_TLS` (`private-ca` or `off`), `LAB_THYRA_PORT` (18080), and `LAB_CIDR`
-(10.5.0.0/24) with `LAB_GATEWAY` (10.5.0.1).
+In CI they run on three amd64 machines, and take about ten minutes. Note that `reset` leaves the lab with one
+control plane less.
 
 ### The walkthrough
 
-`just lab walkthrough` is the other way round from the scenarios: instead of driving Thyra's
-binary with settings of its own, it does what [Getting started](bootstrap.md#what-bootstrap-does) says, as a new
-user would, with Secure Boot on. It builds the CLI, starts an empty repository with a remote, runs
-`thyra init`, edits the schematic (an extension and a kernel argument), registers it, pushes a
-signed installer to a registry it starts, and runs `thyra bootstrap --nodes 2 --shared-iso` on a
-terminal. When the ISO is there it powers on VMs that have UEFI firmware in setup mode, a TPM, two
-NICs and a second disk. It answers what bootstrap asks, the install disk among it, and pulls a
-cable to tell the NICs apart. A third machine joins with `thyra node add`, while the first two
-stay as they are. For each machine Thyra must have named the disk it wipes, and each must have
-installed once. Then every node must report `secureBoot: true` and run the schematic's extension
-and kernel argument; a second `thyra bootstrap` must change nothing; a sysctl must roll out with
-`thyra sync`, and an upgrade to a second signed installer too. A machine that a network document
-cuts off must come back by itself. A pod must find a volume on every machine's second disk. With
-`thyra bootstrap --advanced`, VMs can join `lan` and VLAN 30, and the control planes share an
-address for the Kubernetes API. A pod in place of a VM joins both networks through Multus, and has
-to answer there, while the pods on all machines still reach each other, the Kubernetes API, and
-what is outside the cluster. Then `thyra node replace --reboot` installs the third machine again,
-which must come back with the settings it had and what was on its second disk, and
-`thyra node remove` takes it out. That one comes back with an old install on another disk, and
-Thyra must say that it stopped. In the end every machine is wiped, and a new clone of the repository
-and a `thyra backup` must be enough to get the cluster back, with Kubernetes back to how it was at the
-time of the backup. It needs Linux on amd64 with KVM, `swtpm`, `crane`,
-`kubectl` and a container engine that can run privileged containers, and CI runs it next to the
-lab: once on Talos Linux with three control planes, Flannel and DHCP, and with partitions and
-these networks from the start, and once on HeimdallOS with one control plane and two workers,
-Cilium and static addresses, where the volume (written by hand) and the networks come once the
-cluster is up (`WALK_DISTRIBUTION=heimdallos`, at `HEIMDALLOS_VERSION`, where every node must also
-run that version). `WALK_SECUREBOOT=false` leaves Secure Boot out, and
-`just lab walkthrough destroy` removes everything.
+The walkthrough sets up a cluster in the same way as a new user would, i.e. by running `thyra init` and
+`thyra bootstrap` and answering the questions. You can run it with
+
+```sh
+just lab walkthrough
+just lab walkthrough destroy
+```
+
+It uses three virtual machines with Secure Boot, a TPM, two network cards, and extra disks. We first set up a
+cluster with two of them, before we go through most of what you can do with a running cluster
+
+- adding the third machine with `thyra node add`, and checking that the other two are left alone.
+- changing a setting with `thyra sync`, and adding a volume that pods can use.
+- making a mistake in the network of a machine, and checking that it goes back by itself.
+- adding a VLAN, bridges for virtual machines, and a shared address for the Kubernetes API. A *Pod* takes the
+  place of a virtual machine, and joins the networks with Multus.
+- reinstalling all the machines with another signed installer, and one of them with a system extension of its
+  own.
+- reinstalling the third machine with `thyra node replace`, before removing it with `thyra node remove`.
+- writing a boot medium in place.
+- starting a machine with an old installation on another disk, and checking that Thyra tells us about it.
+- wiping everything, and restoring the cluster from a backup in a new clone of the repository.
+
+You need Linux on amd64 with KVM, QEMU with OVMF, `swtpm`, `talosctl`, `crane`, `kubectl`, and a container
+engine that can run privileged containers.
+
+CI runs it in two versions, so that we test different choices
+
+| | Talos Linux | HeimdallOS |
+|---|---|---|
+| Control planes | three | one, and two workers |
+| CNI | Flannel | Cilium |
+| Addresses | DHCP | static |
+| Partitions and networks | from the start | added to the running cluster |
+
+You can pick the other one with `WALK_DISTRIBUTION=heimdallos`, and leave out Secure Boot with
+`WALK_SECUREBOOT=false`. The rest of the settings are explained at the top of `hack/lab/walkthrough.sh`.
+
+The unit tests, the lab, and the walkthrough run on pull requests and pushes to `main` that change the code they
+test. The last two also run every night.

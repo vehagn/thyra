@@ -2,9 +2,9 @@
 # this repository. [[ .BootstrapPath ]]/20-flux.yaml installed the operator with a copy of
 # it; from then on this file is the one that counts, since Flux syncs it from here.
 #
-# Flux does not check commit signatures here: anyone who can push to [[ .Module.Branch ]]
-# changes what Flux applies. Protect the branch, or set
-# spec.sync's verification up (https://github.com/vehagn/thyra/blob/main/docs/bootstrap.md#flux).
+# Flux doesn't check commit signatures here, so anyone who can push to [[ .Module.Branch ]]
+# can change what it applies. Make sure to protect the branch. You can also have Flux verify the
+# commits, as explained in https://github.com/vehagn/thyra/blob/main/docs/bootstrap.md#flux
 apiVersion: fluxcd.controlplane.io/v1
 kind: FluxInstance
 metadata:

@@ -74,8 +74,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | see how the cluster is doing | `thyra status` |
 | see what a sync would change | `thyra plan` (`--diff` for each line) |
 | apply the last commit | `thyra sync`, or `thyra sync node-2` for only that one |
-| add a machine | `thyra node add node-4` |
-| add a machine, even with [different hardware](docs/machines.md#different-machines) | `thyra node add node-4` |
+| add a machine, also with [different hardware](docs/machines.md#different-machines) | `thyra node add node-4` |
 | install a machine again, or put another one in its place | `thyra node replace node-2` |
 | take a machine out for good | `thyra node remove node-3` |
 | use `kubectl` or `talosctl` | `thyra kubeconfig` or `thyra talosconfig`, which last for 12 hours |
@@ -90,14 +89,14 @@ about that in [Changing a running cluster](docs/changes.md).
 
 | | |
 |---|---|
-| [Starting a cluster](docs/bootstrap.md) | what bootstrap does, every flag, what's in the repository, Cilium and Flux, starting over |
+| [Starting a cluster](docs/bootstrap.md) | what bootstrap does, all the flags, what's in the repository, Cilium and Flux, starting over |
 | [Changing a running cluster](docs/changes.md) | status, plan, and sync, health gates, upgrades, etcd, rendering |
 | [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines, and hardware watchdogs |
 | [Backups](docs/backup.md) | backing up the keys and etcd, and restoring a cluster |
 | [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, partitions |
 | [Talos images](docs/images.md) | HeimdallOS or Talos Linux, installers, system extensions, a registry cache |
 | [Secure Boot](docs/secure-boot.md) | with keys of your own |
-| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and running `thyra serve` |
+| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, running `thyra serve`, and access for `kubectl` and `talosctl` |
 | [Security](docs/security.md) | the keys, the certificates, and what Thyra doesn't protect against |
 | [Working on Thyra](docs/developing.md) | adding a module, the code, the test lab, and releases |
 
@@ -184,8 +183,8 @@ spec:
   Thyra.
 - A new version in a `TalosUpgrade` or `KubernetesUpgrade` comes through Flux. It rolls out once
   it's pushed, without a `thyra sync`.
-- Flux applies whatever is on the branch, unless its `GitRepository` verifies commit signatures. A
-  `FluxInstance` needs a patch for that, so protect the branch until then.
+- Flux applies whatever is on the branch, unless its `GitRepository` verifies commit signatures. That
+  needs [a patch](docs/bootstrap.md#verifying-commits), so make sure to protect the branch until then.
 - Nothing takes etcd snapshots on a schedule, or keeps them anywhere but on your computer.
 - Nothing tells you by itself that a commit hasn't been synced. You can run
   `thyra plan --detailed-exitcode` on a schedule for that.
@@ -194,5 +193,5 @@ spec:
 
 Copyright 2026 Vegard Hagen. Licensed under the [Apache License, Version 2.0](LICENSE).
 The static pod check in `thyra/rollout/staticpods.go` is adapted from
-[topf](https://github.com/postfinance/topf), MIT, Copyright 2025 PostFinance AG: see
+[topf](https://github.com/postfinance/topf), MIT, Copyright 2025 PostFinance AG. See
 [NOTICE](NOTICE).

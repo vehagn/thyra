@@ -1,3 +1,3 @@
 # machineconfig/worker
 
-Documents for worker-only nodes.
+Talos documents for the workers.
