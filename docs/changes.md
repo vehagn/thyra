@@ -120,7 +120,8 @@ the Talos version every machine runs and its `KubernetesUpgrade` the Kubernetes 
 upgrades one machine at a time behind its own health checks, and Kubernetes in the order
 Kubernetes needs (every API server before any kubelet, then CoreDNS and kube-proxy), as
 `talosctl upgrade-k8s` does. `--tuppr` on `thyra init` grants it the Talos API, and with
-`--flux-operator` writes it for Flux to install:
+`--flux-operator` writes it for Flux to install. Without Flux, `thyra init` leaves it out
+unless you ask for it, since you'd have to install it yourself:
 
 ```
 machineconfig/controlplane/tuppr-talos-api-access.yaml   os:admin for pods in system-upgrade

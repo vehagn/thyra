@@ -39,14 +39,33 @@ type Distribution struct {
 	Factory string
 	// Releases is its GitHub repository, owner/name, for Renovate.
 	Releases string
+	// About is a line on it, for whoever picks one.
+	About string
+	// Version is the one a new cluster gets. Empty is that of the Talos library.
+	Version string
+	// Extensions is the siderolabs/extensions release that fits Version. Empty is Version's own.
+	Extensions string
+	// Architectures are those it has images for.
+	Architectures []string
 }
 
 var all = []Distribution{
-	{Name: Talos, Title: "Talos Linux", Registry: "ghcr.io/siderolabs", Factory: "factory.talos.dev", Releases: "siderolabs/talos"},
-	{Name: HeimdallOS, Title: "HeimdallOS", Registry: "ghcr.io/heimdallos", Releases: "HeimdallOS/heimdall"},
+	{
+		Name: HeimdallOS, Title: "HeimdallOS", Registry: "ghcr.io/heimdallos", Releases: "HeimdallOS/heimdall",
+		About:   "HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer here",
+		Version: DefaultHeimdallOSVersion, Extensions: DefaultHeimdallOSExtensions, Architectures: []string{"amd64"},
+	},
+	{
+		Name: Talos, Title: "Talos Linux", Registry: "ghcr.io/siderolabs", Factory: "factory.talos.dev", Releases: "siderolabs/talos",
+		About:         "Talos Linux from Sidero Labs, with its Image Factory",
+		Architectures: []string{"amd64", "arm64"},
+	},
 }
 
-// Names lists the distributions, the default first.
+// All are the distributions, with the one that thyra init suggests first.
+func All() []Distribution { return slices.Clone(all) }
+
+// Names lists the distributions, the one that thyra init suggests first.
 func Names() []string {
 	names := make([]string, 0, len(all))
 	for _, d := range all {

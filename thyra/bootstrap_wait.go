@@ -4,23 +4,18 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
-	"github.com/vehagn/thyra/thyra/scaffold"
-	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // errStop, wrapped in a check's error, ends a poll at once: waiting longer won't help.
@@ -144,58 +139,4 @@ func waitEtcd(ctx context.Context, checker rollout.Gates, timeout time.Duration)
 
 		return err == nil, err
 	})
-}
-
-// hasFlux reports whether the repository starts Flux: from the bootstrap folder, or from
-// Talos config as thyra init wrote it before.
-func hasFlux(w *workspace.Workspace) bool {
-	return fileExists(filepath.Join(w.Root, scaffold.BootstrapPath, "20-flux.yaml")) ||
-		fileExists(filepath.Join(w.ClusterDir(), "controlplane", "flux-instance.yaml"))
-}
-
-// fluxSecret gives Flux read access to a private repository: the Secret its FluxInstance
-// names, from .thyra/repo-token. Nothing to do without Flux or a token.
-func (b *bootstrapper) fluxSecret(ctx context.Context, bundle *secrets.Bundle) error {
-	token, err := b.w.ReadSecret(workspace.RepoToken)
-	if errors.Is(err, os.ErrNotExist) || token == "" {
-		return nil
-	}
-
-	if err != nil {
-		return err
-	}
-
-	if !hasFlux(b.w) {
-		return nil
-	}
-
-	kube, err := adminKube(bundle, b.inv)
-	if err != nil {
-		return err
-	}
-
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "flux-system"}}
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: "flux-system", Namespace: "flux-system"},
-		StringData: map[string]string{"username": env("THYRA_REPO_USER", "git"), "password": token},
-	}
-
-	_, err = kube.CoreV1().Secrets("flux-system").Create(ctx, secret, metav1.CreateOptions{})
-
-	switch {
-	case apierrors.IsAlreadyExists(err):
-		_, err = kube.CoreV1().Secrets("flux-system").Update(ctx, secret, metav1.UpdateOptions{})
-	case err != nil:
-		return err
-	}
-
-	if err == nil {
-		item("flux-system/flux-system", "Flux's read access to the repository (from .thyra/repo-token)")
-	}
-
-	return err
 }

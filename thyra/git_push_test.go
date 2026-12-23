@@ -122,14 +122,14 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	// Flux pulls from origin: with --no-push it waits for a later run...
-	if ok, err := b.fluxCanPull(); ok || err != nil {
+	if ok, err := b.canPull("Flux"); ok || err != nil {
 		t.Fatalf("fluxCanPull with --no-push: %v, %v", ok, err)
 	}
 
 	// ...and without, it pushes first.
 	b.o.noPush = false
 
-	if ok, err := b.fluxCanPull(); !ok || err != nil {
+	if ok, err := b.canPull("Flux"); !ok || err != nil {
 		t.Fatalf("fluxCanPull: %v, %v", ok, err)
 	}
 
@@ -213,7 +213,9 @@ func TestCNISummary(t *testing.T) {
 
 	w := newTestWorkspace(t, dir, "main")
 
-	if got := cniSummary(w); !strings.HasPrefix(got, "Flannel") {
+	cni := func() string { return moduleFile(w, installed(w).choice("cni")[0]) }
+
+	if got := cni(); !strings.HasPrefix(got, "Flannel") {
 		t.Errorf("no Cilium files: %s", got)
 	}
 
@@ -225,7 +227,7 @@ func TestCNISummary(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := cniSummary(w); got != "Cilium (bootstrap/10-cilium.yaml)" {
+	if got := cni(); got != "Cilium (bootstrap/10-cilium.yaml)" {
 		t.Errorf("with bootstrap/10-cilium.yaml: %s", got)
 	}
 }

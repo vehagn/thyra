@@ -1,8 +1,8 @@
-package main
+package flux
 
 import "testing"
 
-func TestFluxURL(t *testing.T) {
+func TestURL(t *testing.T) {
 	for in, want := range map[string]string{
 		"git@github.com:vehagn/homelab.git":      "https://github.com/vehagn/homelab.git",
 		"github.com:owner/repo":                  "https://github.com/owner/repo",
@@ -14,8 +14,8 @@ func TestFluxURL(t *testing.T) {
 		"./a:b":                                  "./a:b",
 		"":                                       "",
 	} {
-		if got := fluxURL(in); got != want {
-			t.Errorf("fluxURL(%q) = %q, want %q", in, got, want)
+		if got := URL(in); got != want {
+			t.Errorf("URL(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

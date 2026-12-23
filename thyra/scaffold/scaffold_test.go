@@ -3,13 +3,10 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
-	"regexp"
+	"slices"
 	"strings"
 	"testing"
-
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"github.com/siderolabs/talos/pkg/machinery/config/machine"
-	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
+	"testing/fstest"
 
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -18,154 +15,6 @@ func values() Values {
 	return Values{
 		Name: "home", TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
 		TalosPath: "machineconfig",
-		Flux:      &Flux{URL: "https://github.com/example/home.git", Branch: "main", Path: "clusters/home"},
-		Tuppr:     &Tuppr{},
-		Cilium:    &Cilium{},
-	}
-}
-
-// TestScaffoldRenders writes the scaffold, Flux included, and renders a control plane
-// and a worker from it: every document must be valid Talos config.
-func TestScaffoldRenders(t *testing.T) {
-	root := t.TempDir()
-
-	written, err := Write(root, values())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
-		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
-		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md",
-		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
-		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/talos-upgrade.yaml",
-		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
-		if !strings.Contains(strings.Join(written, "\n"), want) {
-			t.Errorf("%s not written: %v", want, written)
-		}
-	}
-
-	// tuppr's upgrades start on the Cluster's versions, its chart is pinned, and the Flux
-	// Kustomizations point at where it went.
-	for file, want := range map[string]string{
-		"infrastructure/tuppr/upgrades/talos-upgrade.yaml":      "version: v1.14.7",
-		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml": "version: v1.35.2",
-		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + TupprChartVersion,
-		"clusters/home/tuppr.yaml":                              "path: ./infrastructure/tuppr/upgrades",
-	} {
-		data, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil || !strings.Contains(string(data), want) {
-			t.Errorf("%s: no %q (%v):\n%s", file, want, err, data)
-		}
-	}
-
-	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if inv.Cluster.Name != "home" || inv.Spec.Enrolment.URL != "https://192.0.2.5:8443" || inv.Cluster.Endpoint != "" ||
-		inv.Cluster.KubernetesVersion != "v1.35.2" {
-		t.Fatalf("cluster = %+v, enrolment %q", inv.Cluster, inv.Spec.Enrolment.URL)
-	}
-
-	vars, err := inv.Vars()
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	bundle, err := secrets.NewBundle(secrets.NewFixedClock(secrets.NewClock().Now()), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	r := &render.Renderer{Dir: filepath.Join(root, "machineconfig"), TalosVersion: "v1.14.7", Vars: vars, Secrets: bundle}
-	cluster := inv.Cluster
-	cluster.Endpoint = "https://192.0.2.11:6443"
-
-	for _, m := range []render.Machine{
-		{Name: "node-1", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001"},
-		{Name: "node-2", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002"},
-	} {
-		res, err := r.Machine(cluster, m)
-		if err != nil {
-			t.Fatalf("%s: %v", m.Name, err)
-		}
-
-		cfg := string(res.Config)
-		// Flux and Cilium start from bootstrap/, not from Talos config.
-		if strings.Contains(cfg, "FluxInstance") || strings.Contains(cfg, "flux-operator") || strings.Contains(cfg, "cilium-install") {
-			t.Errorf("%s: Flux or Cilium in Talos config:\n%s", m.Name, cfg)
-		}
-
-		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
-			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
-		}
-
-		// No Flannel and no kube-proxy: Cilium replaces them.
-		if m.Role == render.RoleControlPlane {
-			if strings.Contains(cfg, "kind: KubeFlannelCNIConfig") {
-				t.Errorf("%s: Flannel is still there:\n%s", m.Name, cfg)
-			}
-
-			if !regexp.MustCompile(`kind: KubeProxyConfig\nenabled: false\n`).MatchString(cfg) {
-				t.Errorf("%s: kube-proxy not disabled", m.Name)
-			}
-		}
-
-	}
-
-	_ = machine.TypeControlPlane
-
-	// bootstrap/: plain Kubernetes objects, pinned, and Flux started with the FluxInstance
-	// Flux then keeps.
-	instance, err := os.ReadFile(filepath.Join(root, "clusters/home/flux-system/flux-instance.yaml"))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for file, wants := range map[string][]string{
-		"bootstrap/10-cilium.yaml": {"--version=" + CiliumVersion, "quay.io/cilium/cilium-cli:" + CiliumCLIVersion},
-		"bootstrap/20-flux.yaml":   {"flux-operator-cli:" + FluxOperatorVersion, "--instance-file=/instance/flux-instance.yaml"},
-	} {
-		data, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		for _, want := range wants {
-			if !strings.Contains(string(data), want) {
-				t.Errorf("%s: no %q", file, want)
-			}
-		}
-
-		dec := k8syaml.NewYAMLOrJSONDecoder(strings.NewReader(string(data)), 4096)
-
-		var kinds []string
-
-		for {
-			var obj map[string]any
-			if err := dec.Decode(&obj); err != nil {
-				if err.Error() != "EOF" {
-					t.Fatalf("%s: %v", file, err)
-				}
-
-				break
-			}
-
-			kinds = append(kinds, obj["kind"].(string))
-
-			if obj["kind"] == "ConfigMap" && file == "bootstrap/20-flux.yaml" {
-				got := obj["data"].(map[string]any)["flux-instance.yaml"].(string)
-				if strings.TrimSpace(got) != strings.TrimSpace(string(instance)) {
-					t.Errorf("the Job's FluxInstance differs from Flux's:\n%s\n---\n%s", got, instance)
-				}
-			}
-		}
-
-		if strings.Join(kinds, ",") != "ServiceAccount,ClusterRoleBinding,ConfigMap,Job" {
-			t.Errorf("%s: %v", file, kinds)
-		}
 	}
 }
 
@@ -182,7 +31,6 @@ func TestWriteKeepsExisting(t *testing.T) {
 	}
 
 	v := values()
-	v.Flux = nil
 
 	written, err := Write(root, v)
 	if err != nil {
@@ -215,8 +63,6 @@ func TestScaffoldHeimdallOS(t *testing.T) {
 	for file, wants := range map[string][]string{
 		"machineconfig/cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
 			"depName=HeimdallOS/heimdall", "It has no Image Factory"},
-		"infrastructure/tuppr/upgrades/talos-upgrade.yaml": {"depName=HeimdallOS/heimdall", "version: v1.15.0-heimdall.3",
-			"pushes 192.0.2.5:5000/heimdallos/installer:<version>"},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil {
@@ -316,5 +162,56 @@ func TestScaffoldMachineSettings(t *testing.T) {
 
 	if _, err := inv.Vars(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestParts: a module's files go where their folder says, those for Flux only with Flux, and a
+// template can have another file in it.
+func TestParts(t *testing.T) {
+	part := Part{Name: "example", Data: map[string]string{"Version": "v1"}, Files: fstest.MapFS{
+		"machineconfig/common/example.yaml":  {Data: []byte("plain [[ .Name ]]")},
+		"bootstrap/30-example.yaml.tmpl":     {Data: []byte(`[[ .Name ]] [[ .Module.Version ]]: [[ include "flux/example.yaml.tmpl" ]]`)},
+		"flux/example.yaml.tmpl":             {Data: []byte("in [[ .TalosPath ]]")},
+		"infrastructure/controller/one.yaml": {Data: []byte("one")},
+	}}
+
+	for flux, want := range map[string][]string{
+		"":              {"bootstrap/30-example.yaml", "machineconfig/common/example.yaml"},
+		"clusters/home": {"bootstrap/30-example.yaml", "clusters/home/example.yaml", "infrastructure/example/controller/one.yaml", "machineconfig/common/example.yaml"},
+	} {
+		root, v := t.TempDir(), values()
+		v.FluxPath = flux
+
+		if got := part.Paths(v); !slices.Equal(got, want) {
+			t.Errorf("Flux in %q: Paths is %v, want %v", flux, got, want)
+		}
+
+		written, err := Write(root, v, part)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, file := range append(want, "bootstrap/README.md") {
+			if !slices.Contains(written, file) {
+				t.Errorf("Flux in %q: %s isn't written: %v", flux, file, written)
+			}
+		}
+
+		if slices.ContainsFunc(written, func(f string) bool { return flux == "" && strings.Contains(f, "infrastructure") }) {
+			t.Errorf("without Flux: %v", written)
+		}
+
+		if data, _ := os.ReadFile(filepath.Join(root, "bootstrap/30-example.yaml")); string(data) != "home v1: in machineconfig" {
+			t.Errorf("the template is %q", data)
+		}
+
+		if data, _ := os.ReadFile(filepath.Join(root, "machineconfig/common/example.yaml")); string(data) != "plain [[ .Name ]]" {
+			t.Errorf("a file that's no template changed: %q", data)
+		}
+	}
+
+	if _, err := Write(t.TempDir(), values(), Part{Name: "broken", Files: fstest.MapFS{"bootstrap/x.yaml.tmpl": {Data: []byte("[[ .Module.Nothing ]]")}}, Data: struct{}{}}); err == nil ||
+		!strings.Contains(err.Error(), "broken") {
+		t.Errorf("a template with a mistake: %v", err)
 	}
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -67,18 +68,6 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 		installer = "the Image Factory"
 	}
 
-	secureBoot := "no"
-	if t.SecureBoot {
-		secureBoot = "yes"
-	}
-
-	zot := "none"
-	if z := w.Context.Spec.Zot; z != nil {
-		zot = z.Address
-	}
-
-	cni := cniSummary(w)
-
 	addresses := "DHCP (reserve one for each machine)"
 	if spec.Network.Static() {
 		addresses = "static (we ask for each machine)"
@@ -102,21 +91,24 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 	section("Settings")
 	hintf("Detected existing %s with config:", files)
 
-	for _, row := range [][2]string{
+	rows := [][2]string{
 		{"cluster", inv.Cluster.Name},
 		{"endpoint", orDefault(spec.Endpoint, "the first control plane, once it has booted")},
 		{"OS", runs},
 		{"installer", installer},
-		{"Secure Boot", secureBoot},
-		{"CNI", cni},
+		{"Secure Boot", yesOrNo(t.SecureBoot)},
 		{"addresses", addresses},
 		{"machines", machines},
 		{"Thyra", orDefault(spec.Enrolment.URL, orDefault(w.Context.Spec.Thyra.URL, "not set"))},
 		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
-		{"zot", zot},
-	} {
-		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-12s", row[0])), row[1])
 	}
+
+	l := newModules(&bootstrapOptions{})
+	for _, m := range l {
+		m.On = installed(w).has(m.Name)
+	}
+
+	showRows(append(rows, l.rows(func(m *modules.Module) string { return moduleFile(w, m) })...))
 }
 
 func cmdBootstrap(args []string) error {
@@ -286,6 +278,8 @@ type bootstrapper struct {
 	back map[string]*v1alpha1.Machine
 	// offers are the configs to hand to machines that ask, by UUID.
 	offers map[string]offer
+	// written: this run has written its new machines to git, so no commit follows.
+	written bool
 	// partitioned: this run has asked about the partitions.
 	partitioned bool
 
@@ -555,12 +549,12 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		}
 	}
 
-	// Flux's read access first: the Flux the bootstrap folder starts reads the repository.
-	if err := b.fluxSecret(ctx, bundle); err != nil {
+	run := moduleRun{b, bundle}
+	if err := run.kubernetes(ctx); err != nil {
 		return err
 	}
 
-	if err := b.applyBootstrap(ctx, bundle); err != nil {
+	if err := b.applyBootstrap(ctx, run); err != nil {
 		return err
 	}
 
@@ -592,15 +586,15 @@ func (b *bootstrapper) accessFiles() error {
 	return nil
 }
 
-// applyBootstrap applies the repository's bootstrap folder (Cilium, Flux) once, as soon as
+// applyBootstrap applies the repository's bootstrap folder once, as soon as
 // Kubernetes answers.
-func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundle) error {
+func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error {
 	dir := filepath.Join(b.w.Root, scaffold.BootstrapPath)
 	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
 
-	rc, err := rollout.AdminKubeConfigFor(bundle, b.inv.Cluster.Endpoint, time.Hour)
+	rc, err := rollout.AdminKubeConfigFor(run.bundle, b.inv.Cluster.Endpoint, time.Hour)
 	if err != nil {
 		return err
 	}
@@ -610,15 +604,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, bundle *secrets.Bundl
 		return err
 	}
 
-	// Flux's file starts a Flux that pulls the repository from origin: not before the
-	// commit is there.
-	a.ready = func(name string) (bool, error) {
-		if !strings.Contains(name, "flux") {
-			return true, nil
-		}
-
-		return b.fluxCanPull()
-	}
+	a.ready = run.ready
 
 	hintf("We apply the files in %s/ once, in order of name. After that, what they install is up to Flux or you", scaffold.BootstrapPath)
 
@@ -794,21 +780,4 @@ func (b *bootstrapper) done() {
 
 		box("Registry cache (zot)", lines...)
 	}
-}
-
-// cniSummary says which CNI the repository sets up, by the files that do it.
-func cniSummary(w *workspace.Workspace) string {
-	for _, f := range []string{
-		filepath.Join(w.Root, scaffold.BootstrapPath, "10-cilium.yaml"),
-		filepath.Join(w.ClusterDir(), "controlplane", "cni.yaml"),
-		filepath.Join(w.ClusterDir(), "controlplane", "cilium-install.yaml"), // before bootstrap/
-	} {
-		if _, err := os.Stat(f); err == nil {
-			rel, _ := filepath.Rel(w.Root, f)
-
-			return "Cilium (" + filepath.ToSlash(rel) + ")"
-		}
-	}
-
-	return "Flannel with kube-proxy (the Talos default)"
 }

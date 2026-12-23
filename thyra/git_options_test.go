@@ -220,7 +220,7 @@ func TestAccessFromBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	asked := []gates.Gate{{Name: "nodes", Type: gates.TypeNodes}, {Name: "tuppr", Type: gates.TypeTuppr}}
+	asked := []gates.Gate{{Name: "nodes", Type: gates.TypeNodes}, {Name: "tuppr", Type: "tuppr"}}
 
 	pass := func(who string, results []state.GateResult) {
 		t.Helper()

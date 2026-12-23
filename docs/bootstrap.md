@@ -8,7 +8,9 @@ rest of the way. The [README](../README.md#getting-started) has what you need fo
 [init-and-bootstrap.md](init-and-bootstrap.md) has both as decision trees.
 
 `thyra init` asks for the cluster's name, the distribution, how the machines get their addresses,
-Secure Boot, a registry cache, and Flux, among others, and a flag answers a question in advance.
+the CNI, Secure Boot, a registry cache, and Flux, among others, and a flag answers a question in
+advance. Then it shows all the settings, and you can go through the questions again before anything is
+written.
 `--clone <url>` clones a repository first, and `--branch <name> --new-branch` starts a branch for the
 cluster. It then writes `machineconfig/`, and keeps every secret in `.thyra/`, which git ignores.
 Nothing is committed yet, so that's the moment to look through the documents.
@@ -19,7 +21,8 @@ change one, edit its file.
 
 In a clone, git has the machines but not their keys. `thyra init` and `thyra bootstrap` then stop, or
 ask before they make new ones, since we can't reach the machines with those. To go on with the
-cluster on another computer, copy the whole `.thyra/` there first.
+cluster on another computer, copy the whole `.thyra/` there first, or get it back from a
+[backup](backup.md).
 
 Before `thyra bootstrap` asks anything, it checks what it needs later: that podman or Docker answers, and that
 git knows your name and can commit. This is what happens then:
@@ -28,11 +31,9 @@ git knows your name and can commit. This is what happens then:
    diff) and asks for the commit message. Enter takes the one in brackets, in
    [conventional commits](https://www.conventionalcommits.org) style
    (`feat(home): add the cluster's config`), and `n` stops. It commits with your git
-   (signed, if you have `commit.gpgsign` on). Then it asks whether to push it now (`--yes`
-   does, `--no-push` doesn't): Thyra here reads this checkout, so the machines need no push;
-   Flux pulls from origin, so before it starts Flux, bootstrap pushes, or asks to, if the
-   commit isn't there yet. Thyra follows the branch as it is, so a branch of its own needs
-   no pull request.
+   (signed, if you have `commit.gpgsign` on). Thyra here reads this checkout, so the machines
+   need no push. It asks once whether to push, after the last commit. If it starts Flux, which
+   pulls from origin, it asks right before that instead. `--yes` pushes, and `--no-push` doesn't.
 2. It builds a boot ISO per machine into `.thyra/iso/`, each with a token only that
    machine knows. `thyra node flash <name>` writes one to a USB stick, an SD card or
    an eMMC in an adapter (it lists the external disks to pick from), and reads it back.
@@ -82,7 +83,7 @@ git knows your name and can commit. This is what happens then:
    it asks none of this, and stops when a selector doesn't pick exactly one disk, or when a
    machine doesn't answer on its network.
 5. It adds a `Machine` for each to `machineconfig/machines/`, sets the cluster's endpoint to
-   the first control plane, and commits (asking for the message, and pushing, as in 1).
+   the first control plane, and commits (asking for the message, as in 1).
    With an installer of your own, it builds and pushes the ones its registry lacks, now that
    the extensions are known.
 6. It hands each machine its real config, through the API it waits on. Each installs, once,
@@ -118,7 +119,7 @@ machines, which only `thyra bootstrap` has: `--nodes`, `--controlplanes`, `--sha
 | `--cni cilium` (default) or `flannel` | the CNI: Cilium in place of Flannel and kube-proxy (`controlplane/cni.yaml` turns those off; `bootstrap/10-cilium.yaml` installs it), or Talos's own Flannel and kube-proxy |
 | `--thyra-url https://<address>:8443` | where machines reach Thyra: this machine's address on their network (the default guesses it) |
 | `--key-type ecdsa-p384` or `ecdsa-p256` | the key of a new private CA and of the certificates it signs (Thyra's, zot's); P-384 by default, as Talos 1.15 makes its own CAs |
-| `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API: its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
+| `--pqc` (default on Talos 1.15+; `--pqc=false` opts out) | a post-quantum Talos API (only `--advanced` asks): its CA, and every certificate it signs (apid's, talosctl's, Thyra's), ML-DSA-65, as `talosctl gen secrets --with-pqc` makes it. Talos 1.15 and later; etcd and Kubernetes stay ECDSA, since not all their components take ML-DSA yet. Key exchange is hybrid post-quantum (X25519MLKEM768) either way |
 | `--secure-boot`, `--installer <repository>` | Secure Boot with keys of your own ([secure-boot.md](secure-boot.md)); its signed installer goes to `--installer`, any OCI registry, or by default to `<zot>/talos/installer` (zot here, when `--zot` names none) |
 | `--flux-operator`, `--flux-path`, `--repo-url` | start Flux: [Flux](#flux) |
 | `--tuppr` | let [tuppr](https://github.com/home-operations/tuppr) upgrade Talos and Kubernetes: [Upgrades](changes.md#upgrades) |

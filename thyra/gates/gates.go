@@ -10,8 +10,8 @@
 //     This is how cluster-specific health goes in: Ceph is CephCluster
 //     .status.ceph.health == HEALTH_OK.
 //   - http: a URL answers with the expected status (200 by default).
-//   - tuppr: no tuppr upgrade has a node in flight, so Thyra never changes a machine
-//     while tuppr drains, upgrades or reboots one. Always checked, listed or not.
+//
+// A module can add one that is always checked, listed or not (Always). tuppr does.
 //
 // Every check here only reads.
 package gates
@@ -22,19 +22,17 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc/codes"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -50,7 +48,6 @@ const (
 	TypeNodes     = "nodes"
 	TypeCondition = "condition"
 	TypeHTTP      = "http"
-	TypeTuppr     = "tuppr"
 )
 
 // DefaultReadyFor is how long a changed machine must stay ready, unless the
@@ -127,10 +124,10 @@ func Load(dir string) (*Rollout, error) {
 		r.Gates = []Gate{{Type: TypeEtcd}, {Type: TypeNodes}}
 	}
 
-	// tuppr upgrades Talos and Kubernetes; Thyra waits while it has a node in flight. It
-	// passes where tuppr isn't installed, so it is always there.
-	if !slices.ContainsFunc(r.Gates, func(g Gate) bool { return g.Type == TypeTuppr }) {
-		r.Gates = append(r.Gates, Gate{Type: TypeTuppr})
+	for _, name := range slices.Sorted(maps.Keys(always)) {
+		if !slices.ContainsFunc(r.Gates, func(g Gate) bool { return g.Type == name }) {
+			r.Gates = append(r.Gates, Gate{Type: name})
+		}
 	}
 
 	seen := map[string]bool{}
@@ -156,8 +153,12 @@ func Load(dir string) (*Rollout, error) {
 }
 
 func validate(g *Gate) error {
+	if always[g.Type] != nil {
+		return nil
+	}
+
 	switch g.Type {
-	case TypeEtcd, TypeNodes, TypeTuppr:
+	case TypeEtcd, TypeNodes:
 		return nil
 	case TypeCondition:
 		if g.APIVersion == "" || g.Resource == "" || g.Object == "" || g.JSONPath == "" {
@@ -176,13 +177,21 @@ func validate(g *Gate) error {
 
 		return nil
 	default:
-		return fmt.Errorf("unknown type %q (etcd, nodes, condition, http or tuppr)", g.Type)
+		return fmt.Errorf("unknown type %q (%s)", g.Type, strings.Join(slices.Concat(
+			[]string{TypeEtcd, TypeNodes, TypeCondition, TypeHTTP}, slices.Sorted(maps.Keys(always))), ", "))
 	}
 }
 
-// errNoKubernetes is a gate's answer without a client: before the cluster has an endpoint,
+// always are the gates that are always checked, listed in rollout.yaml or not, by type.
+var always = map[string]func(context.Context, *Checker) (string, error){}
+
+// Always adds such a gate. A module has one if it takes machines out of service by itself, so that
+// Thyra waits for it. It has to pass where the module isn't installed.
+func Always(name string, check func(context.Context, *Checker) (string, error)) { always[name] = check }
+
+// ErrNoKubernetes is a gate's answer without a client: before the cluster has an endpoint,
 // or on a machine that holds neither of these.
-var errNoKubernetes = errors.New("we can't ask Kubernetes: cluster.yaml has no endpoint yet, or the cluster's keys aren't here")
+var ErrNoKubernetes = errors.New("we can't ask Kubernetes: cluster.yaml has no endpoint yet, or the cluster's keys aren't here")
 
 // Checker runs gates. A nil client makes the gates that need it fail with a reason,
 // which is the honest answer before the cluster exists.
@@ -258,10 +267,12 @@ func (c *Checker) check(ctx context.Context, g Gate) (string, bool) {
 		detail, err = c.condition(ctx, g)
 	case TypeHTTP:
 		detail, err = c.http(ctx, g)
-	case TypeTuppr:
-		detail, err = c.tuppr(ctx)
 	default:
-		err = fmt.Errorf("unknown type %q", g.Type)
+		if check := always[g.Type]; check != nil {
+			detail, err = check(ctx, c)
+		} else {
+			err = fmt.Errorf("unknown type %q", g.Type)
+		}
 	}
 
 	if err != nil {
@@ -324,7 +335,7 @@ func (c *Checker) etcd(ctx context.Context) (string, error) {
 
 func (c *Checker) nodes(ctx context.Context) (string, error) {
 	if c.Kube == nil {
-		return "", errNoKubernetes
+		return "", ErrNoKubernetes
 	}
 
 	list, err := c.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
@@ -364,7 +375,7 @@ func NodeReady(n *corev1.Node) bool {
 
 func (c *Checker) condition(ctx context.Context, g Gate) (string, error) {
 	if c.Dynamic == nil {
-		return "", errNoKubernetes
+		return "", ErrNoKubernetes
 	}
 
 	gv, err := schema.ParseGroupVersion(g.APIVersion)
@@ -442,70 +453,4 @@ func (c *Checker) http(ctx context.Context, g Gate) (string, error) {
 	}
 
 	return fmt.Sprintf("%s answered %d", g.URL, resp.StatusCode), nil
-}
-
-// tuppr's API: its upgrades are cluster-scoped, and it labels each node while it upgrades
-// it (github.com/home-operations/tuppr).
-var (
-	tupprUpgrades = []schema.GroupVersionResource{
-		{Group: "tuppr.home-operations.com", Version: "v1alpha1", Resource: "talosupgrades"},
-		{Group: "tuppr.home-operations.com", Version: "v1alpha1", Resource: "kubernetesupgrades"},
-	}
-	// tupprInFlight are the phases in which tuppr has a node out of service: hooks,
-	// drain, upgrade and reboot. Not HealthChecking: that only waits, between nodes too.
-	tupprInFlight = []string{"PreHook", "Draining", "Upgrading", "Rebooting", "PostHook"}
-)
-
-// TupprUpgradingLabel is on a node while tuppr upgrades it.
-const TupprUpgradingLabel = "tuppr.home-operations.com/upgrading"
-
-func (c *Checker) tuppr(ctx context.Context) (string, error) {
-	if c.Dynamic == nil || c.Kube == nil {
-		return "", errNoKubernetes
-	}
-
-	var busy []string
-
-	installed := false
-
-	for _, gvr := range tupprUpgrades {
-		list, err := c.Dynamic.Resource(gvr).List(ctx, metav1.ListOptions{})
-
-		switch {
-		case apierrors.IsNotFound(err):
-			continue
-		case err != nil:
-			return "", fmt.Errorf("%s: %w", gvr.Resource, err)
-		}
-
-		installed = true
-
-		for _, u := range list.Items {
-			phase, _, _ := unstructured.NestedString(u.Object, "status", "phase")
-			if slices.Contains(tupprInFlight, phase) {
-				busy = append(busy, fmt.Sprintf("%s %s is %s", u.GetKind(), u.GetName(), phase))
-			}
-		}
-	}
-
-	nodes, err := c.Kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{LabelSelector: TupprUpgradingLabel})
-	if err != nil {
-		return "", fmt.Errorf("nodes: %w", err)
-	}
-
-	for _, n := range nodes.Items {
-		busy = append(busy, n.Name+" is being upgraded")
-	}
-
-	if len(busy) > 0 {
-		sort.Strings(busy)
-
-		return "", fmt.Errorf("tuppr is upgrading: %s", strings.Join(busy, ", "))
-	}
-
-	if !installed {
-		return "tuppr isn't installed", nil
-	}
-
-	return "no tuppr upgrade in flight", nil
 }

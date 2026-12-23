@@ -2,6 +2,7 @@ package gates
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,14 +18,12 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/emptypb"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 )
@@ -46,11 +45,11 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if r.Paused || !*r.Drain || time.Duration(r.DrainTimeout) != 15*time.Minute || len(r.Gates) != 3 {
+	if r.Paused || !*r.Drain || time.Duration(r.DrainTimeout) != 15*time.Minute || len(r.Gates) != 2 {
 		t.Errorf("defaults: %+v", r)
 	}
 
-	if r.Gates[0].Name != "etcd" || r.Gates[1].Name != "nodes" || r.Gates[2].Name != "tuppr" {
+	if r.Gates[0].Name != "etcd" || r.Gates[1].Name != "nodes" {
 		t.Errorf("default gates: %+v", r.Gates)
 	}
 
@@ -86,61 +85,23 @@ gates:
 		t.Errorf("loaded: %+v", r)
 	}
 
-	// The tuppr gate is there although the policy doesn't list it.
-	if len(r.Gates) != 3 || r.Gates[2].Type != TypeTuppr {
+	if len(r.Gates) != 2 {
 		t.Errorf("gates: %+v", r.Gates)
 	}
 }
 
-func upgrade(kind, name, phase string) *unstructured.Unstructured {
-	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "tuppr.home-operations.com/v1alpha1",
-		"kind":       kind,
-		"metadata":   map[string]any{"name": name},
-		"status":     map[string]any{"phase": phase},
-	}}
-}
+// A gate of a module's own is there although the policy doesn't list it.
+func TestAlways(t *testing.T) {
+	Always("busy", func(context.Context, *Checker) (string, error) { return "", errors.New("it's at it") })
+	defer delete(always, "busy")
 
-func tupprClient(objs ...runtime.Object) *dynamicfake.FakeDynamicClient {
-	return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), map[schema.GroupVersionResource]string{
-		tupprUpgrades[0]: "TalosUpgradeList",
-		tupprUpgrades[1]: "KubernetesUpgradeList",
-	}, objs...)
-}
-
-func TestTuppr(t *testing.T) {
-	ctx := context.Background()
-	gate := []Gate{{Name: "tuppr", Type: TypeTuppr}}
-	idle := fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue))
-
-	for name, tc := range map[string]struct {
-		dyn  *dynamicfake.FakeDynamicClient
-		kube *fake.Clientset
-		ok   bool
-		want string
-	}{
-		"done":            {tupprClient(upgrade("TalosUpgrade", "cluster", "Completed"), upgrade("KubernetesUpgrade", "kubernetes", "Pending")), idle, true, "no tuppr upgrade in flight"},
-		"health checking": {tupprClient(upgrade("TalosUpgrade", "cluster", "HealthChecking")), idle, true, "no tuppr upgrade in flight"},
-		"rebooting":       {tupprClient(upgrade("TalosUpgrade", "cluster", "Rebooting")), idle, false, "TalosUpgrade cluster is Rebooting"},
-		"kubernetes":      {tupprClient(upgrade("KubernetesUpgrade", "kubernetes", "Upgrading")), idle, false, "KubernetesUpgrade kubernetes is Upgrading"},
-		"labelled node": {tupprClient(), fake.NewSimpleClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{
-			Name: "node-2", Labels: map[string]string{TupprUpgradingLabel: "true"}}}), false, "node-2 is being upgraded"},
-	} {
-		res := (&Checker{Kube: tc.kube, Dynamic: tc.dyn}).Check(ctx, gate)
-		if res[0].OK != tc.ok || !strings.Contains(res[0].Detail, tc.want) {
-			t.Errorf("%s: %+v, want ok=%v and %q", name, res[0], tc.ok, tc.want)
-		}
+	r, err := Load(writeRollout(t, "gates: [{type: etcd}]"))
+	if err != nil || len(r.Gates) != 2 || r.Gates[1].Name != "busy" {
+		t.Fatalf("gates: %+v, %v", r, err)
 	}
 
-	// Without tuppr's CRDs the gate passes.
-	dyn := tupprClient()
-	dyn.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, apierrors.NewNotFound(schema.GroupResource{Group: "tuppr.home-operations.com"}, "")
-	})
-
-	res := (&Checker{Kube: idle, Dynamic: dyn}).Check(ctx, gate)
-	if !res[0].OK || res[0].Detail != "tuppr isn't installed" {
-		t.Errorf("without tuppr: %+v", res[0])
+	if res := (&Checker{}).Check(t.Context(), r.Gates[1:]); res[0].OK || res[0].Detail != "it's at it" {
+		t.Errorf("%+v", res)
 	}
 }
 

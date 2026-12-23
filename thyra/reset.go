@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -261,7 +261,7 @@ func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
 
 // initDocuments are the paths of what init wrote outside .thyra/: the cluster's folder and
 // bootstrap/, and the files Flux applies. What is yours beside those isn't among them.
-func initDocuments(w *workspace.Workspace) (own, flux []string) {
+func initDocuments(w *workspace.Workspace) (own, applied []string) {
 	own = []string{w.Path()}
 
 	// The repository itself is the cluster's folder: only what Thyra reads of it.
@@ -271,19 +271,14 @@ func initDocuments(w *workspace.Workspace) (own, flux []string) {
 
 	synced := "clusters/" + workspaceClusterName(w)
 
-	if data, err := os.ReadFile(filepath.Join(w.Root, scaffold.BootstrapPath, "20-flux.yaml")); err == nil {
-		if m := syncPath.FindSubmatch(data); m != nil {
-			synced = string(m[1])
-		}
+	if folder := flux.SyncPath(w.Root); folder != "" {
+		synced = folder
 	}
 
 	gone := func(p string) bool { return !fileExists(filepath.Join(w.Root, p)) }
 
-	return slices.DeleteFunc(append(own, scaffold.BootstrapPath), gone), slices.DeleteFunc(scaffold.FluxFiles(synced), gone)
+	return slices.DeleteFunc(append(own, scaffold.BootstrapPath), gone), slices.DeleteFunc(fluxFiles(w.Path(), synced), gone)
 }
-
-// syncPath finds the folder Flux syncs in the FluxInstance that bootstrap/ starts it with.
-var syncPath = regexp.MustCompile(`(?m)^\s+path: (\S+)$`)
 
 // moveAside moves those of paths that are there from root to the same places in its folder
 // aside. A folder that leaves empty goes: git doesn't keep one either.

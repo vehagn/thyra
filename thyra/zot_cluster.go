@@ -65,7 +65,7 @@ func cmdZotCluster(args []string) error {
 		}
 	}
 
-	flux := hasFlux(w) ||
+	flux := installed(w).has("flux") ||
 		filepath.Base(filepath.Dir(dir)) == inv.Cluster.Name
 
 	var file string

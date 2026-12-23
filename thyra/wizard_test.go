@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -104,10 +105,12 @@ func TestAskInstallDisk(t *testing.T) {
 		"2\ndisk.colour\n" + small + "\n": small,
 	} {
 		o := bootstrapOptions{advanced: true, installDisk: scaffold.DefaultInstallDisk,
-			set: map[string]bool{"ntp": true, "control-plane-workloads": true, "key-type": true}}
+			set: map[string]bool{"control-plane-workloads": true}}
 		p := &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}
 
-		if err := askAdvancedMachines(p, &workspace.Workspace{Root: t.TempDir()}, &o); err != nil || o.installDisk != want {
+		a := &asker{p: p, w: &workspace.Workspace{Root: t.TempDir()}, o: &o, c: &modules.Cluster{}}
+
+		if err := a.machines(); err != nil || o.installDisk != want {
 			t.Errorf("%q: %s, %v; want %s", answers, o.installDisk, err, want)
 		}
 	}

@@ -44,7 +44,12 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		paths = []string{b.w.Path(), ".gitignore"}
 
 		// One that is gone, too: thyra init may have started over without it.
-		for _, f := range []string{scaffold.BootstrapPath, "clusters", scaffold.TupprPath} {
+		added := []string{scaffold.BootstrapPath, "clusters"}
+		for _, m := range newModules(b.o) {
+			added = append(added, scaffold.InfrastructurePath(m.Name))
+		}
+
+		for _, f := range added {
 			if b.g.has(f) {
 				paths = append(paths, f)
 			}
@@ -83,14 +88,22 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		return nil
 	}
 
-	// Thyra here reads this checkout, so the machines need no push. Flux pulls from
-	// origin: before it starts, fluxCanPull asks again if the commit isn't there yet.
+	// Thyra here reads this checkout, so the machines need no push. So we only ask once: after the
+	// last commit, or when something pulls from origin.
 	if b.p.interactive() {
-		hintf("Thyra reads this checkout, so you don't need to push for the machines")
-
-		if b.cmd == bootstrapCommand && hasFlux(b.w) {
-			hintf("Flux pulls from origin, though we'll ask again before it starts")
+		if b.moreCommits() {
+			return nil
 		}
+
+		if who, err := b.pulls(); err != nil {
+			return err
+		} else if who != "" {
+			hintf("%s pulls from origin, so we ask to push before it starts", who)
+
+			return nil
+		}
+
+		hintf("Thyra reads this checkout, so you don't need to push for the machines")
 
 		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin?", false)
 		if err != nil || !ok {
@@ -99,6 +112,31 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 	}
 
 	return b.pushBranch()
+}
+
+// moreCommits reports whether this run still has machines to write to git.
+func (b *bootstrapper) moreCommits() bool {
+	return b.cmd == bootstrapCommand && !b.written && len(b.roles)+len(b.back)+len(b.waiting) > 0
+}
+
+// pulls names the module that this run starts, and that pulls the repository from origin.
+func (b *bootstrapper) pulls() (string, error) {
+	if b.cmd != bootstrapCommand {
+		return "", nil
+	}
+
+	// A cluster that runs has started it before.
+	if known, err := b.known(); err != nil || len(known) > 0 {
+		return "", err
+	}
+
+	for _, m := range installed(b.w) {
+		if m.Ready != nil {
+			return m.Title, nil
+		}
+	}
+
+	return "", nil
 }
 
 // pushBranch pushes the branch Thyra follows to origin.
@@ -114,14 +152,14 @@ func (b *bootstrapper) pushBranch() error {
 	return nil
 }
 
-// fluxCanPull reports whether origin has the commit checked out here, which the Flux
-// that bootstrap/ starts pulls. When it hasn't, it offers to push (--yes pushes,
-// --no-push doesn't); false leaves Flux for a later thyra bootstrap.
-func (b *bootstrapper) fluxCanPull() (bool, error) {
+// canPull reports whether origin has the commit checked out here, which who pulls, e.g. the Flux
+// that bootstrap/ starts. When it hasn't, it offers to push (--yes pushes, --no-push doesn't).
+// False leaves who for a later thyra bootstrap.
+func (b *bootstrapper) canPull(who string) (bool, error) {
 	branch := b.w.Branch()
 
 	if b.g.remoteURL() == "" {
-		warnf("Flux isn't started yet, since it pulls this repository from a remote, and there's none.")
+		warnf("%s isn't started yet, since it pulls this repository from a remote, and there's none.", who)
 		warnf("Add origin, push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
@@ -135,13 +173,13 @@ func (b *bootstrapper) fluxCanPull() (bool, error) {
 
 	if push && b.p.interactive() {
 		var err error
-		if push, err = b.p.yesNo("Push "+branch+" to origin now? (Flux needs the commit there)", true); err != nil {
+		if push, err = b.p.yesNo("Push "+branch+" to origin now? ("+who+" needs the commit there)", true); err != nil {
 			return false, err
 		}
 	}
 
 	if !push {
-		warnf("Flux isn't started yet. Push %s, and run thyra bootstrap again", branch)
+		warnf("%s isn't started yet. Push %s, and run thyra bootstrap again", who, branch)
 
 		return false, nil
 	}

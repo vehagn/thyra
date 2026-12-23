@@ -172,7 +172,6 @@ func TestISOReports(t *testing.T) {
 	engine := filepath.Join(t.TempDir(), "engine")
 	writeScript(t, engine, `printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"`)
 
-
 	t.Setenv("CONTAINER_CLI", engine)
 
 	ctx, spec, dir := context.Background(), &b.inv.Spec, b.w.ClusterDir()

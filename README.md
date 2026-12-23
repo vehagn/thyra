@@ -98,7 +98,7 @@ about that in [Changing a running cluster](docs/changes.md).
 | [Secure Boot](docs/secure-boot.md) | with keys of your own |
 | [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and running `thyra serve` |
 | [Security](docs/security.md) | the keys, the certificates, and what Thyra doesn't protect against |
-| [Working on Thyra](docs/developing.md) | the code, the test lab, and releases |
+| [Working on Thyra](docs/developing.md) | adding a module, the code, the test lab, and releases |
 
 ## How it works
 

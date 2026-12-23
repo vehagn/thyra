@@ -11,6 +11,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
@@ -77,7 +78,7 @@ func wantText(t *testing.T, text string, want ...string) {
 func TestNetworksOfARunningCluster(t *testing.T) {
 	l := newRunningCluster(t, false, 2, 1)
 
-	if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig", Cilium: &scaffold.Cilium{}}); err != nil {
+	if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig"}, cilium.New().Part()); err != nil {
 		t.Fatal(err)
 	}
 

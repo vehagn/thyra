@@ -267,6 +267,8 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		item(file, fmt.Sprintf("%s at %s", roleWords(d.Spec.Role), d.Spec.Address))
 	}
 
+	b.written = true
+
 	if err := b.commitAndPush(commitMessage(b.inv, kind, does+listed(names, "machines"))); err != nil {
 		return err
 	}

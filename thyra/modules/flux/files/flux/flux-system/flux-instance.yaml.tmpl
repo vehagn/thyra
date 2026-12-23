@@ -1,8 +1,8 @@
-# Flux itself, as a FluxInstance the Flux Operator reconciles, syncing [[ .Flux.Path ]]/ from
+# Flux itself, as a FluxInstance the Flux Operator reconciles, syncing [[ .FluxPath ]]/ from
 # this repository. [[ .BootstrapPath ]]/20-flux.yaml installed the operator with a copy of
 # it; from then on this file is the one that counts, since Flux syncs it from here.
 #
-# Flux does not check commit signatures here: anyone who can push to [[ .Flux.Branch ]]
+# Flux does not check commit signatures here: anyone who can push to [[ .Module.Branch ]]
 # changes what Flux applies. Protect the branch, or set
 # spec.sync's verification up (https://github.com/vehagn/thyra/blob/main/docs/bootstrap.md#flux).
 apiVersion: fluxcd.controlplane.io/v1
@@ -25,7 +25,7 @@ spec:
     networkPolicy: true
   sync:
     kind: GitRepository
-    url: [[ .Flux.URL ]]
-    ref: refs/heads/[[ .Flux.Branch ]]
-    path: [[ .Flux.Path ]][[ if .Flux.PullSecret ]]
-    pullSecret: [[ .Flux.PullSecret ]][[ end ]]
+    url: [[ .Module.URL ]]
+    ref: refs/heads/[[ .Module.Branch ]]
+    path: [[ .FluxPath ]][[ if .Module.PullSecret ]]
+    pullSecret: [[ .Module.PullSecret ]][[ end ]]

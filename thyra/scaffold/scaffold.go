@@ -1,6 +1,6 @@
 // Package scaffold is the starting point of a cluster repository that thyra bootstrap
-// (or thyra init) writes: the folder with cluster.yaml and the Talos documents, and,
-// with Flux, the Flux Operator's documents and the folder Flux syncs.
+// (or thyra init) writes: the folder with cluster.yaml and the Talos documents, and what the
+// modules add to it (package modules).
 //
 // Files ending in .tmpl are text/template with [[ ]] delimiters, so that Thyra's own
 // ${VARIABLES} and Go templates in the documents pass through.
@@ -27,24 +27,6 @@ import (
 
 //go:embed files
 var files embed.FS
-
-// TupprChartVersion is the tuppr Helm chart the Flux documents install.
-// renovate: datasource=docker depName=ghcr.io/home-operations/charts/tuppr
-const TupprChartVersion = "0.5.16"
-
-// TupprPath is the folder Flux applies tuppr from, by default.
-const TupprPath = "infrastructure/tuppr"
-
-// FluxOperatorVersion is the Flux Operator release the Talos documents install.
-// renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
-const FluxOperatorVersion = "v0.65.0"
-
-// CiliumVersion and CiliumCLIVersion are what the Cilium install Job installs, and with.
-// renovate: datasource=github-releases depName=cilium/cilium
-const CiliumVersion = "v1.20.6"
-
-// renovate: datasource=github-releases depName=cilium/cilium-cli
-const CiliumCLIVersion = "v0.20.3"
 
 // DefaultNTP is the NTP server common/time.yaml names when Values names none.
 const DefaultNTP = "time.cloudflare.com"
@@ -81,11 +63,8 @@ type Values struct {
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
-	// Flux, when set, adds the Flux Operator and a FluxInstance.
-	Flux *Flux
-	// Cilium, when set, makes Cilium the CNI in place of Flannel and kube-proxy, installed
-	// by a Job in BootstrapPath.
-	Cilium *Cilium
+	// FluxPath is the folder that Flux syncs, e.g. clusters/<name>. Empty without Flux.
+	FluxPath string
 	// NTPServers go in common/time.yaml; none is DefaultNTP.
 	NTPServers []string
 	// InstallDisk is common/install.yaml's CEL disk selector; empty is DefaultInstallDisk.
@@ -96,49 +75,42 @@ type Values struct {
 	// NoControlPlaneWorkloads leaves out controlplane/scheduling.yaml, so control planes
 	// keep the NoSchedule taint.
 	NoControlPlaneWorkloads bool
-	// Tuppr, when set, grants tuppr the Talos API, and with Flux installs it with a
-	// TalosUpgrade and a KubernetesUpgrade.
-	Tuppr *Tuppr
 }
 
-// Cilium is the Cilium install Job's versions.
-type Cilium struct {
-	Version, CLIVersion string
+// Part is what one module adds to the repository.
+type Part struct {
+	// Name is the module's, and of its folder in infrastructure/.
+	Name string
+	// Files are its files. The folder at the top says where each goes: machineconfig/, bootstrap/, flux/ or
+	// infrastructure/.
+	Files fs.FS
+	// Data is what its templates have as .Module, next to the Values.
+	Data any
 }
 
-// Tuppr is tuppr's install (github.com/home-operations/tuppr), which upgrades Talos and
-// Kubernetes.
-type Tuppr struct {
-	ChartVersion string
-	// Path is the folder Flux applies tuppr from: controller/ and upgrades/.
-	Path string
+// places says where the files of a Part go, by the folder they are in. Those for Flux are only
+// written if Flux syncs a folder.
+func (p Part) places(v Values) map[string]string {
+	to := map[string]string{"machineconfig": v.TalosPath, "bootstrap": BootstrapPath}
+
+	if v.FluxPath != "" {
+		to["flux"], to["infrastructure"] = v.FluxPath, InfrastructurePath(p.Name)
+	}
+
+	return to
 }
 
-// Flux is the FluxInstance's sync.
-type Flux struct {
-	OperatorVersion string
-	// URL Flux fetches the repository from.
-	URL    string
-	Branch string
-	// Path Flux syncs, e.g. clusters/<name>.
-	Path string
-	// PullSecret names the Secret in flux-system with read access to a private repository.
-	PullSecret string
-	// Instance is the FluxInstance document: Write fills it in.
-	Instance string
-}
+// InfrastructurePath is the folder that Flux applies a module from.
+func InfrastructurePath(module string) string { return "infrastructure/" + module }
 
 // BootstrapPath is the folder, from the repository's root, of what thyra bootstrap
 // applies to a new cluster once Kubernetes answers.
 const BootstrapPath = "bootstrap"
 
-// Write writes the scaffold into the checkout root: machineconfig/ under v.TalosPath; with Cilium
-// its controlplane/cni.yaml there and its install in bootstrap/; with Flux its install in
-// bootstrap/ and flux/clusters/ under v.Flux.Path. With tuppr, its Talos API access, and
-// with Flux too, tuppr/clusters/ under v.Flux.Path and tuppr/infrastructure/ under
-// v.Tuppr.Path. A file that exists is left as it is. It returns the files it wrote,
-// relative to root.
-func Write(root string, v Values) ([]string, error) {
+// Write writes the scaffold into the checkout root: machineconfig/ under v.TalosPath, and what
+// the parts have. A file that exists is left as it is. It returns the files it wrote, relative
+// to root.
+func Write(root string, v Values, parts ...Part) ([]string, error) {
 	if v.TalosPath == "" {
 		return nil, errors.New("scaffold: no TalosPath")
 	}
@@ -168,128 +140,84 @@ func Write(root string, v Values) ([]string, error) {
 		v.InstallDisk = DefaultInstallDisk
 	}
 
-	trees := map[string]string{"files/machineconfig": v.TalosPath}
-
-	if v.Flux != nil {
-		if v.Flux.OperatorVersion == "" {
-			v.Flux.OperatorVersion = FluxOperatorVersion
-		}
-
-		// The Job that starts Flux carries a copy of the FluxInstance Flux then keeps.
-		const instance = "files/flux/clusters/flux-system/flux-instance.yaml.tmpl"
-
-		data, err := files.ReadFile(instance)
-		if err != nil {
-			return nil, err
-		}
-
-		if data, err = execute(instance, data, v); err != nil {
-			return nil, err
-		}
-
-		v.Flux.Instance = string(data)
-
-		trees["files/flux/bootstrap"] = BootstrapPath
-		trees["files/flux/clusters"] = v.Flux.Path
-		trees["files/bootstrap"] = BootstrapPath
-	}
-
-	if v.Cilium != nil {
-		if v.Cilium.Version == "" {
-			v.Cilium.Version = CiliumVersion
-		}
-
-		if v.Cilium.CLIVersion == "" {
-			v.Cilium.CLIVersion = CiliumCLIVersion
-		}
-
-		trees["files/cilium/machineconfig"] = v.TalosPath
-		trees["files/cilium/bootstrap"] = BootstrapPath
-		trees["files/bootstrap"] = BootstrapPath
-	}
-
-	if v.Tuppr != nil {
-		if v.Tuppr.ChartVersion == "" {
-			v.Tuppr.ChartVersion = TupprChartVersion
-		}
-
-		if v.Tuppr.Path == "" {
-			v.Tuppr.Path = TupprPath
-		}
-
-		trees["files/tuppr/machineconfig"] = v.TalosPath
-
-		if v.Flux != nil {
-			trees["files/tuppr/clusters"] = v.Flux.Path
-			trees["files/tuppr/infrastructure"] = v.Tuppr.Path
-		}
-	}
-
 	var written []string
 
-	for _, src := range []string{"files/machineconfig", "files/cilium/machineconfig", "files/bootstrap", "files/cilium/bootstrap",
-		"files/flux/bootstrap", "files/flux/clusters",
-		"files/tuppr/machineconfig", "files/tuppr/clusters", "files/tuppr/infrastructure"} {
-		dest, ok := trees[src]
-		if !ok {
-			continue
+	write := func(file string, data []byte) error {
+		ok, err := writeNew(filepath.Join(root, filepath.FromSlash(file)), data)
+		if ok {
+			written = append(written, file)
 		}
 
-		err := fs.WalkDir(files, src, func(p string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
-				return err
-			}
+		return err
+	}
 
-			rel := strings.TrimPrefix(p, src+"/")
-			out := path.Join(dest, strings.TrimSuffix(rel, ".tmpl"))
+	core, err := fs.Sub(files, "files")
+	if err != nil {
+		return nil, err
+	}
 
-			if v.NoControlPlaneWorkloads && src == "files/machineconfig" && rel == "controlplane/scheduling.yaml" {
-				return nil
-			}
+	err = walk(core, "machineconfig", v, nil, func(rel string, data []byte) error {
+		if v.NoControlPlaneWorkloads && rel == "controlplane/scheduling.yaml" {
+			return nil
+		}
 
-			data, err := files.ReadFile(p)
-			if err != nil {
-				return err
-			}
-
-			if strings.HasSuffix(p, ".tmpl") {
-				if data, err = execute(p, data, v); err != nil {
-					return err
-				}
-			}
-
-			if src == "files/machineconfig" {
-				if data, err = machineDefaults(rel, data, v); err != nil {
-					return err
-				}
-			}
-
-			ok, err := writeNew(filepath.Join(root, filepath.FromSlash(out)), data)
-			if ok {
-				written = append(written, out)
-			}
-
+		if data, err = machineDefaults(rel, data, v); err != nil {
 			return err
-		})
-		if err != nil {
-			return written, err
+		}
+
+		return write(path.Join(v.TalosPath, rel), data)
+	})
+	if err != nil {
+		return written, err
+	}
+
+	explained := false
+
+	for _, p := range parts {
+		to := p.places(v)
+
+		for _, folder := range sortedFolders(p.Files) {
+			dest, ok := to[folder]
+			if !ok {
+				continue
+			}
+
+			if folder == "bootstrap" && !explained {
+				explained = true
+
+				if err := walk(core, folder, v, nil, func(rel string, data []byte) error {
+					return write(path.Join(dest, rel), data)
+				}); err != nil {
+					return written, err
+				}
+			}
+
+			if err := walk(p.Files, folder, v, p.Data, func(rel string, data []byte) error {
+				return write(path.Join(dest, rel), data)
+			}); err != nil {
+				return written, fmt.Errorf("%s: %w", p.Name, err)
+			}
 		}
 	}
 
 	return written, nil
 }
 
-// FluxFiles are the files Write makes for Flux to apply: those in the folder it syncs, and
-// tuppr's.
-func FluxFiles(syncPath string) []string {
+// Paths are the files that Write makes for a part, relative to the checkout root.
+func (p Part) Paths(v Values) []string {
 	var out []string
 
-	for _, tree := range [][2]string{
-		{"files/flux/clusters", syncPath}, {"files/tuppr/clusters", syncPath}, {"files/tuppr/infrastructure", TupprPath},
-	} {
-		_ = fs.WalkDir(files, tree[0], func(p string, d fs.DirEntry, err error) error {
+	to := p.places(v)
+
+	for _, folder := range sortedFolders(p.Files) {
+		dest, ok := to[folder]
+		if !ok {
+			continue
+		}
+
+		_ = fs.WalkDir(p.Files, folder, func(file string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
-				out = append(out, path.Join(tree[1], strings.TrimSuffix(strings.TrimPrefix(p, tree[0]), ".tmpl")))
+				out = append(out, path.Join(dest, strings.TrimSuffix(strings.TrimPrefix(file, folder), ".tmpl")))
 			}
 
 			return err
@@ -297,6 +225,38 @@ func FluxFiles(syncPath string) []string {
 	}
 
 	return out
+}
+
+// sortedFolders are the folders at the top of a part's files.
+func sortedFolders(files fs.FS) []string {
+	if files == nil {
+		return nil
+	}
+
+	entries, _ := fs.ReadDir(files, ".")
+
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+
+	return out
+}
+
+// walk hands each file in a folder to do, by its path in there, with its template filled in.
+func walk(files fs.FS, folder string, v Values, data any, do func(rel string, data []byte) error) error {
+	return fs.WalkDir(files, folder, func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+
+		content, err := fill(files, file, v, data)
+		if err != nil {
+			return err
+		}
+
+		return do(strings.TrimSuffix(strings.TrimPrefix(file, folder+"/"), ".tmpl"), content)
+	})
 }
 
 // The lines of common/ that hold what init asks with --advanced. The files stay plain
@@ -341,12 +301,24 @@ func yamlScalar(s string) string {
 	return strings.TrimSuffix(string(out), "\n")
 }
 
-func execute(name string, data []byte, v Values) ([]byte, error) {
-	t, err := template.New(name).Delims("[[", "]]").Option("missingkey=error").Funcs(template.FuncMap{
+// fill is a file with its template filled in.
+func fill(files fs.FS, file string, v Values, module any) ([]byte, error) {
+	data, err := fs.ReadFile(files, file)
+	if err != nil || !strings.HasSuffix(file, ".tmpl") {
+		return data, err
+	}
+
+	t, err := template.New(file).Delims("[[", "]]").Option("missingkey=error").Funcs(template.FuncMap{
 		"indent": func(n int, s string) string {
 			pad := strings.Repeat(" ", n)
 
 			return pad + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+pad)
+		},
+		// include is another of the module's files, filled in the same way.
+		"include": func(other string) (string, error) {
+			data, err := fill(files, other, v, module)
+
+			return string(data), err
 		},
 	}).Parse(string(data))
 	if err != nil {
@@ -354,8 +326,11 @@ func execute(name string, data []byte, v Values) ([]byte, error) {
 	}
 
 	var b bytes.Buffer
-	if err := t.Execute(&b, v); err != nil {
-		return nil, fmt.Errorf("scaffold %s: %w", name, err)
+	if err := t.Execute(&b, struct {
+		Values
+		Module any
+	}{v, module}); err != nil {
+		return nil, fmt.Errorf("scaffold %s: %w", file, err)
 	}
 
 	return b.Bytes(), nil

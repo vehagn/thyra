@@ -206,7 +206,8 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 			defNumber = n
 		}
 
-		say("     %s %s  %s", ui.style(styleBold, n+"."), ui.style(styleBold, fmt.Sprintf("%-*s", width, c.name)), ui.style(styleDim, c.about))
+		say("     %s %s  %s", ui.style(styleBold, n+"."), ui.style(styleBold, fmt.Sprintf("%-*s", width, c.name)),
+			ui.style(styleDim, hang(c.about, 10+width, ui.width())))
 	}
 
 	for {

@@ -17,6 +17,7 @@ import (
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
@@ -86,7 +87,7 @@ func wantNetworks(t *testing.T, m *bootedMachine, want ...string) {
 func TestNetworks(t *testing.T) {
 	l := newLab(t, false, 2)
 
-	if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig", Cilium: &scaffold.Cilium{}}); err != nil {
+	if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig"}, cilium.New().Part()); err != nil {
 		t.Fatal(err)
 	}
 

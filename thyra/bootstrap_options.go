@@ -26,7 +26,7 @@ type bootstrapOptions struct {
 	repoURL      string
 	name         string
 	distribution string
-	cni          string
+	modules      moduleList
 	addresses    string
 	talosVersion string
 	extensions   string
@@ -34,11 +34,9 @@ type bootstrapOptions struct {
 	thyraURL     string
 	secureBoot   bool
 	installer    string
-	flux         bool
-	fluxPath     string
-	tuppr        bool
 	kubeVersion  string
-	zot          string
+	zot          string // here, or an address
+	zotHere      string // the address of the one here, once it was needed
 	yes          bool
 	set          map[string]bool // the flags given, or set by ~/.config/thyra
 	explicit     map[string]bool // the flags given on the command line
@@ -50,6 +48,8 @@ type bootstrapOptions struct {
 	cpWorkloads bool
 	keyType     string
 	pqc         bool
+	// installerLogin says that the machines need a login for the installer's registry.
+	installerLogin bool
 
 	// bootstrap, and the node commands
 	nodes         string
@@ -75,7 +75,9 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")
-	fs.StringVar(&o.cni, "cni", "cilium", "the network between pods, either cilium (which bootstrap/10-cilium.yaml installs once, and also replaces kube-proxy) or flannel (with kube-proxy, as Talos does by default)")
+
+	o.modules = newModules(o)
+	o.modules.addFlags(fs)
 	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how the machines get their addresses, either dhcp (reserve one for each machine in your DHCP server) or static (we ask for each machine's address before it installs)")
 	fs.StringVar(&o.talosVersion, "talos-version", "", "the Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+defaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the Talos version for Talos Linux)")
@@ -83,11 +85,9 @@ func bootstrapFlags(name, usage string, o *bootstrapOptions, full bool) *flag.Fl
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where the machines can reach Thyra (default: https://<this machine's address>:8443)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "use Secure Boot with your own keys. We make the keys, and sign the boot ISOs and the installer with them (the installer goes to --installer, or else to zot on this machine)")
 	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the Talos version becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
-	fs.BoolVar(&o.flux, "flux-operator", false, "add the Flux Operator and a FluxInstance that syncs --flux-path")
-	fs.StringVar(&o.fluxPath, "flux-path", "", "the folder Flux syncs (default: clusters/<name>)")
-	fs.BoolVar(&o.tuppr, "tuppr", false, "let tuppr (github.com/home-operations/tuppr) upgrade Talos and Kubernetes. It gets access to the Talos API, and Flux installs it if you use --flux-operator")
+
 	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "the Kubernetes version that new machines get")
-	fs.StringVar(&o.zot, "zot", "", "a registry cache (zot) that the machines pull every image through, either here (thyra bootstrap runs it on this machine) or the host[:port] that will run it (see thyra zot bundle). Without it, the machines pull straight from the registries")
+
 	fs.StringVar(&o.keyType, "key-type", "", "the key type for a new private CA, which signs Thyra's and zot's certificates, either ecdsa-p384 (default, as Talos uses) or ecdsa-p256")
 	fs.BoolVar(&o.pqc, "pqc", false, "use post-quantum certificates (ML-DSA-65) for the Talos API, though etcd and Kubernetes stay on ECDSA. It's the default from Talos 1.15, and --pqc=false gives you ECDSA P-384 instead")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask, take every default, and confirm every step")
@@ -159,10 +159,6 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 		return fmt.Errorf("--install-disk: %w", err)
 	}
 
-	if o.cni != cniCilium && o.cni != cniFlannel {
-		return fmt.Errorf("--cni is %q, and has to be %s or %s", o.cni, cniCilium, cniFlannel)
-	}
-
 	if o.addresses != v1alpha1.AddressesDHCP && o.addresses != v1alpha1.AddressesStatic {
 		return fmt.Errorf("--addresses is %q, and has to be %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
 	}
@@ -172,30 +168,18 @@ func parseBootstrap(fs *flag.FlagSet, o *bootstrapOptions, args []string) error 
 	return nil
 }
 
-// The CNIs thyra init offers.
-const (
-	cniCilium  = "cilium"
-	cniFlannel = "flannel"
-)
-
 // versionDefaults fills in the versions no flag gave, for the distribution. HeimdallOS's
 // are its own: the Talos library's is no HeimdallOS release, and its extensions come from
 // the siderolabs/extensions release built for its kernel.
 func (o *bootstrapOptions) versionDefaults() {
-	heimdall := o.distribution == distro.HeimdallOS
+	d := distro.MustGet(o.distribution)
 
 	if !o.set["talos-version"] {
-		o.talosVersion = defaultTalosVersion()
-		if heimdall {
-			o.talosVersion = distro.DefaultHeimdallOSVersion
-		}
+		o.talosVersion = orDefault(d.Version, defaultTalosVersion())
 	}
 
 	if !o.set["extensions-version"] {
-		o.extensions = ""
-		if heimdall {
-			o.extensions = distro.DefaultHeimdallOSExtensions
-		}
+		o.extensions = d.Extensions
 	}
 }
 

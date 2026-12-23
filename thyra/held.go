@@ -9,8 +9,9 @@ import (
 	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"github.com/vehagn/thyra/thyra/render"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/render"
 )
 
 // heldSecrets is the cluster's secrets bundle while thyra serve holds it, with the secret

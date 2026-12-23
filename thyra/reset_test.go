@@ -10,6 +10,9 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/modules/cilium"
+	"github.com/vehagn/thyra/thyra/modules/flux"
+	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -44,9 +47,8 @@ func setUp(t *testing.T, folder string) *workspace.Workspace {
 
 	if _, err := scaffold.Write(dir, scaffold.Values{
 		Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
-		TalosPath: folder, Cilium: &scaffold.Cilium{}, Tuppr: &scaffold.Tuppr{},
-		Flux: &scaffold.Flux{URL: "https://example.com/home", Branch: "main", Path: "clusters/home"},
-	}); err != nil {
+		TalosPath: folder, FluxPath: "clusters/home",
+	}, cilium.New().Part(), flux.New().Part(), tuppr.New().Part()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -274,10 +276,10 @@ func TestInitStartsOver(t *testing.T) {
 		t.Errorf("kept, and wrote %v", written)
 	}
 
-	// Start over with the same keys; Thyra's address, the name, Talos, Flannel, DHCP, no
-	// Secure Boot, no zot, no tuppr. A post-quantum Talos API isn't asked about: the Talos
+	// Start over with the same keys; the name, Talos, DHCP, Thyra's address, Flannel, no
+	// Secure Boot, no zot, no Flux, no tuppr, and yes to all of it. A post-quantum Talos API isn't asked about: the Talos
 	// secrets that stay have settled that.
-	w, _ = run("2\n\nhttps://192.0.2.6:8443\nnew\ntalos\nflannel\n\n\n\nn\n")
+	w, _ = run("2\n\nnew\ntalos\n\nhttps://192.0.2.6:8443\nflannel\n\n\n\n\n\n")
 
 	if got := w.Context.Spec.Thyra.URL; got != "https://192.0.2.6:8443" {
 		t.Errorf("Thyra is at %s", got)

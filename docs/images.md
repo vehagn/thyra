@@ -156,7 +156,7 @@ workloads'. zot fetches an image from its registry the first time a machine asks
 and keeps it, so a reinstall or an upgrade of every node fetches it once.
 
 ```sh
-thyra init --zot here            # or answer yes when init asks
+thyra init --zot here            # or pick "here" when init asks
 thyra bootstrap                  # starts zot here before the first machine boots
 thyra zot status                 # whether it answers, and what it holds
 ```
@@ -185,8 +185,8 @@ then starts zot without the port, so the machines and thyra reach AirPlay instea
 free one up when it is taken), and thyra checks again before it starts zot.
 
 zot can hold your own installer too, so Secure Boot needs no registry account: with a
-cache, `thyra init` offers `<zot>/talos/installer` as the installer's repository (and
-`--secure-boot --zot here` takes it without asking). thyra pushes it with the `admin`
+cache, `thyra init` puts it in `<zot>/talos/installer` (`--installer` or `--advanced` picks
+another place). thyra pushes it with the `admin`
 login and the CA in `.thyra`, so docker or podman need no login, and the machines pull it
 with theirs. It is zot's own repository, not a cached one: it lives in `.thyra/zot/data`,
 and a zot that moves (into the cluster, say) needs it pushed again, with

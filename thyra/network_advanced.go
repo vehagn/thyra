@@ -17,8 +17,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/siderolabs/talos/pkg/machinery/constants"
 
+	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -618,7 +618,7 @@ func (n *networks) keep(b *bootstrapper) error {
 		}
 	}
 
-	if err := n.setCilium(b); err != nil {
+	if err := n.setValues(b); err != nil {
 		return err
 	}
 
@@ -628,37 +628,34 @@ func (n *networks) keep(b *bootstrapper) error {
 // endpoint is the Kubernetes API's, at the shared address.
 func (n *networks) endpoint() string { return fmt.Sprintf("https://%s:6443", n.vip) }
 
-// cilium are the values that Cilium needs for these networks, if that is the CNI.
-func (n *networks) cilium(w *workspace.Workspace) string {
-	if !strings.HasPrefix(cniSummary(w), "Cilium") {
-		return ""
-	}
-
-	var s string
-
-	if slices.ContainsFunc(n.list, func(x *clusterNetwork) bool { return x.vms }) {
-		s = `bpf:
-  vlanBypass: [0] # lets the VMs' VLANs through
-cni:
-  exclusive: false # leaves Multus's configuration alone
-socketLB:
-  hostNamespaceOnly: true # lets KubeVirt's VMs reach Services
-`
-	}
-
-	var bridges []string
+// changes are what the cluster's modules need for these networks, e.g. the values that Cilium does.
+func (n *networks) changes(w *workspace.Workspace) (out []moduleChange) {
+	about := modules.Networks{VMsOnMain: n.list[0].vms}
 
 	for _, x := range n.list {
+		about.VMs = about.VMs || x.vms
+
 		if x.vms && x.machines() {
-			bridges = append(bridges, x.link())
+			about.Bridges = append(about.Bridges, x.link())
 		}
 	}
 
-	if len(bridges) > 0 {
-		s += "devices: " + strings.Join(bridges, ",") + " # Cilium skips bridges otherwise\nforceDeviceDetection: true # still finds the other ports\n"
+	for _, m := range installed(w) {
+		if m.Networks == nil {
+			continue
+		}
+
+		if change := m.Networks(about); change != (modules.NetworkChange{}) {
+			out = append(out, moduleChange{m, change})
+		}
 	}
 
-	return s
+	return out
+}
+
+type moduleChange struct {
+	of *modules.Module
+	modules.NetworkChange
 }
 
 // indent is text that stands out from what is said around it.
@@ -666,32 +663,40 @@ func indent(text string) string {
 	return "    " + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n    ")
 }
 
-var ciliumValues = regexp.MustCompile(`(?m)^ {4}(bpf|cni|socketLB|devices|forceDeviceDetection):`)
+// topKeys are the keys at the top of a YAML document.
+var topKeys = regexp.MustCompile(`(?m)^(\w+):`)
 
-// setCilium puts these values into bootstrap/10-cilium.yaml, or shows them where that isn't
-// what installs Cilium, or has such values already. One that runs needs them by hand (next).
-func (n *networks) setCilium(b *bootstrapper) error {
-	values := n.cilium(b.w)
-	if values == "" {
-		return nil
-	}
-
+// setValues puts the values that modules need into their file in bootstrap/, or shows them where
+// that isn't what installs them, or has such values already. A cluster that runs needs them by hand
+// (next).
+func (n *networks) setValues(b *bootstrapper) error {
 	const at = "  values.yaml: |\n"
 
-	name := filepath.Join(scaffold.BootstrapPath, "10-cilium.yaml")
-	file := filepath.Join(b.w.Root, name)
-
-	data, err := os.ReadFile(file)
-	if err != nil || strings.Count(string(data), at) != 1 || ciliumValues.Match(data) {
-		if !n.running {
-			warnf("Cilium needs these values for the networks. Add them where you keep its other values:")
-			say("%s", indent(values))
+	for _, x := range n.changes(b.w) {
+		if x.Values == "" {
+			continue
 		}
 
-		return nil
+		file := x.of.BootstrapFile()
+		data, err := os.ReadFile(filepath.Join(b.w.Root, file))
+
+		if err != nil || strings.Count(string(data), at) != 1 || slices.ContainsFunc(topKeys.FindAllStringSubmatch(x.Values, -1), func(key []string) bool {
+			return strings.Contains(string(data), "\n    "+key[1]+":")
+		}) {
+			if !n.running {
+				warnf("%s needs these values for the networks. Add them where you keep its other values:", x.of.Title)
+				say("%s", indent(x.Values))
+			}
+
+			continue
+		}
+
+		item(file, x.of.Title+"'s values for the networks")
+
+		if err := os.WriteFile(filepath.Join(b.w.Root, file), []byte(strings.Replace(string(data), at, at+indent(x.Values)+"\n", 1)), 0o644); err != nil {
+			return err
+		}
 	}
 
-	item(name, "Cilium's values for the networks")
-
-	return os.WriteFile(file, []byte(strings.Replace(string(data), at, at+indent(values)+"\n", 1)), 0o644)
+	return nil
 }

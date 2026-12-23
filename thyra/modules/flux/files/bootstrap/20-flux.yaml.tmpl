@@ -1,10 +1,10 @@
 # The Flux Operator and Flux, started once: the Job runs `flux-operator install` with the
-# FluxInstance in [[ .Flux.Path ]]/flux-system/flux-instance.yaml (a copy, below). The operator
+# FluxInstance in [[ .FluxPath ]]/flux-system/flux-instance.yaml (a copy, below). The operator
 # then keeps itself up to date from its signed distribution artifact, and Flux syncs
-# [[ .Flux.Path ]]/, that FluxInstance included, from then on.
+# [[ .FluxPath ]]/, that FluxInstance included, from then on.
 #
 # thyra bootstrap applies this once, after Cilium, when Kubernetes answers. By hand it is
-# `kubectl apply -f` of this file, or `flux-operator install -f [[ .Flux.Path ]]/flux-system/flux-instance.yaml`.
+# `kubectl apply -f` of this file, or `flux-operator install -f [[ .FluxPath ]]/flux-system/flux-instance.yaml`.
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -31,7 +31,7 @@ metadata:
   namespace: kube-system
 data:
   flux-instance.yaml: |
-[[ indent 4 .Flux.Instance ]]
+[[ indent 4 (include "flux/flux-system/flux-instance.yaml.tmpl") ]]
 ---
 apiVersion: batch/v1
 kind: Job
@@ -50,7 +50,7 @@ spec:
       containers:
         - name: flux-install
           # renovate: datasource=docker depName=ghcr.io/controlplaneio-fluxcd/flux-operator-cli
-          image: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:[[ .Flux.OperatorVersion ]]
+          image: ghcr.io/controlplaneio-fluxcd/flux-operator-cli:[[ .Module.OperatorVersion ]]
           command:
             - flux-operator
             - install

@@ -202,7 +202,7 @@ func TestPlanGates(t *testing.T) {
 		t.Errorf("control planes: %v", cps)
 	}
 
-	if len(res.Plan.Gates) != 3 || gates.AllOK(res.Plan.Gates) {
+	if len(res.Plan.Gates) != 2 || gates.AllOK(res.Plan.Gates) {
 		t.Errorf("gates without access should fail with a reason: %+v", res.Plan.Gates)
 	}
 

@@ -247,7 +247,7 @@ type RolloutPolicySpec struct {
 type Gate struct {
 	// Name defaults to the type.
 	Name string `yaml:"name,omitempty" json:"name,omitempty"`
-	// Type is etcd, nodes, condition, http or tuppr. A tuppr gate is always checked,
+	// Type is etcd, nodes, condition or http, or a module's own, e.g. tuppr. Those are always checked,
 	// listed or not.
 	Type string `yaml:"type" json:"type"`
 

@@ -1,0 +1,457 @@
+package main
+
+import (
+	"bufio"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/modules"
+	"github.com/vehagn/thyra/thyra/modules/cilium"
+	"github.com/vehagn/thyra/thyra/modules/flux"
+	"github.com/vehagn/thyra/thyra/modules/tuppr"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// everyModule is a repository with every module that has files.
+func everyModule(t *testing.T) (root string, written []string) {
+	t.Helper()
+
+	root = t.TempDir()
+	o := &bootstrapOptions{}
+	o.modules = newModules(o)
+	c := &modules.Cluster{Workspace: &workspace.Workspace{Root: root, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+		Repository: v1alpha1.RepositorySpec{URL: "https://github.com/example/home.git", Branch: "main"},
+	})}}
+	c.Values = scaffold.Values{
+		Name: "home", TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
+		TalosPath: "machineconfig",
+	}
+
+	for _, m := range o.modules {
+		if m.Setup != nil {
+			if err := m.Setup(moduleUI{&prompter{yes: true}}, c); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	written, err := scaffold.Write(root, c.Values, o.modules.parts()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return root, written
+}
+
+// TestModulesRender writes a cluster with every module, and renders a control plane
+// and a worker from it: every document must be valid Talos config.
+func TestModulesRender(t *testing.T) {
+	root, written := everyModule(t)
+
+	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
+		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
+		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md",
+		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
+		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/talos-upgrade.yaml",
+		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
+		if !strings.Contains(strings.Join(written, "\n"), want) {
+			t.Errorf("%s not written: %v", want, written)
+		}
+	}
+
+	// tuppr's upgrades start on the Cluster's versions, its chart is pinned, and the Flux
+	// Kustomizations point at where it went.
+	for file, want := range map[string]string{
+		"infrastructure/tuppr/upgrades/talos-upgrade.yaml":      "version: v1.14.7",
+		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml": "version: v1.35.2",
+		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + tuppr.ChartVersion,
+		"clusters/home/tuppr.yaml":                              "path: ./infrastructure/tuppr/upgrades",
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: no %q (%v):\n%s", file, want, err, data)
+		}
+	}
+
+	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if inv.Cluster.Name != "home" || inv.Spec.Enrolment.URL != "https://192.0.2.5:8443" || inv.Cluster.Endpoint != "" ||
+		inv.Cluster.KubernetesVersion != "v1.35.2" {
+		t.Fatalf("cluster = %+v, enrolment %q", inv.Cluster, inv.Spec.Enrolment.URL)
+	}
+
+	vars, err := inv.Vars()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bundle, err := secrets.NewBundle(secrets.NewFixedClock(secrets.NewClock().Now()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	r := &render.Renderer{Dir: filepath.Join(root, "machineconfig"), TalosVersion: "v1.14.7", Vars: vars, Secrets: bundle}
+	cluster := inv.Cluster
+	cluster.Endpoint = "https://192.0.2.11:6443"
+
+	for _, m := range []render.Machine{
+		{Name: "node-1", Role: render.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001"},
+		{Name: "node-2", Role: render.RoleWorker, UUID: "00000000-0000-0000-0000-000000000002"},
+	} {
+		res, err := r.Machine(cluster, m)
+		if err != nil {
+			t.Fatalf("%s: %v", m.Name, err)
+		}
+
+		cfg := string(res.Config)
+		// Flux and Cilium start from bootstrap/, not from Talos config.
+		if strings.Contains(cfg, "FluxInstance") || strings.Contains(cfg, "flux-operator") || strings.Contains(cfg, "cilium-install") {
+			t.Errorf("%s: Flux or Cilium in Talos config:\n%s", m.Name, cfg)
+		}
+
+		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
+			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
+		}
+
+		// No Flannel and no kube-proxy: Cilium replaces them.
+		if m.Role == render.RoleControlPlane {
+			if strings.Contains(cfg, "kind: KubeFlannelCNIConfig") {
+				t.Errorf("%s: Flannel is still there:\n%s", m.Name, cfg)
+			}
+
+			if !regexp.MustCompile(`kind: KubeProxyConfig\nenabled: false\n`).MatchString(cfg) {
+				t.Errorf("%s: kube-proxy not disabled", m.Name)
+			}
+		}
+
+	}
+
+	// bootstrap/: plain Kubernetes objects, pinned, and Flux started with the FluxInstance
+	// Flux then keeps.
+	instance, err := os.ReadFile(filepath.Join(root, "clusters/home/flux-system/flux-instance.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for file, wants := range map[string][]string{
+		"bootstrap/10-cilium.yaml": {"--version=" + cilium.Version, "quay.io/cilium/cilium-cli:" + cilium.CLIVersion},
+		"bootstrap/20-flux.yaml":   {"flux-operator-cli:" + flux.OperatorVersion, "--instance-file=/instance/flux-instance.yaml"},
+	} {
+		data, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, want := range wants {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s: no %q", file, want)
+			}
+		}
+
+		dec := k8syaml.NewYAMLOrJSONDecoder(strings.NewReader(string(data)), 4096)
+
+		var kinds []string
+
+		for {
+			var obj map[string]any
+			if err := dec.Decode(&obj); err != nil {
+				if err.Error() != "EOF" {
+					t.Fatalf("%s: %v", file, err)
+				}
+
+				break
+			}
+
+			kinds = append(kinds, obj["kind"].(string))
+
+			if obj["kind"] == "ConfigMap" && file == "bootstrap/20-flux.yaml" {
+				got := obj["data"].(map[string]any)["flux-instance.yaml"].(string)
+				if strings.TrimSpace(got) != strings.TrimSpace(string(instance)) {
+					t.Errorf("the Job's FluxInstance differs from Flux's:\n%s\n---\n%s", got, instance)
+				}
+			}
+		}
+
+		if strings.Join(kinds, ",") != "ServiceAccount,ClusterRoleBinding,ConfigMap,Job" {
+			t.Errorf("%s: %v", file, kinds)
+		}
+	}
+}
+
+// TestModules: what every module has to have, so that a new one works with the rest.
+func TestModules(t *testing.T) {
+	o := &bootstrapOptions{}
+	names, files := map[string]bool{}, map[string]string{}
+
+	for _, m := range newModules(o) {
+		if m.Name == "" || m.Title == "" || names[m.Name] {
+			t.Errorf("%q needs a name of its own, and a title (%q)", m.Name, m.Title)
+		}
+
+		names[m.Name] = true
+
+		switch {
+		case m.Choice != "":
+			if moduleChoices[m.Choice].question == "" || m.About == "" || m.Usage == "" {
+				t.Errorf("%s: a module to pick needs About, Usage, and its Choice %q in moduleChoices", m.Name, m.Choice)
+			}
+		case m.Question == nil && m.Ask == nil:
+			t.Errorf("%s: nothing asks about it", m.Name)
+		case len(m.FlagNames()) == 0 || m.Flag != "" && m.Usage == "":
+			t.Errorf("%s: a script needs a flag for it, with a Usage", m.Name)
+		}
+
+		if m.Files == nil {
+			continue
+		}
+
+		entries, err := fs.ReadDir(m.Files, ".")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, e := range entries {
+			if !slices.Contains([]string{"machineconfig", "bootstrap", "flux", "infrastructure"}, e.Name()) {
+				t.Errorf("%s: %s/ goes nowhere", m.Name, e.Name())
+			}
+		}
+
+		for _, f := range m.Part().Paths(scaffold.Values{TalosPath: "machineconfig", FluxPath: "clusters/home"}) {
+			if files[f] != "" {
+				t.Errorf("%s and %s both have %s", files[f], m.Name, f)
+			}
+
+			files[f] = m.Name
+		}
+
+		if m.Ready != nil && m.BootstrapFile() == "" {
+			t.Errorf("%s: Ready is about its file in bootstrap/, and it has none", m.Name)
+		}
+	}
+
+	// A repository says which ones it has.
+	root, _ := everyModule(t)
+	w := &workspace.Workspace{Root: root, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
+
+	for _, m := range newModules(o) {
+		if m.Files != nil && !installed(w).has(m.Name) {
+			t.Errorf("%s isn't found in a repository that has it", m.Name)
+		}
+	}
+
+	if installed(w).has("flannel") || !installed(&workspace.Workspace{Root: t.TempDir(), Context: w.Context}).has("flannel") {
+		t.Error("Flannel is there only without another CNI")
+	}
+
+	if got := fluxFiles("machineconfig", "clusters/home"); !slices.Contains(got, "infrastructure/tuppr/controller/tuppr.yaml") ||
+		!slices.Contains(got, "clusters/home/README.md") || slices.Contains(got, "bootstrap/20-flux.yaml") {
+		t.Errorf("Flux applies %v", got)
+	}
+}
+
+// settle answers the questions of thyra init, for a repository that has a remote or not.
+func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOptions, *modules.Cluster, string) {
+	t.Helper()
+
+	var o bootstrapOptions
+	if err := parseBootstrap(bootstrapFlags("init", initUsage, &o, false), &o, append(args, t.TempDir())); err != nil {
+		t.Fatal(err)
+	}
+
+	var out strings.Builder
+
+	p := &prompter{yes: o.yes, in: bufio.NewReader(strings.NewReader(answers)), out: &out, tty: true}
+	w := &workspace.Workspace{Root: o.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+		Repository: v1alpha1.RepositorySpec{URL: remote, Branch: "main"},
+	})}
+
+	c, err := askSettings(p, w, &o, false)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out.String())
+	}
+
+	if left, _ := io.ReadAll(p.in); len(left) > 0 {
+		t.Errorf("not asked for %q:\n%s", left, out.String())
+	}
+
+	if entries, _ := os.ReadDir(o.folder); len(entries) > 0 {
+		t.Errorf("it wrote %v before the end", entries)
+	}
+
+	return &o, c, out.String()
+}
+
+const enter = "\n"
+
+// Enter all the way is a cluster with HeimdallOS, Cilium, and zot here with the installer in it.
+func TestAskDefaults(t *testing.T) {
+	o, c, _ := settle(t, "", "home\n"+strings.Repeat(enter, 9))
+
+	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "zot"}) || c.Name != "home" || !o.pqc || o.zot != "here" ||
+		o.installer != zotAddress(c.Workspace, o)+"/heimdallos/installer" {
+		t.Errorf("modules %v, %+v, zot %q, installer %q", moduleNames(o.modules.on()), c.Values, o.zot, o.installer)
+	}
+
+	// The same in a script.
+	yes, _, _ := settle(t, "", "", "--yes", "--name", "home")
+	if !slices.Equal(moduleNames(yes.modules.on()), moduleNames(o.modules.on())) || yes.installer != o.installer || yes.pqc != o.pqc {
+		t.Errorf("--yes differs: %v, %s", moduleNames(yes.modules.on()), yes.installer)
+	}
+}
+
+func moduleNames(l moduleList) []string {
+	var names []string
+	for _, m := range l {
+		names = append(names, m.Name)
+	}
+
+	return names
+}
+
+// A no to all of it asks again, with what you answered as the defaults, so that one mistake
+// doesn't cost you the rest.
+func TestAskAgain(t *testing.T) {
+	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nelsewhere\nnas.example.com\ny\nn\nn\n"
+	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 10))
+
+	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot ||
+		c.EnrolmentURL != "https://192.0.2.6:8443" || c.Installer != "nas.example.com:5443/talos/installer" || c.FluxPath != "clusters/home" {
+		t.Errorf("modules %v, %+v\n%s", moduleNames(o.modules.on()), c.Values, out)
+	}
+}
+
+// Without a remote, Flux can still be picked: it needs to know where it will pull from. tuppr
+// follows it.
+func TestAskFluxWithoutRemote(t *testing.T) {
+	o, c, _ := settle(t, "", "home\ntalos\n\n\n\n\n\n"+"y\n\ngit@github.com:example/home.git\n\n\n")
+
+	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
+		t.Errorf("modules %v, installer %q", moduleNames(o.modules.on()), c.Installer)
+	}
+
+	written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(c.Workspace.Root, "clusters/home/flux-system/flux-instance.yaml"))
+	if err != nil || !strings.Contains(string(data), "url: https://github.com/example/home.git") {
+		t.Errorf("%v, %v:\n%s", written, err, data)
+	}
+}
+
+// Only Flux installs tuppr, so without it tuppr doesn't get its access to the machines, unless you
+// ask for it.
+func TestTupprWithoutFlux(t *testing.T) {
+	for _, tc := range []struct {
+		want bool
+		args []string
+	}{
+		{false, nil}, {true, []string{"--tuppr"}}, {true, []string{"--flux-operator"}}, {false, []string{"--flux-operator", "--tuppr=false"}},
+	} {
+		o, _, _ := settle(t, "https://git.example.com/home.git", "", append(tc.args, "--yes")...)
+		if got := o.modules.on().has("tuppr"); got != tc.want {
+			t.Errorf("%v: %t, want %t", tc.args, got, tc.want)
+		}
+	}
+}
+
+// An installer of your own elsewhere: no cache by default, and the machines may need a login.
+func TestAskInstallerElsewhere(t *testing.T) {
+	o, c, _ := settle(t, "", "home\n\n\n\n\n\nnone\nghcr.io/you/talos\n\n\n\n\n")
+
+	if c.Installer != "ghcr.io/you/talos" || !o.installerLogin || o.modules.on().has("zot") {
+		t.Errorf("installer %q, login %t, modules %v", c.Installer, o.installerLogin, moduleNames(o.modules.on()))
+	}
+}
+
+// --advanced asks for more in each part.
+func TestAskAdvanced(t *testing.T) {
+	o, c, out := settle(t, "", "home\ntalos\n1.15.1\n1.35.3\narm64\n"+ // the cluster
+		"\n\nntp.example.com\n\n"+ // network
+		"\nn\n2\n"+ // security
+		"\n"+ // no cache
+		"\nn\n"+ // machines
+		"\n\n\n", "--advanced")
+
+	if o.pqc || o.keyType != "ecdsa-p256" || c.TalosVersion != "v1.15.1" || c.KubernetesVersion != "v1.35.3" || c.Arch != "arm64" ||
+		!slices.Equal(c.NTPServers, []string{"ntp.example.com"}) || !c.NoControlPlaneWorkloads {
+		t.Errorf("%+v, pqc %t, key %s\n%s", c.Values, o.pqc, o.keyType, out)
+	}
+}
+
+func TestChoiceFlag(t *testing.T) {
+	var o bootstrapOptions
+
+	fs := bootstrapFlags("init", initUsage, &o, false)
+	fs.SetOutput(io.Discard)
+
+	if got := fs.Lookup("cni").DefValue; got != "cilium" {
+		t.Errorf("the default is %q", got)
+	}
+
+	if err := parseBootstrap(fs, &o, []string{"--cni", "calico"}); err == nil || !strings.Contains(err.Error(), "cilium or flannel") {
+		t.Errorf("--cni calico: %v", err)
+	}
+}
+
+// A bootstrap makes two commits, and asks once whether to push: after the last one. With a Flux to
+// start, which needs the commit, that comes right before it starts.
+func TestPushIsAskedOnce(t *testing.T) {
+	for _, withFlux := range []bool{false, true} {
+		l := newLab(t, false, 1)
+		remote := filepath.Join(t.TempDir(), "origin.git")
+		l.git("init", "-q", "--bare", "-b", "main", remote)
+		l.git("remote", "add", "origin", remote)
+
+		answers := []string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph, noExtension, noWatchdog, wipe, commitMachines}
+
+		if withFlux {
+			if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig", FluxPath: "clusters/home"}, flux.New().Part()); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if !withFlux {
+			answers = append(answers, "y")
+		}
+
+		b := l.bootstrapper("thyra bootstrap", answers...)
+		if err := l.steps(b, []string{"node-1"}); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := b.g.pushed("main"); got == withFlux {
+			t.Errorf("Flux %t: pushed after the last commit is %t", withFlux, got)
+		}
+
+		if !withFlux {
+			continue
+		}
+
+		b.p.in = bufio.NewReader(strings.NewReader("y\n"))
+
+		if ok, err := (moduleRun{b: b}).ready("20-flux.yaml"); !ok || err != nil || !b.g.pushed("main") {
+			t.Errorf("before Flux starts: %t, %v", ok, err)
+		}
+
+		if ok, err := (moduleRun{b: b}).ready("30-yours.yaml"); !ok || err != nil {
+			t.Errorf("a file of your own: %t, %v", ok, err)
+		}
+	}
+}

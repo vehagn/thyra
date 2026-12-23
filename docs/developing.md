@@ -5,6 +5,7 @@
 ```
 thyra/                Thyra (Go): the CLI and the server
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
+  modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
   scaffold/           what thyra init writes into a cluster's repository
   workspace/          the .thyra folder
   keys/               secrets bundle, private CA, Secure Boot keys
@@ -23,6 +24,78 @@ docs/                 what the README points to
 .devcontainer/        development container with every tool the recipes need
 justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`, `just release`
 ```
+
+## Adding a module
+
+What a cluster can have besides Talos and Kubernetes is a module: Cilium, Flannel, Flux, tuppr, and zot
+so far. A module has everything about its part in one place, i.e. its question, its flags, its files,
+and what the bootstrap has to do for it. Modules are compiled into Thyra, so a commit in a cluster's
+repository can't add one.
+
+Say we want Argo CD. That's a package `thyra/modules/argocd` with the files that it adds:
+
+```
+modules/argocd/
+  argocd.go
+  files/bootstrap/30-argocd.yaml.tmpl
+```
+
+```go
+// Package argocd is the module for Argo CD.
+package argocd
+
+import (
+	"embed"
+	"io/fs"
+
+	"github.com/vehagn/thyra/thyra/modules"
+)
+
+//go:embed files
+var files embed.FS
+
+// renovate: datasource=github-releases depName=argoproj/argo-cd
+const Version = "v3.2.0"
+
+// New is the module.
+func New() *modules.Module {
+	content, _ := fs.Sub(files, "files")
+
+	return &modules.Module{
+		Name: "argocd", Title: "Argo CD", Stage: modules.Addons,
+		Flag: "argocd", Usage: "install Argo CD",
+		Question: func(*modules.Cluster) (string, bool) { return "Add Argo CD?", false },
+		Files:    content,
+		Data:     struct{ Version string }{Version},
+	}
+}
+```
+
+Next, we add `argocd.New()` to `newModules` in `thyra/modules.go`, and that's it. `thyra init` asks about it
+and has `--argocd`, the settings list it, `thyra bootstrap` applies the file, and `thyra reset --scaffold`
+moves it aside. The folder at the top of `files/` says where a file goes:
+
+| Folder | Goes to |
+|---|---|
+| `machineconfig/` | the cluster's folder, as Talos documents for `common/`, `controlplane/` or `worker/` |
+| `bootstrap/` | `bootstrap/`, which `thyra bootstrap` applies once, in order of name |
+| `flux/` | the folder that Flux syncs, if the cluster has Flux |
+| `infrastructure/` | `infrastructure/<module>/`, for a Kustomization in `flux/` to apply |
+
+Files ending in `.tmpl` are templates with `[[ ]]`. They have the cluster's settings, such as `[[ .Name ]]`, and
+the module's `Data`, such as `[[ .Module.Version ]]`.
+
+Most modules don't need more than that. A module that does can also
+
+- be one of several to pick from, with `Choice`, as the CNIs are,
+- ask in its own way (`Ask`), or ask for more after a yes (`Setup`),
+- have flags of its own (`Flags`),
+- do something once Kubernetes answers (`Kubernetes`), or hold its file back until it can start (`Ready`),
+- say what it needs for VLANs and bridges (`Networks`), and
+- have a sync wait for it with a health gate that is always checked (`gates.Always`), as tuppr has.
+
+`TestModules` checks what every module has to have, and `TestModulesRender` that Talos takes the config
+with all of them on. The distributions are a list too, in `thyra/distro`.
 
 ## Releasing Thyra
 

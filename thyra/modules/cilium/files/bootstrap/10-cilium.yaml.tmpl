@@ -77,7 +77,7 @@ spec:
       containers:
         - name: cilium-install
           # renovate: datasource=github-releases depName=cilium/cilium-cli
-          image: quay.io/cilium/cilium-cli:[[ .Cilium.CLIVersion ]]
+          image: quay.io/cilium/cilium-cli:[[ .Module.CLIVersion ]]
           env:
             # The API server on this node, straight: there is no Service routing yet.
             - name: KUBERNETES_SERVICE_HOST
@@ -91,7 +91,7 @@ spec:
             - cilium
             - install
             # renovate: datasource=github-releases depName=cilium/cilium
-            - --version=[[ .Cilium.Version ]]
+            - --version=[[ .Module.Version ]]
             - --values=/values/values.yaml
           volumeMounts:
             - name: values

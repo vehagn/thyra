@@ -176,16 +176,22 @@ func (n *networks) next(b *bootstrapper) {
 		say("     %d. %s", steps, fmt.Sprintf(format, a...))
 	}
 
-	if values := n.cilium(b.w); values != "" {
-		step("Give Cilium these values, either in its HelmRelease or with\n          %s", code("cilium upgrade --version <the one it runs> --values <file>"))
-		say("\n%s\n", indent(indent(values)))
-		say("        Then restart it with %s", code("kubectl -n kube-system rollout restart daemonset/cilium"))
+	changes := n.changes(b.w)
+
+	for _, x := range changes {
+		if x.Values != "" {
+			step("Give %s these values, either in its HelmRelease or with\n          %s", x.of.Title, code(x.Upgrade))
+			say("\n%s\n", indent(indent(x.Values)))
+			say("        Then restart it with %s", code(x.Restart))
+		}
 	}
 
 	step("Run %s. The machines don't reboot. Each one tries its new networks first,\n        and goes back if Thyra can't reach it there", code("thyra sync"))
 
-	if n.list[0].vms && strings.HasPrefix(cniSummary(b.w), "Flannel") { // it goes by the port that has the address when it starts
-		step("Restart Flannel with %s.\n        Until then, pods can't reach pods on other machines", code("kubectl -n kube-system rollout restart daemonset/kube-flannel"))
+	for _, x := range changes {
+		if x.Values == "" {
+			step("Restart %s with %s.\n        Until then, %s", capitalise(x.of.Name), code(x.Restart), x.Until)
+		}
 	}
 
 	if n.vip.IsValid() {
