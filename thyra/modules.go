@@ -34,7 +34,7 @@ var moduleChoices = map[string]struct{ title, question, usage string }{
 
 type moduleList []*modules.Module
 
-// of are the modules of a stage, or with choice, those to pick from.
+// choice are the modules that a flag such as cni picks from.
 func (l moduleList) choice(name string) moduleList {
 	return slices.DeleteFunc(slices.Clone(l), func(m *modules.Module) bool { return m.Choice != name })
 }
