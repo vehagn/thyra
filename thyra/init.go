@@ -101,6 +101,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		return nil, nil, err
 	}
 
+	if err := g.keepsOut(); err != nil {
+		return nil, nil, err
+	}
+
 	if err := keepOrRestart(p, g, o); err != nil {
 		return nil, nil, err
 	}
@@ -169,6 +173,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	inv, err := render.LoadInventory(w.ClusterDir())
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := g.ignoresKeys(); err != nil {
 		return nil, nil, err
 	}
 

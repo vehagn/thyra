@@ -458,8 +458,8 @@ func cmdRestore(fs *flag.FlagSet) run {
 		root = strings.TrimSpace(root)
 		w := &workspace.Workspace{Root: root}
 
-		if (gitRepo{dir: root}).tracks(w.File(workspace.SecretsBundle)) {
-			return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
+		if err := (gitRepo{dir: root}).ignoresKeys(); err != nil {
+			return err
 		}
 
 		pass, err := newPrompter(false).secret("What's the passphrase for the backup?")

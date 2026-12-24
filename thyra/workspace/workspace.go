@@ -101,8 +101,29 @@ func Find(start string) (*Workspace, error) {
 	}
 }
 
+// CheckDir checks that .thyra in root is a folder, if it's there. A link could lead to one that
+// git doesn't ignore, and the keys would then end up in a commit.
+func CheckDir(root string) error {
+	st, err := os.Lstat(filepath.Join(root, DirName))
+
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return err
+	case !st.IsDir():
+		return fmt.Errorf("%s has to be a folder, and not a link or a file, since it holds the cluster's keys. Take a look at where it leads, and remove it", filepath.Join(root, DirName))
+	}
+
+	return nil
+}
+
 // Open reads the workspace whose checkout is root.
 func Open(root string) (*Workspace, error) {
+	if err := CheckDir(root); err != nil {
+		return nil, err
+	}
+
 	ctxs, err := v1alpha1.DecodeFile(filepath.Join(root, DirName, ContextFile), v1alpha1.KindContext,
 		func() *v1alpha1.Context { return &v1alpha1.Context{} })
 	if err != nil {
@@ -120,6 +141,10 @@ func Open(root string) (*Workspace, error) {
 // ignores the folder. An existing Context is overwritten with c.
 func Create(root string, c *v1alpha1.Context) (*Workspace, error) {
 	w := &Workspace{Root: root, Context: c}
+
+	if err := CheckDir(root); err != nil {
+		return nil, err
+	}
 
 	if err := os.MkdirAll(w.Dir(), 0o700); err != nil {
 		return nil, err

@@ -70,6 +70,10 @@ func onCluster(ctx context.Context, o *bootstrapOptions, cmd string, args []stri
 		return err
 	}
 
+	if err := (gitRepo{dir: w.Root}).ignoresKeys(); err != nil {
+		return err
+	}
+
 	b := newBootstrapper(w, newPrompter(o.yes), o, cmd, args...)
 	defer func() { b.stopThyra() }()
 

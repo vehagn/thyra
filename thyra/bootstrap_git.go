@@ -56,6 +56,10 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		}
 	}
 
+	if err := b.g.ignoresKeys(); err != nil {
+		return err
+	}
+
 	files, err := b.g.stage(paths...)
 	if err != nil {
 		return err
