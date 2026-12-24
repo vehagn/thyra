@@ -1,0 +1,109 @@
+name: tuppr-issue
+
+# Only on this branch: the steps in our issue for tuppr, as they're written there, and its workaround.
+on:
+  push:
+    branches: [claude/project-thread-orvi5i]
+    paths: [.github/workflows/tuppr-issue.yaml]
+
+permissions:
+  contents: read
+
+env:
+  TALOS_FROM: v1.14.0
+  TALOS_TO: v1.14.1
+  TALOSCTL_VERSION: v1.14.8
+
+jobs:
+  steps:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: with a schematic, profile: ephemeral, says: does not embed the runtime schematic}
+          - {name: without a schematic, profile: none, says: "for image registry.example.com:v1.14.1"}
+    steps:
+      - name: Install QEMU and talosctl
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          curl -fsSLO "https://github.com/siderolabs/talos/releases/download/$TALOSCTL_VERSION/talosctl-linux-amd64"
+          curl -fsSL "https://github.com/siderolabs/talos/releases/download/$TALOSCTL_VERSION/sha256sum.txt" | grep 'talosctl-linux-amd64$' | sha256sum -c -
+          sudo install talosctl-linux-amd64 /usr/local/bin/talosctl
+          cat > cluster.yaml <<CLUSTER
+          apiVersion: v1alpha1
+          kind: TalosCluster
+          metadata: {name: port}
+          spec:
+            profile: ${{ matrix.profile }}
+            kubernetes-version: v1.34.0
+            controlplanes: {count: 1, memory: 2GiB}
+            workers: {count: 1, memory: 2GiB}
+            qemu: {talos-version: $TALOS_FROM, disks: ["virtio:10GiB"]}
+            config-patches:
+              controlplanes:
+                - machine:
+                    features:
+                      kubernetesTalosAPIAccess:
+                        enabled: true
+                        allowedRoles: ["os:admin"]
+                        allowedKubernetesNamespaces: [tuppr-system]
+          CLUSTER
+      - uses: home-operations/talosctl-cluster-action@fb6a31bf5de43218acc80d2e23958a16eee7380c # v0.2.2
+        id: cluster
+        with:
+          config: cluster.yaml
+      - name: Follow the steps
+        env:
+          SCHEMATIC: ${{ steps.cluster.outputs.schematic-id }}
+          NODES: ${{ steps.cluster.outputs.controlplane-ips }},${{ steps.cluster.outputs.worker-ips }}
+          SAYS: ${{ matrix.says }}
+        run: |
+          status() { kubectl get talosupgrade cluster -o jsonpath="{.status.$1}" 2> /dev/null || true; }
+          look() {
+            echo "== versions"; talosctl -n "$NODES" version --short | grep -E 'NODE|Tag'
+            echo "== installers"; talosctl -n "$NODES" get machineconfig v1alpha1 -o json | jq -r '"\(.node) \(.spec)"' | grep -E '^[0-9.]+ |^ +image: .*installer' | cut -c1-200
+          }
+          talosctl -n "$NODES" get extensions
+          look
+          image=registry.example.com:5000/installer:$TALOS_FROM
+          [ -z "$SCHEMATIC" ] || image=factory.talos.dev:443/metal-installer/$SCHEMATIC:$TALOS_FROM
+
+          echo "== 1. Name the port"
+          talosctl -n "$NODES" patch machineconfig --mode no-reboot -p "{\"machine\": {\"install\": {\"image\": \"$image\"}}}"
+          look
+
+          echo "== 2. Install tuppr, and upgrade"
+          helm install tuppr oci://ghcr.io/home-operations/charts/tuppr --version 0.5.16 -n tuppr-system --create-namespace --wait
+          cat > upgrade.yaml <<UPGRADE
+          apiVersion: tuppr.home-operations.com/v1alpha1
+          kind: TalosUpgrade
+          metadata: {name: cluster}
+          spec:
+            talos: {version: $TALOS_TO}
+          UPGRADE
+          for _ in $(seq 24); do kubectl apply -f upgrade.yaml && break; sleep 5; done
+
+          echo "== 3. What it says"
+          for _ in $(seq 60); do status message | grep -F "$SAYS" && break; sleep 5; done
+          kubectl get talosupgrade cluster -o yaml
+          kubectl -n tuppr-system logs deployment/tuppr | tail -n 40
+          status message | grep -qF "$SAYS" || { echo "::error::it doesn't say '$SAYS'"; exit 1; }
+          look
+
+          echo "== The workaround"
+          kubectl annotate nodes --all tuppr.home-operations.com/factory-url=factory.talos.dev:443/metal-installer
+          # What the Image Factory calls its installer without extensions.
+          [ -n "$SCHEMATIC" ] || kubectl annotate nodes --all tuppr.home-operations.com/schematic=376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba
+          said=""
+          until [ "$(status phase)" = Completed ]; do
+            now="$(status phase): $(status message)"
+            [ "$now" = "$said" ] || [ "$now" = ": " ] || echo "${SECONDS}s $now"
+            said=$now
+            if [ "$(status phase)" = Failed ] || [ $SECONDS -ge 1500 ]; then kubectl get talosupgrade cluster -o yaml; echo "::error::no upgrade"; exit 1; fi
+            sleep 5
+          done
+          look
