@@ -520,6 +520,12 @@ if [ "$own_installer" = true ]; then
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
 fi
 
+if [ -n "${WALK_TUPPR_TALOS:-}" ]; then
+  # shellcheck source=hack/lab/tuppr-talos.sh
+  source hack/lab/tuppr-talos.sh
+  exit
+fi
+
 step "A second thyra bootstrap finds everything done and changes nothing"
 before=$(cd "$repo" && git rev-parse HEAD)
 (cd "$repo" && thyra bootstrap --yes --nodes "$WALK_NODES" --shared-iso --timeout 10m 2>&1 | sed 's/^/   | /')
