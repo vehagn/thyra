@@ -551,7 +551,7 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 		}
 	}
 
-	checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
+	checkInstallerRepo(w, o.installer, hasRegistryLogin(w, host))
 
 	return written, nil
 }
@@ -634,17 +634,20 @@ func zotAddress(w *workspace.Workspace, o *bootstrapOptions) string {
 
 // checkInstallerRepo checks that the installer can be pushed, and reminds that machines
 // must be able to pull it.
-func checkInstallerRepo(repo string, login bool) {
+func checkInstallerRepo(w *workspace.Workspace, repo string, login bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	s := begin("Checking that you can push to %s", repo)
 
-	if err := imager.CanPush(ctx, repo); err != nil {
+	if err := imager.CanPush(ctx, repo, registryOptions(w, repo)...); err != nil {
 		host, _, _ := strings.Cut(repo, "/")
 		s.fail("You can't push to %s yet", repo)
-		hintf("%s", truncate(err.Error(), 160))
-		warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
+		hintf("%s", capitalise(truncate(err.Error(), 240)))
+
+		if errors.Is(err, imager.ErrNotAllowed) {
+			warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
+		}
 	} else {
 		s.succeed("You can push to %s", repo)
 	}

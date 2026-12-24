@@ -317,14 +317,6 @@ func extensionCatalog(ctx context.Context, version string) (map[string]string, e
 	}
 }
 
-// Insecure reports whether a registry is taken to speak plain HTTP: one named host:port,
-// as a registry of your own on the local network usually is.
-func Insecure(ref string) bool {
-	host, _, _ := strings.Cut(ref, "/")
-
-	return strings.Contains(host, ":")
-}
-
 // Push pushes an image tarball the imager wrote (an installer) to ref and returns its
 // digest.
 func Push(ctx context.Context, tarball, ref string, extra ...crane.Option) (string, error) {
@@ -333,13 +325,10 @@ func Push(ctx context.Context, tarball, ref string, extra ...crane.Option) (stri
 		return "", err
 	}
 
-	opts := append([]crane.Option{crane.WithContext(ctx)}, extra...)
-	if Insecure(ref) {
-		opts = append(opts, crane.Insecure)
-	}
+	opts := registryOptions(ctx, extra)
 
 	if err := crane.Push(img, ref, opts...); err != nil {
-		return "", err
+		return "", explain(ref, err)
 	}
 
 	return crane.Digest(ref, opts...)
@@ -348,16 +337,11 @@ func Push(ctx context.Context, tarball, ref string, extra ...crane.Option) (stri
 // Exists reports whether ref is in its registry. An error means the registry could not
 // be asked.
 func Exists(ctx context.Context, ref string, extra ...crane.Option) (bool, error) {
-	opts := append([]crane.Option{crane.WithContext(ctx)}, extra...)
-	if Insecure(ref) {
-		opts = append(opts, crane.Insecure)
-	}
-
 	if _, err := name.ParseReference(ref); err != nil {
 		return false, err
 	}
 
-	_, err := crane.Head(ref, opts...)
+	_, err := crane.Head(ref, registryOptions(ctx, extra)...)
 	if err == nil {
 		return true, nil
 	}
@@ -367,17 +351,16 @@ func Exists(ctx context.Context, ref string, extra ...crane.Option) (bool, error
 		return false, nil
 	}
 
-	return false, err
+	return false, explain(ref, err)
 }
+
+// ErrNotAllowed is a registry's no to a push.
+var ErrNotAllowed = errors.New("you're either not logged in, or not allowed to push there")
 
 // CanPush checks that this machine may push to repo, with the credentials docker login
 // or podman login keep, or the ones extra gives. An error says why not.
 func CanPush(ctx context.Context, repo string, extra ...crane.Option) error {
-	if Insecure(repo) {
-		extra = append(extra, crane.Insecure)
-	}
-
-	o := crane.GetOptions(extra...)
+	o := crane.GetOptions(registryOptions(ctx, extra)...)
 
 	ref, err := name.ParseReference(repo+":thyra-push-check", o.Name...)
 	if err != nil {
@@ -393,10 +376,10 @@ func CanPush(ctx context.Context, repo string, extra ...crane.Option) error {
 
 	var terr *transport.Error
 	if errors.As(err, &terr) && (terr.StatusCode == http.StatusUnauthorized || terr.StatusCode == http.StatusForbidden) {
-		return errors.New("you're either not logged in, or not allowed to push there")
+		return ErrNotAllowed
 	}
 
-	return err
+	return explain(repo, err)
 }
 
 // FlashScript writes an image to a removable boot medium and reads it back, with checks

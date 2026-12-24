@@ -25,6 +25,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -442,9 +443,13 @@ func inZot(w *workspace.Workspace, repo string) bool {
 
 // registryOptions are how thyra reaches repo's registry: for the workspace's zot, with
 // zot's admin login and the workspace's CA; otherwise as docker login or podman login
-// keep it.
+// keep it, and with TLS unless the cluster's config says that it has none.
 func registryOptions(w *workspace.Workspace, repo string) []crane.Option {
 	if !inZot(w, repo) {
+		if plainHTTP(w, registryHost(repo)) {
+			return []crane.Option{imager.PlainHTTP}
+		}
+
 		return nil
 	}
 
@@ -459,6 +464,39 @@ func registryOptions(w *workspace.Workspace, repo string) []crane.Option {
 		crane.WithTransport(zotTransport(w)),
 		crane.WithAuthFromKeychain(authn.NewMultiKeychain(staticKeychain{registryHost(repo): login}, authn.DefaultKeychain)),
 	}
+}
+
+// plainHTTP reports whether the machines pull from a registry without TLS: a RegistryMirrorConfig
+// has its own address with http://, or zot caches it that way.
+func plainHTTP(w *workspace.Workspace, host string) bool {
+	if z := w.Context.Spec.Zot; z != nil && slices.Contains(z.Upstreams, "http://"+host) {
+		return true
+	}
+
+	for _, folder := range []string{"common", "controlplane", "worker"} {
+		files, _ := filepath.Glob(w.ClusterDir(folder, "*.yaml"))
+
+		for _, file := range files {
+			data, _ := os.ReadFile(file)
+			docs, _ := yamldoc.Nodes(data) // rendering says what's wrong with it
+
+			for _, d := range docs {
+				var mirror struct {
+					Kind, Name string
+					Endpoints  []struct{ URL string }
+				}
+
+				_ = d.Decode(&mirror)
+
+				if mirror.Kind == "RegistryMirrorConfig" && mirror.Name == host && slices.ContainsFunc(mirror.Endpoints,
+					func(e struct{ URL string }) bool { return strings.TrimSuffix(e.URL, "/") == "http://"+host }) {
+					return true
+				}
+			}
+		}
+	}
+
+	return false
 }
 
 // staticKeychain gives a login per registry host.

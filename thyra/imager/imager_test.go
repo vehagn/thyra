@@ -7,19 +7,6 @@ import (
 	"testing"
 )
 
-func TestInsecure(t *testing.T) {
-	for ref, want := range map[string]bool{
-		"ghcr.io/example/installer":     false,
-		"10.0.0.1:5000/talos/installer": true,
-		"registry.lan:5000/installer":   true,
-		"localhost/installer":           false,
-	} {
-		if got := Insecure(ref); got != want {
-			t.Errorf("Insecure(%q) = %v, want %v", ref, got, want)
-		}
-	}
-}
-
 func TestFile(t *testing.T) {
 	for kind, want := range map[string]string{
 		ISO: "metal-arm64.iso", SecureBootISO: "metal-arm64-secureboot.iso",
