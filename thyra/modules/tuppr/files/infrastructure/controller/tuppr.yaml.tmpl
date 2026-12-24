@@ -35,7 +35,7 @@ spec:
       - name: DOCKER_CONFIG
         value: /var/run/secrets/installer-registry
       - name: SSL_CERT_DIR
-        value: /var/run/secrets/installer-registry
+        value: /etc/ssl/certs:/var/run/secrets/installer-registry
     volumes:
       - name: installer-registry
         secret:

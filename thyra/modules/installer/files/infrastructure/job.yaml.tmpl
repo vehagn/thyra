@@ -53,9 +53,9 @@ spec:
               value: /tmp
             - name: DOCKER_CONFIG
               value: /docker
-            # For a registry with a certificate from the CA in .thyra/, besides the usual ones.
+            # The CA in .thyra/ may have signed the registry's certificate. The usual ones are in the first folder.
             - name: SSL_CERT_DIR
-              value: /cluster/.thyra/ca
+              value: /etc/ssl/certs:/cluster/.thyra/ca
           resources:
             requests:
               cpu: 500m
