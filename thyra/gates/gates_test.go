@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc"
@@ -199,18 +200,25 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// joiningEtcd is Talos on a control plane that hasn't joined etcd yet: it answers once etcd does.
-type joiningEtcd struct {
+// etcd is Talos on the control planes, as far as etcd goes. Without members, one of them hasn't
+// joined yet: Talos answers once it has.
+type etcd struct {
 	machineapi.UnimplementedMachineServiceServer
+
+	members []*machineapi.EtcdStatus
 }
 
-func (joiningEtcd) EtcdStatus(ctx context.Context, _ *emptypb.Empty) (*machineapi.EtcdStatusResponse, error) {
-	<-ctx.Done()
+func (e *etcd) EtcdStatus(ctx context.Context, _ *emptypb.Empty) (*machineapi.EtcdStatusResponse, error) {
+	if e.members == nil {
+		<-ctx.Done()
 
-	return nil, ctx.Err()
+		return nil, ctx.Err()
+	}
+
+	return &machineapi.EtcdStatusResponse{Messages: e.members}, nil
 }
 
-func TestEtcdStillJoins(t *testing.T) {
+func TestEtcd(t *testing.T) {
 	socket := filepath.Join(t.TempDir(), "talos.sock")
 
 	l, err := net.Listen("unix", socket)
@@ -218,8 +226,9 @@ func TestEtcdStillJoins(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	machines := &etcd{}
 	srv := grpc.NewServer()
-	machineapi.RegisterMachineServiceServer(srv, joiningEtcd{})
+	machineapi.RegisterMachineServiceServer(srv, machines)
 
 	go srv.Serve(l)
 	defer srv.Stop()
@@ -230,9 +239,33 @@ func TestEtcdStillJoins(t *testing.T) {
 	}
 	defer talos.Close()
 
-	c := &Checker{Talos: talos, ControlPlanes: []string{"192.0.2.11", "192.0.2.12"}, Timeout: 100 * time.Millisecond}
+	member := func(name string, status *machineapi.EtcdMemberStatus) *machineapi.EtcdStatus {
+		return &machineapi.EtcdStatus{Metadata: &common.Metadata{Hostname: name}, MemberStatus: status}
+	}
+	one := member("node-1", &machineapi.EtcdMemberStatus{})
 
-	if r := c.Check(t.Context(), []Gate{{Name: "etcd", Type: TypeEtcd}}); r[0].OK || r[0].Detail != "not every control plane answered in time" {
-		t.Errorf("while one joins: %+v", r[0])
+	for name, tc := range map[string]struct {
+		members []*machineapi.EtcdStatus
+		ok      bool
+		detail  string
+	}{
+		"one still joins": {nil, false, "not every control plane answered in time"},
+		"healthy":         {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{})}, true, "2 of 2 members are healthy, so etcd stops while one of them restarts"},
+		"one is missing":  {[]*machineapi.EtcdStatus{one}, false, "1 of 2 members are healthy: 1 of the control planes didn't answer"},
+		"no leader": {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{Errors: []string{"etcdserver: no leader"}})}, false,
+			"1 of 2 members are healthy: node-2: etcdserver: no leader"},
+		"no vote": {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{IsLearner: true})}, false,
+			"1 of 2 members are healthy: node-2: it's still catching up, and doesn't have a vote yet"},
+	} {
+		machines.members = tc.members
+		c := &Checker{Talos: talos, ControlPlanes: []string{"192.0.2.11", "192.0.2.12"}, Timeout: 5 * time.Second}
+
+		if tc.members == nil {
+			c.Timeout = 100 * time.Millisecond
+		}
+
+		if r := c.Check(t.Context(), []Gate{{Name: "etcd", Type: TypeEtcd}}); r[0].OK != tc.ok || r[0].Detail != tc.detail {
+			t.Errorf("%s: %+v, want %v and %q", name, r[0], tc.ok, tc.detail)
+		}
 	}
 }
