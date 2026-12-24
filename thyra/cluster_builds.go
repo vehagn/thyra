@@ -144,7 +144,12 @@ func applyInstallerSecrets(ctx context.Context, kube kubernetes.Interface, w *wo
 		return nil
 	}
 
-	logins, err := dockerConfig(w.File(workspace.RegistryAuth))
+	pull, err := registryLogins(w.File(workspace.RegistryAuth))
+	if err != nil {
+		return err
+	}
+
+	logins, err := dockerConfig(pull)
 	if err != nil {
 		return err
 	}
@@ -206,7 +211,12 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 		}
 	}
 
-	data[installer.DockerConfig], err = dockerConfig(w.File(workspace.RegistryPush))
+	push, err := loginsIn(w.File(workspace.RegistryPush))
+	if err != nil {
+		return nil, err
+	}
+
+	data[installer.DockerConfig], err = dockerConfig(push)
 
 	return data, err
 }
@@ -221,13 +231,8 @@ func readIfThere(file string) ([]byte, error) {
 	return data, err
 }
 
-// dockerConfig is Docker's config.json with the logins in a file of ours.
-func dockerConfig(file string) ([]byte, error) {
-	logins, err := loginsIn(file)
-	if err != nil {
-		return nil, err
-	}
-
+// dockerConfig is Docker's config.json with these logins, by registry.
+func dockerConfig(logins map[string]zot.Login) ([]byte, error) {
 	type auth struct {
 		Auth string `json:"auth"`
 	}

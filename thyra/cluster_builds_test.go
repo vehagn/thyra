@@ -75,8 +75,11 @@ func TestBuildInCluster(t *testing.T) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
-	for file, login := range map[string]string{workspace.RegistryPush: "robot", workspace.RegistryAuth: "reader"} {
-		if err := saveRegistryLogin(w.File(file), "registry.example.com", login, "hunter2"); err != nil {
+	// The machines also use the logins that you have for all your clusters, so tuppr has to as well.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	for file, login := range map[string]string{w.File(workspace.RegistryPush): "robot", userRegistryAuth(): "reader"} {
+		if err := saveRegistryLogin(file, "registry.example.com", login, "hunter2"); err != nil {
 			t.Fatal(err)
 		}
 	}
