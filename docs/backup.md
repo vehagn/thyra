@@ -69,6 +69,9 @@ thyra status
 Thyra never overwrites keys that are already there, and it refuses a backup that belongs to another cluster.
 There's therefore no harm in trying.
 
+If you want to replace the keys you have, move `.thyra/` out of the repository first. Don't just rename it, since
+git only ignores a folder called `.thyra/`, and your old keys could end up in a commit.
+
 ## Restoring the cluster
 
 If the machines are gone or have been wiped, we also have to restore etcd.

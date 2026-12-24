@@ -504,10 +504,15 @@ func cmdRestore(fs *flag.FlagSet) run {
 		case !fileExists(w.ClusterDir(render.ClusterFile)):
 			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
 		case len(there) > 0:
-			aside := workspace.DirName + ".before"
+			// From here, which may be a folder in the repository.
+			up, err := (gitRepo{dir: "."}).run("rev-parse", "--show-cdup")
+			if err != nil {
+				return err
+			}
 
-			return fmt.Errorf("%s/ already has some of the files in the backup, e.g. %s, and we don't overwrite them. To use the ones from the backup, first move the folder with mv %s %s",
-				workspace.DirName, there[0], filepath.Join(root, workspace.DirName), filepath.Join(root, aside))
+			return fmt.Errorf("%s/ already has some of the files in the backup, e.g. %s, and we don't overwrite them. "+
+				"To use the ones from the backup, first move the folder out of the repository, so that the old keys don't end up in a commit, by running\n\n"+
+				"mv %s%s ~/thyra-%s-before\n\nand then try again", workspace.DirName, there[0], strings.TrimSpace(up), workspace.DirName, workspaceClusterName(w))
 		}
 
 		var made time.Time
