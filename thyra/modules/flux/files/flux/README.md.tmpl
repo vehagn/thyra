@@ -1,9 +1,11 @@
 # [[ .FluxPath ]]
 
-This is what Flux applies to the cluster [[ .Name ]], e.g. *Kustomizations*, *HelmReleases*, and plain manifests.
+Everything in this folder is applied to the cluster [[ .Name ]] by [Flux](https://fluxcd.io). This is where you
+put your *Kustomizations*, *HelmReleases*, and plain old manifests.
 
-Flux itself is described in `flux-system/flux-instance.yaml`. It syncs this folder from the branch [[ .Module.Branch ]] in
-[[ .Module.URL ]], including that file, so you can change Flux with a commit. `[[ .BootstrapPath ]]/20-flux.yaml` is only used to
-start it.
+Flux syncs the folder from the branch [[ .Module.Branch ]] in [[ .Module.URL ]].
+
+Flux also looks after itself, so to change how it's set up you can edit `flux-system/flux-instance.yaml` and
+commit it. The file `[[ .BootstrapPath ]]/20-flux.yaml` is only used to get it started.
 
 Thyra doesn't use this folder, and Flux doesn't use `[[ .TalosPath ]]/`.

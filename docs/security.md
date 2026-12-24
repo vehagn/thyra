@@ -1,68 +1,90 @@
 # Security
 
-## Secrets
+Thyra holds the keys to your whole cluster, so it's only fair to ask what it does with them. In this article we
+first take a look at where the keys are and what they give access to, before we go through the certificates.
+Lastly, we list what Thyra *doesn't* protect you against.
 
-Nothing in git is secret. The keys to the cluster are in `.thyra/`, together with the machines' tokens, the
-private CA, and the keys for Secure Boot and for signing images. Git ignores this folder, and only you can read
-it.
+## Keys
 
-Make sure to create a [backup](backup.md) with `thyra backup`, and to keep it somewhere safe. You can't manage
-the cluster without these keys. The backup is encrypted with your passphrase using
-[age](https://age-encryption.org), so make sure to pick a good one.
+Everything secret is in the `.thyra/` folder, which git ignores and only you can read. Thyra never puts any of
+it in the rest of the repository.
 
-A command that needs the keys reads them into memory, and forgets them when it's done. Nothing keeps running in
-the background.
+The most important file is `cluster-secrets.yaml`. Anyone who has it can do whatever they like with both Talos
+and Kubernetes, and the credentials they create with it can't be revoked.
 
-## Certificates: a private CA
+You can't manage the cluster without this file either, so make sure to create a [backup](backup.md) and keep it
+somewhere safe.
 
-The machines fetch their configuration from Thyra over HTTPS, so they need to trust its certificate.
-`thyra init` therefore creates a private certificate authority (CA) in `.thyra/ca/`, and signs a certificate for
-Thyra with it.
+Thyra only runs when you run it. It reads the keys when a command needs them, and nothing is left running in the
+background with access to your cluster.
 
-We add the CA's certificate to each boot ISO with the kernel argument `talos.config.early`. Talos loads this
-before it fetches anything, so it trusts Thyra from the very first boot. The certificate is public, so this is
-safe to do.
+## Boot media
 
-The certificate for Thyra lasts for 397 days. You can renew it, or add other names and addresses, by running
-e.g.
+The boot ISO of a machine contains a token, which is what the machine uses to
+[ask for its configuration](enrolment.md). While `thyra bootstrap` or `thyra node add` is installing that
+machine, anyone with a copy of the ISO can do the same, and the configuration contains the keys to the cluster.
+
+The rest of the time the token is useless, since nobody is there to answer. It's still a good idea to not leave
+USB sticks lying around.
+
+Note that [Secure Boot](secure-boot.md) doesn't change this. It makes sure that nobody has tampered with the
+ISO, but it doesn't hide what's on it.
+
+## Certificates
+
+The machines fetch their configuration over HTTPS, so they need a way to check that they're really talking to
+Thyra. A public certificate would work, though having to get a domain name just to install a few machines is a
+bit much.
+
+Instead, `thyra init` creates its own certificate authority (CA) in `.thyra/ca/`. The public part of it is added
+to each boot ISO, so the machines trust Thyra from the very start.
+
+The certificate that Thyra uses lasts for 397 days. If it has expired, or if your computer has a new address, we
+can create another one by running
 
 ```sh
-thyra ca thyra.example.com 192.0.2.5
+thyra ca 192.0.2.5
 ```
 
-The CA itself lasts for ten years. If you replace it, you have to build new ISOs.
+The CA itself lasts for ten years. If you replace it, you also have to build new boot ISOs.
 
-The keys are ECDSA P-384 by default, or P-256 with `--key-type ecdsa-p256`. Other types don't work here, since
-an RSA or ML-DSA certificate is too large for a kernel argument. The connections still use post-quantum key
-exchange (X25519MLKEM768).
+It uses ECDSA P-384 by default, and you can pick P-256 instead with `--key-type ecdsa-p256`.
 
-## What each secret gives access to
+## Post-quantum certificates
 
-**The cluster's keys** in `cluster-secrets.yaml` give access to everything. The certificates we create from them
-can't be revoked, and only stop working when they expire.
+A large enough quantum computer would be able to break most of the cryptography we use today. Nobody has built
+one yet, but Talos has started to prepare for it, and so has Thyra.
 
-**The private CA** can sign certificates that the machines accept when they fetch their configuration.
+From Talos 1.15, the certificates for the Talos API use ML-DSA-65, which should be safe against such a computer.
+You then need `talosctl` 1.15 or later to talk to the machines. If this is a problem, you can go back to ECDSA
+with `thyra init --pqc=false`.
 
-**A boot medium** contains the token of its machine. This is also the case with Secure Boot, since the token is
-signed but not hidden. While `thyra bootstrap` or `thyra node add` installs that machine, anyone who can read the
-medium can fetch its configuration, including the cluster's keys. The rest of the time nobody can, since Thyra
-isn't running.
+etcd and Kubernetes don't support this yet, so their certificates are still ECDSA. The same goes for Thyra's own
+CA, since an ML-DSA certificate is too big to fit in the kernel arguments of a boot ISO.
+
+This isn't as bad as it sounds. A certificate only has to hold up while a connection is being made, whereas the
+encryption of the traffic has to hold up for as long as somebody might keep a recording of it. That part already
+uses a post-quantum key exchange (X25519MLKEM768).
 
 ## What Thyra doesn't protect against
 
-**Anyone who can push to your branch** can change what the machines run, once you've pulled their commits and
-run `thyra sync`. We don't check commit signatures, though we do show the changes and ask first.
+### The git repository
 
-**Anyone on the network** can ask Thyra for a configuration while it runs. A token is 256 bits, so nobody is
-going to guess it, but they can fill up the list of 256 waiting machines. If this happens, the ones that we
-haven't heard from for the longest are removed first, though never the ones we have a configuration for.
+Anyone who can push to your repository can change what your machines run, as soon as you pull their commits and
+run `thyra sync`. Thyra shows you the changes first, but it doesn't check who made them.
 
-**What a machine reports during boot** isn't encrypted, since Talos doesn't support it, and we can't check who
-sent it. A false report can only make Thyra say that a machine has stopped.
+### The local network
 
-If a machine can't fetch its configuration for three hours, Talos also tries to report the URL it used, which
-includes the token. We hold back such reports until the machine has its configuration, so the token isn't sent.
-Someone who takes over the address of Thyra during those hours could still get hold of it.
+While Thyra is waiting for machines, anyone on the network can ask it for a configuration. They won't get one
+without a token, which at 256 bits is not something you guess. They can however make a nuisance of themselves by
+filling up the list of waiting machines.
 
-**An `http` gate** fetches a URL from your computer. The gates come from the same commits as the rest of the
-configuration, so you can trust them just as much.
+### Reports during boot
+
+Talos tells Thyra how the boot is going, but does so without encryption. Someone on the network could read these
+reports, or send false ones to make it look like a machine has stopped.
+
+### Health checks
+
+A [health check](changes.md#health-checks) of type `http` makes your computer fetch a URL. It's described in
+git, so you should trust it just as much as the rest of the repository.

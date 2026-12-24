@@ -1,58 +1,89 @@
 # Thyra
 
-Thyra sets up a Kubernetes cluster on bare-metal [Talos](https://www.talos.dev) machines, and
-keeps the machines in line with git. You run it on your own computer. Nothing of Thyra runs in the
-cluster, or keeps running between commands.
+Thyra is a command-line tool for setting up a Kubernetes cluster on bare-metal machines with
+[Talos](https://www.talos.dev). It keeps the configuration of the machines in a git repository, and can take you
+from a pile of blank machines to a running cluster.
 
-It only looks after the machines. What runs in Kubernetes is up to [Flux](https://fluxcd.io),
-Argo CD, or `kubectl apply`, though `thyra bootstrap` can start the Flux Operator for you. It
-doesn't need to know your hardware in advance either, so it should fit any Talos cluster.
+The name is Greek for door (θύρα), and it's also the name of a Danish queen from the tenth century.
 
-The name is the Greek θύρα, "door", and also the name of a tenth-century Danish queen.
+## Motivation
+
+Talos is an immutable operating system designed to only run Kubernetes. There's no shell to log in to, so
+everything about a machine is described by its configuration.
+
+This is a great fit for git, though something still has to create the boot media, hand each machine the right
+configuration, and start etcd exactly once. When you later change the configuration, something also has to apply
+it to one machine at a time without taking down the cluster.
+
+This is what Thyra does. It runs on your own computer and only when you ask it to, so there's nothing to install
+in the cluster and no server to look after.
+
+What you run *in* the cluster is up to you. Thyra can give you a head start by installing
+[Cilium](https://cilium.io) and [Flux](https://fluxcd.io), but plain old `kubectl apply` works just as well.
+
+## Prerequisites
+
+To follow along you need one or more machines that you're willing to wipe, and a USB stick or an SD card to boot
+them from.
+
+On your computer you need `git`, as well as [podman](https://podman.io) or [Docker](https://www.docker.com) for
+building the boot media. We also recommend [`kubectl`](https://kubernetes.io/docs/tasks/tools/) for talking to
+the finished cluster.
+
+Lastly, you need Thyra itself. Download the binary for Linux or macOS from the
+[latest release](https://github.com/vehagn/thyra/releases), make it executable, and put it somewhere on your
+`PATH`. If you'd rather build it yourself, you can run `just thyra install` in a checkout of this repository.
 
 ## Getting started
 
-You need
-
-- `git`, and [podman](https://podman.io) or Docker, which builds the boot media.
-- one or more machines, and a USB stick or an SD card for each of them.
-- the `thyra` binary for your computer. Download `thyra-<os>-<arch>` from a
-  [release](https://github.com/vehagn/thyra/releases) (Linux or macOS), make it executable, and
-  put it on your `PATH`. In a checkout of this repository, `just thyra install` builds it instead.
-
-Then run
+A cluster lives in its own git repository, so we start by creating a folder for it and running
 
 ```sh
 mkdir home-cluster && cd home-cluster
-thyra init         # a few questions, then the config and the cluster's keys
-thyra bootstrap    # from boot media to a running cluster
+thyra init
 ```
 
-`thyra init` makes a git repository, or adds Thyra to the one you're in. Take a look at what it
-wrote to `machineconfig/` before you go on, since nothing is committed yet.
+which asks a few questions about the cluster, e.g. what it should be called and if you want Flux. If you're
+unsure about a question, the default should be fine.
 
-`thyra bootstrap` then builds a boot ISO for each machine, and waits for you to boot them. It shows
-you the hardware of each one, and asks which disk to install on while the disks are still
-untouched. Nothing is wiped before you've said yes to a list of the disks. If it's interrupted, you
-can run it again to continue. In the end you have a cluster, and access to it:
+The answers end up as plain YAML in `machineconfig/`. Nothing is committed yet, so this is a good time to take a
+look at the files. Next to them you'll also find a folder called `.thyra/` with the keys to the cluster, which
+is ignored by git.
+
+With the configuration in place, we can bring up the cluster by running
+
+```sh
+thyra bootstrap
+```
+
+This builds a boot ISO for each machine, and then waits for you to boot them. Once a machine is up, Thyra lists
+its hardware and asks which disk to install Talos on. The disks are left alone until you've confirmed which ones
+to wipe.
+
+If everything went well, you should now have a running cluster. We can check this by running
 
 ```sh
 export KUBECONFIG=$PWD/.thyra/kubeconfig
 kubectl get nodes
 ```
 
-**Make a backup with `thyra backup`.** The keys to the cluster are in `.thyra/`, which git ignores.
-If you lose them you can no longer manage the machines, only wipe them. The [backup](docs/backup.md) is an
-encrypted file with both the keys and the state of Kubernetes. A fresh clone of the repository
-doesn't have the keys, so there you have to run `thyra restore` first.
+which should list all your machines as `Ready`.
 
-[Starting a cluster](docs/bootstrap.md) has every step and flag, and
-[docs/init-and-bootstrap.md](docs/init-and-bootstrap.md) has all the questions as decision trees.
+Before you start playing around with the cluster, make sure to back up its keys by running
 
-## Day two
+```sh
+thyra backup
+```
 
-To change something, edit it in `machineconfig/`, commit it, and run `thyra sync`. We first show
-what would change, and ask before we do anything:
+This gives you an encrypted file that you can keep somewhere safe. Without the keys you can't manage the
+machines any more, only wipe them and start over.
+
+[Starting a cluster](docs/bootstrap.md) goes through all of this in more detail.
+
+## Making changes
+
+To change something we edit the files in `machineconfig/`, commit the changes, and run `thyra sync`. As an
+example, we can add a kernel setting for all the machines and take a look at what happens
 
 ```
 $ thyra sync
@@ -66,41 +97,31 @@ $ thyra sync
 Apply these changes? (d: show the diff) [Y/n/d]
 ```
 
-The machines are changed one at a time, and only while the cluster is healthy. You can read more
-about that in [Changing a running cluster](docs/changes.md).
+Here we see that all three machines get a new configuration. If you say yes, Thyra updates them one at a time,
+and checks that the cluster is healthy before moving on to the next one.
 
-| To | Run |
+The other commands work in much the same way
+
+| Command | What it's for |
 |---|---|
-| see how the cluster is doing | `thyra status` |
-| see what a sync would change | `thyra plan` (`--diff` for each line) |
-| apply the last commit | `thyra sync`, or `thyra sync node-2` for only that one |
-| add a machine, also with [different hardware](docs/machines.md#different-machines) | `thyra node add node-4` |
-| install a machine again, or put another one in its place | `thyra node replace node-2` |
-| take a machine out for good | `thyra node remove node-3` |
-| use `kubectl` or `talosctl` | `thyra kubeconfig` or `thyra talosconfig`, which last for 12 hours |
-| back up the keys and the state of Kubernetes | `thyra backup`, and copy the file somewhere else |
-| add a system extension | `thyra talos extensions add i915`, commit, and `thyra sync` |
-| upgrade Talos or Kubernetes | nothing here: that's [tuppr](docs/changes.md#upgrades)'s job |
+| `thyra status` | seeing how the cluster is doing |
+| `thyra plan` | seeing what `thyra sync` would change |
+| `thyra node add node-4` | adding a machine |
+| `thyra node replace node-2` | reinstalling a machine, or swapping it for another one |
+| `thyra node remove node-3` | removing a machine for good |
+| `thyra kubeconfig` | getting new credentials for `kubectl`, since they expire after 12 hours |
+| `thyra talosconfig` | the same for `talosctl` |
+| `thyra talos extensions add i915` | adding a system extension, e.g. a driver |
+| `thyra backup` | backing up the keys and etcd |
 
-`thyra help` lists all the commands, `thyra <command> --help` explains one, and
-`thyra completion bash|zsh|fish` completes them, as well as the names of your machines.
+You can list all of them with `thyra help`, and add `--help` to any command to read more about it.
 
-## Documentation
-
-| | |
-|---|---|
-| [Starting a cluster](docs/bootstrap.md) | what bootstrap does, all the flags, what's in the repository, Cilium and Flux, starting over |
-| [Changing a running cluster](docs/changes.md) | status, plan, and sync, health gates, upgrades, etcd, rendering |
-| [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines, and hardware watchdogs |
-| [Backups](docs/backup.md) | backing up the keys and etcd, and restoring a cluster |
-| [Networks and disks](docs/networks-and-disks.md) | static addresses, moving the endpoint, VLANs, bridges for VMs, encryption between pods, partitions |
-| [Talos images](docs/images.md) | HeimdallOS or Talos Linux, installers, system extensions, a registry cache |
-| [Secure Boot](docs/secure-boot.md) | with keys of your own |
-| [How a machine gets its config](docs/enrolment.md) | boot media, tokens, and access for `kubectl` and `talosctl` |
-| [Security](docs/security.md) | the keys, the certificates, and what Thyra doesn't protect against |
-| [Working on Thyra](docs/developing.md) | adding a module, the code, the test lab, and releases |
+Note that upgrading Talos and Kubernetes isn't on the list. This is a job for [tuppr](docs/changes.md#upgrades),
+which Thyra can set up for you.
 
 ## How it works
+
+The diagram below shows how the parts are connected
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -137,24 +158,10 @@ flowchart LR
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-*Thyra and Flux split the repository by layer. Each has its own folders, and never writes to the
-other's.*
+*Thyra looks after the machines, and Flux looks after what runs in Kubernetes. They share a repository, but
+never each other's folders.*
 
-- **Git says what the machines should be.** A machine is in the cluster because it has a `Machine`
-  in `machineconfig/machines/`. The rest of `machineconfig/` is plain Talos documents, for every
-  machine, for one role, or for a class of machines.
-- **Only commits count.** Thyra goes by the last commit in your checkout, and tells you if there
-  are changes that you haven't committed. It doesn't have to be pushed. If the commit that was
-  synced last is gone, e.g. after an amend or a reset, `thyra sync` shows what that takes back, and
-  asks first.
-- **The machines say what they are.** `thyra status`, `thyra plan`, and `thyra sync` ask them, so
-  they also find a machine that was changed some other way.
-- **Nothing runs unattended.** A commit waits until you sync it. The cluster's keys stay in
-  `.thyra/` on your computer, and are only used while a command runs.
-
-Thyra's own documents are Kubernetes-style, in the API group `thyroros.dev` (from θυρωρός,
-doorkeeper). An unknown field in them is an error. Everything about one machine is in its
-`Machine`:
+A machine is part of the cluster if it has a file in `machineconfig/machines/`, which looks like this
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -175,23 +182,51 @@ spec:
         match: mac(link.permanent_addr) == "02:00:00:00:00:01"
 ```
 
+The `patches` at the bottom are regular Talos documents for only this machine. Documents for all the machines go
+in `common/`, and the ones for a role go in `controlplane/` or `worker/`. A machine can also have `classes`,
+which is a way to share documents between machines of the same type.
+
+Thyra compares the last commit with what the machines are actually running. This means that it also notices if
+someone has changed a machine in another way, e.g. with `talosctl`. Changes that you haven't committed are left
+out, though you'll get a reminder about them.
+
+## Documentation
+
+If you're setting up your first cluster, we recommend reading the first two and saving the rest for when you
+need them.
+
+| Article | What it's about |
+|---|---|
+| [Starting a cluster](docs/bootstrap.md) | going from an empty folder to a running cluster |
+| [Changing a cluster](docs/changes.md) | syncing changes, health checks, and upgrades |
+| [Machines](docs/machines.md) | adding, replacing, removing, and resetting machines |
+| [Backups](docs/backup.md) | backing up the cluster, and getting it back |
+| [Networks and disks](docs/networks-and-disks.md) | static addresses, VLANs, virtual machines, and partitions |
+| [Talos images](docs/images.md) | HeimdallOS, system extensions, and a registry cache |
+| [Secure Boot](docs/secure-boot.md) | signing the images with your own keys |
+| [Enrolment](docs/enrolment.md) | how a new machine finds Thyra, and boot media in general |
+| [Security](docs/security.md) | the keys, and what to look out for |
+| [Decision trees](docs/init-and-bootstrap.md) | every question that `thyra init` and `thyra bootstrap` ask |
+| [Working on Thyra](docs/developing.md) | adding a module, testing, and releasing |
+
 ## Caveats
 
-- Bootstrap, `thyra node add`, and `thyra sync` have been used on real hardware, though only on a
-  few machines so far. `thyra node replace` and `thyra node remove` have only been tried on VMs.
-- The VMs in CI don't cover Flux coming up from `bootstrap/`, tuppr, or upgrades with tuppr next to
-  Thyra.
-- A new version in a `TalosUpgrade` or `KubernetesUpgrade` comes through Flux. It rolls out once
-  it's pushed, without a `thyra sync`.
-- Flux applies whatever is on the branch, unless its `GitRepository` verifies commit signatures. That
-  needs [a patch](docs/bootstrap.md#verifying-commits), so make sure to protect the branch until then.
-- Nothing takes backups on a schedule. You can run `thyra backup` from a script for that.
-- Nothing tells you by itself that a commit hasn't been synced. You can run
-  `thyra plan --detailed-exitcode` on a schedule for that.
+Thyra is still young. Bootstrapping a cluster, adding machines, and syncing changes have been used on real
+hardware, though only on a few machines. Replacing and removing machines has only been tested on virtual
+machines.
+
+We haven't tested tuppr or Flux as part of the automated tests either.
+
+Flux applies whatever is on your branch, unless you set it up to
+[verify commits](docs/bootstrap.md#verifying-commits). Make sure to protect the branch if others can push to it.
+
+Since Thyra only runs when you ask it to, nobody will remind you about a commit that you forgot to sync, or a
+backup you forgot to make. Both `thyra plan --detailed-exitcode` and `thyra backup` work in scripts, so you can
+run them on a schedule instead.
 
 ## Licence
 
 Copyright 2026 Vegard Hagen. Licensed under the [Apache License, Version 2.0](LICENSE).
-The static pod check in `thyra/rollout/staticpods.go` is adapted from
-[topf](https://github.com/postfinance/topf), MIT, Copyright 2025 PostFinance AG. See
-[NOTICE](NOTICE).
+
+The check of static pods in `thyra/rollout/staticpods.go` is adapted from
+[topf](https://github.com/postfinance/topf), MIT, Copyright 2025 PostFinance AG. See [NOTICE](NOTICE).

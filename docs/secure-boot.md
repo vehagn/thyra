@@ -1,146 +1,126 @@
 # Secure Boot
 
-With Secure Boot, a machine only starts images that are signed with a key its firmware trusts. Talos supports
-this with a Unified Kernel Image (UKI), which is a single signed file with the kernel, the initramfs, and the
-kernel arguments.
+Secure Boot is a feature in the firmware of a computer that makes it refuse to start anything that isn't signed
+by someone it trusts. This makes it harder for someone with access to the machine to swap the operating system
+for another one.
 
-It's optional and off by default. If you turn it on, we sign the boot ISOs and installers with your own keys.
-This works with both Talos Linux and HeimdallOS, and isn't specific to any type of hardware.
+In this article we'll set up a cluster where the machines only trust your own keys. We first create the keys and
+the signed images, before we prepare the firmware. Lastly, we take a look at how to encrypt the disks, and what
+to think about when upgrading.
 
-## Why our own keys
-
-The Image Factory also has images for Secure Boot, which are signed by Sidero Labs. We can't use those, since
-the boot ISO contains a token for each machine as a kernel argument. The arguments are part of what's signed, so
-we can't add the token to an image that's already signed.
-
-If we build and sign the images ourselves, we can add the token first. It also means that nobody else gets to
-see it.
-
-With your own keys, the machines don't start anything that's signed by others. This includes images from the
-Image Factory, as well as e.g. a USB stick with Ubuntu, which is signed by Microsoft.
-
-## What changes
-
-| | Without Secure Boot | With Secure Boot |
-|---|---|---|
-| Boot ISO | not signed | signed, including the token |
-| Installer | from the Image Factory, or your own | your own, signed |
-| Upgrades with tuppr | the Image Factory has the new installer, unless you build your own | you have to build and push the new installer first |
-| Keys | none | in `.thyra/secureboot/` |
-
-## Turning it on
-
-For a new cluster you can run
+If you're in a hurry, it boils down to running
 
 ```sh
 thyra init --secure-boot
+thyra bootstrap
 ```
 
-or say yes when it asks. This creates the keys, and `thyra bootstrap` then builds and pushes the signed
-installer, as well as the boot ISOs.
+and putting the [firmware](#preparing-the-firmware) in setup mode before you boot the machines.
 
-The installer needs a registry that the machines can pull from. If you have a
-[registry cache](images.md#a-registry-cache-thyra-zot), it's kept there by default. You can also pick another
-one with `--installer <repository>`, e.g. `ghcr.io/<you>/talos-installer`. The installer doesn't contain any
-secrets, only the public certificate.
+## Why your own keys?
 
-Make sure to have a [backup](backup.md) of the keys. Once a machine trusts them, it won't start images signed
-with other ones. If you also encrypt the disks with the TPM, they can only be opened with these keys.
+Talos supports Secure Boot by packing the kernel, the initial file system, and the kernel arguments into a
+single signed file. This is called a Unified Kernel Image (UKI).
 
-### By hand
+The [Image Factory](https://factory.talos.dev) can give you such an image signed by Sidero Labs. The problem is
+that Thyra adds a [token](enrolment.md) to the kernel arguments of each boot ISO, and we can't change a file
+that's already signed without breaking the signature.
 
-If you'd rather do it step by step, we start by creating the keys
+We therefore have to build and sign the images ourselves, which is also a bit safer. The machines then only
+start images that *you* have made, and not e.g. a random USB stick with a Linux distribution signed by
+Microsoft.
+
+## Creating the images
+
+For a new cluster, all we need to do is to answer yes when `thyra init` asks about Secure Boot. Thyra then
+generates the keys, and builds the signed images during the bootstrap.
+
+You'll find the keys in `.thyra/secureboot/`. Make sure to include them in a [backup](backup.md), since a
+machine that trusts these keys won't start anything signed by others.
+
+The signed installer has to be in a registry where the machines can reach it. By default Thyra keeps it in its
+own [registry cache](images.md#registry-cache), or you can pick another place with e.g.
+`--installer ghcr.io/<you>/talos-installer`. The installer doesn't contain anything secret.
+
+### An existing configuration
+
+If you've already run `thyra init` without Secure Boot, you can turn it on by hand.
+
+First, create the keys by running
 
 ```sh
 thyra talos keys
 ```
 
-which are saved in `.thyra/secureboot/`. The `uki-signing-key.pem` signs the images, whereas
-`pcr-signing-key.pem` is for [disk encryption](#disk-encryption-with-the-tpm).
+Next, set `secureBoot: true` and the name of your `installer` in `cluster.yaml`
 
-Next, set `secureBoot: true` and `installer` under `spec.talos` in `cluster.yaml`. If the registry is private,
-also [add a login](images.md#a-private-registry) for the machines.
+```yaml
+spec:
+  talos:
+    secureBoot: true
+    installer: ghcr.io/<you>/talos-installer
+```
 
-We can then build the installer and push it by running
+and build the installer with
 
 ```sh
 thyra talos installer
 ```
 
-which uses the logins from Docker or podman on your computer.
+Lastly, commit the change. The next boot ISOs are then signed as well.
 
-Lastly, commit `cluster.yaml`, and create the boot medium for each machine by running
+## Preparing the firmware
 
-```sh
-thyra node iso <name>
-thyra node flash <name>
-```
+The machine has to learn about your keys the first time it boots. For this to work, its firmware has to be in
+setup mode, which means that it's willing to accept new keys.
 
-Make sure that the installer is pushed before you boot a machine, otherwise it can't be installed.
+Unfortunately every vendor has their own names for this. On AMI firmware you'll usually find it under
+**Security** and then **Secure Boot**, where the steps are something like
 
-### Options
+1. Set **Secure Boot** to **Enabled**.
+2. Set the mode to **Custom**.
+3. Pick **Reset to Setup Mode**, or **Delete All Secure Boot Variables**.
+4. Save the changes and restart.
 
-These environment variables are used when the boot ISOs are built
+If the firmware asks if you want to restore the factory keys, say no.
 
-| Variable | Used for |
-|---|---|
-| `SECUREBOOT_ENROLL_KEYS` | how the keys are added to the firmware. The default is `force`, which does it automatically in setup mode. `manual` adds it to the boot menu instead |
-| `SECUREBOOT_MS_CERTS=true` | also trusting Microsoft's certificates. You only need this if e.g. a graphics or network card has firmware signed by Microsoft. The machine then also starts other media signed by Microsoft |
+With the firmware in setup mode, start the machine from its boot ISO. It adds your keys to the firmware and
+restarts, and from then on Secure Boot is turned on. The rest of the bootstrap is the same as
+[without Secure Boot](bootstrap.md#bringing-up-the-machines).
 
-## A registry of your own
+### Testing
 
-You can skip this section if you use the zot that Thyra runs, since the machines already trust it.
-
-If `spec.talos.installer` starts with `host:port`, we push to it over plain HTTP. Talos uses HTTPS by default,
-so we have to tell the machines about this before they're installed, e.g. in
-`machineconfig/common/registry.yaml`
-
-```yaml
-apiVersion: v1alpha1
-kind: RegistryMirrorConfig
-name: registry.example.com:5000
-endpoints:
-  - url: http://registry.example.com:5000
-```
-
-If your computer uses another name for the registry than the machines do, keep the machines' name in
-`cluster.yaml`, and push with
+Once Talos is installed, we can check that everything worked by running
 
 ```sh
-thyra talos installer --push-to <your name for it>/talos-installer
-```
-
-## In the firmware
-
-The names of the settings differ between vendors, but the steps are the same. On AMI firmware they're usually
-under **Security** and **Secure Boot**.
-
-1. If you want to encrypt the disks with the Trusted Platform Module (TPM), make sure that it's turned on. It's
-   often called Intel PTT or AMD fTPM.
-2. Set **Secure Boot** to **Enabled**, and the mode to **Custom**.
-3. Put the firmware in setup mode by deleting the platform key. This is often called **Reset to Setup Mode** or
-   **Delete All Secure Boot Variables**. Don't restore the factory keys afterwards.
-4. Save, and start the machine from its boot ISO. It adds your keys to the firmware and restarts, now with
-   Secure Boot on.
-
-Talos then starts and asks Thyra for its configuration as usual. Once it's installed, you can check that it
-worked by running
-
-```sh
+export TALOSCONFIG=$PWD/.thyra/talosconfig
 talosctl --nodes <address> get securitystate -o yaml
 ```
 
-which should contain `secureBoot: true`.
+where you should see `secureBoot: true`.
 
-The machine now only starts images signed with your keys, so an ISO that was built without Secure Boot no longer
-works. To undo this, put the firmware in setup mode again, or restore its factory keys.
+If you change your mind later, you can put the firmware back in setup mode, or restore its factory keys.
 
-## Disk encryption with the TPM
+### Options
 
-With Secure Boot in place, Talos can encrypt its disks with keys that are sealed in the TPM. They can only be
-opened when the machine starts an image signed with your keys, though this still works after an upgrade.
+Two environment variables change what's on the boot ISO.
 
-We can turn this on by adding e.g. `machineconfig/common/encryption.yaml`
+By default the keys are added to the firmware automatically. If you'd rather pick this from the boot menu
+yourself, set `SECUREBOOT_ENROLL_KEYS=manual` when you build the ISO.
+
+Some graphics and network cards have their own firmware, which is signed by Microsoft. If the machine doesn't
+start without it, you can trust Microsoft's certificates as well by setting `SECUREBOOT_MS_CERTS=true`. This
+also means that the machine starts everything else they've signed.
+
+## Encrypting the disks
+
+With Secure Boot in place, we can also encrypt the disks. The keys are kept in a small chip called a Trusted
+Platform Module (TPM), which only hands them over if the machine was started with an image signed by you. If
+someone steals the disk they can't read it, and there's no passphrase to type when the machine restarts.
+
+Make sure that the TPM is turned on in the firmware. It's sometimes called Intel PTT or AMD fTPM.
+
+We can then add `machineconfig/common/encryption.yaml`
 
 ```yaml
 apiVersion: v1alpha1
@@ -164,42 +144,48 @@ encryption:
         checkSecurebootStatusOnEnroll: true
 ```
 
-A volume is only encrypted when it's created, so add this before you install the machines. A machine that's
-already installed has to be reset first.
+where `checkSecurebootStatusOnEnroll` stops the installation if Secure Boot isn't turned on.
 
-With `checkSecurebootStatusOnEnroll`, the installation stops if Secure Boot is off. The documents in `common/`
-apply to every machine, so make sure that all of them use Secure Boot before you add it.
+The disks are only encrypted when Talos is installed, so this should be in place before you bootstrap the
+cluster. A machine you already have must be [replaced with itself](machines.md#replacing-a-machine) first.
+
+If you've added your own [volumes](networks-and-disks.md#partitions) during the bootstrap, the ones with a
+filesystem are encrypted in the same way.
 
 ## Upgrades
 
-[tuppr](changes.md#upgrades) upgrades the machines to `<installer>/<schematic id>:<new version>`. We build this
-image ourselves, so it has to be in the registry before tuppr needs it.
-
-To upgrade, first set the new version in `cluster.yaml` and run `thyra talos installer`. Then commit it together
-with the new version in the `TalosUpgrade`.
-
-A change to the system extensions or kernel arguments also needs a new installer, though here it's Thyra that
-[reinstalls](changes.md#reinstalls-a-new-schematic-or-installer) the machines. As an example, we can add `lldpd`
-by running
+Since the images are signed by you, nobody else can build the next version. Before you
+[upgrade](changes.md#upgrades), change the version in `cluster.yaml` and run
 
 ```sh
-thyra talos extensions add lldpd   # builds, signs, and pushes the installer
-git add machineconfig && git commit -m "feat: add lldpd"
-thyra sync
+thyra talos installer
 ```
 
-## What has been tested
+to build an installer for it. Once it's in the registry, you can let tuppr have the new version.
 
-We test this in CI on virtual machines with a TPM and firmware in setup mode, both with Talos Linux and
-HeimdallOS. The [walkthrough](developing.md#the-walkthrough) creates the keys, builds and signs an installer and
-a boot ISO, and installs the machines. It then reinstalls them with another signed installer, and checks that
-Secure Boot is still on.
+If you change the [system extensions](images.md#system-extensions), Thyra offers to build the new installer for
+you.
 
-It has also been used on real hardware, though only on one type of machine so far.
+## A registry without TLS
 
-The following hasn't been tested yet
+If your registry only supports plain HTTP, we have to tell the machines about it, since Talos uses HTTPS by
+default. We can do this by adding e.g. `machineconfig/common/registry.yaml`
 
-- arm64
-- `SECUREBOOT_MS_CERTS=true`, and other values than `force` for `SECUREBOOT_ENROLL_KEYS`
-- encrypting the disks with the TPM
-- upgrades by tuppr with an installer of your own
+```yaml
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: registry.example.com:5000
+endpoints:
+  - url: http://registry.example.com:5000
+```
+
+before the machines are installed.
+
+You don't need this for the registry cache that Thyra runs, since the machines already trust its certificate.
+
+## Caveats
+
+We test all of this on virtual machines, both with Talos Linux and HeimdallOS, and it has also been used on real
+hardware. So far that's only been one type of machine though, so your mileage may vary.
+
+Encrypting the disks hasn't been tested yet, and neither has arm64 or the two options for the boot ISO.

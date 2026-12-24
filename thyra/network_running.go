@@ -108,7 +108,7 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 		case w.hw.lease.link == "":
 			err = errors.New("it doesn't say which one has its address")
 		case w.hw.lease.kind != "":
-			return nil, fmt.Errorf("%s has its address on %s, from a %s of its own. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks-vlans-bridges-for-vms-and-subnets)", m.Name, w.hw.lease.link, w.hw.lease.kind)
+			return nil, fmt.Errorf("%s has its address on %s, from a %s of its own. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks)", m.Name, w.hw.lease.link, w.hw.lease.kind)
 		}
 
 		if err != nil {

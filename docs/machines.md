@@ -1,57 +1,42 @@
 # Machines
 
-## Adding, replacing, and removing machines
+A cluster is rarely finished once it's up and running. You might want to add another machine, replace one that's
+broken, or reinstall one because you've tinkered with it a bit too much.
 
+In this article we'll go through how to add, replace, and remove machines with Thyra. We also take a look at how
+to deal with different types of hardware, and with machines that no longer answer.
+
+To see which machines you have, run
+
+```sh
+thyra node list
 ```
-thyra node list             # every machine, as git, Talos, and Kubernetes see it
-thyra node add node-4       # another machine, or several by name
-thyra node replace node-2   # install a machine again, or put another one in its place
-thyra node remove node-3    # take one out for good
+
+which shows what git, Talos, and Kubernetes each have to say about them.
+
+## Adding a machine
+
+We can add a machine called `node-4` by running
+
+```sh
+thyra node add node-4
 ```
 
-The other machines are left alone. If git has changes for them as well, those wait for `thyra sync`. To change
-just one machine, edit its `Machine`, commit it, and run `thyra sync node-2`. If one of these commands is
-interrupted, you can run it again to continue. They ask for the message of each commit, with a suggestion in
-brackets (`chore(home): remove node-3`). With `--yes` nothing is asked, and they stop where only you can decide.
+This works in the same way as when we [started the cluster](bootstrap.md#bringing-up-the-machines). Thyra builds
+a boot ISO, waits for you to boot the machine, and shows its hardware. You then confirm which disk to wipe,
+before Talos is installed and the machine joins the cluster.
 
-**`thyra node add`** does for new machines what [bootstrap](bootstrap.md#what-bootstrap-does) did for the first
-ones.
+You can also add several machines at the same time by listing all their names.
 
-We first list the settings that every machine gets, e.g. for the install disk, port names, networks, and
-partitions. We then check that there's a cluster to join, i.e. that Kubernetes answers, and that etcd is healthy
-if one of them will be a control plane.
+The other machines are left alone. If you've committed changes for them as well, those have to wait for the next
+`thyra sync`.
 
-Next, we build the boot ISOs, show the hardware of each machine you boot, and ask which settings it should get,
-as well as the rest, while the disks are still untouched. If the machine is like the others, press Enter. If it
-isn't, see [Different machines](#different-machines).
-
-Lastly, we commit their Machines, and each of them installs once. It's done when the new machines are Ready, and
-any new control planes are in etcd.
-
-`--controlplanes 3` says how many control planes the cluster should have in total. If you leave it out, we ask
-when there's a choice.
-
-**`thyra node remove`** first checks that the cluster can do without the machine, and asks you to confirm. The
-only control plane has to stay, and so does the one whose own address is the cluster's endpoint, until you
-[move that](networks-and-disks.md#moving-the-endpoint). The machine is then drained, leaves etcd, wipes its
-system disk, and turns itself off. Lastly, we remove its Kubernetes node, as well as its `Machine` in git, in a
-commit of its own. Data on its other disks is kept.
-
-**`thyra node replace`** takes a machine out in the same way, and waits for the one that takes its place. That
-one gets the same name, role, static address, classes, extensions, and patches. We ask which machine it is:
-
-- The same one reboots once it's wiped, and starts from its boot medium if that's still in it (`--reboot`
-  answers this in advance). Some firmware keeps trying the wiped disk, so you may have to pick the medium in its
-  boot menu. The machine keeps everything its `Machine` says. If the ISO on the medium is an old one, we tell
-  you before anything is wiped.
-- For another one, the old machine turns itself off, and you boot the new one from the ISO with that name. It
-  doesn't get the patches that go by the old hardware, e.g. a port name by its MAC address, or a disk by its
-  serial number. We tell you which ones those are.
+If you have fewer than three control planes, Thyra asks if the new machine should be one. You can answer in
+advance by saying how many you want in total, e.g. `--controlplanes 3`.
 
 ### Different machines
 
-The machines in a cluster don't have to be alike. For each one you add, `thyra node add` asks which settings it
-should get:
+The machines don't have to be identical. Before installing a new one, Thyra asks which settings it should get
 
 ```
      1. same       what every machine gets, as listed under Settings
@@ -60,110 +45,132 @@ should get:
 ? Which settings should node-5 get? [1] ›
 ```
 
-If you pick *different*, we ask for the install disk, the partitions, and what each port should be called. You
-can still use the same partitions as the others if there's room for them.
+The first option gives it the same disk selector, partitions, and port names as the rest of the cluster. If you
+pick `different` you're asked about all of these again, just for this machine.
 
-Next, we ask what this type of machine should be called. If you give it a name, e.g. `gpu`, the settings are
-saved in `classes/gpu/`, and you can pick them by that name for the next machine. This is called a class. If you
-press Enter instead, the settings are only for this machine, and go in its own file under `spec.patches`.
+You can then give this type of machine a name, e.g. `gpu`. The settings are saved in a folder called
+`machineconfig/classes/gpu/`, and the next time you add a similar machine you can pick `gpu` from the list. In
+Thyra this is called a class. If you don't give it a name, the settings go in the machine's own file instead.
 
 | File | Contains |
-| --- | --- |
-| `classes/<class>/install.yaml` | the install disk |
-| `classes/<class>/links.yaml` | the names of the ports |
-| `classes/<class>/volumes.yaml` | the partitions |
+|---|---|
+| `install.yaml` | the disk to install on |
+| `links.yaml` | the names of the network ports |
+| `volumes.yaml` | the partitions |
 
-The files only contain what's different from `common/`, so any other changes you make there still apply to every
-machine. They're plain Talos documents, where `$patch: delete` removes a document that comes from `common/`.
+The files in a class are regular Talos documents, so you can add others as well, e.g. a kernel setting that only
+makes sense on machines with a GPU. They're applied on top of the ones in `common/`.
 
-You can also add other documents to the folder, e.g. a `SysctlConfig`, or create a class by hand. A machine can
-have several classes, which are listed under `spec.classes` in its file.
+A machine can have more than one class. To change which ones it has, edit `classes` in its file in
+`machineconfig/machines/`, and commit the change before running `thyra sync`.
 
-To answer in advance you can use `--class gpu`, which applies to every machine you name. With only `--yes`, the
-new machines get the same settings as the others.
+In a script you can pick a class with `--class gpu`.
 
-We still suggest system extensions based on the hardware of each machine. If only some of the machines need one,
-it's added to their own files instead of the class.
+Note that Thyra doesn't ask about VLANs here, since those are the same for the whole cluster. If they depend on
+a port called `storage`, the new machine also needs a port with that name to join them. You'll get a warning if
+it doesn't.
 
-Note that we don't ask about networks, since they're the same for every machine. If the others have a VLAN on
-`storage`, and the new machine doesn't have a port with that name, it can't join it, and you'll get a warning
-about it.
+Also note that `thyra bootstrap` assumes that all the machines are alike. If one of them isn't, it's easier to
+leave it out of the bootstrap and add it afterwards.
 
-`thyra bootstrap` doesn't ask about this. It uses the answers for the first machine for all of them, and only
-asks again if the disks don't fit. If one of your machines is different, you should therefore add it with
-`thyra node add` once the cluster is up and running.
+## Replacing a machine
 
-Talos's share of the disk is decided when it's installed. To change it later, edit the class or the machine's
-file, commit the change, and reinstall the machine with `thyra node replace`.
+Whether you want to reinstall a machine or swap it for a new one, the command is the same
 
-### A machine that is gone
+```sh
+thyra node replace node-2
+```
 
-A machine that doesn't answer can't be drained or wiped. If you say yes to take it out anyway (`--yes` alone
-isn't enough), `remove` and `replace` do the rest without it. Another control plane takes it out of etcd, before
-we remove it from Kubernetes and git.
+This moves the pods to other machines, takes the machine out of the cluster, and wipes its system disk. Next, it
+waits for a machine to take its place. The new one gets the same name, role, and settings.
 
-Make sure you don't start it from its old system disk after that. The cluster's keys are still on it, so it
-would try to join as it was. The boot ISO doesn't install over it either. With Talos on the disk it stops, and
-says so on its screen. To wipe the disk and start over, pick *Reset system disk* in the ISO's boot menu (*Reset
-Talos installation* on a machine without UEFI).
+Thyra asks if it's the same machine that's coming back. If it is, it restarts by itself, and should start from
+the boot medium if you've left it in. Some machines insist on starting from the disk that was just wiped, and
+then you have to pick the boot medium in the firmware's boot menu.
+
+If it's another machine, the old one is turned off, and you can boot the new one from an ISO with the same name.
+Settings that belong to the old hardware, e.g. the MAC address of a network port, aren't carried over. Thyra
+lists what it left out.
+
+You can't replace the only control plane, since that's where the cluster lives. We'll get back to that
+[below](#starting-over-on-the-same-machine).
+
+## Removing a machine
+
+To remove a machine for good, run
+
+```sh
+thyra node remove node-3
+```
+
+which moves its pods, takes it out of etcd if it's a control plane, wipes its system disk, and turns it off. The
+machine's file is then removed from git in a commit of its own. Data on the other disks is left as it is.
+
+If the address of the machine is also the address of the cluster, you have to
+[move the endpoint](networks-and-disks.md#moving-the-endpoint) first.
+
+## Dead machines
+
+Hardware breaks, and a machine that doesn't answer can't clean up after itself. If you try to remove or replace
+it anyway, Thyra asks if you want to go ahead without it. If you say yes, one of the other control planes
+removes it from etcd, before it's removed from Kubernetes and git.
+
+Note that the disk of the old machine still has the keys to the cluster. If you manage to bring it back to life,
+don't let it start from that disk, since it will try to join the cluster again.
+
+To wipe the disk, start the machine from its boot ISO and pick *Reset system disk* in the boot menu. If the
+machine doesn't use UEFI, it's called *Reset Talos installation*.
 
 ## Resetting a machine
 
-`thyra node reset` wipes a machine without doing anything else. You usually want `thyra node replace` or
-`thyra node remove` [instead](#adding-replacing-and-removing-machines), since they also take care of the rest of
-the cluster.
-
-By default, the machine is first drained and leaves etcd. It then wipes its whole system disk, including Talos,
-and turns itself off. Git still has the machine afterwards, so `thyra plan` will want to install it again.
+The commands above take care of the whole cluster. If you only want to wipe a machine, and do the rest yourself,
+you can run
 
 ```sh
 thyra node reset node-3
 ```
 
-If you only want to wipe some of it, you can keep Talos on the disk, or wipe another disk
+The machine still leaves the cluster nicely before its system disk is wiped and it's turned off. It's also still
+in git, so `thyra plan` will want to install it again.
+
+You can limit what's wiped. To keep Talos installed, but wipe the state of the machine and its containers, run
 
 ```sh
 thyra node reset node-3 --system-labels-to-wipe STATE,EPHEMERAL --wait
+```
+
+or to only wipe one of the other disks
+
+```sh
 thyra node reset node-3 --wipe-mode user-disks --user-disks-to-wipe /dev/nvme1n1
 ```
 
-where the first one restarts the machine, and waits until it's in maintenance mode. To install it again after
-that, start it from its boot medium. Thyra doesn't send a configuration to a machine in maintenance mode, since
-it can't know who's answering.
+If the cluster is too broken for the machine to leave it nicely, you can skip that part with `--graceful=false`.
 
-If draining the machine or leaving etcd can't work, e.g. because the cluster is broken, you can skip this with
-`--graceful=false`.
+### Starting over on the same machine
 
-If the machine doesn't answer, we can't wipe it from here. Pick *Reset system disk* in the boot menu of the ISO
-instead. `thyra bootstrap` then asks if the machine was wiped, since it may also just be turned off.
-
-### The only control plane
-
-The only control plane can't be replaced, since the cluster is on it. You can instead start a new cluster with
-the same settings by running
+With a single control plane there's no other machine that can keep the cluster alive during a reinstall. What we
+can do is to start a new cluster with the same settings by running
 
 ```sh
 thyra node reset node-1 --graceful=false --reboot
 thyra bootstrap
 ```
 
-and answering that you have 0 more machines. Note that this deletes everything in Kubernetes.
+and answering that there are no other machines to wait for.
 
-The machine keeps what its `Machine` says, so we only ask about what's missing, e.g. the disk if the selector
-matches several. We also ask before anything is wiped. With `--advanced`, you can add
-[partitions](networks-and-disks.md#partitions) and
-[networks](networks-and-disks.md#networks-vlans-bridges-for-vms-and-subnets) if the cluster doesn't have any
-yet.
+This deletes everything you have in Kubernetes, so make sure to have a [backup](backup.md) if there's something
+you'd like to keep.
 
-## A hardware watchdog
+## Hardware watchdog
 
-A watchdog is a timer on the motherboard that restarts the machine if it hangs. Talos resets the timer
-regularly, and if that hasn't happened for a minute, the machine is restarted.
+A watchdog is a timer on the motherboard which restarts the machine unless someone resets it regularly. If Talos
+hangs, nobody resets the timer, and the machine gets a fresh start without you having to get out of bed.
 
-`thyra bootstrap` looks for one on each new machine, and asks if you want to use it. If it doesn't find any, the
-watchdog may be turned off in the firmware. On Intel boards the setting is often called TCO timer.
+Thyra looks for a watchdog when you start a cluster, and asks if you want to use it. If you have one that isn't
+found, it might be turned off in the firmware. Intel boards often call the setting TCO timer.
 
-To add it to a cluster that's already running, turn it on in the firmware and create `common/watchdog.yaml`
+To use it in a cluster you already have, create `machineconfig/common/watchdog.yaml` with
 
 ```yaml
 apiVersion: v1alpha1
@@ -172,4 +179,5 @@ device: /dev/watchdog0
 timeout: 1m
 ```
 
-before you commit it and run `thyra sync`.
+and commit it before running `thyra sync`. If a machine hangs for more than a minute, it should now restart by
+itself.

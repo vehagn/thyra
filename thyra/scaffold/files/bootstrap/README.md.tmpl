@@ -1,16 +1,17 @@
 # [[ .BootstrapPath ]]
 
-These are plain Kubernetes manifests for what a new cluster needs before anything else can run on it.
+Before we can run anything useful on a new cluster, it needs a few things such as a network for the pods. The
+files in this folder are plain Kubernetes manifests that take care of this.
 
-`thyra bootstrap` applies each file once, in alphabetical order, as soon as Kubernetes answers. It waits for the *Jobs* in one
-file to finish before moving on to the next. You can do the same by hand by running
+`thyra bootstrap` applies them once, in alphabetical order, as soon as Kubernetes is up. If a file contains any
+*Jobs*, it waits for those to finish before moving on. You can do the same by hand by running
 
 ```sh
 for f in [[ .BootstrapPath ]]/*.yaml; do kubectl apply -f "$f"; done
 ```
 
-The cluster keeps a list of the applied files in the *ConfigMap* `kube-system/thyra-bootstrap`. If you run `thyra bootstrap`
-again, e.g. to add more machines, it only applies the new ones. Changing a file here therefore doesn't change a running
-cluster. By then it's up to you, or Flux, to look after what was installed.
+Note that changing a file here doesn't change a cluster that's already running, since `thyra bootstrap` skips
+the files it has applied before. The cluster keeps track of them in a *ConfigMap* called `thyra-bootstrap` in
+the `kube-system` namespace.
 
 The configuration of the machines is in `[[ .TalosPath ]]/`.

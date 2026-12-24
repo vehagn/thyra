@@ -1,8 +1,26 @@
-# Changing a running cluster
+# Changing a cluster
 
-## Status, plan, and sync
+Changing a cluster with Thyra means changing files in git, and then asking Thyra to apply the last commit to the
+machines. In this article we'll first go through a simple change, before we take a look at how Thyra keeps the
+cluster healthy along the way. Lastly, we'll look into upgrades, and what to do when a machine has to be
+reinstalled.
 
-A change is a commit. Edit the documents in `machineconfig/`, commit, and run `thyra sync`:
+## A simple change
+
+As an example, we can make the machines less eager to swap. Talos has a document for kernel settings, so we
+create `machineconfig/common/sysctl.yaml` with
+
+```yaml
+apiVersion: v1alpha1
+kind: SysctlConfig
+params:
+  vm.swappiness: "10"
+```
+
+Since the file is in `common/` it applies to every machine. We could also have put it in `controlplane/` or
+`worker/`, or under `patches` in the file for a single machine.
+
+Next, we commit the change and run `thyra sync`
 
 ```
 $ thyra sync
@@ -16,58 +34,41 @@ $ thyra sync
 Apply these changes? (d: show the diff) [Y/n/d]
 ```
 
-We first ask every machine what it runs, and compare that to the last commit. This also finds a machine that was
-changed some other way, e.g. with `talosctl`. Next, we show what would change, and only go ahead once you've
-said yes. If something would stop the sync half way, e.g. a machine that doesn't answer or an installer that the
-registry doesn't have, we stop before the first machine.
+Thyra first asks every machine what it's running, and compares the answers with the last commit. The `SYNC`
+column shows what it's going to do with each machine
 
-| `SYNC` says | What the sync does |
-|---|---|
-| in sync | nothing |
-| new config | applies the config without a restart |
-| reinstall | drains the machine, installs it again with other extensions or another installer, and restarts it |
+- `in sync` — nothing, since the machine already has everything.
+- `new config` — apply the new configuration. The machine doesn't have to restart.
+- `reinstall` — install Talos again with other [extensions](#reinstalling), which includes a restart.
 
-The machines are changed one at a time, each behind the health checks in [Gates](#gates). To change only some of
-them, name them, e.g. `thyra sync node-2`. If a sync is interrupted, you can run it again to continue. A machine
-that it had drained is then put back to work.
+You can answer `d` to see exactly which lines are going to change, or yes to go ahead. The machines are then
+updated one at a time.
 
-`thyra plan` shows the same without changing anything, and `thyra status` also shows whether the cluster is
-healthy, as well as how far a sync in another terminal is. `thyra plan --diff` has every line that would change,
-with secrets left out. `thyra plan --offline` doesn't ask the machines, and compares to what the last sync left.
+If you only want to see what would happen, you can run `thyra plan` instead. To only update some of the
+machines, add their names, e.g. `thyra sync node-2`.
 
-Some flags are for the odd case:
+A sync that was interrupted can be continued by running it again. In the meantime, `thyra status` shows how the
+cluster is doing and how far the sync got.
 
-- `--skip-gate nodes` leaves a gate out this once. This is for when the cluster is unhealthy because of the very
-  thing that you want to fix.
-- `--yes` doesn't ask, for scripts. Without a terminal, a sync that would change something is an error if you
-  leave it out.
-- `--rewritten`, together with `--yes`, goes on even if the branch no longer has the commit that was synced
-  last, e.g. after an amend, a rebase, or a reset. On a terminal we ask about that instead, since such a sync
-  may take changes back.
-- `thyra plan --detailed-exitcode` exits with 2 when there's something to sync, 0 when there's nothing, and 1 on
-  errors, as `tofu plan` does. You can run that on a schedule to find commits that nobody synced.
+## Health checks
 
-## Gates
+Changing all the machines at once is a great way to take down a cluster. Thyra therefore checks that the cluster
+is healthy before touching a machine, and again before moving on to the next one.
 
-A gate is a health check that has to pass before we change a machine, and again afterwards. If one of them
-fails, the sync waits for up to 30 minutes before it gives up.
+These checks are called gates. By default there are three of them
 
-You can see what each gate says by running `thyra status`. If one of them already fails when you run
-`thyra sync`, we tell you before asking whether to go ahead. To leave out a gate this once, name it with
-`--skip-gate`.
+- `etcd` — all the members of etcd are up and running.
+- `nodes` — all the nodes are `Ready` in Kubernetes.
+- `tuppr` — there isn't an [upgrade](#upgrades) going on.
 
-| Type | Passes when |
-|---|---|
-| `etcd` | every member of etcd answers without errors |
-| `nodes` | every Kubernetes node is Ready |
-| `tuppr` | no [tuppr](#upgrades) upgrade is working on a machine, or tuppr isn't installed |
-| `condition` | a field in a Kubernetes object has a certain value, e.g. the health of Ceph |
-| `http` | a URL answers with the expected status, by default 200 |
+If a gate fails, Thyra waits for up to 30 minutes for the cluster to recover before giving up.
 
-By default we use the first three. To add your own, create a *RolloutPolicy* in `machineconfig/rollout.yaml`. It
-replaces the defaults, so remember to list `etcd` and `nodes` as well. The `tuppr` gate is always checked.
+### Adding your own
 
-As an example, this policy also waits for Ceph to be healthy. The other values are the defaults.
+A cluster can look healthy to Kubernetes while e.g. the storage is still catching up after a restart. If you run
+Ceph, you probably want to wait for it before restarting the next machine.
+
+We can add a gate for this by creating a *RolloutPolicy* in `machineconfig/rollout.yaml`
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -75,12 +76,6 @@ kind: RolloutPolicy
 metadata:
   name: rollout
 spec:
-  paused: false        # true stops every change until you set it back
-  drain: true          # move the pods away before a reinstall
-  drainTimeout: 15m
-  gateTimeout: 30m
-  readyFor: 30s        # how long a changed machine has to stay ready before the next one
-  rebootMode: default  # or powercycle, to restart through the firmware
   gates:
     - type: etcd
     - type: nodes
@@ -94,115 +89,110 @@ spec:
       equals: HEALTH_OK
 ```
 
-The types of gates are built into Thyra. This means that a commit can add a check, but never make Thyra run
-code.
+The `condition` type can check any field of any object in Kubernetes. There's also an `http` type, which checks
+that a `url` answers.
 
-### After a change
+Note that the list replaces the default one, which is why we've also included `etcd` and `nodes`. The `tuppr`
+gate is always there.
 
-A machine has to stay ready for 30 seconds in a row after a change before we move on to the next one. This is
-the `readyFor` in the policy, and `0s` turns it off.
+The *RolloutPolicy* has a few other settings you might want to change
 
-A machine is ready when Talos says that its services, static pods, and Kubernetes node are. We also check that
-each static pod runs its new manifest, since it can take the kubelet some time to restart one. If a change
-breaks a machine a bit later, e.g. because the API server crashes when it restarts, the sync therefore stops
-there.
+| Setting | Default | Description |
+|---|---|---|
+| `paused` | `false` | stop all changes until you set it back |
+| `drain` | `true` | move the pods to other machines before a reinstall |
+| `drainTimeout` | `15m` | how long to wait for the pods to move |
+| `gateTimeout` | `30m` | how long to wait for a gate |
+| `readyFor` | `30s` | how long a machine has to be ready before moving on |
+| `rebootMode` | `default` | use `powercycle` if your hardware doesn't like to restart without going through the firmware |
 
-If the machine wasn't ready before the change either, we don't wait for this, though the gates still have to
-pass.
+### Skipping a check
 
-The idea and the check of the static pods come from [topf](https://github.com/postfinance/topf).
+Sometimes the cluster is unhealthy because of the very thing you're trying to fix. You can then leave out a gate
+this one time by running e.g.
 
-### Changes to the network
+```sh
+thyra sync --skip-gate nodes
+```
 
-A machine tries out changes to its network or firewall before it keeps them. Thyra has to reach it for ten
-seconds in a row with the new settings. If that doesn't happen within a minute, Talos goes back to the old
-network by itself, and the sync stops.
+### Mistakes
 
-This means that a mistake in a network document shouldn't cut off a machine.
+A change can break a machine in more subtle ways than turning it off. After each change, Thyra therefore waits
+until the machine has been ready for 30 seconds in a row, and until all its static pods are running with the new
+settings. If that doesn't happen, the sync stops before the mistake reaches the next machine.
 
-### Restarts
+The idea for this is borrowed from [topf](https://github.com/postfinance/topf).
 
-Talos normally restarts straight into the new kernel, which is called a kexec, and skips the firmware. Some
-hardware doesn't handle this well. If that's the case for yours, set `rebootMode` to `powercycle` to restart
-through the firmware when a machine is reinstalled.
+Changes to the network are a bit special, since a mistake can cut off the machine completely. The machine
+therefore only tries the new network at first. If Thyra can't reach it within a minute, the machine goes back to
+the old one by itself, and the sync stops.
 
 ## Upgrades
 
-New versions of Talos and Kubernetes are rolled out by [tuppr](https://github.com/home-operations/tuppr), and
-not by Thyra. tuppr is a controller that runs in the cluster. It has a `TalosUpgrade` that says which Talos
-version the machines should run, and a `KubernetesUpgrade` that does the same for Kubernetes.
+New versions of Talos and Kubernetes are handled by [tuppr](https://github.com/home-operations/tuppr) instead of
+Thyra. It's a small controller that runs in the cluster and upgrades one machine at a time with health checks of
+its own.
 
-It upgrades one machine at a time with health checks of its own. Kubernetes is upgraded in the order it needs,
-i.e. every API server before any kubelet, the same way as `talosctl upgrade-k8s` does it.
+You can add it by saying yes when `thyra init` asks, or with `--tuppr`. If you use Flux, you'll find the
+manifests in `infrastructure/tuppr/`. Without Flux, Thyra only gives tuppr access to the Talos API, and
+installing it is left as an exercise to the reader.
 
-With `--tuppr`, `thyra init` gives tuppr access to the Talos API. If you also use Flux, it writes the manifests
-to install tuppr. Without Flux you have to install it yourself, so in that case it's off by default.
+The versions are in two resources, a *TalosUpgrade* and a *KubernetesUpgrade*. To upgrade, we change the version
+there, as well as in `cluster.yaml`, and push the change. Flux should then pick it up, and tuppr takes it from
+there.
 
-| File | Contains |
-|---|---|
-| `machineconfig/controlplane/tuppr-talos-api-access.yaml` | access to the Talos API for pods in `system-upgrade` |
-| `clusters/<name>/tuppr.yaml` | two Flux *Kustomizations*, one for tuppr and one for the upgrades |
-| `infrastructure/tuppr/controller/` | the namespace and tuppr's Helm chart |
-| `infrastructure/tuppr/upgrades/` | the `TalosUpgrade` and the `KubernetesUpgrade` |
+The version in `cluster.yaml` is only used for new machines, so changing it doesn't upgrade anything by itself.
+It should still be the same as the one in tuppr though, otherwise your next machine starts out with an old
+version. If you use [Renovate](https://docs.renovatebot.com), it should update both at the same time.
 
-The versions in `cluster.yaml` are what Thyra installs on new machines, so make sure to keep them the same as
-tuppr's. They have the same comments for [Renovate](https://docs.renovatebot.com), so it should update them
-together.
+If you build [your own installer](images.md#your-own-installer), make sure to push the one for the new version
+before tuppr goes looking for it.
 
-The machines you already have keep the version they run. If you change `spec.talos.version`, a sync only updates
-the name of the installer in their configuration. For `spec.kubernetesVersion`, we read the version that each
-machine runs and keep that, so a sync never gets ahead of tuppr, or takes back an upgrade.
+Thyra and tuppr stay out of each other's way. A sync waits for an ongoing upgrade to finish, and never changes
+which version a machine is running.
 
-A sync also stays out of the way of an ongoing upgrade. If tuppr is working on a machine the `tuppr` gate waits
-for it, and if a machine is half way through a Kubernetes upgrade the sync stops.
+Note that tuppr has full access to the Talos API, and so does everyone who can create a pod in the
+`system-upgrade` namespace. Make sure to not use that namespace for anything else.
 
-### Access
+### Upgrading by hand
 
-To do its job tuppr needs `os:admin` access to the Talos API. This means that anyone who can run a pod in
-`system-upgrade` can do anything on every machine, so make sure to keep that namespace to tuppr.
+If you'd rather do without tuppr, you can use `talosctl`. We haven't tested this together with Thyra, but it
+should go something like this.
 
-Thyra only has this access while a command runs on your computer.
+First, change `version` in `cluster.yaml`. If you use your own installer, also run `thyra talos installer`.
+Commit the change, and run `thyra sync` to update the configuration.
 
-### Without tuppr
-
-You can also upgrade by hand with `talosctl`, using the access you get from `thyra talosconfig`. Note that we
-haven't tried this together with Thyra.
-
-We start by setting the new `version` in `cluster.yaml`. If you build your own installer, run
-`thyra talos installer` to create one for that version. Next, commit the change and run `thyra sync`, so that
-the configuration of the machines names the new installer.
-
-We can then upgrade one machine at a time by running
+We then need the name of the installer for each machine, which we can find by running
 
 ```sh
+thyra talos extensions list
+```
+
+With that in hand, we can upgrade the first machine by running
+
+```sh
+export TALOSCONFIG=$PWD/.thyra/talosconfig
 talosctl --nodes <address> upgrade --image <installer>
 ```
 
-where `thyra talos extensions list` shows the installer for each machine. Wait for `thyra status` to say that
-the cluster is healthy before moving on to the next one.
+Wait until `thyra status` says that the cluster is healthy before moving on to the next one.
 
-Kubernetes is upgraded for all the machines at once by running
+Kubernetes is easier, since a single command upgrades all of the machines
 
 ```sh
-talosctl --nodes <address> upgrade-k8s --to <version>
+talosctl --nodes <address of a control plane> upgrade-k8s --to <version>
 ```
 
-against one of the control planes. Lastly, set the same `kubernetesVersion` in `cluster.yaml`.
+Lastly, change `kubernetesVersion` in `cluster.yaml` to match.
 
-### Reinstalls: a new schematic or installer
+## Reinstalling
 
-A [schematic](images.md#where-talos-images-come-from) is the list of system extensions and kernel arguments for
-a machine. If you change it, or the installer in `spec.talos.installer`, the machine has to be installed again.
-tuppr only looks at the version, so this is Thyra's job.
+Talos is immutable, so we can't add a driver to a machine that's already running. The
+[system extensions](images.md#system-extensions) are instead baked into the image that Talos is installed from,
+together with the kernel arguments.
 
-`thyra plan` shows this as a reinstall, and `thyra sync` reinstalls the machines one at a time with the version
-they already run.
-
-Before draining a machine we check that the registry has the installer. After the restart, we check that the
-machine has all of its extensions, and stop if it doesn't.
-
-If a machine runs another version than the one in `cluster.yaml`, the sync stops as well. Let tuppr finish the
-upgrade first, and change the schematic in a commit of its own.
+This means that a machine has to be reinstalled if you change its extensions. `thyra sync` takes care of this,
+and the diagram below shows what happens to each machine
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
@@ -235,30 +225,21 @@ sequenceDiagram
   end
 ```
 
-*A reinstall of one machine. DaemonSet, static, and finished Pods stay on the machine.*
+*Reinstalling a machine with the same version of Talos, but another image.*
 
-The API server might not answer right after the restart, e.g. because it runs on the machine that was just
-reinstalled. We therefore keep trying to put the machine back to work until it does.
+In short, the pods are moved to other machines before Talos is installed again, and the machine is put back to
+work once it's ready.
 
-If the machine comes back with another version, the reinstall didn't work, and Talos has gone back to what it
-ran before. The sync then stops.
+If the image isn't in the registry, Thyra tells you before it touches anything. After the restart, it checks
+that the machine has all the extensions it should, and stops if it doesn't.
 
-## Etcd
-
-`thyra bootstrap` starts etcd on the first control plane in `machines/`, sorted by file name, and the others
-then join it.
-
-Starting etcd twice would give us two clusters. To avoid this we first ask every control plane for its etcd
-members, and leave etcd alone if there are any. If a control plane doesn't answer, it might be running etcd
-already, so then we stop. Talos also refuses to start etcd on a machine that already has data for it.
-
-To save a snapshot of etcd together with the keys, you can use `thyra backup`. Restoring one is explained in
-[Backups](backup.md).
+Don't upgrade Talos and change the extensions in the same commit. Thyra reinstalls a machine with the version
+it's already running, and stops if that's another version than the one in `cluster.yaml`.
 
 ## Rendering
 
-`thyra render` creates the complete configuration for each machine from the documents in `machineconfig/`. It
-starts with the document that Talos generates from the cluster's keys, and merges yours into it in this order
+The configuration of a machine is put together from several files. The diagram below shows the order, where the
+later ones take precedence
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -269,31 +250,48 @@ flowchart LR
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-A class is a folder in `classes/` with documents for one type of machine, see
-[Different machines](machines.md#different-machines). If a `Machine` lists a class that doesn't have a folder
-you get an error, so a typo won't leave a machine without its documents.
-
-You can use variables such as `${TALOS_VERSION}` in the documents. The available ones are `TALOS_VERSION`,
-`SCHEMATIC_ID`, `TALOS_INSTALLER_IMAGE`, `CLUSTER_NAME`, and `TALOS_ARCH`, as well as your own from
-`spec.variables` in `cluster.yaml`. A variable that doesn't exist is an error. Lower-case placeholders like
-`${uuid}` belong to Talos, and are left alone.
-
-To see the configuration of a machine, run
+If you're wondering what a machine ends up with, you can run
 
 ```sh
 thyra render node-1
 ```
 
-which saves it to `.thyra/render/node-1.yaml`. Use `--all` for every machine, or `--out <folder>` to save them
-somewhere else. Note that these files contain the cluster's private keys. We warn you if you pick a folder where
-git would commit them.
+and take a look at `.thyra/render/node-1.yaml`. This is the complete configuration including the cluster's keys,
+so be careful with who you share it with.
 
-You can also check the documents without the real keys by running
+### Variables
+
+The documents can contain variables, which saves you from having to repeat e.g. the version of Talos in several
+places. The following are available
+
+| Variable | Description |
+|---|---|
+| `${CLUSTER_NAME}` | the name of the cluster |
+| `${TALOS_VERSION}` | the version of Talos |
+| `${TALOS_ARCH}` | the architecture |
+| `${TALOS_INSTALLER_IMAGE}` | the image to install from |
+| `${SCHEMATIC_ID}` | the ID of the [schematic](images.md#schematics) |
+
+You can add your own under `spec.variables` in `cluster.yaml`. If you misspell one of them, you'll get an error
+instead of an empty value.
+
+### Checking in CI
+
+A broken document is best discovered before it reaches a machine. We can check all of them in CI by running
 
 ```sh
 thyra render --all --check --throwaway-secrets
 ```
 
-This is a good fit for the CI of your cluster's repository, since it finds a broken document before you try to
-sync it. If you haven't added any machines yet, it checks one made-up machine for each role with all of your
-classes.
+which uses made-up keys, so you don't have to give your CI access to the real ones.
+
+You can also use CI to find out if someone forgot to sync a commit. If you run `thyra plan --detailed-exitcode`
+on a schedule, it exits with 2 if there's something to sync, though this does require the keys to ask the
+machines.
+
+## Scripts
+
+To run a sync from a script, add `--yes` to answer yes in advance.
+
+If you've amended or rebased a commit that was already synced, Thyra can't tell if you meant to undo something.
+On a terminal you'll be asked about it, whereas a script also needs `--rewritten` to go ahead.

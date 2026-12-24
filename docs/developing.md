@@ -1,6 +1,12 @@
 # Working on Thyra
 
-## This repository
+Thyra is written in Go, and is a single program without any services to run. In this article we take a look at
+how to change it, starting with a new module as an example. Next, we'll go through how to test the changes on
+virtual machines, and lastly how to release a new version.
+
+## The repository
+
+You'll find most of the code in the `thyra/` folder
 
 ```
 thyra/                Thyra (Go)
@@ -25,16 +31,27 @@ docs/                 what the README points to
 justfile              working on Thyra: `just thyra install|test|check`, `just lab ...`, `just release`
 ```
 
+The common tasks have a recipe for [just](https://just.systems). To install your own version of Thyra, and to
+run the tests, we can use
+
+```sh
+just thyra install
+just thyra test
+```
+
+If you don't want to install all the tools yourself, there's also a
+[development container](https://containers.dev) with everything you need.
+
 ## Adding a module
 
-A module is something a cluster can have in addition to Talos and Kubernetes. At the moment there are modules
-for Cilium, Flannel, Flux, tuppr, and zot.
+A module is something a cluster can have in addition to Talos and Kubernetes. At the time of writing there are
+modules for Cilium, Flannel, Flux, tuppr, and zot.
 
-Each module is a small Go package with everything we need to know about it, i.e. the question to ask, its flags,
-and the files it adds. The modules are compiled into Thyra, so you can't add one from a cluster's repository.
+Each module is a small Go package with a question to ask, a flag to answer it with, and the files it adds to the
+repository. The modules are compiled into Thyra, so you can't add one from the outside.
 
-As an example, we can create a module for [Argo CD](https://argo-cd.readthedocs.io). We start with a package in
-`thyra/modules/argocd`, and a manifest for the bootstrap to apply
+As an example, we'll create a module for [Argo CD](https://argo-cd.readthedocs.io). We start with a package in
+`thyra/modules/argocd`, and a manifest for Argo CD itself
 
 ```
 modules/argocd/
@@ -77,10 +94,12 @@ func New() *modules.Module {
 
 Lastly, we add `argocd.New()` to `newModules` in `thyra/modules.go`, and that's it!
 
-`thyra init` should now ask if you want Argo CD, or you can answer in advance with `--argocd`. If you say yes,
-`thyra bootstrap` applies the manifest once Kubernetes is up and running.
+`thyra init` should now ask if you want to add Argo CD, or you can answer in advance with `--argocd`. If you say
+yes, `thyra bootstrap` applies the manifest once Kubernetes is up and running.
 
-The top folder in `files/` decides where a file ends up
+### Files
+
+The first folder in `files/` decides where a file ends up
 
 | Folder | Goes to |
 |---|---|
@@ -89,11 +108,13 @@ The top folder in `files/` decides where a file ends up
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
 | `infrastructure/` | `infrastructure/<module>/`, for a Kustomization in `flux/` to apply |
 
-Files ending in `.tmpl` are templates, though with `[[ ]]` instead of the usual curly braces. Here you can use
-the settings of the cluster, e.g. `[[ .Name ]]`, as well as the module's own `Data`, e.g.
-`[[ .Module.Version ]]`.
+Files ending in `.tmpl` are [templates](https://pkg.go.dev/text/template), though with `[[ ]]` instead of the
+usual curly braces, since Helm and friends already use those. You can use the settings of the cluster, e.g.
+`[[ .Name ]]`, as well as what the module has in `Data`, e.g. `[[ .Module.Version ]]`.
 
-This is enough for most modules. For those that need more, you can also set the following fields
+### More advanced modules
+
+A question and a few files are enough for most modules. If yours needs more, you can also set these fields
 
 | Field | Used for |
 |---|---|
@@ -105,68 +126,69 @@ This is enough for most modules. For those that need more, you can also set the 
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
 
-If a sync has to wait for the module, you can add a health gate for it with `gates.Always`. Take a look at the
-tuppr module for an example.
+If a sync has to wait for the module, you can add a health check for it with `gates.Always`. The tuppr module is
+a good example of this.
 
-To check your new module you can run the tests. `TestModules` checks that all the modules have what they need,
-and `TestModulesRender` checks that Talos accepts the configuration with all of them turned on.
+### Testing
 
-You can also add a distribution to the list in `thyra/distro`.
-
-## Releasing Thyra
-
-We can release a new version by running
-
-```sh
-just release 0.2.0
-```
-
-on an up-to-date `main` branch. This collects the commits since the last release, and groups them into breaking
-changes, features, fixes, and the rest. You can then edit the release notes, before they're saved in a tag
-signed with your git key. Lastly, you're asked if you want to push `main` and the tag.
-
-CI then runs the tests, builds the binaries for Linux and macOS (both amd64 and arm64), and creates the release
-on GitHub. A version with a suffix, e.g. `0.2.0-rc.1`, becomes a pre-release.
-
-The tag is named `thyra/v0.2.0`, since that's what Go expects when the module is in the folder `thyra/`. The
-build gets its version from the tag, so there's no version number to update in the code.
+Two of the tests check all the modules, so your new one is included automatically. `TestModules` checks that
+nothing is missing, and `TestModulesRender` checks that Talos accepts the configuration when all of them are
+turned on.
 
 ## Test lab
 
-The test lab runs Thyra against real Talos machines, though virtual ones. We can start it, try it out, and
-remove it again by running
+The tests only get you so far, and at some point you want to see if Thyra can install an actual machine. The
+test lab uses virtual machines for this, so you don't have to run back and forth with a USB stick.
+
+We can create a cluster on three virtual machines by running
 
 ```sh
-just lab up        # a cluster on three virtual machines
-just lab status    # the machines, and how the cluster is doing
-just lab e2e       # a new setting, another schematic, and a reset
+just lab up
+```
+
+which runs `thyra init` and `thyra bootstrap` in `build/lab/cluster` for you. Once it's done, take a look at how
+the cluster is doing with
+
+```sh
+just lab status
+```
+
+You now have a cluster to play around with. If you'd rather have it tested for you, run
+
+```sh
+just lab e2e
+```
+
+which first changes a setting, and checks that it ends up on every machine. It then reinstalls the machines with
+another kernel argument, before it resets the last one.
+
+When you're done, get rid of it all by running
+
+```sh
 just lab destroy
 ```
 
-`just lab up` runs `thyra init` and `thyra bootstrap` in `build/lab/cluster`, and starts the virtual machines from
-the ISO that bootstrap builds. You then have a cluster to try your changes on.
+The idea is borrowed from the test environments of [Dataverket](https://github.com/dataverket-org), who call it
+a "single-host virtualisation lab".
 
-`just lab e2e` first changes a setting, and checks that it does nothing before it's committed and that every machine
-has it after `thyra sync`. Next, it adds a kernel argument, which reinstalls the machines one at a time. Lastly, it
-resets the last machine, which leaves the lab with one control plane less.
+### Prerequisites
 
-The idea is borrowed from [Dataverket](https://github.com/dataverket-org)'s test environments, where this is
-called a "single-host virtualisation lab" (their ADR 003), and from their workshop akkurat-nok-nett.
-
-### What you need
-
-The machines have the same architecture as your computer, so nothing is emulated
+The virtual machines have the same architecture as your computer, since emulating another one is painfully slow
 
 | Computer | Machines | Needs |
 |---|---|---|
 | Mac with Apple silicon | arm64 | `brew install qemu siderolabs/tap/talosctl just yq go`, and podman or docker |
 | Linux on x86_64 | amd64 | `/dev/kvm`, QEMU, talosctl, just, yq, go, podman or docker, and sudo without a password |
 
-Both need `sudo` to create the network. If you have a Mac and would like to test on amd64, you can set
-`LAB_HOST` to a Linux machine that you can reach with SSH. The checkout is then copied there, except for
-`.thyra/` and `build/`, and the lab runs on that machine instead.
+Both also need `sudo` to create the network.
 
-You can change the lab with these environment variables
+If you have a Mac, but would like to test on amd64, you can set `LAB_HOST` to a Linux machine that you can reach
+with SSH. The lab then copies the checkout there, except for the `.thyra/` folder, and runs on that machine
+instead.
+
+### Settings
+
+You can change the lab by setting these environment variables
 
 | Variable | Default | Used for |
 |---|---|---|
@@ -176,35 +198,34 @@ You can change the lab with these environment variables
 | `LAB_THYRA_PORT` | `18080` | the port for Thyra |
 | `LAB_CIDR`, `LAB_GATEWAY` | `10.5.0.0/24`, `10.5.0.1` | the network |
 
-### The walkthrough
+## The walkthrough
 
-The walkthrough sets up a cluster in the same way as a new user would, i.e. by running `thyra init` and
-`thyra bootstrap` and answering the questions. You can run it with
+The walkthrough does what a new user would do. It runs `thyra init` and `thyra bootstrap`, answers the
+questions, and then tries most of what's described in this documentation. You can start it by running
 
 ```sh
 just lab walkthrough
-just lab walkthrough destroy
 ```
 
-It uses three virtual machines with Secure Boot, a TPM, two network cards, and extra disks. We first set up a
-cluster with two of them, before we go through most of what you can do with a running cluster
+Expect it to take the better part of an hour. It uses three virtual machines with Secure Boot, a TPM, two
+network cards, and a few extra disks.
 
-- adding the third machine with `thyra node add`, and checking that the other two are left alone.
-- changing a setting with `thyra sync`, and adding a volume that pods can use.
-- making a mistake in the network of a machine, and checking that it goes back by itself.
-- adding a VLAN, bridges for virtual machines, and a shared address for the Kubernetes API. A *Pod* takes the
-  place of a virtual machine, and joins the networks with Multus.
-- reinstalling all the machines with another signed installer, and one of them with a system extension of its
-  own.
-- reinstalling the third machine with `thyra node replace`, before removing it with `thyra node remove`.
-- writing a boot medium in place.
-- starting a machine with an old installation on another disk, and checking that Thyra tells us about it.
-- wiping everything, and restoring the cluster from a backup in a new clone of the repository.
+We start with two of the machines, and then go through
 
-You need Linux on amd64 with KVM, QEMU with OVMF, `swtpm`, `tcpdump`, `talosctl`, `crane`, `kubectl`, and a container
-engine that can run privileged containers.
+- adding the third machine, and checking that the others are left alone.
+- changing a setting, and adding a volume.
+- making a mistake in the network, and checking that the machine recovers.
+- adding a VLAN, bridges for virtual machines, and a shared address for the Kubernetes API.
+- reinstalling the machines with another signed installer, and one of them with its own system extension.
+- replacing a machine, and then removing it.
+- writing a boot medium from inside the cluster.
+- starting a machine that already has Talos on another disk.
+- wiping everything, and restoring the cluster from a backup.
 
-CI runs it in two versions, so that we test different choices
+This only works on Linux on amd64 with KVM. You also need QEMU with OVMF, `swtpm`, `tcpdump`, `talosctl`,
+`crane`, `kubectl`, and a container engine that can run privileged containers.
+
+There are two versions of the walkthrough, so that we get to test different choices
 
 | | Talos Linux | HeimdallOS |
 |---|---|---|
@@ -213,8 +234,28 @@ CI runs it in two versions, so that we test different choices
 | Addresses | DHCP | static |
 | Partitions and networks | from the start | added to the running cluster |
 
-You can pick the other one with `WALK_DISTRIBUTION=heimdallos`, and leave out Secure Boot with
-`WALK_SECUREBOOT=false`. The rest of the settings are explained at the top of `hack/lab/walkthrough.sh`.
+The first one is the default, and you can pick the other one with `WALK_DISTRIBUTION=heimdallos`. The other
+settings are explained at the top of `hack/lab/walkthrough.sh`.
 
-The unit tests, the lab, and the walkthrough run on pull requests and pushes to `main` that change the code they
-test. The last two also run every night.
+If all of this sounds like a lot of work, you can also leave it to CI. It runs the tests, the lab, and both
+walkthroughs on changes to `main` and on pull requests, as long as the code they test has changed. The lab and
+the walkthroughs also run every night.
+
+## Releasing Thyra
+
+With everything tested, we can release a new version by running
+
+```sh
+just release 0.2.0
+```
+
+on an up-to-date `main` branch.
+
+This collects the commits since the last release, and lets you edit them into something readable. The result is
+saved in a tag signed with your git key, and you're asked if you want to push it.
+
+CI then builds Thyra for Linux and macOS, and creates the release on GitHub. If the version has a suffix, e.g.
+`0.2.0-rc.1`, it's marked as a pre-release.
+
+The tag is called `thyra/v0.2.0`, since that's what Go expects when the module is in a folder called `thyra/`.
+The version number is taken from the tag, so there's nothing to update in the code.

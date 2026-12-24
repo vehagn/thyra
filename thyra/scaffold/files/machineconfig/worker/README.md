@@ -1,3 +1,3 @@
-# machineconfig/worker
+# Workers
 
-Talos documents for the workers.
+The files in this folder are Talos documents that only apply to the workers.

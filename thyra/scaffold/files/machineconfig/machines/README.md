@@ -1,7 +1,7 @@
-# machines
+# Machines
 
-Each machine has a file here, named after its hostname. It contains everything about that machine, including the
-Talos documents that only this one gets
+Each machine has its own file in this folder, named after its hostname. It says what kind of machine it is, how
+to recognise it, and what sets it apart from the others
 
 ```yaml
 apiVersion: thyroros.dev/v1alpha1
@@ -24,13 +24,23 @@ spec:
         match: mac(link.permanent_addr) == "02:00:00:00:00:01"
 ```
 
-`thyra bootstrap` and `thyra node add` create these files for you, and you can add `patches` by hand. To take
-out a machine, run `thyra node remove <name>` instead of deleting its file, since the machine should also be
-drained and wiped.
+You don't have to write these yourself, since `thyra bootstrap` and `thyra node add` create them for you. To
+change something for only one machine, add it to `patches`.
 
-The configuration of a machine is made from the documents in `common/`, then its role, then its classes, and
-lastly its own `patches`. You can see the result by running `thyra render <name>`, which saves it in
-`.thyra/render/`. Note that it contains the cluster's keys.
+If you want to get rid of a machine, run `thyra node remove <name>` instead of just deleting its file. This also
+drains the machine and wipes it.
 
-Nothing in this folder is secret. The token itself is only on the boot medium, and in `.thyra/` on your
-computer.
+## The finished configuration
+
+Thyra puts together the configuration of a machine from the documents in `common/`, the folder for its role, any
+`classes` it has, and lastly its own `patches`. You can take a look at the result by running
+
+```sh
+thyra render <name>
+```
+
+which saves it in `.thyra/render/`. Note that it contains the keys to the cluster, so don't share it with
+anyone.
+
+The files in this folder don't contain anything secret. The token itself is only on the boot medium, and in
+`.thyra/` on your computer.

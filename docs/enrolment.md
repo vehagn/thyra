@@ -1,24 +1,25 @@
-# How a machine gets its config
+# How a machine joins the cluster
 
-## Enrolment
+A new machine knows nothing about the cluster it's about to join, and we don't want to hand out the keys to just
+anyone who asks. In this article we take a look at how Thyra solves this.
 
-A new machine starts from a boot medium with an ISO that we've built for it, e.g. on a USB stick, an SD card, or
-an eMMC. The ISO tells Talos to fetch its configuration from Thyra by using a kernel argument
+You don't need to know any of this to use Thyra, since `thyra bootstrap` and `thyra node add` take care of it
+for you. It might come in handy if something doesn't work though, or if you're just curious. We'll follow a
+machine from when it's turned on until Talos is installed, before we dig into the boot medium it starts from.
+
+## Asking for a configuration
+
+Talos can fetch its configuration from a URL given as a kernel argument. Thyra builds a boot ISO for each
+machine with an argument similar to
 
 ```
-talos.config=https://thyra.example.com:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<per-node token>
+talos.config=https://192.0.2.5:8443/v1/config?uuid=${uuid}&serial=${serial}&mac=${mac}&token=<token>
 ```
 
-where the token is only known to that machine. Talos fills in the rest itself. The serial number and MAC address
-are only there so that you can compare them with the machine in front of you.
+When the machine starts from this ISO, Talos fills in the variables and asks Thyra for a configuration.
 
-If a machine doesn't have a serial number, which is the case for most virtual machines, Talos waits 90 seconds
-for one each time it asks. You can avoid this by setting `spec.enrolment.serial` to `false` in `cluster.yaml`
-before the ISOs are built.
-
-The ISO also has the argument `talos.events.sink=thyra.example.com:8443`, which makes Talos report what it does
-during boot. A machine that already has Talos on a disk stops before it asks for anything, and this is how
-`thyra bootstrap` can tell you about it.
+The token is what matters here. It's different for each machine, and only a hash of it is stored in git. The
+serial number and MAC address are only there to help you recognise the machine.
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
@@ -43,87 +44,95 @@ sequenceDiagram
   end
 ```
 
-*How a new machine gets into the cluster, while `thyra bootstrap` or `thyra node add` runs.*
+*How a new machine gets into the cluster.*
 
-Thyra only answers the machines that the command is waiting for. Any other machine that asks doesn't get anything.
-To reinstall one that's already in the cluster, you can use `thyra node replace`.
+Thyra only answers while `thyra bootstrap` or `thyra node add` is running, and only the machines that the
+command is waiting for. All others are turned away.
 
-### While a machine waits
+A machine that isn't answered keeps asking, though it waits longer and longer between each try. After three
+hours it gives up altogether. If you've left a machine on over lunch and nothing seems to happen, the quickest
+fix is to restart it.
 
-Talos waits longer and longer between each time it asks. It starts with a second, and after a while there's more
-than an hour between each try. It gives up after three hours, and has to be restarted to begin again.
+### Two configurations
 
-The Talos API stays closed in the meantime, so nobody else on the network can give the machine a configuration.
+We'd like to know what disks and network ports a machine has before we decide what to do with them.
+Unfortunately, Talos doesn't let us ask until it has a configuration, and once it has one it starts installing
+itself right away.
 
-Note that this is based on the source code of Talos 1.14.7, and may be different in other versions.
+To get around this, Thyra gives the machine two configurations. The first one has a disk selector that doesn't
+match any disk, so Talos has nowhere to install itself. It opens its API though, which is all we need to read
+the hardware. This configuration has its own temporary keys, and nothing that belongs to the cluster.
 
-## Before a machine installs
+Once you've answered all the questions, Thyra sends the second configuration through the same API. This is the
+real one, and the machine now installs Talos and restarts.
 
-Talos doesn't open its API before it has a configuration, and when it gets one it installs right away on the
-first disk that matches. This means that we can't look at the hardware first. To get around this,
-`thyra bootstrap` gives each new machine two configurations.
+If the machine should have e.g. a static address or a VLAN, it tries that out before the installation. If you've
+made a mistake, you'll therefore find out while the disks are still untouched.
 
-The first one is only for waiting. It uses DHCP on every port, has temporary keys made for this machine alone,
-and a disk selector that doesn't match anything. Talos then leaves the disks alone, but opens its API. None of
-the cluster's keys are included.
+If you stop the bootstrap at this point, the machines just keep waiting. Run the same command again to pick up
+where you left off.
 
-We can then read the hardware and settle everything that depends on it. If the machine should have another
-network than plain DHCP, it tries that next, so that you'll find any mistakes while the disks are still
-untouched.
+### Without a serial number
 
-The second one is the real configuration. We send it through the same API, and the machine installs.
-
-Until then, the machine's details and its temporary keys are saved in `.thyra/waiting/<name>/`, so you can
-continue if bootstrap is interrupted. If you restart the machine it asks again, and gets the configuration it
-should have at that point.
-
-`thyra node add` and `thyra node replace` work in the same way.
+Most virtual machines don't have a serial number, which Talos spends 90 seconds looking for each time it asks.
+You can skip this by setting `spec.enrolment.serial` to `false` in `cluster.yaml` before the ISOs are built.
 
 ## The boot medium
 
-`thyra bootstrap` and `thyra node add` build the ISOs for you. You can also build one yourself, and write it to
-a disk by running
+The ISOs are built during the bootstrap, but we can also build one and write it to e.g. a USB stick or an SD
+card by running
 
 ```sh
 thyra node iso node-1
 thyra node flash node-1
 ```
 
-which saves it in `.thyra/iso/`, before listing the external disks to pick from. If you already know which one
-it is, you can add its name, e.g. `thyra node flash node-1 disk4`.
+which lists the disks you can choose from.
 
-The ISO is built on your computer with the Talos imager instead of by the Image Factory, so nobody else gets to
-see the token. It has the same system extensions and kernel arguments as the schematic in `cluster.yaml`. If you
-use a private CA, its [certificate](security.md#certificates-a-private-ca) is also included.
+The ISO is built on your own computer instead of by the Image Factory, so that nobody else gets to see the
+token. It has the same [system extensions](images.md#system-extensions) as the machine is going to have, since
+it might need one of them to use the network.
+
+### Choosing the disk
+
+Writing an ISO to the wrong disk is a great way to ruin your day. `thyra node flash` therefore refuses to write
+to internal disks, the disk your computer runs from, and disks larger than 256 GB. It also asks you to type the
+name of the disk before it does anything, and checks the result afterwards.
+
+If you know what you're doing, you can allow internal disks with `FLASH_ALLOW_INTERNAL=true`, or a larger size
+with e.g. `FLASH_MAX_GB=512`.
 
 ### When to build a new one
 
-The ISO is only used until the machine is installed. What ends up on the disk is the installer from the
-configuration, and later upgrades don't use the boot medium either. You therefore only need a new ISO if
+The boot medium isn't used once Talos is installed, so an old one is usually fine. You only need a new one if
 
-- you've moved to a new minor version of Talos, since an old one may not understand the new configuration.
-- the token of the machine, or the address of Thyra, has changed.
-- it lacks a driver that the machine needs to reach Thyra, usually for the network card.
+- you've upgraded to a new minor version of Talos.
+- the address of Thyra has changed.
+- the machine has a new token.
+- it needs another driver to reach the network.
 
-### Writing the disk
+### Without taking it out
 
-`thyra node flash` works on both macOS and Linux. On macOS disks have names like `disk4`, and on Linux
-`/dev/sdb`, though the names in `/dev/disk/by-id/` are safer.
+Some machines have a boot medium that's hard to get to, e.g. an eMMC soldered to the board. If the machine is
+already part of the cluster, we can write a new ISO to it from the inside by running
 
-To avoid wiping the wrong disk it refuses internal disks, the disk your computer runs from, and disks larger
-than 256 GB. On Linux it also refuses a disk with something mounted, whereas macOS mounts everything you plug
-in, so there we unmount it first. You then have to type the name of the disk to confirm, and we compare the disk
-to the ISO afterwards.
+```sh
+thyra node flash node-1 --in-place
+```
 
-If you know what you're doing, you can set `FLASH_ALLOW_INTERNAL=true` for an internal disk, or `FLASH_MAX_GB`
-for a larger one.
+Thyra looks for the disk that already has a boot ISO on it. If it can't find one, or finds several, you can
+point it out with e.g. `--disk mmcblk0`.
 
-Writing to a disk needs root access, so you're asked for your password by `sudo`.
+The writing is done by a privileged *Pod* in the `kube-system` namespace, which is removed again afterwards. It
+refuses to touch a disk that Talos is using, or one that contains something else.
 
-### Other operating systems
+The machine carries on as before, and only uses the new ISO the next time it can't start from its own disk, e.g.
+when you [replace it](machines.md#replacing-a-machine).
 
-In a checkout of this repository you can write other images in the same way, e.g. a Debian installer for a
-machine outside the cluster
+### Other images
+
+If you've cloned [Thyra's repository](https://github.com/vehagn/thyra), you can use the same code to write other
+images, e.g. Debian for a machine outside the cluster
 
 ```sh
 just flash-image \
@@ -131,63 +140,28 @@ just flash-image \
   https://cdimage.debian.org/debian-cd/current/amd64/iso-cd/SHA512SUMS
 ```
 
-The image can be a file or a URL, and may be compressed with xz, gzip, zstd, or bzip2. The last argument is an
-optional checksum. This is either a SHA-256 or SHA-512 hash, or a `SHA256SUMS` or `SHA512SUMS` file that lists
-the image.
-
-Downloads are kept in `build/images/`, which you can change with `FLASH_CACHE`. Disks for virtual machines, e.g.
-`.qcow2`, and archives have to be converted or unpacked first.
-
-## Rewriting a boot medium in place
-
-A boot medium that's built into the machine, e.g. an eMMC, can be awkward to take out. Once the machine is part
-of the cluster, we can write a new ISO to it from there by running
-
-```sh
-thyra node flash node-1 --in-place
-```
-
-This finds the disk that already contains a boot ISO. If there isn't one, or if there are several, you can name
-the disk with e.g. `--disk mmcblk0`.
-
-We first build a new ISO if the old one is outdated. Next, we ask the machine about its disks, and refuse to
-write to any disk that's in use by Talos, contains something other than an ISO, is read-only, or is too small.
-An empty disk is only used if you name it.
-
-After you've typed the name of the disk to confirm, we start a *Pod* on that machine in `kube-system` to do the
-writing. It's privileged, and can see the host's processes and `/dev`, though it doesn't get a service account
-token. It checks once more that it's the right disk and that it isn't mounted, before it writes the ISO and
-compares the result. Lastly, the pod is removed, even if something went wrong.
-
-The ISO is sent directly to the pod through the Kubernetes API, so the token isn't stored anywhere else in the
-cluster.
-
-The machine keeps running from its own disk while this happens. The new ISO is used the next time it can't start
-from that, e.g. during `thyra node replace`. In a script you can confirm with `--confirm <disk>`.
-
-If the machine isn't part of the cluster yet, you have to write the medium on your computer, or start the
-machine from a USB stick instead.
+where the last argument is an optional checksum. The image can be a local file as well, and may be compressed.
 
 ## Reaching Thyra
 
-`thyra bootstrap`, `thyra node add`, and `thyra node replace` listen for the machines for as long as they run. The
-machines reach your computer at `spec.thyra.url` in `.thyra/context.yaml`, so make sure that this address stays the
-same.
+The machines find your computer at the address in `spec.thyra.url` in `.thyra/context.yaml`, which is also
+what's written on the boot ISOs. Make sure that your computer keeps this address until you're done installing.
 
-Note that Thyra can't see the real address of a machine if there's a proxy or Network Address Translation (NAT)
-between them.
+If you have a firewall, it also has to let the machines in on that port, which is 8443 by default.
 
-## Access for kubectl and talosctl
+## Access to the cluster
 
-You can create credentials for `kubectl` and `talosctl` by running
+Once the cluster is up and running, we can create credentials for `kubectl` and `talosctl` by running
 
 ```sh
 thyra kubeconfig
 thyra talosconfig
 ```
 
-which saves them in `.thyra/`. They can't be revoked, so they only last for 12 hours. You can ask for up to a
-week with `--ttl`.
+which saves them in `.thyra/`.
 
-Thyra doesn't use these files itself, and it also ignores your `KUBECONFIG`, since that may be for another
-cluster. Each command instead creates its own credentials, and keeps them in memory.
+There's no way to revoke these, so they only last for 12 hours. If you're tired of creating new ones, you can
+ask for up to a week with `--ttl 168h`.
+
+Thyra doesn't use these files itself. Each command instead creates its own credentials, and forgets them when
+it's done.

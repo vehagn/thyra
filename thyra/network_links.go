@@ -328,7 +328,7 @@ func (w *waitingMachine) moveLan(docs linkDocs, main string) error {
 		case !moves:
 			rest = append(rest, p)
 		case !isPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.address.String():
-			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks-vlans-bridges-for-vms-and-subnets)", w.name(), d.Kind, d.Name)
+			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks)", w.name(), d.Kind, d.Name)
 		}
 	}
 

@@ -1,21 +1,22 @@
 # Decision trees for thyra init and thyra bootstrap
 
-`thyra init` sets up the repository for a new cluster, and `thyra bootstrap` turns it into a running one.
-Here we'll go through what they ask and what they do, first as an overview and then stage by stage.
+Setting up a cluster with Thyra takes two commands. `thyra init` creates the repository, and `thyra bootstrap`
+turns it into a running cluster. They ask quite a few questions along the way, though which ones depends on what
+you've answered so far and what hardware you have.
 
-If you're only looking for how to run them, you can skip this and take a look at
-[Starting a cluster](bootstrap.md) instead.
+In this article we map out all of it. We start with an overview, before we dig into each of the twelve stages.
+If you'd rather just get your hands dirty, head over to [Starting a cluster](bootstrap.md) instead.
 
 ## Overview
 
-We start by preparing the [repository](#1-repository) and looking for an
-[existing cluster](#2-existing-cluster), before we ask for the [settings](#3-settings) and write the
-[files and keys](#4-files-and-keys). That's all `thyra init` does.
+The first four stages belong to `thyra init`. It makes sure that there's a [repository](#1-repository), looks
+for an [existing cluster](#2-existing-cluster) in it, asks for the [settings](#3-settings), and writes the
+[files and keys](#4-files-and-keys).
 
-Next, `thyra bootstrap` asks for the number of [machines](#5-machines), and waits while you
-[boot them](#7-booting-the-machines). With the machines up, we go through the [disks](#8-disks) and
-[network ports](#9-network-ports) of each one. After a few [final questions](#10-final-questions) we
-[install Talos](#11-installing-talos), and lastly [start Kubernetes](#12-starting-kubernetes).
+The rest belong to `thyra bootstrap`. Here we decide on the number of [machines](#5-machines) and
+[boot them](#7-booting-the-machines), before we go through the [disks](#8-disks) and
+[network ports](#9-network-ports) of each one. After some [final questions](#10-final-questions), Thyra
+[installs Talos](#11-installing-talos) and [starts Kubernetes](#12-starting-kubernetes).
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -45,31 +46,35 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-The green boxes are questions for you. In the overview they mark the stages where you should expect some
-when setting up a new cluster. The dark boxes show where a stage starts and which one comes next.
+*The twelve stages. Green boxes are where you should expect questions.*
 
-In the stages below, the hexagons are checks that Thyra does by itself, and the red boxes are where it
-stops.
+The dark boxes show where a stage starts, and which one comes next. In the stages below you'll also find
+hexagons, which are checks that Thyra does by itself, and red boxes, which are where it stops.
 
-Note that none of the cluster's files are written until you've confirmed the settings in stage 3, and that
-no disks are touched until you've confirmed the wipe in stage 10.
+Two of the stages are worth remembering. Nothing about the cluster is written to your computer before you've
+confirmed the settings in stage 3, and no disks are touched before you've confirmed the wipe in stage 10. Until
+then you can press Ctrl-C at any question without breaking anything.
 
 ### Answering in advance
 
-Most of the questions have a flag, e.g. `--name` or `--secure-boot`, and many of them can also be set with an
-environment variable. You can list them all by running `thyra init --help`.
+Most of the questions have a flag, e.g. `--name` or `--secure-boot`. To see all of them, run
 
-With `--yes`, or without a terminal, we don't ask anything and use the defaults instead. The exception is
-the disks, which we never guess. If the disk selector doesn't match exactly one disk, `--yes` stops with an
-error, and without a terminal you need `--yes` to wipe anything at all.
+```sh
+thyra init --help
+```
 
-You can press Ctrl-C at any question to stop. If a slow step doesn't stop right away, press it once more.
+You can also skip the questions by adding `--yes`, which picks the default for everything you haven't given a
+flag for.
+
+The exception is the disks, since guessing wrong there can be rather unfortunate. If it isn't clear which disk
+to install on, `--yes` stops with an error instead of picking one.
 
 ## thyra init
 
 ### 1. Repository
 
-A cluster lives in a git repository, so we first make sure that there is one.
+A cluster lives in a git repository, so we first need one of those. If you're not already in one, Thyra creates
+it for you.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -88,8 +93,7 @@ flowchart TD
 
 ### 2. Existing cluster
 
-If the repository already has a cluster, we show its settings and ask if you want to keep them, which is
-the default.
+If there's already a cluster in the repository, Thyra shows you its settings and asks if you want to keep them.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -118,25 +122,24 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-If you keep the settings, flags like `--name` and `--zot` have no effect, and you'll get a warning about it.
-To change a setting, edit its file instead.
+If you keep the settings, there's nothing more to ask, and we skip ahead to [stage 4](#4-files-and-keys). Flags
+like `--name` don't have any effect then. To change a setting you have to edit the file instead.
 
-If you start over, the default is to keep the keys. With new ones you can no longer reach a cluster that's
-still running, and you have to make new boot media. If you use Secure Boot, you also have to enrol the new keys
-in the firmware.
+If you start over, the old files are moved to a folder called `.thyra.reset-<time>/`, so you can still get them
+back. You're also asked if you want to keep the keys, which is usually what you want. With new keys you can't
+reach the machines that are still running, and you have to create new boot media for all of them.
 
-Starting over doesn't delete anything. We stop zot, and move the old files to a folder named
-`.thyra.reset-<time>/`. It doesn't wipe any machines either, so you should do that first with
-`thyra node reset`, while Thyra still knows about them. You can also start over by running
-`thyra reset --scaffold`.
+Note that starting over doesn't wipe any machines. If you want to do that as well, run `thyra node reset` first,
+while Thyra still knows about them.
 
-The keys aren't in git, so a fresh clone doesn't have them. We can generate new ones, though they won't work
-with the machines you already have. You should therefore copy `.thyra/` from the other computer, or restore it
-from a [backup](backup.md).
+The keys aren't in git, so they're missing if you've just cloned the repository on another computer. Don't
+create new ones in this case. Copy the `.thyra/` folder from the old computer instead, or restore it from a
+[backup](backup.md).
 
 ### 3. Settings
 
-These are the questions for a new cluster. The defaults are listed in the table below.
+Next up are the settings for a new cluster. The defaults are in the table below, and pressing Enter all the way
+through gives you a cluster that should work fine for most.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -162,7 +165,7 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-With `--advanced` you get a few more questions, which are marked in the second column.
+You can add `--advanced` to get even more questions, which are marked in the second column.
 
 | Question | `--advanced` | Default |
 | --- | --- | --- |
@@ -183,7 +186,7 @@ With `--advanced` you get a few more questions, which are marked in the second c
 | Key type of the private CA | yes | `ecdsa-p384` |
 | **Images** | | |
 | Registry cache, either here, elsewhere, or none | | here with Secure Boot or HeimdallOS, otherwise none |
-| Repository for our own installer | with a registry cache | in the registry cache |
+| Repository for your own installer | with a registry cache | in the registry cache |
 | **Machines** | | |
 | Install disk, either picked during the bootstrap or by a disk selector | yes | picked during the bootstrap |
 | Ordinary pods on control planes | yes | yes |
@@ -192,20 +195,19 @@ With `--advanced` you get a few more questions, which are marked in the second c
 | URL that Flux can pull from, if the repository has no remote | | |
 | tuppr for upgrades | | yes with Flux, otherwise no |
 
-We need our own installer for Secure Boot and for HeimdallOS, since the
-[Image Factory](https://factory.talos.dev) can't sign with your keys, and only has Talos Linux. The registry
-cache, [zot](https://zotregistry.dev), is a convenient place to keep it. Without one, we have to ask for a
-repository in another registry.
+Some of the questions depend on each other. If you've picked HeimdallOS or Secure Boot we have to
+[build our own installer](images.md#your-own-installer), and it has to be kept somewhere. The registry cache is
+a convenient place for it, though if you don't want one, you're asked for a repository in another registry.
 
-[tuppr](https://github.com/home-operations/tuppr) gets full access to the Talos API. It's installed by Flux, so
-without Flux you have to install it yourself.
+[tuppr](https://github.com/home-operations/tuppr) needs full access to the Talos API to do its job, and it's
+installed by Flux. It's therefore only suggested if you've also added Flux.
 
-Lastly, we list all the settings and ask if you want to use them. If you spot a mistake, answer `n` to go
-through the questions again with your previous answers as defaults.
+Lastly, Thyra lists all the settings and asks if you want to use them. If you've made a mistake, answer `n` to
+go through the questions again with your previous answers as the defaults.
 
 ### 4. Files and keys
 
-With the settings confirmed, we can write them to disk.
+With the settings confirmed, Thyra can write them to disk.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -225,23 +227,25 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-The cluster's configuration goes in `machineconfig/`. Some modules add more, e.g. Cilium and Flux, which put
-files in `bootstrap/`.
+The configuration of the machines goes in `machineconfig/`, whereas what's needed to get Kubernetes going, e.g.
+Cilium and Flux, goes in `bootstrap/`.
 
-Everything secret goes in `.thyra/`, which git ignores. This includes the Talos secrets, Thyra's private CA,
-and the Secure Boot keys. Keys that are already there are left alone.
+Everything secret goes in `.thyra/`, which git ignores. Keys that are already there are left alone.
 
-If the installer is in a private registry, the machines need a login to pull it. Make sure to use a token with
-read-only access, since it ends up on every machine.
+If the installer is in a private registry, the machines need a login for it. Make sure to use one that can only
+read, since it ends up on every machine.
 
-The questions about networks and partitions depend on the hardware. If you answer yes to them here, you'll get
-the rest during the bootstrap.
+You might notice that the questions about networks and partitions are a bit vague here. That's because we don't
+know anything about the hardware yet, so the rest of them have to wait until the machines are up.
 
 ## thyra bootstrap
 
 ### 5. Machines
 
-We start by making sure that the settings are in place, before we ask for the number of machines.
+`thyra bootstrap` first goes through the four stages above, so you can start here if you're in a hurry. If
+everything is already in place, this only takes a moment.
+
+Next, we decide how many machines there should be.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -268,21 +272,20 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-You can answer with a number or with a list of names. The default is one machine. If the cluster already has
-machines, we ask for how many more there are, and the default is none.
+You can answer with a number, or with a list of names if you've already come up with some. If the cluster
+already has machines, the question is how many *more* there are.
 
-A cluster with three or more machines gets three control planes by default, and a smaller one gets a single
-control plane. The number has to be odd, since etcd needs a majority to work. We don't ask if there's only one
-machine, or if you already have three control planes. In the latter case the new machines become workers.
+With three or more machines, the default is to have three control planes. With fewer you get only one. The
+number has to be odd because etcd needs a majority of them to agree, so two control planes are actually worse
+than one.
 
-If an installed machine doesn't answer, it might just be turned off, so the default is that it wasn't wiped.
-If it was, we install it again with the settings in its file. When restoring from a backup with
-`--restore-etcd` we expect the machines to be wiped, so there the default is yes.
+If one of the machines you already have doesn't answer, Thyra asks if it was wiped. The default is no, since it
+might just be turned off. If you answer yes, it's installed again with the settings it had.
 
 ### 6. Networks in a running cluster
 
-If you want VLANs, bridges for virtual machines, or a storage network in a cluster that's already running, you
-can add them with `--advanced`. A new cluster gets the same questions in [stage 9](#9-network-ports).
+This stage only appears if you use `--advanced` in a cluster that's already running, e.g. to add a VLAN. In a
+new cluster, you get the same questions in [stage 9](#9-network-ports).
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -302,15 +305,16 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-Some choices can't be changed in a running cluster, so we don't ask about them. This applies to the subnets for
-pods and services, and to the network that Kubernetes and etcd use.
+Some things can't be changed in a running cluster, so there are no questions about those. This includes the
+subnets for pods and services, as well as the network that Kubernetes and etcd use.
 
-The machines don't change until you run `thyra sync`. We list the remaining steps at the end, and they're
-explained in [Networks and disks](networks-and-disks.md).
+Nothing happens to the machines yet. Thyra lists the steps that remain, and you can read more about them in
+[Networks and disks](networks-and-disks.md#existing-clusters).
 
 ### 7. Booting the machines
 
-Before we boot anything, we commit the configuration and build the boot media.
+It's time to turn on the machines. Before that, Thyra commits the configuration and builds a boot ISO for each
+of them.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -332,24 +336,22 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-You can press Enter to use the suggested commit message, type your own, or answer `d` to take a look at the
-diff first.
+You can press Enter to use the suggested commit message, or type your own. To take a look at the changes first,
+answer `d`.
 
-Thyra reads the local repository, so you don't have to push for the machines' sake. We only ask once, after the
-last commit, and the default is no. Flux does need the commit though, so with Flux we ask in
-[stage 12](#12-starting-kubernetes) instead.
+Thyra reads the repository on your computer, so you don't have to push anything for this to work. Flux does need
+the commit though, so if you use Flux you're asked about this in [stage 12](#12-starting-kubernetes) instead.
 
-Each machine gets a boot ISO with its own token. If you'd rather use the same ISO for all of them, you can do so
-with `--shared-iso`.
+Each ISO contains a token that belongs to one machine. If you'd rather use a single USB stick for all of them,
+add `--shared-iso`.
 
-We then wait for the machines to boot and ask Thyra for their configuration. If one of them stops because it
-finds an old installation, we tell you about it. If we haven't heard from any of them after two minutes, we list
-what might be wrong.
+With the machines booted, they should show up in the terminal one by one. If nothing has happened after two
+minutes, Thyra lists what might be wrong.
 
 ### 8. Disks
 
-The machines are now running from their boot media, and nothing has been installed yet. This allows us to read
-their hardware through the Talos API before deciding what to do with it.
+The machines are now running from their boot media, and nothing has been installed yet. This lets us take a look
+at the hardware before we decide what to do with it.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -372,19 +374,19 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-The disk you pick is saved as a disk selector in `common/install.yaml`. We select by model if we can, so that
-the same selector works for all machines with the same hardware. If a machine is different, the selector goes in
-its own file instead.
+Your choice is saved in `common/install.yaml` as a rule for which disk to use, instead of the name of the disk.
+If possible it goes by the model, so that the same rule works for all machines with the same hardware. This also
+means that you're only asked once if your machines are identical.
 
-With `--advanced` you can also set aside some of the disk for your own data. A volume has a name, a disk, a size,
-and either a filesystem or nothing at all (`raw`). The volumes are written to `common/volumes.yaml`.
+With `--advanced` you can also set aside parts of the disks for your own data, which is explained in
+[Partitions](networks-and-disks.md#partitions).
 
-If a disk has something on it already, the default is to leave it alone.
+If one of the disks already has something on it, the default is to leave it alone.
 
 ### 9. Network ports
 
-Talos has names like `enp2s0` for the network ports. Here we give them names that are easier to remember, before
-we set up the addresses.
+Linux likes to give network ports names such as `enp2s0`, which aren't that easy to remember. We can therefore
+give them our own names, before we move on to the addresses.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -402,7 +404,7 @@ flowchart TD
   static -- no --> adv{{"First machine of a new cluster,<br/>with --advanced?"}}
   adv -- yes --> nets("Questions about the networks"):::ask --> try
   adv -- no --> try["Try the network for a minute"]
-  try -- "no contact, so<br/>we revert it" --> static
+  try -- "no contact, so<br/>it's reverted" --> static
   try -- "it works" --> on(["10. Final questions"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
@@ -410,24 +412,23 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-The easiest way to find out which port is which is to pull a cable, and see which one we report. You can also
-press Enter to go through the list instead. Don't worry if you pull the cable that connects the machine to
-Thyra, we'll just wait until it's plugged back in.
+If you have more than one port, it can be hard to tell which one is which. The easiest way to find out is to
+pull out a cable and see which port Thyra says it was. Don't worry if it's the one Thyra needs to reach the
+machine, it just waits for you to plug it back in.
 
-The port that reached Thyra is called `lan` by default, and the others keep the name from Talos. The names are
-saved in `common/links.yaml`, so you only have to do this once for machines with the same hardware.
+If you're not in the same room as the machine, press Enter to pick from a list instead.
 
-If you've chosen static addresses, the default is the address that the machine has from DHCP.
+The port that reached Thyra is called `lan` by default. Just like with the disks, you only have to do this once
+for machines with the same hardware.
 
-With `--advanced` we also ask about VLANs, bridges, and subnets, which you can read more about in
-[Networks and disks](networks-and-disks.md).
+With `--advanced` you're also asked about VLANs and other [networks](networks-and-disks.md#networks).
 
-Before moving on, we let the machine try its new network for a minute. If Thyra can't reach it, the machine goes
-back to what it had, and we ask again. A machine that only uses DHCP has nothing to try, so we skip this.
+The machine then tries out its new network for a minute. If Thyra loses contact, the machine goes back to what
+it had and you can try again. If it only uses DHCP there's nothing to try, so this is skipped.
 
 ### 10. Final questions
 
-We now know enough about the hardware to suggest a few additions, before we ask for permission to wipe the disks.
+We now know enough about the hardware for Thyra to suggest a few additions.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -447,16 +448,18 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-Extensions add drivers and firmware to Talos, e.g. microcode for the CPU. If all the machines in a new cluster
-need the same one it's added to `cluster.yaml`, otherwise it's added to the machines that need it. The default is
-to add them, and to use the hardware watchdog if there is one.
+Extensions add drivers and firmware to Talos, e.g. microcode for the CPU. The
+[hardware watchdog](machines.md#hardware-watchdog) restarts the machine if it freezes. We suggest answering yes
+to both.
 
-The default for wiping the disks is no, though `--yes` answers yes. If you answer no, the machines are left
-waiting, and you can continue with them by running `thyra bootstrap` again.
+Lastly, you're asked if you want to wipe the disks. This is the point of no return, so the default is no. Take a
+good look at the list, and answer `p` if you want to pick other disks.
+
+If you answer no, the machines are left waiting, and you can run `thyra bootstrap` again to continue.
 
 ### 11. Installing Talos
 
-With everything decided, we can install Talos on the machines.
+You can now lean back, as the rest mostly takes care of itself.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -468,7 +471,7 @@ flowchart TD
   has -- yes --> install
   has -- no --> build["Build and push it"] --> install
   has -- "no answer" --> allow{{Running with<br/>--allow-unreachable-installer?}}
-  allow -- no --> err([Error: we can't reach the registry]):::stop
+  allow -- no --> err([Error: the registry doesn't answer]):::stop
   allow -- yes --> install["Send each machine its config,<br/>and wait for it to install and reboot"]
   install --> on(["12. Starting Kubernetes"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
@@ -477,12 +480,13 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-If we can't reach the registry from here, but you know that the machines can and that the installer is there,
-you can use `--allow-unreachable-installer` to continue anyway.
+If your computer can't reach the registry, but you know that the machines can and that the installer is there,
+you can continue with `--allow-unreachable-installer`.
 
 ### 12. Starting Kubernetes
 
-The control planes are now running from their own disks, and are waiting for someone to start etcd.
+The machines have restarted, and are now running from their own disks. The only thing missing is Kubernetes,
+which first needs etcd to store its state in.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -502,27 +506,23 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-If you're restoring a cluster from a [backup](backup.md), etcd starts from the snapshot given by
-`--restore-etcd`.
+If you're restoring a cluster from a [backup](backup.md#restoring-the-cluster), etcd starts from the snapshot
+instead of being empty.
 
-The workers have to wait for etcd, since a control plane has to sign their certificates first.
+Next, Thyra applies the files in `bootstrap/` in alphabetical order. Each of them is only applied once, and the
+cluster keeps track of them in a *ConfigMap* called `thyra-bootstrap` in the `kube-system` namespace.
 
-Next, we apply the files in `bootstrap/` in alphabetical order. Each file is only applied once, and we keep track
-of them in a *ConfigMap* called `thyra-bootstrap` in the `kube-system` namespace.
-
-If everything went well, you should now have a running cluster, as well as a `talosconfig` and a `kubeconfig` in
-`.thyra/`.
+If everything went well, you should now have a running cluster, and credentials for it in `.thyra/kubeconfig`
+and `.thyra/talosconfig`.
 
 ## Running it again
 
-You can run both commands again in the same repository. They then show the existing settings, and only do what's
-missing.
+If something goes wrong along the way, fix it and run the same command again. Both commands figure out what's
+already done, and continue from there.
 
-If `thyra bootstrap` was interrupted, it continues where it left off. A machine that was waiting for you to pick
-a disk is still waiting, or asks again after you've restarted it. A machine that already has a file in `machines/`
-gets its configuration and installs without any more questions, unless you've reset it since with
-`thyra node reset`.
+A machine that was waiting for you to pick a disk is still waiting. If you've restarted it in the meantime, it
+just asks again. A machine that already got its file in `machines/` is installed without any more questions.
 
-You can also run it again to add more machines to a cluster, though `thyra node add <name>` does the same with
-fewer steps. It also asks if the new machine should have [different settings](machines.md#different-machines) from the
-others.
+You can also use `thyra bootstrap` to add more machines later on, though we recommend
+[`thyra node add`](machines.md#adding-a-machine) for that. It does the same with fewer steps, and lets you give
+the new machine different settings from the others.

@@ -1,114 +1,148 @@
 # Talos images
 
+A machine uses two images on its way into the cluster. It first starts from a boot ISO, and is then installed
+from another image called the installer. The installer is also what's used for upgrades later on.
+
+In this article we take a look at where these images come from, and how to add drivers and other extensions to
+them. Lastly, we'll set up a registry cache, so that we don't have to download everything once for each machine.
+
 ## Talos Linux or HeimdallOS
 
-You can run either [Talos Linux](https://www.talos.dev) from Sidero Labs, or
-[HeimdallOS](https://github.com/HeimdallOS/heimdall), which is a community fork of it. `thyra init` suggests
-HeimdallOS, and you can pick the other one with `--distribution talos`.
+Thyra supports two flavours of Talos. [Talos Linux](https://www.talos.dev) is the original from Sidero Labs,
+whereas [HeimdallOS](https://github.com/HeimdallOS/heimdall) is a community fork of it.
 
-HeimdallOS has the same API and configuration as Talos Linux, so Thyra, `talosctl`, and tuppr work the same way
-with both. What differs is where the images come from
+They have the same API and configuration, so `talosctl` and everything else in this documentation works the same
+way with both. HeimdallOS is the default, and you can pick Talos Linux by running
 
-| | Talos Linux | HeimdallOS |
-|---|---|---|
-| Images | `ghcr.io/siderolabs` | `ghcr.io/heimdallos`, only for amd64 at the moment |
-| Versions | e.g. `v1.15.0` | its own, e.g. `v1.15.0-heimdall.3`, which has the API of Talos 1.15 |
-| Installer | from the Image Factory, or built by Thyra | built by Thyra, since there's no Image Factory |
-| System extensions | the ones for the same version | the ones for `spec.talos.extensionsVersion` |
-
-HeimdallOS doesn't build its own system extensions yet. It runs a kernel from Sidero Labs though, so we can use
-the official extensions built for that kernel. You therefore have to say which release they come from, e.g.
-`v1.15.0-rc.0` for HeimdallOS `v1.15.0-heimdall.3`. `thyra init` does this for you, but make sure to change both
-when you upgrade.
-
-If you leave out `distribution` in `cluster.yaml` it means Talos Linux.
-
-### Switching to the other one
-
-Thyra doesn't move a running cluster from one distribution to the other. You can do it by hand by running
-`talosctl upgrade --image` with the other installer on each machine. Next, change `distribution`, `version`, and
-`installer` in `cluster.yaml` and commit it. If everything went well, `thyra plan` should then have nothing to
-do.
-
-## Where Talos images come from
-
-A machine uses two images. The first is the boot ISO, which it starts from the first time. The second is the
-installer, which ends up on its disk, and is also used for upgrades.
-
-Both are made from the schematic in `cluster.yaml`, which is a list of system extensions and kernel arguments in
-the same format as the [Image Factory](https://factory.talos.dev) uses. Each schematic has an ID, which you can
-see by running `thyra talos schematic --id`.
-
-We always build the [boot ISO](enrolment.md#the-boot-medium) on your computer. For Talos Linux the installer
-comes from the Image Factory by default, i.e.
-
-```
-factory.talos.dev/metal-installer/<schematic id>:<version>
+```sh
+thyra init --distribution talos
 ```
 
-The Image Factory needs to know about the schematic first. `thyra bootstrap` takes care of this, and you can do
-it yourself with `thyra talos schematic --register`. If you host your own Image Factory, you can point to it
-with `TALOS_FACTORY_URL`.
+The main difference is how the images are made. Sidero Labs has an [Image Factory](https://factory.talos.dev)
+which builds an installer for you, while for HeimdallOS we have to build it ourselves. Don't worry, Thyra takes
+care of this.
 
-### Building your own installer
+HeimdallOS only supports amd64 at the time of writing. It also doesn't have its own system extensions yet,
+though it can use the ones from Talos Linux as long as they're built for the same kernel. This is why you'll
+find an `extensionsVersion` next to the `version` in `cluster.yaml`. Make sure to change both of them when you
+upgrade.
 
-With HeimdallOS or Secure Boot we have to build the installer ourselves. You can also do this to avoid depending
-on the Image Factory.
+You can switch a running cluster from one to the other by upgrading each machine with `talosctl upgrade`, and
+then changing `distribution`, `version`, and `installer` in `cluster.yaml`. Thyra doesn't help you with this,
+and we don't recommend it unless you like to live dangerously.
 
-We start by setting `spec.talos.installer` in `cluster.yaml` to a repository that the machines can pull from,
-without a tag. We can then build the installer and push it by running
+## Schematics
+
+What goes into an image is described by a schematic, which is a list of system extensions and kernel arguments.
+You'll find it in `cluster.yaml`
+
+```yaml
+spec:
+  talos:
+    schematic:
+      customization:
+        extraKernelArgs:
+          - net.ifnames=0
+        systemExtensions:
+          officialExtensions:
+            - siderolabs/intel-ucode
+```
+
+The format is the same as the one used by the Image Factory. Each schematic has an ID which is calculated from
+its content, so two clusters with the same extensions also have the same ID. If you're curious about yours, run
+`thyra talos schematic --id`.
+
+The Image Factory has to know about a schematic before it can build an installer for it. Thyra registers it
+during the bootstrap, or you can do it yourself with `thyra talos schematic --register`. If you host your own
+Image Factory, set `TALOS_FACTORY_URL` to its address.
+
+## System extensions
+
+Talos comes with only the bare necessities. If you need e.g. a driver for a GPU, or support for ZFS, you have to
+add a system extension.
+
+We can search for one by running
+
+```sh
+thyra talos extensions available intel
+```
+
+and then add it to all the machines with
+
+```sh
+thyra talos extensions add i915
+```
+
+or to just one of them with
+
+```sh
+thyra talos extensions add zfs --machine node-3
+```
+
+This updates the files in `machineconfig/`, and offers to build the new installer. Some extensions don't do
+anything without a bit of configuration, e.g. `lldpd`. Thyra then adds a file you can start from.
+
+To remove an extension again, replace `add` with `remove`.
+
+Next, commit the change and run `thyra sync`. Since the extensions are part of the image, the machines have to
+be [reinstalled](changes.md#reinstalling), which Thyra does one at a time.
+
+Lastly, we can check which extensions the machines are running with
+
+```sh
+thyra talos extensions list
+```
+
+## Your own installer
+
+There are two situations where we have to build the installer ourselves. One is if you're using HeimdallOS, and
+the other is if you're using [Secure Boot](secure-boot.md), since nobody else has your keys. You can also do it
+if you'd just rather not depend on the Image Factory.
+
+The machines need somewhere to pull the installer from, so we start by picking a repository in a container
+registry. If you use the [registry cache](#registry-cache) this is already taken care of. Otherwise, set
+`spec.talos.installer` in `cluster.yaml` to e.g. `ghcr.io/<you>/talos-installer`.
+
+We can then build and push the installer by running
 
 ```sh
 thyra talos installer
 ```
 
-The result is `<installer>/<schematic id>:<version>`. Each schematic gets a repository of its own, so a new set
-of extensions never overwrites an old image. If some of the machines have their own extensions, they also get
-their own installer.
+This uses the logins you already have in Docker or podman. The result is called
+`<installer>/<schematic id>:<version>`, so a change to the extensions never overwrites an image that's already
+in use.
 
-You can use `--machine <name>` to only build the one for that machine, or `--missing` to only build those that
-the registry doesn't have yet.
+If some of your machines have extensions of their own, they get their own installers too.
 
-If your computer reaches the registry under a different name than the machines do, you can push to that name
-with `--push-to`. A registry written as `host:port` is assumed to use plain HTTP, unless it's Thyra's own zot.
-The machines have to be [told about that](secure-boot.md#a-registry-of-your-own) as well.
+### Private repositories
 
-Note that when tuppr upgrades a machine, it only changes the version at the end of the image. The new installer
-therefore has to be in the registry first. To upgrade, change the version in `cluster.yaml` and run
-`thyra talos installer`, before you let tuppr have the new version.
-
-### A private registry
-
-The installer can be in a private repository. We then need a login that the machines can use, which we can save
-by running
+If the repository is private, the machines need a login to pull from it. We can add one by running
 
 ```sh
 thyra talos registry-login ghcr.io
 ```
 
-For ghcr.io this is your username, and a classic token with only the `read:packages` permission.
+which saves it in `.thyra/`, and adds it to the configuration of every machine.
 
-The login is saved in `.thyra/registry-auth.yaml`, and never in git. Thyra adds it to the configuration of every
-machine, and Talos then uses it for everything it pulls from that registry.
+Make sure to use a token that can only read packages. For GitHub this is a classic token with the
+`read:packages` scope.
 
-### Signed installers
+If you have several clusters, add `--user` to save the login in `~/.config/thyra/` and use it for all of them.
 
-We sign every installer we build in the same way as [cosign](https://docs.sigstore.dev). This lets you check who
-pushed an image. Note that it's something else than Secure Boot, where the firmware checks what's inside the
-image.
+### Signatures
 
-The key is made together with the first installer, and is kept in `.thyra/image-signing/`. The signature is
-pushed next to the installer, and nothing is sent to a public log. You can check a signature by running
+Thyra signs the installers it builds in the same way as [cosign](https://docs.sigstore.dev), so that you can
+check that nobody has swapped them for something else. We can verify a signature by running
 
 ```sh
 cosign verify --key .thyra/image-signing/cosign.pub --insecure-ignore-tlog=true \
   <installer>/<schematic id>:<version>
 ```
 
-Installers that were already in the registry aren't signed by themselves, since we can't know who made them. If
-you trust them, you can sign them by running `thyra talos sign`.
+The scary-sounding flag is there because Thyra doesn't publish its signatures in a public log.
 
-The machines don't check signatures unless you tell them to. To do so, we can add a document in e.g.
+The machines don't check the signatures by default. To make them do so, we can add e.g.
 `machineconfig/common/image-verification.yaml`
 
 ```yaml
@@ -121,108 +155,110 @@ rules:
         (what is in .thyra/image-signing/cosign.pub)
 ```
 
-Talos then refuses to use an installer from there that isn't signed with this key. Make sure to sign the ones
-you already have first, and to keep a backup of the key.
+Talos should then refuse to install anything from that repository unless it's signed with your key.
 
-## System extensions
+If you have installers from before Thyra started signing them, you can sign those by running `thyra talos sign`.
+Note that this isn't the same as Secure Boot, where it's the firmware that checks the content of the image.
 
-A system extension adds something to Talos, e.g. a driver. The ones in the schematic in `cluster.yaml` are for
-every machine, and a machine can also have its own. We can add and remove them by running
+## Registry cache
 
-```sh
-thyra talos extensions available intel       # search the catalogue
-thyra talos extensions add i915 lldpd        # for every machine
-thyra talos extensions add zfs --machine node-3
-thyra talos extensions remove zfs --machine node-3
-thyra talos extensions list                  # what each machine should have, and what it runs
-```
+With three machines, every image is downloaded from the internet three times. This adds up quickly when you're
+installing Talos over and over again to get everything just right.
 
-which edits `cluster.yaml`, or the file for that machine. You can leave out `siderolabs/` from the names, and we
-suggest the right one if you make a typo.
-
-Some extensions need a bit of configuration before they do anything, e.g. `lldpd`, `nut-client`, and `zfs`. We
-add this to a file in `common/`, or under `spec.patches` for a single machine. If you remove an extension, we
-tell you which files still configure it.
-
-You're then asked if we should build the installer. Lastly, commit the changes and run `thyra sync`, which
-[reinstalls](changes.md#reinstalls-a-new-schematic-or-installer) the machines that need it one at a time.
-
-## A registry cache: thyra zot
-
-[zot](https://zotregistry.dev) is a small container registry that can cache images from other registries. With
-`--zot`, the machines pull all of their images through it, i.e. the installer, Kubernetes, and your own
-workloads. Each image is then only downloaded once, instead of once for each machine.
-
-We can add it to a new cluster by running
+[zot](https://zotregistry.dev) is a small container registry that can cache images from other registries. We can
+put it in front of the machines by running
 
 ```sh
 thyra init --zot here
 ```
 
-`thyra bootstrap` then starts zot on your computer before the first machine boots. Later on, you can see if it's
-running and what it contains with `thyra zot status`.
+which runs zot in a container on your computer. The first machine to ask for an image has to wait for the
+download, while the others get it straight from zot.
 
-By default it caches docker.io, ghcr.io, registry.k8s.io, quay.io, and factory.talos.dev, as well as the
-registry with your installer. You can add others by running `thyra zot config --upstream <registry>`. The result
-is saved in `machineconfig/common/registry-cache.yaml`.
+If zot isn't running, the machines go directly to the original registry instead. You can therefore turn off your
+computer without breaking the cluster.
 
-If a machine can't reach zot, it pulls from the original registry instead. This means that nothing stops working
-if the cache is gone, except for images that are only in zot.
-
-### Logging in
-
-zot uses a certificate from the private CA in `.thyra/ca/`, and needs a login for everything. The machines have
-one that can only read, and yours is `admin` with the password in `.thyra/zot/admin-password`.
-
-You can take a look at the images in the web UI at `https://<zot>/home`. Your browser will warn you about the
-certificate unless you trust the CA. On macOS you can do that by running
+By default zot caches Docker Hub, `ghcr.io`, `registry.k8s.io`, `quay.io`, and `factory.talos.dev`. You can add
+another registry by running
 
 ```sh
-security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db .thyra/ca/ca.crt
+thyra zot config --upstream registry.gitlab.com
 ```
 
-If zot should cache images from a private registry, add a login for it with `thyra talos registry-login`. The
-machines then only need the one for zot.
+followed by a commit and `thyra sync`.
 
-Installers that Thyra has built are shown as signed in the web UI, since we give zot the public key. Images from
-other registries might say "Not signed" even if they are, because zot only fetches a signature when someone asks
-for it.
+### Looking inside
 
-If you set up zot with a version of Thyra that didn't sign installers, run `thyra zot up` and `thyra talos sign`
-once.
+To see if zot is running and what it contains, run
 
-### Your own installer in zot
+```sh
+thyra zot status
+```
 
-zot can also keep the installer we build, so you don't need an account with a registry. This is the default if
-you have a cache, and the installer is then in `<zot>/heimdallos/installer` or `<zot>/talos/installer`.
+zot also comes with a web UI at `https://<zot>/home`. The username is `admin`, and you'll find the password in
+`.thyra/zot/admin-password`.
 
-Note that this isn't a cached image, so there's no other copy of it. If you move zot somewhere else, you have to
-change `spec.talos.installer` and run `thyra talos installer` again.
+Your browser will complain about the certificate, since it's signed by Thyra's own
+[certificate authority](security.md#certificates). You can either ignore this or trust the certificate
+authority. On macOS you can do the latter by running
 
-### Where to run it
+```sh
+security add-trusted-cert -r trustRoot \
+  -k ~/Library/Keychains/login.keychain-db .thyra/ca/ca.crt
+```
 
-Your computer isn't always on, so running zot there is best suited for the bootstrap, and for when you use
-Thyra. You can also run it somewhere more permanent
+Don't be alarmed if the web UI says that an image isn't signed. zot only downloads a signature when someone asks
+for it, so this doesn't tell you much about images from other registries.
 
-| Command | Runs zot |
-|---|---|
-| `thyra zot up` and `thyra zot down` | on your computer, in a container |
-| `thyra zot bundle <folder> --address nas.lan` | on a NAS or any other container host. Copy the folder there, and run `docker compose up -d` |
-| `thyra zot cluster --address <IP>` | in the cluster, with zot's Helm chart. You get a `HelmRelease` if you use Flux, or else values for `helm` |
+### A permanent home
 
-Each of them updates `registry-cache.yaml` with the new address. Commit this, and run `thyra sync` to point the
-machines there. They don't have to restart.
+Running zot on your computer is handy during the bootstrap, though it doesn't do much good while the computer is
+turned off. If you have a better place for it, Thyra can help you move it there.
 
-In the cluster, the address has to be a fixed IP address for the *LoadBalancer*. Make sure to also pick a
-storage class with `--storage-class`, since the images are otherwise gone if the *Pod* restarts. Thyra creates
-the *Secret* with the logins directly in the cluster, and not in git.
+For a NAS, or anything else that can run containers, we can create a folder with everything zot needs by running
 
-If you use tuppr with an installer in zot, tuppr also needs the CA and a login, since it looks up the image
-itself. You can add these in the values of its Helm chart.
+```sh
+thyra zot bundle zot-nas --address nas.lan
+```
+
+Copy the folder to the NAS, and start zot with `docker compose up -d`.
+
+You can also run it in the cluster itself with
+
+```sh
+thyra zot cluster --address 192.168.1.50 --storage-class <name>
+```
+
+where the address is one that you've set aside for a *LoadBalancer* service. This creates a *HelmRelease* if you
+use Flux, or otherwise a file with values for Helm. Without a storage class, the images are gone every time the
+*Pod* restarts.
+
+Either way, the machines have to know about the new address. Thyra updates their configuration, so all you have
+to do is to commit it and run `thyra sync`.
+
+### The installer
+
+If you build your own installer it's also kept in zot, which saves you from having to create an account at
+another registry.
+
+This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.talos.installer`
+to the new address and run `thyra talos installer` again.
+
+If you let [tuppr](changes.md#upgrades) do the upgrades, it also needs to look up images in zot. You then have
+to give it both a login and the certificate authority through the values for its Helm chart.
 
 ### Ports
 
-zot uses port 5443. The usual port for a registry is 5000, but on macOS that's taken by the AirPlay Receiver.
-You can pick another one with `--zot host:port`.
+zot listens on port 5443. The usual port for a registry is 5000, but macOS already uses that for AirPlay. If
+5443 is taken as well, Thyra suggests the next one that's free.
 
-If port 5443, or 8443 for Thyra itself, is already in use, `thyra init` suggests the next one that's free.
+## Another name for the registry
+
+If your computer has to use another name for the registry than the machines do, e.g. because of a tunnel, you
+can push the installer with
+
+```sh
+thyra talos installer --push-to <the name you use>/talos-installer
+```
+
+and keep the name that the machines use in `cluster.yaml`.
