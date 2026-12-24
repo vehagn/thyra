@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -156,6 +157,38 @@ func (o *bootstrapOptions) settle(fs *flag.FlagSet, args []string) error {
 
 	if o.addresses != v1alpha1.AddressesDHCP && o.addresses != v1alpha1.AddressesStatic {
 		return fmt.Errorf("--addresses is %q, and has to be %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
+	}
+
+	if !slices.Contains([]string{"amd64", "arm64"}, o.arch) {
+		return fmt.Errorf("--arch is %q, and has to be amd64 or arm64", o.arch)
+	}
+
+	if err := checkPath(o.path); err != nil {
+		return fmt.Errorf("--path: %w", err)
+	}
+
+	if o.thyraURL != "" {
+		if err := checkThyraURL(o.thyraURL); err != nil {
+			return fmt.Errorf("--thyra-url: %w", err)
+		}
+	}
+
+	for _, v := range []struct {
+		flag    string
+		version *string
+		check   func(string) error
+	}{
+		{"talos-version", &o.talosVersion, checkTalosVersion}, {"extensions-version", &o.extensions, checkVersion}, {"kubernetes-version", &o.kubeVersion, checkVersion},
+	} {
+		if !o.set[v.flag] {
+			continue
+		}
+
+		if err := v.check(*v.version); err != nil {
+			return fmt.Errorf("--%s: %w", v.flag, err)
+		}
+
+		*v.version = withV(*v.version)
 	}
 
 	o.versionDefaults()

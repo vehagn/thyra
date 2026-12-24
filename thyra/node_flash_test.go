@@ -80,6 +80,79 @@ func TestFlashDiskNames(t *testing.T) {
 	}
 }
 
+// The disk is checked again right before we write to it, and has to be the same one.
+func TestFlashChecksAgain(t *testing.T) {
+	bin := t.TempDir()
+	image := filepath.Join(bin, "image.iso")
+
+	if err := os.WriteFile(image, []byte("an image"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// A Mac, on which disk4 is what's in the file info. Whatever gets written goes to a file too.
+	info := func(model string) {
+		data := "   Device Location: External\n   Disk Size: 8.0 GB (8000000000 Bytes)\n   Device / Media Name: " + model + "\n   Protocol: USB\n"
+		if err := os.WriteFile(filepath.Join(bin, "info"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	writeScript(t, filepath.Join(bin, "uname"), "echo Darwin")
+	writeScript(t, filepath.Join(bin, "diskutil"), `case "$*" in "info /") echo "  Part of Whole: disk1" ;; info*) cat "`+bin+`/info" ;; esac`)
+	writeScript(t, filepath.Join(bin, "sudo"), `shift; "$@"`)
+	writeScript(t, filepath.Join(bin, "dd"), `echo "$@" > "`+bin+`/written"`)
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	info("Stick")
+
+	checked, err := flashStep("check", image, "disk4")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checked = strings.TrimSpace(checked)
+
+	info("Holiday photos")
+
+	if _, err := flashStep("write", image, "disk4", checked); err == nil || !strings.Contains(err.Error(), "disk4 isn't the disk it was a moment ago. It's now disk4 8000000000 Holiday photos (USB)") {
+		t.Errorf("another disk: %v", err)
+	}
+
+	if fileExists(filepath.Join(bin, "written")) {
+		t.Error("it wrote to the other disk")
+	}
+
+	info("Stick")
+
+	if _, err := flashStep("write", image, "disk4", checked); err != nil || !fileExists(filepath.Join(bin, "written")) {
+		t.Errorf("the same disk: %v", err)
+	}
+}
+
+// The ISO is the one for the cluster's version, or else the newest, which isn't the last one by name.
+func TestFlashImage(t *testing.T) {
+	isolateGit(t)
+	captureUI(t)
+
+	repo := filepath.Join(t.TempDir(), "cluster")
+	if err := dispatch([]string{"init", repo, "--yes", "--distribution", "talos", "--talos-version", "v1.15.9", "--thyra-url", "https://192.0.2.5:8443"}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Chdir(repo)
+
+	for _, step := range []struct{ version, want string }{
+		{"v1.15.3-heimdall.3", "v1.15.3-heimdall.3"}, {"v1.15.3-heimdall.10", "v1.15.3-heimdall.10"}, {"v1.15.10", "v1.15.10"}, {"v1.15.9", "v1.15.9"},
+	} {
+		if err := workspace.WritePrivate(filepath.Join(repo, ".thyra/iso/node-1-"+step.version+".iso"), nil); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, err := flashImage("node-1"); err != nil || filepath.Base(got) != "node-1-"+step.want+".iso" {
+			t.Errorf("with %s: %s, %v; want %s", step.version, got, err, step.want)
+		}
+	}
+}
+
 // An ISO's fingerprint changes with what the machine reads from it: URL, token, CA.
 func TestISOInputs(t *testing.T) {
 	w := &workspace.Workspace{Root: t.TempDir(), Context: &v1alpha1.Context{}}

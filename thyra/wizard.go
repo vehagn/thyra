@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/cel"
 	"github.com/siderolabs/talos/pkg/machinery/cel/celenv"
 
+	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
 
@@ -23,6 +27,10 @@ func checkThyraURL(s string) error {
 	u, err := url.Parse(s)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return errors.New("Type it as https://<address or name>:<port>, e.g. https://192.0.2.2:8443")
+	}
+
+	if u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return errors.New("Leave out everything after the port. We add what the machines ask for ourselves")
 	}
 
 	return nil
@@ -108,6 +116,32 @@ func withV(s string) string {
 func checkVersion(s string) error {
 	if !versionPattern.MatchString(s) {
 		return fmt.Errorf("%q isn't a release, such as v1.15.0 or v1.15.0-rc.0", s)
+	}
+
+	return nil
+}
+
+// oldestTalos is the first version with all the documents that thyra init writes.
+const oldestTalos = "v1.14.0"
+
+func checkTalosVersion(s string) error {
+	if err := checkVersion(s); err != nil {
+		return err
+	}
+
+	if distro.Older(s, oldestTalos+"-alpha.0") {
+		return fmt.Errorf("Thyra needs Talos %s or newer, and %s is older", oldestTalos, s)
+	}
+
+	return nil
+}
+
+// checkPath checks the folder in the repository for the cluster's config.
+func checkPath(s string) error {
+	first, _, _ := strings.Cut(path.Clean(filepath.ToSlash(s)), "/")
+
+	if !filepath.IsLocal(s) || first == workspace.DirName || first == ".git" {
+		return fmt.Errorf("%q can't hold the cluster's config. Use a folder in the repository, e.g. %s", s, workspace.DefaultPath)
 	}
 
 	return nil

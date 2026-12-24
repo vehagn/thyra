@@ -131,7 +131,7 @@ func (a *asker) versions() (err error) {
 	o, p, d := a.o, a.p, distro.MustGet(a.o.distribution)
 
 	if a.more("talos-version") {
-		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkVersion); err != nil {
+		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkTalosVersion); err != nil {
 			return err
 		}
 
