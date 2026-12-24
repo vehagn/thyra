@@ -4,6 +4,7 @@ name: tuppr
 on:
   push:
     branches: [claude/project-thread-orvi5i]
+    paths: [hack/lab/**, thyra/**]
 
 permissions:
   contents: read

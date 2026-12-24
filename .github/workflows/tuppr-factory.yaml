@@ -1,0 +1,84 @@
+name: tuppr-factory
+
+# Only on this branch: tuppr's own test on VMs (test/e2e-qemu in its repository), with machines that
+# install from the Image Factory by its port. None of tuppr's code belongs here: it's AGPL-3.0.
+on:
+  push:
+    branches: [claude/project-thread-orvi5i]
+    paths: [.github/workflows/tuppr-factory.yaml]
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "tuppr's main, with a port", repo: home-operations/tuppr, branch: main, port: ":443", refused: true}
+          - {name: "the fix, with a port", repo: vehagn/tuppr, branch: fix/installer-registry-port, port: ":443"}
+          - {name: "the fix, without a port", repo: vehagn/tuppr, branch: fix/installer-registry-port}
+    steps:
+      - name: Check out ${{ matrix.repo }}, ${{ matrix.branch }}
+        run: |
+          git clone -q --depth=1 --branch "${{ matrix.branch }}" "https://github.com/${{ matrix.repo }}" .
+          git log -1 --format='%H %s'
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          experimental: true
+          install_args: --locked
+      - name: Install QEMU, with swap for its VMs
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends qemu-system-x86 qemu-utils ovmf
+          sudo fallocate -l 8G /mnt/swap-vms && sudo chmod 600 /mnt/swap-vms
+          sudo mkswap -q /mnt/swap-vms && sudo swapon /mnt/swap-vms
+      - name: Build tuppr, for a registry that the VMs reach
+        run: |
+          docker run -d -p 5000:5000 registry:3
+          docker build -q --build-arg GO_VERSION="$(mise config get tools.go)" -t localhost:5000/tuppr:e2e .
+          docker push -q localhost:5000/tuppr:e2e
+      - name: Name the port in the machines' installer
+        if: matrix.port
+        env:
+          IMAGE: factory.talos.dev${{ matrix.port }}/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
+        run: |
+          yq -i '.spec.config-patches.cluster += [{"machine": {"install": {"image": strenv(IMAGE)}}}]' test/e2e-qemu/1cp-1w.yaml
+          git diff
+      - uses: home-operations/talosctl-cluster-action@fb6a31bf5de43218acc80d2e23958a16eee7380c # v0.2.2
+        id: cluster
+        with:
+          config: test/e2e-qemu/1cp-1w.yaml
+      - name: Run tuppr's test
+        working-directory: test/e2e-qemu
+        env:
+          UPGRADE_KIND: talos
+          CONTROLLER_IMAGE: registry.e2e/tuppr:e2e
+          CHART_REGISTRY: oci://localhost:5000/charts
+          CLUSTER_NAME: ${{ steps.cluster.outputs.cluster-name }}
+          ENDPOINT: ${{ steps.cluster.outputs.endpoint }}
+          REFUSED: ${{ matrix.refused }}
+        run: |
+          installers() {
+            talosctl -n "$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select(.type == "InternalIP").address] | join(",")')" \
+              get machineconfig v1alpha1 -o json | jq -r '"\(.node) \(.spec)"' | grep -E '^[0-9.]+ |^ +image: .*installer'
+          }
+          installers
+          if [ "$REFUSED" != true ]; then
+            mise exec --locked --no-deps -- ./test.sh
+            installers
+            exit
+          fi
+          mise exec --locked --no-deps -- ./test.sh & test=$!
+          until kubectl get talosupgrade e2e-talos-upgrade -o jsonpath='{.status.message}' 2> /dev/null | grep 'does not embed'; do
+            if [ $SECONDS -ge 1200 ] || ! kill -0 $test 2> /dev/null; then echo "::error::it isn't refused"; exit 1; fi
+            sleep 5
+          done
+          sleep 90 # for what it does next
+          kubectl get talosupgrade e2e-talos-upgrade -o yaml
+          kubectl get nodes -o wide
+          kubectl -n tuppr-system logs -l app.kubernetes.io/name=tuppr --tail=60 --prefix
