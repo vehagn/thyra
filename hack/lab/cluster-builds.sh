@@ -137,7 +137,7 @@ IMAGE="$services/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image =
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
 run talos installer
-(cd "$repo" && exec thyra bootstrap --yes --shared-iso --nodes 2 --controlplanes 1 --timeout 40m) > "$dir/bootstrap.log" 2>&1 &
+(cd "$repo" && exec thyra bootstrap --yes --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
 bootstrap=$!
 until grep -q "== Boot 2 " "$dir/bootstrap.log"; do
   kill -0 "$bootstrap" 2> /dev/null || { cat "$dir/bootstrap.log"; die "thyra bootstrap stopped early"; }
