@@ -79,10 +79,18 @@ While Thyra is waiting for machines, anyone on the network can ask it for a conf
 without a token, which at 256 bits is not something you guess. They can however make a nuisance of themselves by
 filling up the list of waiting machines.
 
+The UUID of a machine isn't a secret, since it's in git. That's why Thyra tells the machines apart by their
+tokens as well, so nobody can take the place of another machine by pretending to have its UUID.
+
 ### Reports during boot
 
 Talos tells Thyra how the boot is going, but does so without encryption. Someone on the network could read these
 reports, or send false ones to make it look like a machine has stopped.
+
+If a machine can't get its configuration, Talos reports the address it tried, and that includes the token. Thyra
+holds the reports back until the machine has its configuration, so the token isn't sent to anyone as long as it's
+Thyra that answers. If something else answers at Thyra's address, or nobody does and Thyra starts later on, the
+token could be read by someone listening in. They would then have to use it before the machine does.
 
 ### Health checks
 

@@ -185,8 +185,9 @@ again.
 
 ### Kubernetes
 
-Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it for new
-machines, so changing it doesn't upgrade anything by itself.
+Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it to start a new
+cluster, so changing it doesn't upgrade anything by itself. A machine you add later on gets the version that the
+control planes are running.
 
 Upgrading the machines you already have is instead a job for [tuppr](https://github.com/home-operations/tuppr),
 which is a small controller that runs in the cluster.

@@ -7,13 +7,16 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"sync"
 	"time"
 
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
+	grpcstatus "google.golang.org/grpc/status"
 )
 
 // A machine that starts from its boot medium stops there if Talos is on one of its disks
@@ -37,12 +40,49 @@ type reports struct {
 
 	store *Store
 	log   *slog.Logger
+
+	mu sync.Mutex
+	// held has what ends the wait of each report that has no answer yet, by address.
+	held map[string]context.CancelCauseFunc
+}
+
+// maxHeld bounds the reports that wait for an answer. A machine that gets an error sends the same
+// one again.
+const maxHeld = 256
+
+var errReplaced = errors.New("the machine has sent another report since")
+
+// hold makes a report wait in place of an earlier one from the same address: that machine has
+// restarted since.
+func (r *reports) hold(ctx context.Context, addr string) (context.Context, func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if before, ok := r.held[addr]; ok {
+		before(errReplaced)
+	} else if len(r.held) >= maxHeld {
+		return nil, nil, grpcstatus.Error(codes.ResourceExhausted, "too many machines report at once")
+	}
+
+	ctx, cancel := context.WithCancelCause(ctx)
+	r.held[addr] = cancel
+
+	return ctx, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+
+		if !errors.Is(context.Cause(ctx), errReplaced) {
+			delete(r.held, addr)
+		}
+
+		cancel(nil)
+	}, nil
 }
 
 // newReports is a server for what the machines send: to be served, and stopped.
 func newReports(store *Store, log *slog.Logger) *grpc.Server {
 	s := grpc.NewServer(grpc.MaxRecvMsgSize(256<<10), grpc.ConnectionTimeout(10*time.Second))
-	events.RegisterEventSinkServiceServer(s, &reports{store: store, log: log})
+	events.RegisterEventSinkServiceServer(s, &reports{store: store, log: log, held: map[string]context.CancelCauseFunc{}})
 
 	return s
 }
@@ -65,6 +105,12 @@ func (r *reports) Publish(ctx context.Context, req *events.EventRequest) (*event
 		r.log.Warn("the machine stopped, since Talos is already installed on one of its disks", "remote", addr)
 	case "config": // the one after that
 		r.store.UnmarkStopped(addr)
+
+		ctx, done, err := r.hold(ctx, addr)
+		if err != nil {
+			return nil, err
+		}
+		defer done()
 
 		// All this travels in clear text, and a machine that can't fetch its config would send
 		// the URL that it tried, with its token. So it waits here until it has its config.

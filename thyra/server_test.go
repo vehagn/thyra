@@ -126,6 +126,25 @@ func TestWrongTokenGetsNothing(t *testing.T) {
 	}
 }
 
+// The UUID isn't a secret, so somebody who only knows that doesn't get in the way of the machine.
+func TestUUIDAlone(t *testing.T) {
+	e := newTestEnv(t)
+
+	e.fetch(testUUID, testNodeToken)
+	e.fetch(testUUID, "junk")
+
+	if !slices.ContainsFunc(e.store.List(), func(m Machine) bool { return m.UUID == testUUID && m.TokenSHA256 == HashToken(testNodeToken) }) {
+		t.Errorf("the machine is gone: %+v", e.store.List())
+	}
+
+	e.approve(testUUID, "machine: {}\n")
+	e.fetch(testUUID, "junk")
+
+	if code, body := e.fetch(testUUID, testNodeToken); code != http.StatusOK || body != "machine: {}\n" {
+		t.Errorf("got %d %q, want the config", code, body)
+	}
+}
+
 func TestApprovalExpires(t *testing.T) {
 	e := newTestEnv(t)
 

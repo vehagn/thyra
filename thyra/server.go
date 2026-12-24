@@ -129,7 +129,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 		return
 	case OutcomeTokenMismatch:
-		s.log.Warn("approved machine presented the wrong token", attrs...)
+		s.log.Warn("a machine presented the wrong token for the UUID of one that waits for its config", attrs...)
 	case OutcomeReenrol:
 		s.log.Warn("the machine asked for a config again", attrs...)
 	case OutcomeExpired:
