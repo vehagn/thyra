@@ -18,8 +18,10 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -199,6 +201,38 @@ func (r *Renderer) folderDocs(folders ...string) ([]Document, error) {
 	}
 
 	return ReadDocuments(paths...)
+}
+
+// Reads reports whether we look at a file in the cluster's folder: right in one of our folders, and
+// with a name that ends in .yaml.
+func Reads(file string) bool {
+	return slices.ContainsFunc([]string{
+		"*.yaml", "common/*.yaml", RoleControlPlane + "/*.yaml", RoleWorker + "/*.yaml", ClassesFolder + "/*/*.yaml", MachinesFolder + "/*.yaml",
+	}, func(pattern string) bool {
+		ok, _ := path.Match(pattern, file)
+
+		return ok
+	})
+}
+
+// Unread are the files in our folders that look like documents, but that no machine gets.
+func Unread(dir string) ([]string, error) {
+	var out []string
+
+	for _, folder := range []string{"common", RoleControlPlane, RoleWorker, ClassesFolder, MachinesFolder} {
+		err := fs.WalkDir(os.DirFS(dir), folder, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && slices.Contains([]string{".yaml", ".yml", ".json"}, path.Ext(p)) && !Reads(p) {
+				out = append(out, p)
+			}
+
+			return err
+		})
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+	}
+
+	return out, nil
 }
 
 func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType machine.Type,

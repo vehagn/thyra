@@ -13,6 +13,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -127,6 +128,8 @@ func (o *checkout) warnings(p *plan.Plan) {
 		warnf("%s %s uncommitted changes, which we don't include", listed(files, "files"), plural(len(files), "has", "have"))
 	}
 
+	warnUnread(o.w)
+
 	if p.Rewritten != "" {
 		warnf("%s", capitalise(p.Rewritten))
 	}
@@ -142,6 +145,13 @@ func (o *checkout) warnings(p *plan.Plan) {
 	if len(behind) > 0 {
 		infof("%s %s another version of Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", listed(behind, "machines"), plural(len(behind), "is running", "are running"))
 		hintf("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#kubernetes")
+	}
+}
+
+// warnUnread names the files that no machine gets.
+func warnUnread(w *workspace.Workspace) {
+	if files, _ := render.Unread(w.ClusterDir()); len(files) > 0 {
+		warnf("No machine gets what's in %s, since we only read files that end in .yaml, and not the ones in subfolders", listed(files, "files"))
 	}
 }
 

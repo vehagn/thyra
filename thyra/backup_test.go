@@ -92,6 +92,20 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The machines get the logins of both files, and the cluster's own wins.
+	login := func(host, user string) string {
+		return "---\napiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: " + host + "\nusername: " + user + "\npassword: secret\n"
+	}
+
+	for file, data := range map[string]string{
+		filepath.Join(dir, workspace.RegistryAuth): login("ghcr.io", "ours"),
+		userRegistryAuth():                         login("ghcr.io", "mine") + login("docker.io", "mine"),
+	} {
+		if err := workspace.WritePrivate(file, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	t.Chdir(repo)
 	giveStdin(t, "short\n")
 
@@ -111,7 +125,7 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	made, _ := filepath.Glob(filepath.Join(home, "*"))
+	made, _ := filepath.Glob(filepath.Join(home, "thyra-*"))
 	if len(made) != 1 || !strings.HasPrefix(filepath.Base(made[0]), "thyra-cluster-2") {
 		t.Fatalf("made %v", made)
 	}
@@ -126,6 +140,8 @@ func TestBackupAndRestore(t *testing.T) {
 			delete(want, name)
 		}
 	}
+
+	want[workspace.RegistryAuth] = login("ghcr.io", "ours") + login("docker.io", "mine")
 
 	if len(want) < 6 {
 		t.Fatalf("only %v", sortedKeys(want))

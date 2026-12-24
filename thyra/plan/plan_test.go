@@ -3,6 +3,7 @@ package plan
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -203,4 +204,44 @@ func TestPath(t *testing.T) {
 	if _, err := f.planner.Make(context.Background()); err == nil {
 		t.Error("the default path machineconfig/ isn't in this repository, so planning it should fail")
 	}
+}
+
+// git archive leaves some files out. A plan without them would look complete, so there's none.
+func TestLeftOut(t *testing.T) {
+	const doc = "machine:\n  sysctls:\n    kernel.panic: \"10\"\n"
+
+	f := newFixture(t)
+	f.repo.Commit("not a document", map[string]string{"machineconfig/.gitattributes": "notes.txt export-ignore\n", "machineconfig/notes.txt": "hello\n"})
+	f.plan(t)
+
+	refused := func(file string) {
+		t.Helper()
+
+		if _, err := f.planner.Make(context.Background()); err == nil || !strings.Contains(err.Error(), file+" is committed, but git leaves it out") {
+			t.Errorf("%s: %v", file, err)
+		}
+	}
+
+	f.repo.Commit("hidden", map[string]string{"machineconfig/.gitattributes": "common/zz.yaml export-ignore\n", "machineconfig/common/zz.yaml": doc})
+	refused("machineconfig/common/zz.yaml")
+
+	f.repo.Commit("not hidden", map[string]string{"machineconfig/.gitattributes": "", "shared.yaml": doc})
+	f.plan(t)
+
+	link := filepath.Join(f.repo.Dir, "machineconfig/worker/shared.yaml")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.Symlink("../../shared.yaml", link); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range [][]string{{"add", "."}, {"commit", "-qm", "a link"}} {
+		if out, err := exec.Command("git", append([]string{"-C", f.repo.Dir}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+
+	refused("machineconfig/worker/shared.yaml")
 }

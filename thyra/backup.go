@@ -92,13 +92,28 @@ func cmdBackup(fs *flag.FlagSet) runIn {
 
 		extra := map[string]string{} // the file's name in .thyra/ → where it is now
 
-		if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
-			tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
-			if err != nil {
+		tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+
+		// The machines get the logins of ~/.config/thyra too, and would lose those at the first sync
+		// from another computer.
+		logins, err := registryAuthDocs(w.File(workspace.RegistryAuth))
+		if err != nil {
+			return err
+		}
+		defer clear(logins)
+
+		if len(logins) > 0 {
+			extra[workspace.RegistryAuth] = filepath.Join(tmp, workspace.RegistryAuth)
+			if err := workspace.WritePrivate(extra[workspace.RegistryAuth], logins); err != nil {
 				return err
 			}
-			defer os.RemoveAll(tmp)
+		}
 
+		if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
 			name := snapshotName(inv.Cluster.Name, now)
 
 			from, err := backupEtcd(ctx, bundle, inv, filepath.Join(tmp, name))
@@ -350,6 +365,8 @@ func writeBackup(file, dir string, extra map[string]string, pass string) (err er
 				return fs.SkipDir
 			}
 
+			return nil
+		case extra[name] != "": // that one instead
 			return nil
 		case d.Type().IsRegular():
 			return add(name, p)

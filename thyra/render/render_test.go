@@ -3,6 +3,7 @@ package render
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -380,5 +381,22 @@ func TestHeimdallOS(t *testing.T) {
 	// The scaffold's install.yaml takes ${TALOS_INSTALLER_IMAGE}.
 	if !strings.Contains(string(res.Config), "zot.example:5000/heimdallos/installer/"+vars[VarSchematicID]+":"+heimdallVersion) {
 		t.Errorf("the installer is not HeimdallOS's own:\n%s", res.Config)
+	}
+}
+
+// What looks like a document but isn't where we look is named, and what isn't one is left alone.
+func TestUnread(t *testing.T) {
+	dir := t.TempDir()
+
+	for _, name := range []string{
+		"cluster.yaml", "common/README.md", "common/a.yaml", "worker/a.yaml", "classes/gpu/a.yaml", "machines/node-1.yaml", "other/a.yml",
+		"common/b.yml", "common/more/a.yaml", "controlplane/a.json", "classes/a.yaml", "classes/gpu/more/a.yaml", "machines/more/node-2.yaml",
+	} {
+		write(t, dir, name, "a: 1\n")
+	}
+
+	want := []string{"common/b.yml", "common/more/a.yaml", "controlplane/a.json", "classes/a.yaml", "classes/gpu/more/a.yaml", "machines/more/node-2.yaml"}
+	if got, err := Unread(dir); err != nil || !slices.Equal(got, want) {
+		t.Errorf("%q, %v; want %q", got, err, want)
 	}
 }
