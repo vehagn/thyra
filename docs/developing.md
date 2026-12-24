@@ -239,9 +239,18 @@ There are two versions of the walkthrough, so that we get to test different choi
 The first one is the default, and you can pick the other one with `WALK_DISTRIBUTION=heimdallos`. The other
 settings are explained at the top of `hack/lab/walkthrough.sh`.
 
-If all of this sounds like a lot of work, you can also leave it to CI. It runs the tests, the lab, and both
-walkthroughs on changes to `main` and on pull requests, as long as the code they test has changed. The lab and
-the walkthroughs also run every night.
+There's also a separate test for a cluster that [builds its own installers](images.md#building-in-the-cluster)
+
+```sh
+just lab cluster-builds
+```
+
+It sets up two machines with Flux and tuppr, and changes nothing but the version of Talos in git. The cluster
+should then build the installer and upgrade itself.
+
+If all of this sounds like a lot of work, you can also leave it to CI. It runs the tests, the lab, and all of the
+above on changes to `main` and on pull requests, as long as the code they test has changed. They also
+run every night.
 
 ## Releasing Thyra
 
@@ -256,8 +265,9 @@ on an up-to-date `main` branch.
 This collects the commits since the last release, and lets you edit them into something readable. The result is
 saved in a tag signed with your git key, and you're asked if you want to push it.
 
-CI then builds Thyra for Linux and macOS, and creates the release on GitHub. If the version has a suffix, e.g.
-`0.2.0-rc.1`, it's marked as a pre-release.
+CI then builds Thyra for Linux and macOS, as well as the container image that a cluster builds its installers
+with, and creates the release on GitHub. If the version has a suffix, e.g. `0.2.0-rc.1`, it's marked as a
+pre-release.
 
 The tag is called `thyra/v0.2.0`, since that's what Go expects when the module is in a folder called `thyra/`.
 The version number is taken from the tag, so there's nothing to update in the code.

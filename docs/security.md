@@ -18,6 +18,27 @@ somewhere safe.
 Thyra only runs when you run it. It reads the keys when a command needs them, and nothing is left running in the
 background with access to your cluster.
 
+### Keys in the cluster
+
+If you let the [cluster build its own installers](images.md#building-in-the-cluster), it needs the keys that the
+installers are signed with. Thyra then copies these to a *Secret* in the `talos-installer` namespace, straight
+from `.thyra/` and without going through git.
+
+- The [Secure Boot](secure-boot.md) keys.
+- The key for [signing](images.md#signatures) the container images.
+- A login that can push to the registry.
+
+Someone who can read *Secrets* in that namespace, or create pods in it, can use the keys to sign an operating
+system that your machines are willing to start. If they later get their hands on one of the machines, they can
+also use it to unlock [disks](secure-boot.md#encrypting-the-disks) that are encrypted with the TPM.
+
+This is mostly the same people who could already do as they please with the cluster. The difference is that the
+keys are still good after you've thrown them out, so you'd have to create new ones and add them to the firmware
+of every machine. If that bothers you, keep building the installers on your own computer, which is the default.
+
+*Secrets* are stored in etcd, so the keys are also in its snapshots. The keys to the cluster itself in
+`cluster-secrets.yaml` are never copied.
+
 ## Boot media
 
 The boot ISO of a machine contains a token, which is what the machine uses to

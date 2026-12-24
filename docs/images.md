@@ -115,6 +115,9 @@ in use.
 
 If some of your machines have extensions of their own, they get their own installers too.
 
+By default this happens on your computer. If you'd rather not have to think about it, you can let the
+[cluster build them](#building-in-the-cluster) instead.
+
 ### Private repositories
 
 If the repository is private, the machines need a login to pull from it. We can add one by running
@@ -159,6 +162,84 @@ Talos should then refuse to install anything from that repository unless it's si
 
 If you have installers from before Thyra started signing them, you can sign those by running `thyra talos sign`.
 Note that this isn't the same as Secure Boot, where it's the firmware that checks the content of the image.
+
+## Building in the cluster
+
+Building an installer by hand for each new version of Talos gets old fairly quickly. If you use
+[Flux](bootstrap.md#flux), the cluster can do it for you. All that's left is to change the version in
+`cluster.yaml` and push it.
+
+The price is that the keys the installers are signed with have to be in the cluster as well. Take a look at
+[what this means](security.md#keys-in-the-cluster) before you decide.
+
+```mermaid
+%%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
+flowchart LR
+  push["You push a new version<br/>in cluster.yaml"] --> flux["Flux starts a Job"]
+  flux --> build["The Job builds the installer,<br/>signs it, and pushes it"]
+  build -- "once it's done" --> tuppr["tuppr upgrades the machines,<br/>one at a time"]
+  linkStyle default stroke:#857d69,stroke-width:2px
+```
+
+For a new cluster, answer yes when `thyra init` asks if it should build new installers in the cluster, or use
+`--build-in-cluster`. For a cluster you already have, run
+
+```sh
+thyra talos cluster-builds
+```
+
+and push the files that it adds to `infrastructure/`.
+
+The *Job* runs Thyra inside the same container image that we otherwise use to build the installers, and only
+builds the ones that the registry doesn't have. To see how it's doing, run
+
+```sh
+kubectl -n talos-installer logs -f job/talos-installer
+```
+
+The *Job* is removed five minutes after it's done. If it failed, Flux starts a new one within ten minutes or so.
+A build needs up to 3 GiB of memory on one of the machines, which has to be amd64 for HeimdallOS.
+
+The very first installer is still built on your computer, since there's no cluster to build it in yet.
+
+### The registry
+
+The registry has to be up when the cluster builds an installer, and when a machine restarts with a new one. zot
+on your laptop is therefore not a good fit, though you can give it [a permanent home](#a-permanent-home).
+
+If the installers are in zot, the cluster uses the same login as you do. For any other registry it needs one of
+its own that's allowed to push, which we can add by running
+
+```sh
+thyra talos registry-login --push ghcr.io
+```
+
+For GitHub this is a classic token with the `write:packages` scope. The machines never see this login.
+
+If you change the login, the keys, or the registry later on, run `thyra talos cluster-builds` again to give the
+cluster the new ones.
+
+### Who upgrades the machines
+
+Once the installer is in place, [tuppr](changes.md#kubernetes) upgrades the machines to it. Flux doesn't tell
+tuppr about the new version before the build is done, so there's no risk of it being too early. `thyra sync`
+then leaves the version of Talos alone.
+
+At the time of writing, tuppr can't handle a registry with a port in its address, e.g.
+`zot.example.com:5443`. The cluster still builds the installers, but you have to run `thyra sync` to upgrade to
+them.
+
+There are a few more things to be aware of
+
+- tuppr waits for the nodes and etcd to be healthy, but it doesn't read the
+  [health checks](changes.md#health-checks) in `rollout.yaml`. If you have some of your own, e.g. for Ceph, add
+  them to `infrastructure/tuppr/talos/talos-upgrade.yaml` as well.
+- Change the version of Talos and the extensions in separate commits. tuppr only changes the version, so it
+  would look for an installer with the old extensions and the new version, which nobody has built.
+- For new extensions, the cluster builds the installer, and you run `thyra sync` to reinstall the machines.
+- If you ran `thyra talos cluster-builds` on a cluster that already had tuppr, the *HelmRelease* in
+  `infrastructure/tuppr/controller/tuppr.yaml` is left as it was. For a private registry, tuppr also needs the
+  `values` that `thyra init` gives a new cluster.
 
 ## Registry cache
 

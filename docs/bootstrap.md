@@ -157,6 +157,7 @@ With all the options turned on, the repository should look something like this
   secureboot/              the Secure Boot signing keys
   image-signing/           the key that signs the installers Thyra builds, and cosign.pub to check them with
   registry-auth.yaml       logins that the machines pull images with
+  registry-push.yaml       logins that the cluster pushes installers with, if it builds them
   repo-token               the token that Flux reads a private repository with
   zot/                     the registry cache: configuration, logins, certificate, and images
   nodes/<name>.token       the enrolment token of each machine
@@ -177,6 +178,7 @@ machineconfig/
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
 clusters/<name>/           with Flux: what it syncs, including Flux itself
 infrastructure/tuppr/      with tuppr and Flux: tuppr and its upgrades
+infrastructure/talos-installer/   optional: the Job that builds the installers in the cluster
 ```
 
 The files in `machineconfig/` are regular Talos documents, except for `cluster.yaml`, `rollout.yaml`, and the
@@ -341,6 +343,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--control-plane-workloads=false` | | keep regular pods off the control planes |
 | `--flux-operator` | | install [Flux](#flux) |
 | `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs |
+| `--build-in-cluster` | | let the cluster [build its own installers](images.md#building-in-the-cluster), which needs Flux |
 | `--tuppr` | on with Flux | let [tuppr](changes.md#kubernetes) upgrade Kubernetes |
 | `--key-type` | `ecdsa-p384` | the type of key for the [private CA](security.md#certificates), or `ecdsa-p256` |
 | `--pqc=false` | | turn off [post-quantum certificates](security.md#post-quantum-certificates) |

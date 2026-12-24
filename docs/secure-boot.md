@@ -166,6 +166,9 @@ to build an installer for it. Once it's in the registry, you can commit the chan
 If you change the [system extensions](images.md#system-extensions), Thyra offers to build the new installer for
 you.
 
+The cluster can also [build the installers by itself](images.md#building-in-the-cluster), though it then needs a
+copy of your keys.
+
 ## A registry without TLS
 
 If your registry only supports plain HTTP, we have to tell the machines about it, since Talos uses HTTPS by
