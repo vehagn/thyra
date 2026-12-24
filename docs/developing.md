@@ -18,6 +18,7 @@ thyra/                Thyra (Go)
   gates/              health gates
   rollout/            sync: dry-run, apply, drain, reinstall, bootstrap
   state/              what Thyra remembers between runs
+  internal/yamldoc/   reading, editing, and writing YAML files
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 what the README points to
 .devcontainer/        development container with every tool the recipes need
