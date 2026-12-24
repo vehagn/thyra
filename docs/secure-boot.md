@@ -161,7 +161,7 @@ Since the images are signed by you, nobody else can build the next version. Befo
 thyra talos installer
 ```
 
-to build an installer for it. Once it's in the registry, you can let tuppr have the new version.
+to build an installer for it. Once it's in the registry, you can commit the change and run `thyra sync`.
 
 If you change the [system extensions](images.md#system-extensions), Thyra offers to build the new installer for
 you.

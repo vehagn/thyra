@@ -116,8 +116,9 @@ The other commands work in much the same way
 
 You can list all of them with `thyra help`, and add `--help` to any command to read more about it.
 
-Note that upgrading Talos and Kubernetes isn't on the list. This is a job for [tuppr](docs/changes.md#upgrades),
-which Thyra can set up for you.
+Upgrading Talos isn't on the list, since it's a change like any other. We
+[change the version](docs/changes.md#upgrades) in `cluster.yaml`, commit it, and run `thyra sync`. Upgrading
+Kubernetes is a job for [tuppr](docs/changes.md#kubernetes), which Thyra can set up for you.
 
 ## How it works
 
@@ -212,10 +213,10 @@ need them.
 ## Caveats
 
 Thyra is still young. Bootstrapping a cluster, adding machines, and syncing changes have been used on real
-hardware, though only on a few machines. Replacing and removing machines has only been tested on virtual
-machines.
+hardware, though only on a few machines. Replacing, removing, and upgrading machines has only been tested on
+virtual machines. This goes for tuppr as well.
 
-We haven't tested tuppr or Flux as part of the automated tests either.
+Flux isn't part of the automated tests either.
 
 Flux applies whatever is on your branch, unless you set it up to
 [verify commits](docs/bootstrap.md#verifying-commits). Make sure to protect the branch if others can push to it.

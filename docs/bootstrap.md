@@ -341,7 +341,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--control-plane-workloads=false` | | keep regular pods off the control planes |
 | `--flux-operator` | | install [Flux](#flux) |
 | `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs |
-| `--tuppr` | on with Flux | let [tuppr](changes.md#upgrades) upgrade Talos and Kubernetes |
+| `--tuppr` | on with Flux | let [tuppr](changes.md#kubernetes) upgrade Kubernetes |
 | `--key-type` | `ecdsa-p384` | the type of key for the [private CA](security.md#certificates), or `ecdsa-p256` |
 | `--pqc=false` | | turn off [post-quantum certificates](security.md#post-quantum-certificates) |
 
