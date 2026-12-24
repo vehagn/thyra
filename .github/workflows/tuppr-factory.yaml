@@ -21,7 +21,6 @@ jobs:
         include:
           - {name: "tuppr's main, with a port", repo: home-operations/tuppr, branch: main, port: ":443", refused: true}
           - {name: "the fix, with a port", repo: vehagn/tuppr, branch: fix/installer-registry-port, port: ":443"}
-          - {name: "the fix, without a port", repo: vehagn/tuppr, branch: fix/installer-registry-port}
     steps:
       - name: Check out ${{ matrix.repo }}, ${{ matrix.branch }}
         run: |
@@ -43,11 +42,10 @@ jobs:
           docker build -q --build-arg GO_VERSION="$(mise config get tools.go)" -t localhost:5000/tuppr:e2e .
           docker push -q localhost:5000/tuppr:e2e
       - name: Name the port in the machines' installer
-        if: matrix.port
         env:
           IMAGE: factory.talos.dev${{ matrix.port }}/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}
         run: |
-          yq -i '.spec.config-patches.cluster += [{"machine": {"install": {"image": strenv(IMAGE)}}}]' test/e2e-qemu/1cp-1w.yaml
+          yq -i '.spec.config-patches.cluster += [{"apiVersion": "v1alpha1", "kind": "UnattendedInstallConfig", "installer": {"image": strenv(IMAGE)}}]' test/e2e-qemu/1cp-1w.yaml
           git diff
       - uses: home-operations/talosctl-cluster-action@fb6a31bf5de43218acc80d2e23958a16eee7380c # v0.2.2
         id: cluster

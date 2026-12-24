@@ -73,7 +73,14 @@ jobs:
           [ -z "$SCHEMATIC" ] || image=factory.talos.dev:443/metal-installer/$SCHEMATIC:$TALOS_FROM
 
           echo "== 1. Name the port"
-          talosctl -n "$NODES" patch machineconfig --mode no-reboot -p "{\"machine\": {\"install\": {\"image\": \"$image\"}}}"
+          cat > port.yaml <<PORT
+          apiVersion: v1alpha1
+          kind: UnattendedInstallConfig
+          installer:
+            image: $image
+          PORT
+          cat port.yaml
+          talosctl -n "$NODES" patch machineconfig --mode no-reboot --patch @port.yaml
           look
 
           echo "== 2. Install tuppr, and upgrade"
