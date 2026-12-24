@@ -9,7 +9,7 @@
 # handle one. It asks for a login, and has a certificate from the cluster's private CA.
 #
 # Needs the same as the walkthrough. Settings: WALK_DISTRIBUTION (heimdallos, or talos), WALK_FROM (the
-# version to start with), and the lab's LAB_MEMORY (5GiB here: a build takes a good deal of it),
+# version to start with), and the lab's LAB_MEMORY (5GiB here: a build may take 3 of them),
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
 LAB_MEMORY=${LAB_MEMORY:-5GiB}
 source hack/lab/lib.sh
@@ -201,8 +201,6 @@ until job | jq -e '.status.succeeded == 1' > /dev/null; do
   [ "$(version)" = "$from" ] || die "tuppr was told about $newest before its installer was there"
   ! job | jq -e 'any(.status.conditions[]?; .type == "Failed" and .status == "True")' > /dev/null || die "the build failed"
   [ $((SECONDS - start)) -lt 1500 ] || die "the build isn't done after 25 minutes"
-  # How much memory it takes, for the limit in job.yaml.
-  for n in node-1 node-2; do talosctl -n "$(address "$n")" stats -k 2> /dev/null | grep "talos-installer.*build" | awk '{print "   memory (MB):", $(NF-1), $NF}' || true; done
   sleep 5
 done
 note "the build took $((SECONDS - start))s"

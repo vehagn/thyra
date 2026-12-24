@@ -200,7 +200,7 @@ kubectl -n talos-installer logs -f job/talos-installer
 ```
 
 The *Job* is removed five minutes after it's done. If it failed, Flux starts a new one within ten minutes or so.
-A build needs up to 3 GiB of memory on one of the machines, which has to be amd64 for HeimdallOS.
+A build can use up to 3 GiB of memory on one of the machines, which has to be amd64 for HeimdallOS.
 
 The very first installer is still built on your computer, since there's no cluster to build it in yet.
 

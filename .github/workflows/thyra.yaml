@@ -77,10 +77,9 @@ jobs:
           path: ${{ runner.temp }}/dist/
 
   # Thyra's container image, which a cluster that builds its own installers runs: the release's version
-  # for a thyra/v* tag, and main for the head of main.
+  # for a thyra/v* tag, and main for the head of main. Elsewhere it's built, but not pushed.
   image:
     needs: [build, cli]
-    if: github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -95,16 +94,20 @@ jobs:
         with:
           name: thyra-cli
           path: dist
-      - name: Build and push
+      - name: Build, and push from main or a tag
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then tag=${GITHUB_REF_NAME#thyra/}; else tag=main; fi
-          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          output=(--output type=cacheonly)
+          if [ "$GITHUB_REF_TYPE" = tag ] || [ "$GITHUB_REF" = refs/heads/main ]; then
+            echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+            output=(--push)
+          fi
           # Docker's own builder only builds for one platform at a time.
           docker buildx create --use
           docker buildx build --platform linux/amd64,linux/arm64 --file thyra/Containerfile \
-            --tag "ghcr.io/$GITHUB_REPOSITORY/thyra:$tag" --push dist
+            --tag "ghcr.io/$GITHUB_REPOSITORY/thyra:$tag" "${output[@]}" dist
 
   # The GitHub release for a thyra/v* tag, once the tests and the build have passed: the
   # notes `just release` wrote in the tag's message, how to install it, and the binaries
