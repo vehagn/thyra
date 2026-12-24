@@ -1,0 +1,26 @@
+[[- if .Module.Talos -]]
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - talos-upgrade.yaml
+  # Only for the version below. local-config leaves it out of what Flux applies.
+  - ../../../[[ .TalosPath ]]/cluster.yaml
+patches:
+  - target:
+      group: thyroros.dev
+      kind: Cluster
+    patch: |
+      - op: add
+        path: /metadata/annotations
+        value:
+          config.kubernetes.io/local-config: "true"
+replacements:
+  - source:
+      kind: Cluster
+      fieldPath: spec.talos.version
+    targets:
+      - select:
+          kind: TalosUpgrade
+        fieldPaths:
+          - spec.talos.version
+[[ end -]]

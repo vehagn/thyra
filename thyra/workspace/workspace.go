@@ -8,6 +8,7 @@
 //	  ca/                   a private CA and Thyra's certificate
 //	  repo-token            read access to a private repository, for Flux
 //	  registry-auth.yaml    logins the machines pull images with
+//	  registry-push.yaml    the login that the cluster pushes the installers it builds with
 //	  zot/                  the registry cache's config, logins, certificate and data
 //	  secureboot/           Secure Boot signing keys (back them up)
 //	  nodes/<name>.token    enrolment tokens, one per machine
@@ -49,6 +50,8 @@ const (
 	CADir         = "ca"
 	RepoToken     = "repo-token"
 	RegistryAuth  = "registry-auth.yaml"
+	// RegistryPush holds the logins that the cluster pushes its own installers with.
+	RegistryPush  = "registry-push.yaml"
 	ZotDir        = "zot"
 	SecureBootDir = "secureboot"
 	// ImageSigningDir holds the key that signs the installers thyra builds.

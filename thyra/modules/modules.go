@@ -71,6 +71,8 @@ type Module struct {
 	Files fs.FS
 	// Data is .Module in the templates.
 	Data any
+	// Here says if a repository has it, for a module with none of its own files (see File).
+	Here func(w *workspace.Workspace) bool
 	// Written does what is left after the files are written. It returns the files it wrote itself.
 	Written func(c *Cluster) ([]string, error)
 
@@ -93,6 +95,8 @@ type Cluster struct {
 	Workspace *workspace.Workspace
 	// OwnInstaller says that we build the installer, so that it needs a registry.
 	OwnInstaller bool
+	// ClusterBuilds says that the cluster builds that installer when git has a new version.
+	ClusterBuilds bool
 }
 
 // UI is how a module talks to whoever runs Thyra. Without a terminal, or with --yes, each question

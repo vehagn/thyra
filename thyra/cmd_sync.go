@@ -270,6 +270,11 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *
 	}
 
 	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
+		if tupprUpgradesTalos(w) {
+			return errors.New("the cluster upgrades Talos by itself: once you've pushed the commit, it builds the installer, and tuppr upgrades the machines one at a time. " +
+				"You can follow it with kubectl get talosupgrade. Once it's done, run thyra sync if there's anything else to apply")
+		}
+
 		if err := checkTuppr(ctx, l.runner.Gates); err != nil {
 			return err
 		}

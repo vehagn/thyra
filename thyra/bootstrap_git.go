@@ -40,6 +40,15 @@ func (b *bootstrapper) commitCluster() error {
 // it. It shows what the commit holds first and, on a terminal without --yes, asks for its
 // message: Enter takes the one given here.
 func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
+	list, err := listMachines(b.w)
+	if err != nil {
+		return err
+	}
+
+	if len(paths) > 0 && list != "" {
+		paths = append(paths, list)
+	}
+
 	if len(paths) == 0 {
 		paths = []string{b.w.Path(), ".gitignore"}
 

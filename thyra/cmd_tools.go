@@ -149,14 +149,16 @@ func cmdInstaller(fs *flag.FlagSet) runIn {
 	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
 	missing := fs.Bool("missing", false, "only build the installers that aren't in the registry yet")
 	machine := fs.String("machine", "", "only build the installer for this machine (default: the ones for all machines)")
+	binary := fs.String("imager", "", "run this Talos imager instead of the one in a container. It's for when we're already in the imager's own container, as in the builds in the cluster (thyra talos cluster-builds)")
 
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
-		inv, err := render.LoadInventory(w.ClusterDir())
+		// The machines' own extensions matter here, but not the documents in their classes.
+		inv, err := render.LoadMachines(w.ClusterDir())
 		if err != nil {
 			return err
 		}
 
-		return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
+		return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine, imager: *binary})
 	}
 }
 
@@ -579,8 +581,10 @@ func describeAddresses() string {
 // runImager builds what with the Talos imager, under a spinner. On a terminal its output goes
 // to a log in .thyra/build, shown in part if it fails; elsewhere to standard error.
 func runImager(ctx context.Context, b *imager.Build, what string) (string, error) {
-	if err := imager.Ready(ctx); err != nil {
-		return "", err
+	if b.Binary == "" {
+		if err := imager.Ready(ctx); err != nil {
+			return "", err
+		}
 	}
 
 	var logFile string

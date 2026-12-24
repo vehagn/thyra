@@ -235,6 +235,10 @@ func registryLogins(file string) (map[string]zot.Login, error) {
 		return nil, err
 	}
 
+	return parseLogins(data)
+}
+
+func parseLogins(data []byte) (map[string]zot.Login, error) {
 	defer clear(data)
 
 	out := map[string]zot.Login{}

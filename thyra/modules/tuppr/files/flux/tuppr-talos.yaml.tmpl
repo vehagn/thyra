@@ -1,0 +1,20 @@
+[[- if .Module.Talos -]]
+# tuppr upgrades Talos to the version in [[ .TalosPath ]]/cluster.yaml. It waits for talos-installer, so
+# that tuppr first hears of a new version once its installers are built.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tuppr-talos
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: tuppr
+    - name: talos-installer
+  interval: 1h
+  retryInterval: 1m
+  path: ./infrastructure/tuppr/talos
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system
+[[ end -]]

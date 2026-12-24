@@ -1,0 +1,18 @@
+# Builds the installers in infrastructure/talos-installer/. Flux only sees this as ready once the
+# build of the last commit is done, so what depends on it can count on the installers being there.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: talos-installer
+  namespace: flux-system
+spec:
+  interval: 24h
+  # The Job is gone 5 minutes after it's finished, so this starts a failed one again.
+  retryInterval: 10m
+  timeout: 1h
+  path: ./infrastructure/talos-installer
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

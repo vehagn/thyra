@@ -551,6 +551,12 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 		}
 	}
 
+	if clusterBuilds(w) {
+		if err := askPushLogin(p, w, o.installer); err != nil {
+			return written, err
+		}
+	}
+
 	checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
 
 	return written, nil
