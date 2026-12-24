@@ -22,7 +22,9 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/httpstream"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
@@ -515,7 +517,10 @@ func flashPod(node, name string) *corev1.Pod {
 				Image:           flashPodImage,
 				Command:         []string{"sleep", "3600"},
 				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
-				VolumeMounts:    []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
+				// What's written stays in memory until a slow medium has it. Without a limit, that can fill up
+				// a small machine, and Talos then kills the pod that uses the most.
+				Resources:    corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")}},
+				VolumeMounts: []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
 			}},
 			Volumes: []corev1.Volume{{
 				Name:         "dev",
@@ -578,7 +583,10 @@ func podExec(ctx context.Context, rc *rest.Config, pod string, stdin io.Reader, 
 		return "", err
 	}
 
-	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool { return true })
+	// Only if it can't start: one that breaks off has read some of stdin already.
+	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool {
+		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
+	})
 	if err != nil {
 		return "", err
 	}
