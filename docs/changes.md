@@ -249,9 +249,8 @@ sequenceDiagram
       T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
     end
     T->>N: read boot_id
-    T->>N: upgrade to the new installer
-    Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
-    N->>N: install, reboot
+    T->>N: pull the new installer, and install it
+    T->>N: restart
     loop until a new boot_id on the right version, or 30 min
       T->>N: boot_id, version?
     end

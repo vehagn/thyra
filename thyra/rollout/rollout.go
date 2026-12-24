@@ -105,7 +105,7 @@ type Node interface {
 	// BootID changes with every boot.
 	BootID(ctx context.Context) (string, error)
 	// Upgrade installs image and reboots into it, through the firmware if powercycle. It
-	// returns once Talos has taken the request.
+	// returns once the machine is about to restart.
 	Upgrade(ctx context.Context, image string, powercycle bool) error
 	// Ready says why the machine isn't ready, or "" if it is: Talos's machine status (its
 	// services, static pods and Kubernetes node), and its static pods on their current
@@ -652,8 +652,8 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			}
 		}
 
-		// Say what it waits for now and then: an upgrade that pulls a large installer,
-		// or a machine that doesn't come back, is otherwise silent for half an hour.
+		// Say what it waits for now and then: a machine that doesn't come back is otherwise
+		// silent for half an hour.
 		if time.Since(said) >= 2*time.Minute {
 			said = time.Now()
 
@@ -661,7 +661,7 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			case err != nil:
 				log.Info("waiting for the machine to come back", "after", time.Since(start).Round(time.Second), "err", err)
 			default:
-				log.Info("waiting for the machine to restart. It might still be pulling the installer",
+				log.Info("waiting for the machine to restart",
 					"after", time.Since(start).Round(time.Second))
 			}
 		}

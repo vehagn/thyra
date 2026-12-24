@@ -12,6 +12,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/siderolabs/crypto/x509"
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	clientconfig "github.com/siderolabs/talos/pkg/machinery/client/config"
@@ -269,25 +270,119 @@ func (n *talosNode) Extensions(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// upgradeTimeout bounds the upgrade call, which answers only once the machine has pulled
-// and checked the installer.
+// upgradeTimeout bounds pulling the installer and running it.
 const upgradeTimeout = 15 * time.Minute
 
+// Upgrade pulls the installer, runs it, and restarts the machine once it's done. Talos doesn't
+// check etcd before that any more, so that's up to the gates.
 func (n *talosNode) Upgrade(ctx context.Context, image string, powercycle bool) error {
-	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
+	installing, cancel := context.WithTimeout(ctx, upgradeTimeout)
 	defer cancel()
 
-	mode := machineapi.UpgradeRequest_DEFAULT
-	if powercycle {
-		mode = machineapi.UpgradeRequest_POWERCYCLE
+	// Talos's own containerd: with SELinux enforced, the installer may not run in the pods' one.
+	containerd := &common.ContainerdInstance{
+		Driver:    common.ContainerDriver_CONTAINERD,
+		Namespace: common.ContainerdNamespace_NS_SYSTEM,
 	}
 
-	_, err := n.c.UpgradeWithOptions(ctx, talosclient.WithUpgradeImage(image), talosclient.WithUpgradeRebootMode(mode))
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	pulled, err := n.pull(installing, containerd, image)
+	if errors.Is(installing.Err(), context.DeadlineExceeded) {
 		return fmt.Errorf("the machine didn't manage to pull %s within %s. Make sure that it can reach the registry, and that its login works (%w)", image, upgradeTimeout, err)
 	}
 
-	return err
+	if err != nil {
+		return fmt.Errorf("pull: %w", err)
+	}
+
+	if err := n.install(installing, containerd, pulled); err != nil {
+		return fmt.Errorf("install: %w", err)
+	}
+
+	mode := machineapi.RebootRequest_DEFAULT
+	if powercycle {
+		mode = machineapi.RebootRequest_POWERCYCLE
+	}
+
+	ctx, cancel = context.WithTimeout(ctx, n.timeout)
+	defer cancel()
+
+	if err := n.c.Reboot(ctx, talosclient.WithRebootMode(mode)); err != nil {
+		return fmt.Errorf("restart: %w", err)
+	}
+
+	return nil
+}
+
+// pull returns the name that the machine stores image under, which isn't always the one we
+// asked for (name:tag@digest becomes name@digest).
+func (n *talosNode) pull(ctx context.Context, containerd *common.ContainerdInstance, image string) (string, error) {
+	stream, err := n.c.ImageService().Pull(ctx, &machineapi.ImageServicePullRequest{Containerd: containerd, ImageRef: image})
+	if err != nil {
+		return "", err
+	}
+
+	name := ""
+
+	for {
+		resp, err := stream.Recv()
+
+		switch {
+		case errors.Is(err, io.EOF) && name == "":
+			return "", errors.New("the machine didn't say what it pulled")
+		case errors.Is(err, io.EOF):
+			return name, nil
+		case err != nil:
+			return "", err
+		}
+
+		if got := resp.GetName(); got != "" {
+			name = got
+		}
+	}
+}
+
+// install runs the installer, and fails with the last lines it wrote if that does.
+func (n *talosNode) install(ctx context.Context, containerd *common.ContainerdInstance, image string) error {
+	stream, err := n.c.LifecycleService().Upgrade(ctx, &machineapi.LifecycleServiceUpgradeRequest{
+		Containerd: containerd,
+		Source:     &machineapi.InstallArtifactsSource{ImageName: image},
+	})
+	if err != nil {
+		return err
+	}
+
+	var (
+		said   []string
+		exited *machineapi.LifecycleServiceInstallProgress_ExitCode
+	)
+
+	for {
+		resp, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+
+		if err != nil {
+			return err
+		}
+
+		switch progress := resp.GetProgress().GetResponse().(type) {
+		case *machineapi.LifecycleServiceInstallProgress_Message:
+			said = append(said, strings.TrimSpace(progress.Message))
+			said = said[max(0, len(said)-5):]
+		case *machineapi.LifecycleServiceInstallProgress_ExitCode:
+			exited = progress
+		}
+	}
+
+	switch {
+	case exited == nil:
+		return errors.New("the machine didn't say how the installer went")
+	case exited.ExitCode != 0:
+		return fmt.Errorf("the installer failed with exit code %d: %s", exited.ExitCode, strings.Join(said, " / "))
+	}
+
+	return nil
 }
 
 // Ready reads Talos's machine status (its services, static pods and Kubernetes node) and

@@ -5,15 +5,24 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"net"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
+	"github.com/siderolabs/talos/pkg/machinery/api/common"
+	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
 	"github.com/siderolabs/talos/pkg/machinery/role"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -104,5 +113,117 @@ func TestUUID(t *testing.T) {
 
 	if uuid, err := node.UUID(ctx); uuid != si.TypedSpec().UUID || err != nil {
 		t.Errorf("got %q, %v", uuid, err)
+	}
+}
+
+// upgraded is a machine that takes an upgrade, and notes what it was asked for.
+type upgraded struct {
+	pullErr error
+	// exits has the installer exit with this; -1 has the machine leave it out.
+	exits int32
+	did   []string
+}
+
+type (
+	machineService struct {
+		machineapi.UnimplementedMachineServiceServer
+		*upgraded
+	}
+	imageService struct {
+		machineapi.UnimplementedImageServiceServer
+		*upgraded
+	}
+	lifecycleService struct {
+		machineapi.UnimplementedLifecycleServiceServer
+		*upgraded
+	}
+)
+
+func (u *upgraded) asked(what string, c *common.ContainerdInstance) {
+	u.did = append(u.did, what+" in "+c.GetDriver().String()+"/"+c.GetNamespace().String())
+}
+
+func (u imageService) Pull(req *machineapi.ImageServicePullRequest, ss grpc.ServerStreamingServer[machineapi.ImageServicePullResponse]) error {
+	u.asked("pull "+req.GetImageRef(), req.GetContainerd())
+
+	if u.pullErr != nil {
+		return u.pullErr
+	}
+
+	if err := ss.Send(&machineapi.ImageServicePullResponse{Response: &machineapi.ImageServicePullResponse_PullProgress{}}); err != nil {
+		return err
+	}
+
+	return ss.Send(&machineapi.ImageServicePullResponse{Response: &machineapi.ImageServicePullResponse_Name{Name: "stored"}})
+}
+
+func (u lifecycleService) Upgrade(req *machineapi.LifecycleServiceUpgradeRequest, ss grpc.ServerStreamingServer[machineapi.LifecycleServiceUpgradeResponse]) error {
+	u.asked("install "+req.GetSource().GetImageName(), req.GetContainerd())
+
+	if err := ss.Send(&machineapi.LifecycleServiceUpgradeResponse{Progress: &machineapi.LifecycleServiceInstallProgress{
+		Response: &machineapi.LifecycleServiceInstallProgress_Message{Message: "no space left\n"},
+	}}); err != nil || u.exits < 0 {
+		return err
+	}
+
+	return ss.Send(&machineapi.LifecycleServiceUpgradeResponse{Progress: &machineapi.LifecycleServiceInstallProgress{
+		Response: &machineapi.LifecycleServiceInstallProgress_ExitCode{ExitCode: u.exits},
+	}})
+}
+
+func (u machineService) Reboot(_ context.Context, req *machineapi.RebootRequest) (*machineapi.RebootResponse, error) {
+	u.did = append(u.did, "restart "+req.GetMode().String())
+
+	return &machineapi.RebootResponse{}, nil
+}
+
+// A machine only restarts once the installer has gone well.
+func TestTalosUpgrade(t *testing.T) {
+	pull, install := "pull asked:v1 in CONTAINERD/NS_SYSTEM", "install stored in CONTAINERD/NS_SYSTEM"
+
+	for name, tc := range map[string]struct {
+		machine    *upgraded
+		powercycle bool
+		did        []string
+		err        string
+	}{
+		"goes well":    {machine: &upgraded{}, did: []string{pull, install, "restart DEFAULT"}},
+		"powercycle":   {machine: &upgraded{}, powercycle: true, did: []string{pull, install, "restart POWERCYCLE"}},
+		"can't pull":   {machine: &upgraded{pullErr: status.Error(codes.NotFound, "no such image")}, did: []string{pull}, err: "no such image"},
+		"can't write":  {machine: &upgraded{exits: 1}, did: []string{pull, install}, err: "exit code 1: no space left"},
+		"doesn't tell": {machine: &upgraded{exits: -1}, did: []string{pull, install}, err: "didn't say how the installer went"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, err := net.Listen("unix", filepath.Join(t.TempDir(), "talos.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			srv := grpc.NewServer()
+			machineapi.RegisterMachineServiceServer(srv, machineService{upgraded: tc.machine})
+			machineapi.RegisterImageServiceServer(srv, imageService{upgraded: tc.machine})
+			machineapi.RegisterLifecycleServiceServer(srv, lifecycleService{upgraded: tc.machine})
+
+			go srv.Serve(l)
+
+			c, err := talosclient.New(t.Context(), talosclient.WithUnixSocket(l.Addr().String()),
+				talosclient.WithGRPCDialOptions(grpc.WithTransportCredentials(insecure.NewCredentials())))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			err = (&talosNode{c: c, timeout: 10 * time.Second}).Upgrade(t.Context(), "asked:v1", tc.powercycle)
+
+			c.Close()
+			srv.GracefulStop()
+
+			if (err == nil) != (tc.err == "") || err != nil && !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%v, want %q", err, tc.err)
+			}
+
+			if !slices.Equal(tc.machine.did, tc.did) {
+				t.Errorf("did %q, want %q", tc.machine.did, tc.did)
+			}
+		})
 	}
 }
