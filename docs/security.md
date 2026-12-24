@@ -24,8 +24,9 @@ The boot ISO of a machine contains a token, which is what the machine uses to
 [ask for its configuration](enrolment.md). While `thyra bootstrap` or `thyra node add` is installing that
 machine, anyone with a copy of the ISO can do the same, and the configuration contains the keys to the cluster.
 
-The rest of the time the token is useless, since nobody is there to answer. It's still a good idea to not leave
-USB sticks lying around.
+The rest of the time the token is useless, since nobody is there to answer. It never expires though, so it's
+still a good idea to not leave USB sticks lying around. If you lose one, give the machine
+[a new token](enrolment.md#a-new-token).
 
 Note that [Secure Boot](secure-boot.md) doesn't change this. It makes sure that nobody has tampered with the
 ISO, but it doesn't hide what's on it.

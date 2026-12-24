@@ -111,6 +111,19 @@ The boot medium isn't used once Talos is installed, so an old one is usually fin
 - the machine has a new token.
 - it needs another driver to reach the network.
 
+### A new token
+
+A machine keeps its token, also when you remove it and add it again. If you've lost track of a boot medium, you
+can make it useless by running
+
+```sh
+thyra node iso node-1 --new-token
+```
+
+This builds an ISO with a new token, and puts the hash of it in the *Machine*. Commit that, and write the ISO to
+the boot medium you're going to use from now on. For an ISO that the machines share (`--shared-iso`), use
+`shared` as the name.
+
 ### Without taking it out
 
 Some machines have a boot medium that's hard to get to, e.g. an eMMC soldered to the board. If the machine is
