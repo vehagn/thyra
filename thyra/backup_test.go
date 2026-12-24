@@ -69,6 +69,7 @@ func TestBackupAndRestore(t *testing.T) {
 
 	home, repo, clone := t.TempDir(), filepath.Join(t.TempDir(), "cluster"), filepath.Join(t.TempDir(), "clone")
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	if err := dispatch([]string{"init", repo, "--yes", "--thyra-url", "https://192.0.2.5:8443"}); err != nil {
 		t.Fatal(err)
@@ -125,7 +126,7 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	made, _ := filepath.Glob(filepath.Join(home, "thyra-*"))
+	made, _ := filepath.Glob(filepath.Join(home, "*"))
 	if len(made) != 1 || !strings.HasPrefix(filepath.Base(made[0]), "thyra-cluster-2") {
 		t.Fatalf("made %v", made)
 	}

@@ -783,7 +783,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	b.store, b.serve = l.store, func(*Server) (func(), error) { return func() {}, nil }
 	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
 	b.try = func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
-		return tryOn(ctx, labMachines{l, keys}, address, m, config, 10*time.Millisecond)
+		return tryOn(ctx, labMachines{l, keys}, address, m, config, 40*time.Millisecond)
 	}
 
 	return b

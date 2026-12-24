@@ -13,7 +13,18 @@ func TestMain(m *testing.M) {
 		_ = os.Setenv(name, "http://127.0.0.1:1")
 	}
 
-	os.Exit(m.Run())
+	// Nor do they see your own settings, or change them.
+	dir, err := os.MkdirTemp("", "thyra-test-")
+	if err != nil {
+		panic(err)
+	}
+
+	_ = os.Setenv("XDG_CONFIG_HOME", dir)
+	code := m.Run()
+
+	_ = os.RemoveAll(dir)
+
+	os.Exit(code)
 }
 
 // writeScript writes a program that a test runs.
