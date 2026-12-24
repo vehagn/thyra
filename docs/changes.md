@@ -243,7 +243,7 @@ sequenceDiagram
   rect rgb(251, 250, 245)
     T->>K: gates pass? (tuppr idle too)
     T->>K: cordon
-    loop until no pods left, or drainTimeout
+    loop until its pods are gone, or drainTimeout
       T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
     end
     T->>N: read boot_id
