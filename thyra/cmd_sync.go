@@ -341,6 +341,8 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 	}
 
 	for {
+		q.p.forgetTyped()
+
 		answer, err := q.p.letter("Apply these changes? (d: show the diff)", letters)
 		if err != nil {
 			return err

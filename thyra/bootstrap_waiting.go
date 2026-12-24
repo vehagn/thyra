@@ -199,6 +199,8 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 		}
 
 		if slices.Contains(known, m.Name) {
+			b.p.forgetTyped()
+
 			wiped, err := b.p.yesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), b.o.restoreEtcd != "")
 			if err != nil {
 				return nil, err

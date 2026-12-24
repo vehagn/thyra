@@ -44,6 +44,10 @@ func newPrompter(yes bool) *prompter {
 // errInterrupted ends a run whose question was answered with Ctrl-C.
 var errInterrupted = errors.New("interrupted")
 
+// errNoAnswer ends a run whose input ended before a question that decides something: Ctrl-D isn't
+// a yes.
+var errNoAnswer = errors.New("stopped, since there was no answer")
+
 // readLine reads an answer, or ends with errInterrupted on Ctrl-C. A command's own signal
 // context catches SIGINT too, so without this the read would wait for Enter.
 func (p *prompter) readLine() (string, error) {
@@ -86,8 +90,8 @@ func (p *prompter) lineWithin(limit <-chan time.Time) (line string, ok bool, err
 	}
 }
 
-// forgetTyped drops what was typed so far. A question that wipes a disk comes after a long wait,
-// and a y typed during that would answer it before anybody has read it.
+// forgetTyped drops what was typed so far. A question that changes a machine often comes after a
+// long wait, and what was typed during that would answer it before anybody has read it.
 func (p *prompter) forgetTyped() {
 	if p.tty { // a test types all its answers at once
 		return
@@ -244,6 +248,23 @@ func (p *prompter) choose(question string, options []choice, def string) (string
 	}
 }
 
+// decision reads the answer to a question that decides something. Enter takes the default, and
+// the end of the input is no answer at all.
+func (p *prompter) decision() (string, error) {
+	line, err := p.readLine()
+	line = strings.TrimSpace(line)
+
+	if errors.Is(err, io.EOF) {
+		if err = nil; line == "" {
+			fmt.Fprintln(p.out)
+
+			err = errNoAnswer
+		}
+	}
+
+	return line, err
+}
+
 // confirm asks a yes/no question whose default is yes. Not on a terminal and without
 // --yes, it is an error that says what needed confirming.
 func (p *prompter) confirm(question string) (bool, error) {
@@ -257,12 +278,12 @@ func (p *prompter) confirm(question string) (bool, error) {
 
 	fmt.Fprint(p.out, promptLine(question, "Y/n"))
 
-	line, err := p.readLine()
-	if err != nil && !errors.Is(err, io.EOF) {
+	answer, err := p.decision()
+	if err != nil {
 		return false, err
 	}
 
-	switch strings.ToLower(strings.TrimSpace(line)) {
+	switch strings.ToLower(answer) {
 	case "", "y", "yes":
 		return true, nil
 	default:
@@ -285,22 +306,18 @@ func (p *prompter) yesNo(question string, def bool) (bool, error) {
 	for {
 		fmt.Fprint(p.out, promptLine(question, hint))
 
-		line, err := p.readLine()
-		if err != nil && !errors.Is(err, io.EOF) {
+		answer, err := p.decision()
+		if err != nil {
 			return false, err
 		}
 
-		switch strings.ToLower(strings.TrimSpace(line)) {
+		switch strings.ToLower(answer) {
 		case "":
 			return def, nil
 		case "y", "yes":
 			return true, nil
 		case "n", "no":
 			return false, nil
-		}
-
-		if errors.Is(err, io.EOF) {
-			return def, nil
 		}
 
 		warnf("Type y or n")
@@ -316,21 +333,17 @@ func (p *prompter) letter(question, letters string) (string, error) {
 	for {
 		fmt.Fprint(p.out, promptLine(question, letters))
 
-		line, err := p.readLine()
-		if err != nil && !errors.Is(err, io.EOF) {
+		answer, err := p.decision()
+		if err != nil {
 			return "", err
 		}
 
-		answer := orDefault(strings.TrimSpace(line), def)
+		answer = orDefault(answer, def)
 
 		for _, l := range all {
 			if strings.EqualFold(answer[:1], l) {
 				return strings.ToLower(l), nil
 			}
-		}
-
-		if errors.Is(err, io.EOF) {
-			return strings.ToLower(def), nil
 		}
 
 		warnf("Type one of %s", strings.ToLower(strings.Join(all, ", ")))

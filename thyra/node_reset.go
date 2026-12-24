@@ -126,6 +126,8 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 				return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
 			}
 
+			p.forgetTyped()
+
 			ok, err := p.yesNo("Reset "+name+"?", false)
 			if err != nil {
 				return err

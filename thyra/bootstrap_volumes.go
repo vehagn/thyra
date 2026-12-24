@@ -465,6 +465,8 @@ func (b *bootstrapper) bootSize() uint64 {
 
 // askWipe asks whether to wipe a disk that holds something, so that a volume can go on it.
 func (b *bootstrapper) askWipe(w *waitingMachine, d hardware.Disk, volume string) (bool, error) {
+	b.p.forgetTyped()
+
 	ok, err := b.p.yesNo(fmt.Sprintf("%s holds %s. Wipe it as well, to make room for %s?", d.ID, strings.Join(d.Holds, ", "), volume), false)
 	if !ok {
 		w.hw.keep = append(w.hw.keep, d.ID)

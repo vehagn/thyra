@@ -151,6 +151,8 @@ func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 			"the install disk, once we've seen the hardware of each machine.",
 		)
 
+		p.forgetTyped()
+
 		if ok, err := p.confirm("Start the bootstrap?"); err != nil || !ok {
 			if err == nil {
 				say("\nRun %s when you're ready.", code("thyra bootstrap"))

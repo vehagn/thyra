@@ -246,6 +246,8 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		question = "Take " + name + " out of the cluster anyway?"
 	}
 
+	b.p.forgetTyped()
+
 	ok, err := b.p.yesNo(question, false)
 	if err == nil && !ok {
 		err = fmt.Errorf("stopped. %s is left as it is", name)
@@ -312,6 +314,8 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 			s.succeed("%s is drained", name)
 		default:
 			s.fail("%s", capitalise(err.Error()))
+
+			b.p.forgetTyped()
 
 			ok, askErr := b.p.yesNo("Wipe "+name+" anyway? (The pods still running there stop at once)", false)
 			if askErr != nil || !ok {
