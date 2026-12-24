@@ -11,6 +11,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
 
 	"github.com/vehagn/thyra/thyra/gates"
 )
@@ -83,4 +84,24 @@ func gate(ctx context.Context, c *gates.Checker) (string, error) {
 	}
 
 	return "tuppr isn't upgrading anything", nil
+}
+
+// TalosUpgrades are the names of those in the cluster. tuppr moves the machines to the version that
+// one has, so nobody else can upgrade Talos as well.
+func TalosUpgrades(ctx context.Context, kube dynamic.Interface) ([]string, error) {
+	list, err := kube.Resource(upgrades[0]).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		if apierrors.IsNotFound(err) {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	names := make([]string, len(list.Items))
+	for i, u := range list.Items {
+		names[i] = u.GetName()
+	}
+
+	return names, nil
 }

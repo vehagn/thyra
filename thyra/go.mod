@@ -6,6 +6,7 @@ require (
 	charm.land/fang/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
 	filippo.io/age v1.4.0
+	github.com/blang/semver/v4 v4.0.0
 	github.com/cosi-project/runtime v1.17.1
 	github.com/dustin/go-humanize v1.1.0
 	github.com/google/go-containerregistry v0.22.1
@@ -38,7 +39,6 @@ require (
 	github.com/ProtonMail/gopenpgp/v3 v3.5.2 // indirect
 	github.com/adrg/xdg v0.5.3 // indirect
 	github.com/antlr4-go/antlr/v4 v4.13.1 // indirect
-	github.com/blang/semver/v4 v4.0.0 // indirect
 	github.com/cenkalti/backoff/v4 v4.3.0 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/charmbracelet/colorprofile v0.4.3 // indirect

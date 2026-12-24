@@ -34,7 +34,7 @@ type listedNode struct {
 	// cordoned. Both are empty when Kubernetes has no node for it.
 	Kubernetes string `json:"kubernetes,omitempty"`
 	State      string `json:"state,omitempty"`
-	// Plan is what thyra sync would do: none, install, apply, upgrade or remove. It is empty
+	// Plan is what thyra sync would do: none, install, apply, reinstall, upgrade or remove. It is empty
 	// for a node that git doesn't list.
 	Plan string `json:"plan,omitempty"`
 }

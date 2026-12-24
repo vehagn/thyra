@@ -56,6 +56,8 @@ type fakeMachines struct {
 	readyCalls map[string]int
 	// powercycles records each upgrade's reboot mode.
 	powercycles []bool
+	// refuses is what the machines say to the config of a dry run, if they don't accept it.
+	refuses error
 	// extensions are, per address, the extensions the machine runs.
 	extensions map[string][]string
 	// uuids are, per address, the UUID of the machine there; empty as for one without.
@@ -100,7 +102,7 @@ func (n *fakeNode) DryRun(_ context.Context, cfg []byte) (bool, error) {
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
 
-	return string(n.f.live[n.addr]) != string(cfg), nil
+	return string(n.f.live[n.addr]) != string(cfg), n.f.refuses
 }
 
 func (n *fakeNode) KubernetesVersion(context.Context) (string, error) {
@@ -476,14 +478,8 @@ func TestFirstSyncAdopts(t *testing.T) {
 // A reinstall for another installer (or schematic) cordons and drains the node (but leaves
 // DaemonSet pods), upgrades it at the version it runs, waits for the new boot, and
 // uncordons it.
-func TestUpgrade(t *testing.T) {
-	f := newFixture(t, nil)
-	f.machines.live["192.0.2.11"] = nil
-	f.machines.live["192.0.2.12"] = nil
-
-	if _, _, err := f.sync(t); err != nil {
-		t.Fatal(err)
-	}
+func TestReinstall(t *testing.T) {
+	f := synced(t)
 
 	kube := fake.NewClientset(
 		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
@@ -518,7 +514,7 @@ func TestUpgrade(t *testing.T) {
 	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer")
 	f.repo.Commit("our own installer", f.files)
 
-	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade {
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionReinstall {
 		t.Fatalf("plan: %v", a)
 	}
 
@@ -554,40 +550,34 @@ func TestUpgrade(t *testing.T) {
 	}
 }
 
-// A new installer while the Cluster's Talos version isn't the one the machine runs waits
-// for tuppr: Thyra reinstalls only at the version a machine runs, and never moves it.
-func TestReinstallWaitsForTuppr(t *testing.T) {
-	f := newFixture(t, nil)
-	f.machines.live["192.0.2.11"] = nil
-	f.machines.live["192.0.2.12"] = nil
-
-	if _, _, err := f.sync(t); err != nil {
-		t.Fatal(err)
-	}
-
-	f.files[testdocs.ClusterPath] = testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer")
-	f.repo.Commit("new version and installer", f.files)
+// A new version of Talos is one install for each machine, also if the installer changes with it.
+func TestUpgrade(t *testing.T) {
+	f := synced(t)
+	f.repo.Commit("new version and installer", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer"),
+	})
 
 	f.events = nil
-
-	ro, _, err := f.sync(t)
-	if err == nil || !strings.Contains(ro.Error, "tuppr") || !strings.Contains(ro.Error, "v1.14.7") {
-		t.Fatalf("rollout %+v: %v", ro, err)
-	}
-
-	if len(f.machines.images) != 0 {
-		t.Fatalf("upgraded: %v", f.machines.images)
-	}
-
-	// tuppr moves both machines; the reinstall goes ahead.
-	f.machines.version["192.0.2.11"], f.machines.version["192.0.2.12"] = "v1.14.8", "v1.14.8"
 
 	if ro, _, err := f.sync(t); err != nil || ro.Phase != state.PhaseDone {
 		t.Fatalf("rollout %+v: %v", ro, err)
 	}
 
-	if want := []string{"registry.example.com/talos/installer/" + emptySchematic + ":v1.14.8", "registry.example.com/talos/installer/" + emptySchematic + ":v1.14.8"}; !slices.Equal(f.machines.images, want) {
-		t.Fatalf("reinstalled with %v, want %v", f.machines.images, want)
+	want := []string{
+		"gates", "upgrade 192.0.2.11", "apply 192.0.2.11", "gates",
+		"gates", "upgrade 192.0.2.12", "apply 192.0.2.12", "gates",
+	}
+	if !slices.Equal(f.events, want) {
+		t.Fatalf("events %q, want %q", f.events, want)
+	}
+
+	image := "registry.example.com/talos/installer/" + emptySchematic + ":v1.14.8"
+	if !slices.Equal(f.machines.images, []string{image, image}) || f.machines.version["192.0.2.12"] != "v1.14.8" {
+		t.Fatalf("upgraded with %v, want %s", f.machines.images, image)
+	}
+
+	if p := f.inspect(t); p.Changes() {
+		t.Fatalf("after the upgrade: %+v", p.Machines)
 	}
 }
 

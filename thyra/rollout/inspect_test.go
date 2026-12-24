@@ -74,7 +74,7 @@ func TestInspect(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if a := actions(f.plan(t)); a["node-1"] != plan.ActionUpgrade || a["node-2"] != plan.ActionInstall {
+	if a := actions(f.plan(t)); a["node-1"] != plan.ActionReinstall || a["node-2"] != plan.ActionInstall {
 		t.Fatalf("by the record: %v", a)
 	}
 
@@ -130,7 +130,7 @@ func TestInspectReinstall(t *testing.T) {
 	})
 
 	m := f.inspect(t).Machines[0]
-	if m.Action != plan.ActionUpgrade || m.Reasons[0] != "+siderolabs/i915" {
+	if m.Action != plan.ActionReinstall || m.Reasons[0] != "+siderolabs/i915" {
 		t.Fatalf("%s %q", m.Action, m.Reasons)
 	}
 
@@ -141,8 +141,83 @@ func TestInspectReinstall(t *testing.T) {
 	// Its config says the new installer by now, though it still runs without the extension.
 	f.machines.live["192.0.2.11"], _ = f.config(t, "node-1")
 
-	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionUpgrade || m.Reasons[0] != "it's running without siderolabs/i915" {
+	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionReinstall || m.Reasons[0] != "it's running without siderolabs/i915" {
 		t.Fatalf("%s %q", m.Action, m.Reasons)
+	}
+}
+
+// The version that a machine runs decides if it's upgraded, and not the one on record.
+func TestInspectUpgrade(t *testing.T) {
+	cluster := func(talos string) map[string]string {
+		return map[string]string{testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", talos) + "  kubernetesVersion: v1.35.2\n"}
+	}
+
+	f := newFixture(t, cluster("v1.14.7"))
+	f.machines.live["192.0.2.11"], _ = f.config(t, "node-1")
+	f.machines.live["192.0.2.12"], _ = f.config(t, "node-2")
+
+	if _, _, err := f.sync(t); err != nil {
+		t.Fatal(err)
+	}
+
+	f.machines.version["192.0.2.12"] = "v1.14.6" // e.g. after a rollback
+
+	p := f.inspect(t)
+	if m := p.Machines[0]; m.Action != plan.ActionNone {
+		t.Errorf("node-1: %s %q", m.Action, m.Reasons)
+	}
+
+	if m := p.Machines[1]; m.Action != plan.ActionUpgrade || !slices.Equal(m.Reasons, []string{"Talos v1.14.6 → v1.14.7"}) {
+		t.Errorf("node-2: %s %q %+v", m.Action, m.Reasons, m.Live)
+	}
+
+	f.repo.Commit("new version", cluster("v1.15.0"))
+	f.machines.version["192.0.2.11"] = "v1.15.0"
+
+	p = f.inspect(t)
+	if m := p.Machines[0]; m.Action != plan.ActionApply || !slices.Equal(m.Reasons, []string{NewConfig}) {
+		t.Errorf("node-1 was upgraded by hand: %s %q", m.Action, m.Reasons)
+	}
+
+	if m := p.Machines[1]; m.Action != plan.ActionUpgrade || !slices.Equal(m.Reasons, []string{"Talos v1.14.6 → v1.15.0", NewConfig}) {
+		t.Errorf("node-2: %s %q %+v", m.Action, m.Reasons, m.Live)
+	}
+
+	// A config for the next version may have what this one doesn't know.
+	f.machines.refuses = errors.New("unknown keys found during decoding")
+
+	p = f.inspect(t)
+	if m := p.Machines[0]; !strings.Contains(m.Live.Problem, "doesn't accept the config from git") {
+		t.Errorf("node-1 has the version that the config is for: %+v", m.Live)
+	}
+
+	if m := p.Machines[1]; m.Action != plan.ActionUpgrade || m.Live.Problem != "" {
+		t.Errorf("node-2: %s %+v", m.Action, m.Live)
+	}
+
+	f.machines.version["192.0.2.11"], f.machines.refuses = "v1.15.1", nil
+
+	if m := f.inspect(t).Machines[0]; m.Action != plan.ActionUpgrade || len(m.Reasons) != 0 || !strings.Contains(m.Live.Problem, "we don't downgrade") {
+		t.Errorf("a newer one: %s %q %+v", m.Action, m.Reasons, m.Live)
+	}
+}
+
+func TestCheckUpgrade(t *testing.T) {
+	for _, tc := range []struct{ from, to, kube, want string }{
+		{"v1.14.7", "v1.14.8", "v1.35.2", ""},
+		{"v1.14.7", "v1.15.0", "v1.35.2", ""},
+		{"v1.15.0-rc.0", "v1.15.0", "v1.38.0-rc.0", ""},
+		{"v1.15.0-heimdall.3", "v1.15.0-heimdall.4", "v1.38.0", ""},
+		{"v1.15.0", "v1.14.8", "v1.35.2", "we don't downgrade"},
+		{"v1.15.0", "v1.15.0-rc.0", "v1.35.2", "we don't downgrade"},
+		{"v1.12.4", "v1.15.0", "v1.35.2", "too old to upgrade to Talos 1.15.0"},
+		{"v1.15.0", "v1.99.0", "v1.35.2", "a newer version of Thyra"},
+		{"v1.14.7", "v1.15.0", "v1.31.0", "1.31.0 is too old to be used with Talos 1.15.0"},
+	} {
+		err := checkUpgrade(tc.from, tc.to, tc.kube)
+		if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("%s to %s with Kubernetes %s: %v, want %q", tc.from, tc.to, tc.kube, err, tc.want)
+		}
 	}
 }
 

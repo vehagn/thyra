@@ -8,6 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+
+	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/state"
 )
 
@@ -114,24 +120,48 @@ func TestSyncInBackground(t *testing.T) {
 	l.git("commit", "-qam", "a GPU for node-1")
 
 	if err := l.bootstrapper("thyra node add").syncOnly(context.Background(), nil); err == nil ||
-		!strings.Contains(err.Error(), "node-1 has to be reinstalled (") {
+		!strings.Contains(err.Error(), "node-1 needs a new install of Talos (") {
 		t.Fatal(err)
 	}
 }
 
-// A new version in git doesn't upgrade a machine that runs: that is said, and not left to be found out.
-func TestNewTalosVersion(t *testing.T) {
-	l := newRunningCluster(t, false, 1, 1)
+// A new version of Talos in git upgrades the machines, and one of Kubernetes doesn't: that is said,
+// and not left to be found out.
+func TestSyncUpgrades(t *testing.T) {
+	l := newRunningCluster(t, false, 2, 1)
 	l.edit("machineconfig/cluster.yaml", "version: v1.15.0", "version: v1.15.1")
-	l.git("commit", "-qam", "a new Talos")
+	l.edit("machineconfig/cluster.yaml", "kubernetesVersion: v1.35.2", "kubernetesVersion: v1.36.0")
+	l.git("commit", "-qam", "a new Talos and Kubernetes")
 
-	_, out, err := l.askSync(false, false, "n\n")
-	if err == nil {
-		t.Fatal("it didn't ask")
+	ro, out, err := l.askSync(false, false, "y\n")
+	if err != nil || strings.Join(ro.Done, " ") != "node-1 node-2" || l.machines[0].talos != "v1.15.1" || l.machines[1].talos != "v1.15.1" {
+		t.Fatalf("%+v, %v\n%s", ro, err, out)
 	}
 
-	l.wantHolds("the question", out, "node-1   control plane  new config  it's running Talos v1.15.0 instead of v1.15.1, which tuppr takes care of",
-		"node-1 is running another version of Talos or Kubernetes than the one in cluster.yaml")
+	l.wantHolds("the question", out, "node-1   control plane  upgrade  Talos v1.15.0 → v1.15.1. ",
+		"To upgrade or reinstall a machine, we first move its pods",
+		"node-1 and node-2 are running another version of Kubernetes than the one in cluster.yaml")
+
+	if ro, out, err := l.askSync(false, false, ""); err != nil || len(ro.Done) != 0 {
+		t.Fatalf("after that: %+v, %v\n%s", ro, err, out)
+	}
+}
+
+// tuppr would move the machines back to the version that it has.
+func TestSyncBesideTuppr(t *testing.T) {
+	kinds := map[schema.GroupVersionResource]string{{Group: "tuppr.home-operations.com", Version: "v1alpha1", Resource: "talosupgrades"}: "TalosUpgradeList"}
+	theirs := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "tuppr.home-operations.com/v1alpha1", "kind": "TalosUpgrade", "metadata": map[string]any{"name": "talos"},
+	}}
+
+	if err := checkTuppr(t.Context(), &gates.Checker{Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds)}); err != nil {
+		t.Errorf("without a TalosUpgrade: %v", err)
+	}
+
+	err := checkTuppr(t.Context(), &gates.Checker{Dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, theirs)})
+	if err == nil || !strings.Contains(err.Error(), "its TalosUpgrade (talos). Delete that first") {
+		t.Errorf("with one: %v", err)
+	}
 }
 
 func TestStatus(t *testing.T) {

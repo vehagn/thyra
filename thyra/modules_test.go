@@ -16,6 +16,7 @@ import (
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flux"
@@ -25,8 +26,8 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// everyModule is a repository with every module that has files.
-func everyModule(t *testing.T) (root string, written []string) {
+// everyModule is a repository with every module that has files, for one of the distributions.
+func everyModule(t *testing.T, distribution string) (root string, written []string) {
 	t.Helper()
 
 	root = t.TempDir()
@@ -36,8 +37,8 @@ func everyModule(t *testing.T) (root string, written []string) {
 		Repository: v1alpha1.RepositorySpec{URL: "https://github.com/example/home.git", Branch: "main"},
 	})}}
 	c.Values = scaffold.Values{
-		Name: "home", TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
-		TalosPath: "machineconfig",
+		Name: "home", Distribution: distribution, TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64",
+		EnrolmentURL: "https://192.0.2.5:8443", TalosPath: "machineconfig",
 	}
 
 	for _, m := range o.modules {
@@ -59,23 +60,21 @@ func everyModule(t *testing.T) (root string, written []string) {
 // TestModulesRender writes a cluster with every module, and renders a control plane
 // and a worker from it: every document must be valid Talos config.
 func TestModulesRender(t *testing.T) {
-	root, written := everyModule(t)
+	root, written := everyModule(t, distro.Talos)
 
 	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
 		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
 		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md",
 		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
-		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/talos-upgrade.yaml",
-		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
+		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
 		if !strings.Contains(strings.Join(written, "\n"), want) {
 			t.Errorf("%s not written: %v", want, written)
 		}
 	}
 
-	// tuppr's upgrades start on the Cluster's versions, its chart is pinned, and the Flux
+	// tuppr's upgrade starts on the Cluster's version, its chart is pinned, and the Flux
 	// Kustomizations point at where it went.
 	for file, want := range map[string]string{
-		"infrastructure/tuppr/upgrades/talos-upgrade.yaml":      "version: v1.14.7",
 		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml": "version: v1.35.2",
 		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + tuppr.ChartVersion,
 		"clusters/home/tuppr.yaml":                              "path: ./infrastructure/tuppr/upgrades",
@@ -246,7 +245,7 @@ func TestModules(t *testing.T) {
 	}
 
 	// A repository says which ones it has.
-	root, _ := everyModule(t)
+	root, _ := everyModule(t, distro.Talos)
 	w := &workspace.Workspace{Root: root, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
 
 	for _, m := range newModules(o) {
@@ -262,6 +261,23 @@ func TestModules(t *testing.T) {
 	if got := fluxFiles("machineconfig", "clusters/home"); !slices.Contains(got, "infrastructure/tuppr/controller/tuppr.yaml") ||
 		!slices.Contains(got, "clusters/home/README.md") || slices.Contains(got, "bootstrap/20-flux.yaml") {
 		t.Errorf("Flux applies %v", got)
+	}
+}
+
+// tuppr runs talosctl from Talos's own image for the version that the machines run. Another
+// distribution's versions aren't among those.
+func TestTupprsTalosctl(t *testing.T) {
+	for distribution, want := range map[string]int{distro.Talos: 0, distro.HeimdallOS: 1} {
+		root, _ := everyModule(t, distribution)
+
+		data, err := os.ReadFile(filepath.Join(root, "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := strings.Count(string(data), "\n      tag: "+defaultTalosVersion()+"\n"); got != want {
+			t.Errorf("%s: the tag is there %d times, want %d:\n%s", distribution, got, want, data)
+		}
 	}
 }
 

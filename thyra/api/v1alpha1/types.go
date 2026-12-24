@@ -103,8 +103,8 @@ type TalosSpec struct {
 	// configuration). It picks where the imager and installer-base come from. HeimdallOS
 	// has no Image Factory, so it needs an installer of your own (spec.talos.installer).
 	Distribution string `yaml:"distribution,omitempty" json:"distribution,omitempty"`
-	// Version new machines install, e.g. v1.15.0 or v1.15.0-heimdall.3. The others keep
-	// theirs: tuppr upgrades them.
+	// Version is the one every machine runs, e.g. v1.15.0 or v1.15.0-heimdall.3. A new one
+	// upgrades them, one at a time.
 	Version string `yaml:"version" json:"version"`
 	// ExtensionsVersion is the siderolabs/extensions release the official extensions are
 	// taken from. Empty: Version, which is right for Talos. HeimdallOS builds no
