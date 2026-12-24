@@ -174,7 +174,9 @@ func TestBackupAndRestore(t *testing.T) {
 	// What is there already is never replaced.
 	giveStdin(t, testPassphrase+"\n")
 
-	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "first move the folder") {
+	t.Chdir(filepath.Join(clone, "machineconfig"))
+
+	if err := dispatch([]string{"restore", made[0]}); err == nil || !strings.Contains(err.Error(), "\nmv ../.thyra ~/thyra-cluster-before\n") {
 		t.Fatalf("over keys that are there: %v", err)
 	}
 }
