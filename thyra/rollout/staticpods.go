@@ -26,7 +26,7 @@ import (
 // kubelet only picks the change up on its next poll of Talos's static pod server and
 // restarts the pod then: tens of seconds later, while the machine still reports ready. A
 // pod runs its current manifest once all its containers started after the manifest's
-// last update.
+// last update, or if they still run long after it.
 func staticPodsPending(ctx context.Context, st state.State) (string, error) {
 	pods, err := safe.StateListAll[*k8s.StaticPod](ctx, st)
 	if err != nil {
@@ -74,7 +74,7 @@ func staticPodsPending(ctx context.Context, st state.State) (string, error) {
 			return "", fmt.Errorf("couldn't decode static pod status %s: %w", id, err)
 		}
 
-		if reason := staticPodPending(pod.Metadata().Updated(), &podStatus); reason != "" {
+		if reason := staticPodPending(pod.Metadata().Updated(), time.Now(), &podStatus); reason != "" {
 			pending = append(pending, manifest.Name+": "+reason)
 		}
 	}
@@ -82,9 +82,14 @@ func staticPodsPending(ctx context.Context, st state.State) (string, error) {
 	return strings.Join(pending, ", "), nil
 }
 
+// noticed is long enough for kubelet to stop a pod whose manifest has changed: it polls every
+// 20 seconds, and a pod gets 30 to stop. One that still runs after that has this manifest
+// already: Talos takes them away while etcd is unhealthy, and then the same ones come back.
+const noticed = 2 * time.Minute
+
 // staticPodPending returns why a static pod whose manifest was last updated at updated
 // doesn't run it yet, or "" if it does.
-func staticPodPending(updated time.Time, status *corev1.PodStatus) string {
+func staticPodPending(updated, now time.Time, status *corev1.PodStatus) string {
 	if status.Phase == corev1.PodSucceeded {
 		return "" // ran to completion, like Talos's own readiness check
 	}
@@ -113,7 +118,7 @@ func staticPodPending(updated time.Time, status *corev1.PodStatus) string {
 			return c.Name + " not running"
 		}
 
-		if c.State.Running.StartedAt.Time.Before(updated) {
+		if c.State.Running.StartedAt.Time.Before(updated) && now.Sub(updated) < noticed {
 			return "waiting for kubelet to restart it with the updated manifest"
 		}
 	}
