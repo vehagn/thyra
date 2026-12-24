@@ -4,14 +4,18 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
 
@@ -268,6 +272,33 @@ func TestDrainFails(t *testing.T) {
 
 	if ro, _, err := f.sync(t); err == nil || ro.Drained != "" || !f.cordoned(t, "node-1") {
 		t.Fatalf("somebody else's: %+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
+// A pod that runs on a cordoned node as well, such as tuppr's, comes back there. It's moved once, and
+// the machine doesn't wait for it to stay away.
+func TestDrainComesBack(t *testing.T) {
+	tuppr := func(n int) *corev1.Pod {
+		p := pod(fmt.Sprint("tuppr-", n), "node-1", "ReplicaSet")
+		p.UID = types.UID(p.Name)
+
+		return p
+	}
+
+	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}}, tuppr(0))
+	evicted := 0
+
+	kube.PrependReactor("create", "pods/eviction", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		evicted++
+
+		return true, nil, errors.Join(
+			kube.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), "default", a.(k8stesting.CreateAction).GetObject().(*policyv1.Eviction).Name),
+			kube.Tracker().Add(tuppr(evicted)))
+	})
+
+	r := &Runner{Kube: kube, Interval: time.Millisecond}
+	if ours, err := r.Drain(t.Context(), "node-1", time.Second); err != nil || !ours || evicted != 1 {
+		t.Fatalf("%v, ours %v, evicted %d times", err, ours, evicted)
 	}
 }
 

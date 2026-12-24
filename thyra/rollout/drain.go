@@ -84,8 +84,13 @@ func cordon(ctx context.Context, kube kubernetes.Interface, node string, unsched
 // drain evicts every pod on the node that something else would put back: not those of
 // DaemonSets, not static (mirror) pods, not finished ones. It goes through the Eviction
 // API, so PodDisruptionBudgets hold it back, and retries until the timeout.
+//
+// Only the pods that are there from the start have to go. One that comes to a cordoned node tolerates
+// that, as tuppr's does, and would come back every time it's evicted.
 func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
+
+	var there map[types.UID]bool
 
 	for {
 		pods, err := kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{
@@ -95,10 +100,17 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 			return err
 		}
 
+		if there == nil {
+			there = map[types.UID]bool{}
+			for _, p := range pods.Items {
+				there[p.UID] = true
+			}
+		}
+
 		var waiting []string
 
 		for _, p := range pods.Items {
-			if p.Spec.NodeName != node || !evictable(&p) {
+			if p.Spec.NodeName != node || !there[p.UID] || !evictable(&p) {
 				continue
 			}
 
