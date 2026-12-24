@@ -8,15 +8,16 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/api/common"
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 	"github.com/siderolabs/talos/pkg/machinery/client"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/protobuf/types/known/emptypb"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -200,25 +201,80 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// etcd is Talos on the control planes, as far as etcd goes. Without members, one of them hasn't
-// joined yet: Talos answers once it has.
+// etcd is Talos on the control planes, as far as etcd goes: statuses by address. One without hasn't
+// joined yet, and Talos answers once it has.
 type etcd struct {
 	machineapi.UnimplementedMachineServiceServer
 
-	members []*machineapi.EtcdStatus
+	statuses map[string]*machineapi.EtcdMemberStatus
+	members  []*machineapi.EtcdMember
 }
 
 func (e *etcd) EtcdStatus(ctx context.Context, _ *emptypb.Empty) (*machineapi.EtcdStatusResponse, error) {
-	if e.members == nil {
+	md, _ := metadata.FromIncomingContext(ctx)
+
+	status := e.statuses[strings.Join(md.Get("node"), ",")]
+	if status == nil {
 		<-ctx.Done()
 
 		return nil, ctx.Err()
 	}
 
-	return &machineapi.EtcdStatusResponse{Messages: e.members}, nil
+	return &machineapi.EtcdStatusResponse{Messages: []*machineapi.EtcdStatus{{MemberStatus: status}}}, nil
+}
+
+func (e *etcd) EtcdMemberList(context.Context, *machineapi.EtcdMemberListRequest) (*machineapi.EtcdMemberListResponse, error) {
+	return &machineapi.EtcdMemberListResponse{Messages: []*machineapi.EtcdMembers{{Members: e.members}}}, nil
 }
 
 func TestEtcd(t *testing.T) {
+	const cp1, cp2 = "192.0.2.11", "192.0.2.12"
+
+	member := func(id uint64, name string) *machineapi.EtcdMember {
+		return &machineapi.EtcdMember{Id: id, Hostname: name}
+	}
+	one, two := &machineapi.EtcdMemberStatus{MemberId: 1}, &machineapi.EtcdMemberStatus{MemberId: 2}
+	members := []*machineapi.EtcdMember{member(1, "node-1"), member(2, "node-2")}
+	gone := append(slices.Clone(members), member(0xab, "node-3"))
+
+	for name, tc := range map[string]struct {
+		second  *machineapi.EtcdMemberStatus
+		members []*machineapi.EtcdMember
+		all, ok bool
+		detail  string
+	}{
+		"one still joins": {nil, members[:1], true, false, "1 of 2 members are healthy: 192.0.2.12: it didn't answer in time"},
+		"healthy":         {two, members, true, true, "2 of 2 members are healthy, so etcd stops while one of them restarts"},
+		"no leader": {&machineapi.EtcdMemberStatus{MemberId: 2, Errors: []string{"etcdserver: no leader"}}, members, true, false,
+			"1 of 2 members are healthy: node-2: etcdserver: no leader"},
+		"no vote": {&machineapi.EtcdMemberStatus{MemberId: 2, IsLearner: true}, members, true, false,
+			"1 of 2 members are healthy: node-2: it's still catching up, and doesn't have a vote yet"},
+		"one that isn't in git": {two, gone, true, false, "etcd has 3 members, but there are only 2 control planes in git, so node-3 (00000000000000ab) shouldn't be there. " +
+			"If it's gone for good, take it out with talosctl etcd remove-member <ID>"},
+		"one that we leave out": {two, gone, false, true, "2 of 2 members are healthy, so etcd stops while one of them restarts"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			statuses := map[string]*machineapi.EtcdMemberStatus{cp1: one}
+			if tc.second != nil {
+				statuses[cp2] = tc.second
+			}
+
+			c := &Checker{Talos: serve(t, &etcd{statuses: statuses, members: tc.members}), ControlPlanes: []string{cp1, cp2}, All: tc.all, Timeout: 5 * time.Second}
+			if tc.second == nil {
+				c.Timeout = 500 * time.Millisecond
+			}
+
+			if r := c.Check(t.Context(), []Gate{{Name: "etcd", Type: TypeEtcd}}); r[0].OK != tc.ok || r[0].Detail != tc.detail {
+				t.Errorf("%+v, want %v and %q", r[0], tc.ok, tc.detail)
+			}
+		})
+	}
+}
+
+// serve is a client for the machines.
+func serve(t *testing.T, machines machineapi.MachineServiceServer) *client.Client {
+	t.Helper()
+
 	socket := filepath.Join(t.TempDir(), "talos.sock")
 
 	l, err := net.Listen("unix", socket)
@@ -226,46 +282,19 @@ func TestEtcd(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	machines := &etcd{}
 	srv := grpc.NewServer()
 	machineapi.RegisterMachineServiceServer(srv, machines)
 
 	go srv.Serve(l)
-	defer srv.Stop()
+
+	t.Cleanup(srv.Stop)
 
 	talos, err := client.New(t.Context(), client.WithUnixSocket(socket), client.WithGRPCDialOptions(grpc.WithTransportCredentials(insecure.NewCredentials())))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer talos.Close()
 
-	member := func(name string, status *machineapi.EtcdMemberStatus) *machineapi.EtcdStatus {
-		return &machineapi.EtcdStatus{Metadata: &common.Metadata{Hostname: name}, MemberStatus: status}
-	}
-	one := member("node-1", &machineapi.EtcdMemberStatus{})
+	t.Cleanup(func() { talos.Close() })
 
-	for name, tc := range map[string]struct {
-		members []*machineapi.EtcdStatus
-		ok      bool
-		detail  string
-	}{
-		"one still joins": {nil, false, "not every control plane answered in time"},
-		"healthy":         {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{})}, true, "2 of 2 members are healthy, so etcd stops while one of them restarts"},
-		"one is missing":  {[]*machineapi.EtcdStatus{one}, false, "1 of 2 members are healthy: 1 of the control planes didn't answer"},
-		"no leader": {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{Errors: []string{"etcdserver: no leader"}})}, false,
-			"1 of 2 members are healthy: node-2: etcdserver: no leader"},
-		"no vote": {[]*machineapi.EtcdStatus{one, member("node-2", &machineapi.EtcdMemberStatus{IsLearner: true})}, false,
-			"1 of 2 members are healthy: node-2: it's still catching up, and doesn't have a vote yet"},
-	} {
-		machines.members = tc.members
-		c := &Checker{Talos: talos, ControlPlanes: []string{"192.0.2.11", "192.0.2.12"}, Timeout: 5 * time.Second}
-
-		if tc.members == nil {
-			c.Timeout = 100 * time.Millisecond
-		}
-
-		if r := c.Check(t.Context(), []Gate{{Name: "etcd", Type: TypeEtcd}}); r[0].OK != tc.ok || r[0].Detail != tc.detail {
-			t.Errorf("%s: %+v, want %v and %q", name, r[0], tc.ok, tc.detail)
-		}
-	}
+	return talos
 }

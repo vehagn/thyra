@@ -106,6 +106,10 @@ func (l *clusterLook) ask(ctx context.Context, o *checkout, bundle *secrets.Bund
 	runner.Planner, runner.Rerender = l.planner, render
 	l.runner, l.cleanup = runner, append(l.cleanup, done)
 
+	if c, ok := runner.Gates.(*gates.Checker); ok {
+		c.All = true
+	}
+
 	var wg sync.WaitGroup
 
 	wg.Go(func() { runner.Inspect(ctx, l.res, l.configs) })
