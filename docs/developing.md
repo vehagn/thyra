@@ -216,14 +216,15 @@ We start with two of the machines, and then go through
 - changing a setting, and adding a volume.
 - making a mistake in the network, and checking that the machine recovers.
 - adding a VLAN, bridges for virtual machines, and a shared address for the Kubernetes API.
-- reinstalling the machines with another signed installer, and one of them with its own system extension.
+- upgrading Talos with a new signed installer, and then Kubernetes.
+- reinstalling a machine with its own system extension.
 - replacing a machine, and then removing it.
 - writing a boot medium from inside the cluster.
 - starting a machine that already has Talos on another disk.
 - wiping everything, and restoring the cluster from a backup.
 
 This only works on Linux on amd64 with KVM. You also need QEMU with OVMF, `swtpm`, `tcpdump`, `talosctl`,
-`crane`, `kubectl`, and a container engine that can run privileged containers.
+`crane`, `kubectl`, `helm`, and a container engine that can run privileged containers.
 
 There are two versions of the walkthrough, so that we get to test different choices
 
@@ -233,6 +234,7 @@ There are two versions of the walkthrough, so that we get to test different choi
 | CNI | Flannel | Cilium, with encryption between pods |
 | Addresses | DHCP | static |
 | Partitions and networks | from the start | added to the running cluster |
+| Kubernetes upgrade | `talosctl` | tuppr |
 
 The first one is the default, and you can pick the other one with `WALK_DISTRIBUTION=heimdallos`. The other
 settings are explained at the top of `hack/lab/walkthrough.sh`.
