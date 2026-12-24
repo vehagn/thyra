@@ -12,3 +12,11 @@ spec:
   kubernetes:
     # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
     version: [[ .KubernetesVersion ]]
+[[- with .Module.Talosctl ]]
+  talosctl:
+    image:
+      # There's no talosctl image for [[ $.DistributionTitle ]], so we use the one for Talos. It has to
+      # be the same minor version as the one that the machines run.
+      # renovate: datasource=docker depName=ghcr.io/siderolabs/talosctl
+      tag: [[ . ]]
+[[- end ]]

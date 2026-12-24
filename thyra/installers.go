@@ -264,15 +264,14 @@ type installerCheck struct {
 	err       error
 }
 
-// checkPlanInstallers asks the registry for each installer the plan's machines install
-// and upgrade from: the ones a reinstall needs now, and the ones new machines (and a
-// tuppr TalosUpgrade to cluster.yaml's version) will.
-// With reinstalls, only those a reinstall needs.
+// checkPlanInstallers asks the registry for each installer the plan's machines install and
+// upgrade from: the ones a sync needs now, and the ones new machines will.
+// With reinstalls, only those a sync needs.
 func checkPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan, reinstalls bool) []installerCheck {
 	var out []installerCheck
 
 	for _, m := range p.Machines {
-		if m.Installer == "" || m.Action == plan.ActionRemove || (reinstalls && m.Action != plan.ActionUpgrade) {
+		if m.Installer == "" || m.Action == plan.ActionRemove || (reinstalls && !m.Installs()) {
 			continue
 		}
 
@@ -283,7 +282,7 @@ func checkPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 		}
 
 		out[i].machines = append(out[i].machines, m.Name)
-		out[i].reinstall = out[i].reinstall || m.Action == plan.ActionUpgrade
+		out[i].reinstall = out[i].reinstall || m.Installs()
 	}
 
 	for i := range out {

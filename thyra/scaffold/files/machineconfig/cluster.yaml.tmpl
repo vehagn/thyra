@@ -20,8 +20,8 @@ spec:
     # machines install from the installer below, which thyra talos installer builds.[[ end ]]
     distribution: [[ .Distribution ]]
 [[- end ]]
-    # The Talos new machines install. tuppr's TalosUpgrade moves running ones: keep the
-    # two the same.
+    # The Talos the machines run. A new version upgrades them, one at a time, the next time
+    # you run thyra sync.
     # renovate: datasource=github-releases depName=[[ .Releases ]]
     version: [[ .TalosVersion ]]
 [[- if .ExtensionsVersion ]]
@@ -33,8 +33,8 @@ spec:
 [[- end ]]
     arch: [[ .Arch ]]
     # An Image Factory schematic, as the Factory takes it. Thyra works out its ID, and
-    # changing it reinstalls the machines at the version they run, one at a time. Empty is vanilla Talos. Add what your
-    # hardware needs, for example
+    # changing it reinstalls the machines, one at a time. Empty is vanilla Talos. Add what
+    # your hardware needs, for example
     #
     #   schematic:
     #     customization:
@@ -52,7 +52,7 @@ spec:
     # them, as a new schematic does).[[ if .HasFactory ]] Empty: the Image Factory's installer for
     # the schematic.[[ end ]] Secure Boot needs your own signed one[[ if not .HasFactory ]], and
     # [[ .DistributionTitle ]] one of your own in any case[[ end ]] (thyra talos installer
-    # builds and pushes it; push it again for each new version, before tuppr upgrades).
+    # builds and pushes it, which you need to do again for each new version of Talos).
     installer: "[[ .Installer ]]"
     # Secure Boot with your own keys (thyra talos keys): signed boot media and installer.
     secureBoot: [[ .SecureBoot ]]

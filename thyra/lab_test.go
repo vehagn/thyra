@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -58,6 +60,9 @@ type bootedMachine struct {
 	cleared []string
 
 	config []byte
+	// talos is the version it was upgraded to, and boots counts its upgrades.
+	talos string
+	boots int
 	// reverts takes back a config that it tries.
 	reverts *time.Timer
 	wiped   []string
@@ -585,11 +590,35 @@ func (n *labNode) machine() (*bootedMachine, error) {
 }
 
 func (n *labNode) Version(context.Context) (string, error) {
-	if _, err := n.machine(); err != nil {
+	m, err := n.machine()
+	if err != nil {
 		return "", err
 	}
 
-	return "v1.15.0", nil
+	return cmp.Or(m.talos, "v1.15.0"), nil
+}
+
+func (n *labNode) BootID(context.Context) (string, error) {
+	m, err := n.machine()
+	if err != nil {
+		return "", err
+	}
+
+	return strconv.Itoa(m.boots), nil
+}
+
+func (n *labNode) Upgrade(_ context.Context, image string, _ bool) error {
+	m, err := n.machine()
+	if err != nil {
+		return err
+	}
+
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	m.talos, m.boots = render.ImageTag(image), m.boots+1
+
+	return nil
 }
 
 func (n *labNode) UUID(context.Context) (string, error) {

@@ -324,7 +324,7 @@ func actionStyle(action string) string {
 		return styleInfo
 	case "apply":
 		return styleWarn
-	case "upgrade":
+	case "reinstall", "upgrade":
 		return styleMore
 	case "remove":
 		return styleErr
@@ -398,8 +398,8 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 }
 
 // printInstallers says which installers the machines need that the registry doesn't
-// have: one a reinstall needs stops thyra sync; one only new machines (or a tuppr
-// TalosUpgrade to cluster.yaml's version) need would fail them later.
+// have: one that a machine is about to install from stops thyra sync, and one that only new
+// machines need would fail them later.
 func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) {
 	for _, c := range checkPlanInstallers(ctx, w, p, false) {
 		switch {
@@ -408,7 +408,7 @@ func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) 
 		case !c.ok && c.reinstall:
 			warnf("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
 		case !c.ok:
-			warnf("The installer %s (%s) doesn't exist, and it's needed for new machines and upgrades. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
+			warnf("The installer %s (%s) doesn't exist, and new machines need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
 		}
 	}
 }

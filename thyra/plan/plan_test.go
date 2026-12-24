@@ -130,23 +130,22 @@ func TestPlan(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A new Talos version is tuppr's to roll out: for Thyra it is the installer image in the
-	// config, an apply, and what new machines install. And a machine removed.
+	// A new Talos version, and a machine removed.
 	f.repo.Commit("new Talos version, drop node-2", map[string]string{
 		testdocs.ClusterPath:  testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8"),
 		testdocs.MachinesPath: testdocs.Machines(testdocs.Node1),
 	})
 
 	res = f.plan(t)
-	if a := actions(res.Plan); a["node-1"] != ActionApply || a["node-2"] != ActionRemove {
+	if a := actions(res.Plan); a["node-1"] != ActionUpgrade || a["node-2"] != ActionRemove {
 		t.Fatalf("actions: %v", a)
 	}
 
-	if r := strings.Join(res.Plan.Machines[0].Reasons, "; "); !strings.Contains(r, "tuppr upgrades the others") {
-		t.Errorf("the reasons don't say tuppr moves the version: %s", r)
+	if r := res.Plan.Machines[0].Reasons; r[0] != "Talos v1.14.7 → v1.14.8" {
+		t.Errorf("the reasons for an upgrade: %q", r)
 	}
 
-	// An installer of our own in place of the factory's is an upgrade too, although the
+	// An installer of our own in place of the factory's takes an install too, although the
 	// Talos version and the schematic stay.
 	if err := f.planner.Record(res, Outcome{}); err != nil {
 		t.Fatal(err)
@@ -157,8 +156,8 @@ func TestPlan(t *testing.T) {
 	})
 
 	res = f.plan(t)
-	if a := actions(res.Plan); a["node-1"] != ActionUpgrade {
-		t.Fatalf("a new installer should plan an upgrade: %v %v", a, res.Plan.Machines)
+	if a := actions(res.Plan); a["node-1"] != ActionReinstall {
+		t.Fatalf("a new installer should plan a reinstall: %v %v", a, res.Plan.Machines)
 	}
 
 	// Paused: the plan stands, the phase says so.

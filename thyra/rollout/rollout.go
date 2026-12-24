@@ -221,7 +221,7 @@ func (r *Runner) Run(ctx context.Context, res *plan.Result, configs map[string][
 			continue
 		}
 
-		if m.Action != plan.ActionApply && m.Action != plan.ActionInstall && m.Action != plan.ActionUpgrade {
+		if m.Action != plan.ActionApply && m.Action != plan.ActionInstall && !m.Installs() {
 			continue
 		}
 
@@ -280,19 +280,12 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 
 	defer func() { node.Close() }()
 
-	// Talos and Kubernetes versions are tuppr's to move. Thyra reinstalls only for a new
-	// schematic or installer, at the version the machine runs, so the two agree first.
+	// To Talos, a reinstall at the version it has is an upgrade like any other.
 	target := res.Vars["TALOS_VERSION"]
-	upgrade := m.Action == plan.ActionUpgrade
+	upgrade := m.Installs()
 
 	if m.Action == plan.ActionInstall {
 		log.Info("adopting an installed machine", "talos", version)
-	}
-
-	if upgrade && version != target {
-		return fmt.Errorf("it's running Talos %s, but cluster.yaml has %s, and we can't reinstall and upgrade at the same time. "+
-			"Let tuppr upgrade it first, or change cluster.yaml back to %s, and then sync again",
-			version, target, version)
 	}
 
 	ro.Node = m.Name

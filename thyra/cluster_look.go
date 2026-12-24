@@ -140,15 +140,15 @@ func (o *checkout) warnings(p *plan.Plan) {
 	}
 
 	if len(behind) > 0 {
-		infof("%s %s another version of Talos or Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", listed(behind, "machines"), plural(len(behind), "is running", "are running"))
-		hintf("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#upgrades")
+		infof("%s %s another version of Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", listed(behind, "machines"), plural(len(behind), "is running", "are running"))
+		hintf("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#kubernetes")
 	}
 }
 
 // What a sync does to a machine, in words.
 var actionWords = map[string]string{
 	plan.ActionNone: "nothing", plan.ActionInstall: "install", plan.ActionApply: "new config",
-	plan.ActionUpgrade: "reinstall", plan.ActionRemove: "forget",
+	plan.ActionReinstall: "reinstall", plan.ActionUpgrade: "upgrade", plan.ActionRemove: "forget",
 }
 
 // syncWords says what a sync would do to a machine, and what to know about that.
@@ -221,9 +221,7 @@ func phaseWords(p *plan.Plan) string {
 
 // touched reports whether a sync changes any of the machines, and not just what we know of them.
 func touched(machines []plan.Machine) bool {
-	return slices.ContainsFunc(machines, func(m plan.Machine) bool {
-		return m.Action == plan.ActionApply || m.Action == plan.ActionUpgrade
-	})
+	return slices.ContainsFunc(machines, func(m plan.Machine) bool { return m.Action == plan.ActionApply || m.Installs() })
 }
 
 // needSecrets is the error of a command that can't do without the cluster's keys.

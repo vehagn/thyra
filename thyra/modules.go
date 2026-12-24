@@ -24,7 +24,7 @@ import (
 // newModules are the modules, in the order that thyra init asks about them. One that needs what
 // another one settled comes after it: tuppr is installed by Flux.
 func newModules(o *bootstrapOptions) moduleList {
-	return moduleList{cilium.New(), flannel.New(), zotModule(o), flux.New(), tuppr.New()}
+	return moduleList{cilium.New(), flannel.New(), zotModule(o), flux.New(), tuppr.New(defaultTalosVersion())}
 }
 
 // moduleChoices are the lists that exactly one module is picked from, by their flag.

@@ -63,8 +63,7 @@ type Applied struct {
 type Machine struct {
 	Role string `json:"role"`
 	UUID string `json:"uuid"`
-	// TalosVersion is the cluster's version when this was recorded: what the machine
-	// installed with, or was later moved to by tuppr.
+	// TalosVersion is the one that the machine was installed with, or last upgraded to.
 	TalosVersion string `json:"talosVersion"`
 	// KubernetesVersion is the Cluster's at the time. Empty in state written before Thyra
 	// recorded it.

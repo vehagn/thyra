@@ -14,6 +14,7 @@ import (
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
@@ -26,11 +27,11 @@ Apply the last commit to the machines, either all of them or only the ones you n
 what would change, and ask before we do anything.
 
 We change one machine at a time, and only while the cluster is healthy (the gates in rollout.yaml).
-A new config is applied without a restart. If the extensions or the installer have changed, we have
-to reinstall the machine. We then drain it first, and wait until it's healthy again before we
-continue with the next one.
+A new config is applied without a restart. If the version of Talos, the extensions, or the installer
+have changed, we have to install Talos again. We then drain the machine first, and wait until it's
+healthy again before we continue with the next one. The data on it is kept.
 
-The versions of Talos and Kubernetes aren't changed, since tuppr takes care of upgrades.
+The version of Kubernetes isn't changed, since tuppr takes care of those upgrades.
 
 If the cluster is unhealthy because of the machine you're trying to fix, you can leave out the gate
 that fails, e.g. with --skip-gate nodes. If the sync is interrupted, you can run it again to continue.`
@@ -165,10 +166,10 @@ func syncHead(ctx context.Context, opts *checkout, o syncOptions) (*state.Rollou
 			return nil, err
 		}
 
-		if i := slices.IndexFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }); i >= 0 && o.approve == nil {
+		if i := slices.IndexFunc(part.Machines, plan.Machine.Installs); i >= 0 && o.approve == nil {
 			m := part.Machines[i]
 
-			return nil, fmt.Errorf("%s has to be reinstalled (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
+			return nil, fmt.Errorf("%s needs a new install of Talos (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
 		}
 
 		if o.approve != nil && touched(part.Machines) {
@@ -238,18 +239,16 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *
 	)
 
 	for _, m := range part.Machines {
-		live, changes := m.Live, m.Action == plan.ActionApply || m.Action == plan.ActionUpgrade
+		live, changes := m.Live, m.Action == plan.ActionApply || m.Installs()
 		if live == nil {
 			live = &plan.Live{}
 		}
 
-		switch target := l.res.Vars["TALOS_VERSION"]; {
+		switch {
 		case live.Silent != "" && (changes || live.Other):
 			errs = append(errs, fmt.Errorf("there's a change for %s in git, but it doesn't answer: %s", m.Name, live.Silent))
 		case live.Problem != "":
 			errs = append(errs, fmt.Errorf("%s: %s", m.Name, live.Problem))
-		case m.Action == plan.ActionUpgrade && live.Talos != "" && live.Talos != target:
-			errs = append(errs, fmt.Errorf("%s is running Talos %s, but cluster.yaml has %s. We can't reinstall and upgrade at the same time, so let tuppr upgrade it first, or change the version back", m.Name, live.Talos, target))
 		default:
 			if live.Silent == "" {
 				others = append(others, m.Name)
@@ -270,7 +269,33 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *
 		return fmt.Errorf("%w. %s", errors.Join(errs...), hint)
 	}
 
+	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
+		if err := checkTuppr(ctx, l.runner.Gates); err != nil {
+			return err
+		}
+	}
+
 	return checkSyncInstallers(ctx, w, part)
+}
+
+// checkTuppr stops an upgrade of Talos if tuppr does that in this cluster.
+func checkTuppr(ctx context.Context, g rollout.Gates) error {
+	c, ok := g.(*gates.Checker)
+	if !ok || c.Dynamic == nil {
+		return nil
+	}
+
+	names, err := tuppr.TalosUpgrades(ctx, c.Dynamic)
+
+	switch {
+	case err != nil:
+		warnf("We couldn't check if tuppr upgrades Talos in this cluster (%v)", err)
+	case len(names) > 0:
+		return fmt.Errorf("tuppr upgrades Talos in this cluster, and would move the machines back to the version in its TalosUpgrade (%s). "+
+			"Delete that first, both in git and in the cluster, and try again", strings.Join(names, ", "))
+	}
+
+	return nil
 }
 
 // syncQuestion shows what a sync does, and asks.
@@ -297,8 +322,8 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 		hintf("We wait up to %s for the cluster to become healthy before we change a machine. If that's what you're trying to fix, you can leave out the gate with --skip-gate %s", limit, failing[0].Name)
 	}
 
-	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
-		infof("To reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
+	if slices.ContainsFunc(part.Machines, plan.Machine.Installs) {
+		infof("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
 	}
 
 	switch {
@@ -348,7 +373,7 @@ type syncProgress struct {
 var syncSteps = map[string][2]string{
 	state.StepGateBefore: {"Checking the cluster before we change %s", ""},
 	state.StepDrain:      {"Moving the pods away from %s", "The pods have moved away from %s"},
-	state.StepReboot:     {"Reinstalling and restarting %s", "%s has been reinstalled and restarted"},
+	state.StepReboot:     {"Installing Talos on %s and restarting it", "%s has restarted with its new install"},
 	state.StepApply:      {"Applying the new config to %s", "%s has its new config"},
 	state.StepSettle:     {"Making sure that %s is healthy, and stays that way", "%s is healthy"},
 	state.StepGateAfter:  {"Checking the cluster after the change to %s", ""},

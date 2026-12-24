@@ -9,9 +9,12 @@ import (
 	"strings"
 	"sync"
 
+	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
 
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -19,7 +22,7 @@ import (
 // NewConfig is the reason for a config that git has changed.
 const NewConfig = "new config"
 
-// UpToTuppr ends the reason for a version that differs from git's: a sync leaves that alone.
+// UpToTuppr ends the reason for a Kubernetes that differs from git's: a sync leaves that alone.
 const UpToTuppr = "which tuppr takes care of"
 
 // Inspect asks every machine in a plan for what it runs, all at once, and corrects the plan by
@@ -78,6 +81,19 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 
 	m.Live.Kubernetes = kube
 
+	target := res.Vars["TALOS_VERSION"]
+	upgrade := m.Live.Talos != target
+
+	if upgrade {
+		m.Action = plan.ActionUpgrade // even if it can't be: it isn't in sync
+
+		if err := checkUpgrade(m.Live.Talos, target, kube); err != nil {
+			m.Reasons = nil
+
+			return err
+		}
+	}
+
 	// Its Kubernetes version isn't Thyra's to move, so the config is compared for the one it has.
 	want := res.Inventory.Cluster.EffectiveKubernetesVersion()
 	if kube != want && r.Rerender != nil {
@@ -92,26 +108,28 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	}
 
 	changed, err := node.DryRun(ctx, config)
-	if err != nil {
+
+	switch {
+	case err != nil && newMinor(m.Live.Talos, target):
+		changed = true // It's for the Talos that it gets, which may have settings that this one doesn't.
+	case err != nil:
 		return fmt.Errorf("it doesn't accept the config from git: %w", err)
 	}
 
 	recorded, reasons := m.Action, m.Reasons
 	m.Action, m.Reasons, m.Diff = plan.ActionNone, nil, ""
 
-	switch from, missing := installerIn(data), MissingExtensions(running, m.Extensions); {
-	case from == "" && recorded == plan.ActionUpgrade:
-		m.Action, m.Reasons = recorded, reasons[:1]
-	case from != "" && render.ImageRepository(from) != render.ImageRepository(m.Installer):
-		m.Action = plan.ActionUpgrade
-		m.Reasons = append(m.Reasons, orElse(plan.ExtensionChange(m.Known(running), m.Extensions), "the installer has changed to "+shortImage(m.Installer)))
-	case len(missing) > 0:
-		m.Action = plan.ActionUpgrade
-		m.Reasons = append(m.Reasons, "it's running without "+strings.Join(missing, ", "))
+	if upgrade {
+		m.Action, m.Reasons = plan.ActionUpgrade, []string{plan.NewTalos(m.Live.Talos, target)}
 	}
 
-	if target := res.Vars["TALOS_VERSION"]; m.Live.Talos != target {
-		m.Reasons = append(m.Reasons, fmt.Sprintf("it's running Talos %s instead of %s, "+UpToTuppr, m.Live.Talos, target))
+	switch from, missing := installerIn(data), MissingExtensions(running, m.Extensions); {
+	case from == "" && recorded == plan.ActionReinstall:
+		m.Reinstall(reasons[0])
+	case from != "" && render.ImageRepository(from) != render.ImageRepository(m.Installer):
+		m.Reinstall(orElse(plan.ExtensionChange(m.Known(running), m.Extensions), "the installer has changed to "+shortImage(m.Installer)))
+	case len(missing) > 0:
+		m.Reinstall("it's running without " + strings.Join(missing, ", "))
 	}
 
 	if kube != want {
@@ -136,6 +154,47 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	return nil
 }
 
+// checkUpgrade says why a machine can't go from one version of Talos to another. Besides not going
+// back, that's by Talos's own rules, which its installer only checks once the machine is drained.
+func checkUpgrade(from, to, kube string) error {
+	if distro.Older(to, from) {
+		return fmt.Errorf("it's running Talos %s, which is newer than %s in cluster.yaml, and we don't downgrade. Change the version in cluster.yaml, or go back by hand with talosctl rollback", from, to)
+	}
+
+	runs, err := compatibility.ParseTalosVersion(&machineapi.VersionInfo{Tag: from})
+	if err != nil {
+		return fmt.Errorf("Talos %s: %w", from, err)
+	}
+
+	next, err := compatibility.ParseTalosVersion(&machineapi.VersionInfo{Tag: to})
+	if err != nil {
+		return fmt.Errorf("Talos %s: %w", to, err)
+	}
+
+	if err := next.UpgradeableFrom(runs); err != nil {
+		return fmt.Errorf("we can't upgrade it from Talos %s to %s (%w). You might need to upgrade to a version in between first, or a newer version of Thyra", from, to, err)
+	}
+
+	k, err := compatibility.ParseKubernetesVersion(kube)
+	if err == nil {
+		err = k.SupportedWith(next)
+	}
+
+	if err != nil {
+		return fmt.Errorf("it's running Kubernetes %s, which doesn't work with Talos %s (%w). Change the version of Kubernetes first", kube, to, err)
+	}
+
+	return nil
+}
+
+// newMinor reports whether the versions differ by more than the patch.
+func newMinor(a, b string) bool {
+	before, errA := render.ParseContract(a)
+	after, errB := render.ParseContract(b)
+
+	return errA == nil && errB == nil && *before != *after
+}
+
 func orElse(s, other string) string {
 	if s == "" {
 		return other
@@ -145,7 +204,7 @@ func orElse(s, other string) string {
 }
 
 // installerIn is the installer that a live config names: the one the machine was installed or
-// last upgraded with, by Thyra or tuppr. It is empty if the config names none.
+// last upgraded with. It is empty if the config names none.
 func installerIn(config []byte) string {
 	cfg, err := configloader.NewFromBytes(config)
 	if err != nil {

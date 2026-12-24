@@ -49,7 +49,7 @@ func setUp(t *testing.T, folder string) *workspace.Workspace {
 	if _, err := scaffold.Write(dir, scaffold.Values{
 		Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
 		TalosPath: folder, FluxPath: "clusters/home",
-	}, cilium.New().Part(), flux.New().Part(), tuppr.New().Part()); err != nil {
+	}, cilium.New().Part(), flux.New().Part(), tuppr.New("").Part()); err != nil {
 		t.Fatal(err)
 	}
 

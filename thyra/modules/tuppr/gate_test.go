@@ -2,6 +2,7 @@ package tuppr
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,6 +59,11 @@ func TestGate(t *testing.T) {
 		}
 	}
 
+	if names, err := TalosUpgrades(ctx, dynamicClient(upgrade("TalosUpgrade", "cluster", "Completed"), upgrade("KubernetesUpgrade", "kubernetes", ""))); err != nil ||
+		!slices.Equal(names, []string{"cluster"}) {
+		t.Errorf("TalosUpgrades %q, %v", names, err)
+	}
+
 	// Without tuppr's CRDs the gate passes.
 	dyn := dynamicClient()
 	dyn.PrependReactor("list", "*", func(k8stesting.Action) (bool, runtime.Object, error) {
@@ -67,5 +73,9 @@ func TestGate(t *testing.T) {
 	res := (&gates.Checker{Kube: idle, Dynamic: dyn}).Check(ctx, ask)
 	if !res[0].OK || res[0].Detail != "tuppr isn't installed" {
 		t.Errorf("without tuppr: %+v", res[0])
+	}
+
+	if names, err := TalosUpgrades(ctx, dyn); err != nil || len(names) != 0 {
+		t.Errorf("TalosUpgrades without tuppr: %q, %v", names, err)
 	}
 }

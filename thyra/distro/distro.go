@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/blang/semver/v4"
 )
 
 // Names of the distributions, as spec.talos.distribution takes them.
@@ -105,6 +107,32 @@ func (d Distribution) Imager(version string) string { return d.Registry + "/imag
 // InstallerBase is the installer an installer of our own is built from.
 func (d Distribution) InstallerBase(version string) string {
 	return d.Registry + "/installer-base:" + version
+}
+
+// Older reports whether version is an older release than the other. A distribution counts its own
+// releases, so v1.15.0-heimdall.3 is neither older nor newer than v1.15.0-rc.0.
+func Older(version, other string) bool {
+	a, errA := semver.ParseTolerant(version)
+	b, errB := semver.ParseTolerant(other)
+
+	if errA != nil || errB != nil {
+		return false
+	}
+
+	if series(a) != series(b) {
+		a.Pre, b.Pre = nil, nil
+	}
+
+	return a.LT(b)
+}
+
+// series is what a version is counted in, e.g. heimdall. Talos's own is empty.
+func series(v semver.Version) string {
+	if len(v.Pre) == 0 || slices.Contains([]string{"alpha", "beta", "rc"}, v.Pre[0].VersionStr) {
+		return ""
+	}
+
+	return v.Pre[0].VersionStr
 }
 
 // HasFactory reports whether the distribution has an Image Factory to install from.
