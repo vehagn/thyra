@@ -141,7 +141,7 @@ func (n *talosNode) UUID(ctx context.Context) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	si, err := safe.StateGetByID[*hardware.SystemInformation](ctx, n.c.COSI, hardware.SystemInformationID)
+	si, err := safe.StateGetByID[*hardware.SystemInformation](ctx, n.c.State(), hardware.SystemInformationID)
 
 	switch {
 	case state.IsNotFoundError(err):
@@ -254,7 +254,7 @@ func (n *talosNode) Extensions(ctx context.Context) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	list, err := safe.StateListAll[*runtimeres.ExtensionStatus](ctx, n.c.COSI)
+	list, err := safe.StateListAll[*runtimeres.ExtensionStatus](ctx, n.c.State())
 	if err != nil {
 		return nil, err
 	}

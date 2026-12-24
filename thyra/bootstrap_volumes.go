@@ -673,7 +673,7 @@ func readVolumes(ctx context.Context, keys *secrets.Bundle, address string) (map
 	}
 	defer c.Close()
 
-	list, err := safe.StateListAll[*block.VolumeStatus](ctx, c.COSI)
+	list, err := safe.StateListAll[*block.VolumeStatus](ctx, c.State())
 	if err != nil {
 		return nil, err
 	}

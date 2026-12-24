@@ -30,7 +30,8 @@ jobs:
           cache-dependency-path: thyra/go.sum
       - name: Test
         working-directory: thyra
-        run: go vet ./... && go test ./...
+        # The race detector takes the main package past the 10 minutes that a test may run for.
+        run: go vet ./... && go test -race -timeout 30m ./...
       # What thyra init writes for a new cluster, Flux included, must render and validate
       # with throwaway secrets. Same check as `just thyra check`.
       - name: thyra init check
@@ -39,6 +40,27 @@ jobs:
           "$RUNNER_TEMP/thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
             --flux-operator --repo-url https://git.example.com/cluster.git
           cd "$RUNNER_TEMP/cluster" && "$RUNNER_TEMP/thyra" render --check --throwaway-secrets --all
+
+  # Bugs that a linter finds, calls that are going away, and vulnerabilities in what we use.
+  # A release doesn't wait for it: a new vulnerability may have nothing to do with it.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: thyra/go.mod
+          cache-dependency-path: thyra/go.sum
+      # Same as `just thyra lint` and `just thyra vulnerabilities`.
+      - name: Lint
+        run: go -C thyra run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+      - name: Vulnerabilities
+        if: ${{ !cancelled() }}
+        run: go -C thyra run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   # The thyra CLI for Linux and macOS, with their sha256 sums: built on every run, and for
   # a thyra/v* tag attached to its GitHub release by the release job.

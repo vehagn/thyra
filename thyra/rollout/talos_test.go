@@ -98,7 +98,7 @@ func TestAdminCredentials(t *testing.T) {
 func TestUUID(t *testing.T) {
 	ctx := context.Background()
 	st := state.WrapCore(inmem.NewState())
-	node := &talosNode{c: &talosclient.Client{COSI: st}, timeout: time.Second}
+	node := &talosNode{c: &talosclient.Client{COSI: st}, timeout: time.Second} //nolint:staticcheck // State only reads it
 
 	if uuid, err := node.UUID(ctx); uuid != "" || err != nil {
 		t.Errorf("without one: %q, %v", uuid, err)

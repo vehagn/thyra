@@ -121,5 +121,5 @@ func installedLease(ctx context.Context, w *workspace.Workspace, m render.Machin
 	}
 	defer c.Close()
 
-	return readLease(ctx, c.COSI, ip)
+	return readLease(ctx, c.State(), ip)
 }

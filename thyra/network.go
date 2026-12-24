@@ -106,7 +106,7 @@ func readLease(ctx context.Context, st state.State, ip netip.Addr) (lease, error
 	}
 
 	if r, err := safe.StateGetByID[*network.ResolverStatus](ctx, st, network.ResolverID); err == nil {
-		for _, a := range r.TypedSpec().DNSServers {
+		for _, a := range r.TypedSpec().DNSServers { //nolint:staticcheck // still filled in
 			if a.Is4() {
 				l.dns = append(l.dns, a)
 			}

@@ -756,7 +756,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 
 	// Its disks turn up one by one, and Talos says when it has them all: one that came later
 	// could match the selector too.
-	st, err := safe.StateGetByID[*block.DiscoveredVolumesStatus](ctx, c.COSI, block.DiscoveredVolumesStatusID)
+	st, err := safe.StateGetByID[*block.DiscoveredVolumesStatus](ctx, c.State(), block.DiscoveredVolumesStatusID)
 	if err != nil && !state.IsNotFoundError(err) {
 		return nil, err
 	}
@@ -765,7 +765,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 		return nil, errors.New("it's still looking for its disks")
 	}
 
-	rep, err := hardware.FromTalos(ctx, c.COSI)
+	rep, err := hardware.FromTalos(ctx, c.State())
 	if err != nil {
 		return nil, err
 	}
@@ -779,7 +779,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
 
 	if ip, err := netip.ParseAddr(address); err == nil {
-		if l, err := readLease(ctx, c.COSI, ip); err == nil {
+		if l, err := readLease(ctx, c.State(), ip); err == nil {
 			hw.lease = l
 		}
 	}
@@ -832,7 +832,7 @@ func installStatus(ctx context.Context, keys *secrets.Bundle, address string) (*
 	}
 	defer c.Close()
 
-	st, err := safe.StateGetByID[*runtimeres.UnattendedInstallStatus](ctx, c.COSI, runtimeres.UnattendedInstallStatusID)
+	st, err := safe.StateGetByID[*runtimeres.UnattendedInstallStatus](ctx, c.State(), runtimeres.UnattendedInstallStatusID)
 	if err == nil {
 		return st.TypedSpec(), nil
 	}
@@ -844,7 +844,7 @@ func installStatus(ctx context.Context, keys *secrets.Bundle, address string) (*
 	// An install the old way (machine.install) has no status: go by the disk it runs from.
 	spec := &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhaseInstalled}
 
-	_, err = safe.StateGetByID[*block.SystemDisk](ctx, c.COSI, block.SystemDiskID)
+	_, err = safe.StateGetByID[*block.SystemDisk](ctx, c.State(), block.SystemDiskID)
 	if state.IsNotFoundError(err) {
 		spec.Phase, err = runtimeres.UnattendedInstallPhaseInstalling, nil
 	}

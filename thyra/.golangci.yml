@@ -1,0 +1,13 @@
+# What `just thyra lint` and CI look for. Style is left out: gofmt and review take care of that.
+version: "2"
+
+linters:
+  default: none
+  enable: [govet, ineffassign, staticcheck, unused]
+  settings:
+    staticcheck:
+      checks: ["all", "-ST*", "-QF*"]
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0

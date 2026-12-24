@@ -24,11 +24,11 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/util/httpstream"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/utils/ptr"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -359,7 +359,7 @@ func machineMedia(ctx context.Context, bundle *secrets.Bundle, m render.Machine,
 	}
 	defer c.Close()
 
-	return readMedia(ctx, c.COSI, isoBytes)
+	return readMedia(ctx, c.State(), isoBytes)
 }
 
 // kubeNodeFor is the Kubernetes node of a machine: the one with its address, else the one
