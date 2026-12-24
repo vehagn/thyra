@@ -4,7 +4,8 @@
 // A gate is a typed check compiled into Thyra, never a script from the repo, so a commit
 // can't make Thyra run code. The kinds:
 //
-//   - etcd: every member answers and reports no errors (Talos API, os:reader is enough).
+//   - etcd: every member answers, has a vote, and reports no errors, which it does without a
+//     leader (Talos API, os:reader is enough).
 //   - nodes: every Kubernetes node is Ready.
 //   - condition: a field of any Kubernetes object, picked by JSONPath, equals a value.
 //     This is how cluster-specific health goes in: Ceph is CephCluster
@@ -312,6 +313,8 @@ func (c *Checker) etcd(ctx context.Context) (string, error) {
 			bad = append(bad, node+": "+m.GetMetadata().GetError())
 		case len(m.GetMemberStatus().GetErrors()) > 0:
 			bad = append(bad, node+": "+strings.Join(m.GetMemberStatus().GetErrors(), "; "))
+		case m.GetMemberStatus().GetIsLearner():
+			bad = append(bad, node+": it's still catching up, and doesn't have a vote yet")
 		default:
 			healthy++
 		}

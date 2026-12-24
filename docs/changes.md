@@ -57,7 +57,7 @@ is healthy before touching a machine, and again before moving on to the next one
 
 These checks are called gates. By default there are three of them
 
-- `etcd` — all the members of etcd are up and running.
+- `etcd` — all the members of etcd are up and running, and have a vote.
 - `nodes` — all the nodes are `Ready` in Kubernetes.
 - `tuppr` — there isn't an [upgrade](#upgrades) going on.
 
