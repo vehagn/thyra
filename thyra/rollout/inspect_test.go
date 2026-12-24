@@ -356,6 +356,35 @@ func TestDrainedBeforeAndAgain(t *testing.T) {
 	}
 }
 
+// There's room for one drained node on record, so the next machine waits until that one is back.
+func TestDrainedAnother(t *testing.T) {
+	f := synced(t)
+	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}, Spec: corev1.NodeSpec{Unschedulable: true}})
+
+	kube.PrependReactor("patch", "nodes", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		return a.(k8stesting.PatchAction).GetName() == "node-2", nil, errors.New("denied by a webhook")
+	})
+
+	f.runner.Kube = kube
+
+	st := f.stored(t)
+	st.Rollout.Drained = "node-2"
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	f.repo.Commit("our own installer", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer"),
+	})
+
+	ro, _, err := f.sync(t)
+	if err == nil || !strings.Contains(err.Error(), "node-2 is still cordoned") || f.stored(t).Rollout.Drained != "node-2" || f.cordoned(t, "node-1") {
+		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
 // What a sync logs may end up in a CI job's public log.
 func TestLogHasNoSecrets(t *testing.T) {
 	f := synced(t)

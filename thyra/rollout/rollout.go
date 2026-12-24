@@ -417,6 +417,11 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 		// Kubernetes may only answer by now. A node that we left cordoned isn't somebody else's.
 		r.release(ctx, ro)
 
+		// The note holds one machine, so this one would replace it, and nothing would uncordon that one.
+		if ro.Drained != "" && ro.Drained != m.Name {
+			return fmt.Errorf("%s is still cordoned after an earlier sync, and Kubernetes won't let us uncordon it. We don't drain another machine before that", ro.Drained)
+		}
+
 		// On record before it's true: a run that is killed leaves the node cordoned.
 		ro.Step, ro.Drained = state.StepDrain, m.Name
 		if err := r.save(ro); err != nil {
