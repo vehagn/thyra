@@ -192,7 +192,7 @@ git -C "$repo" commit -qam "feat: $WALK_DISTRIBUTION $newest"
 git -C "$repo" push -q origin main
 git -C "$repo" show --stat --format='   %s' HEAD
 if run sync --yes > "$dir/sync.log" 2>&1; then die "thyra sync upgraded Talos too"; fi
-tr -s ' \n' ' ' < "$dir/sync.log" | grep -o "the cluster upgrades Talos by itself" || { cat "$dir/sync.log"; die "the refusal didn't say why"; }
+tr -s ' \n' ' ' < "$dir/sync.log" | grep -o "cluster upgrades Talos by itself" || { cat "$dir/sync.log"; die "the refusal didn't say why"; }
 kubectl -n flux-system annotate --overwrite gitrepository flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
 builds_newest() { job | jq -e --arg v ":$newest" '.spec.template.spec.containers[0].image | endswith($v)'; }
 wait_for "Flux has started the build" 600 builds_newest
