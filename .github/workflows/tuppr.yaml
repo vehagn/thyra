@@ -78,6 +78,7 @@ jobs:
         env:
           WALK_NODES: 3
           WALK_TUPPR_TALOS: 10.5.0.1:5000/tuppr:changed
+          WALK_TUPPR_ANNOTATE: "true"
         run: just lab walkthrough
       - name: Collect logs
         if: failure() || cancelled()

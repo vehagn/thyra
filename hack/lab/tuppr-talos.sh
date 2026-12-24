@@ -38,7 +38,8 @@ VALUES
 # tuppr <helm arguments...>: install it, or change the one that's there.
 tuppr() {
   helm upgrade --install tuppr oci://ghcr.io/home-operations/charts/tuppr --version "${TUPPR_CHART:-0.5.16}" \
-    --namespace system-upgrade --values "$WALK_DIR/tuppr-values.yaml" --wait --timeout 10m "$@"
+    --namespace system-upgrade --values "$WALK_DIR/tuppr-values.yaml" --wait --timeout 5m "$@" \
+    || { kubectl -n system-upgrade describe pods | tail -n 60; die "tuppr doesn't start"; }
   kubectl -n system-upgrade get deployment tuppr -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' | sed 's/^/   /'
 }
 status() { kubectl get talosupgrade cluster -o jsonpath="{.status.$1}"; }
@@ -70,7 +71,13 @@ for a in "${addrs[@]}"; do booted "$a"; done
 step "The changed tuppr upgrades from $WALK_VERSION to $newest"
 "$CONTAINER_CLI" push -q "127.0.0.1:$registry_port/${WALK_TUPPR_TALOS#*/}"
 kubectl delete talosupgrade cluster
-tuppr --set image.repository="${WALK_TUPPR_TALOS%:*}" --set image.tag="${WALK_TUPPR_TALOS##*:}"
+# The way round the bug, which tries the rest of this without a tuppr that has the fix.
+if [ "${WALK_TUPPR_ANNOTATE:-false}" = true ]; then
+  kubectl annotate nodes --all "tuppr.home-operations.com/factory-url=$LAB_GATEWAY:$zot_port/$WALK_DISTRIBUTION/installer" \
+    "tuppr.home-operations.com/schematic=$schematic"
+fi
+# The released chart names its image by digest, which wins over the tag.
+tuppr --set image.digest= --set image.repository="${WALK_TUPPR_TALOS%:*}" --set image.tag="${WALK_TUPPR_TALOS##*:}"
 wait_for "tuppr takes a TalosUpgrade" 120 kubectl apply -f "$WALK_DIR/talos-upgrade.yaml"
 start=$SECONDS said=""
 until [ "$(status phase)" = Completed ]; do
