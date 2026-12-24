@@ -5,7 +5,8 @@
 # add), on Talos Linux with partitions of its own. Next come later changes (thyra sync), a mistake in a machine's network among them, and a
 # volume for pods.
 # The networks for VMs follow (thyra bootstrap --advanced), with Multus and a pod in place of a
-# VM, and an upgrade to a second signed installer, kept in zot itself. Then the last machine is
+# VM. Then come the upgrades: Talos to a newer version (thyra sync), from a second signed installer
+# that zot itself keeps, and Kubernetes (tuppr, or talosctl by hand). After that the last machine is
 # installed again (thyra node replace), and leaves for good (thyra node remove). In the end
 # it comes back with an old install on another disk. Lastly, every machine is wiped, and the cluster
 # comes back from a backup (thyra backup and restore), in a new clone of its repository.
@@ -21,12 +22,14 @@
 # Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3; the last one is the one
 # that joins later, so at least 2), WALK_SECUREBOOT
-# (true), WALK_UPGRADE (true: also roll out a second signed installer, and one machine's own
-# extension), WALK_DISTRIBUTION
+# (true), WALK_UPGRADE (true, unless the installer is the Image Factory's: start on older versions,
+# WALK_FROM and Kubernetes WALK_KUBERNETES, and upgrade from them; one machine then gets an extension
+# of its own), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
-# tried: WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
+# tried: WALK_TUPPR (true with HeimdallOS: tuppr upgrades Kubernetes, and helm installs it; false:
+# talosctl upgrade-k8s does), WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
 # WALK_ENCRYPTION (true with Cilium: thyra init --pod-encryption; it needs tcpdump),
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
 # others being workers, or 3: thyra bootstrap --controlplanes), WALK_CABLE (the one to
@@ -44,22 +47,25 @@ WALK_NAME=${WALK_NAME:-walk}
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-talos}
 if [ "$WALK_DISTRIBUTION" = talos ]; then
   WALK_CNI=${WALK_CNI:-flannel} WALK_ADDRESSES=${WALK_ADDRESSES:-dhcp} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-3}
-  WALK_CABLE=${WALK_CABLE:-net1} WALK_ADVANCED=${WALK_ADVANCED:-start}
+  WALK_CABLE=${WALK_CABLE:-net1} WALK_ADVANCED=${WALK_ADVANCED:-start} WALK_TUPPR=${WALK_TUPPR:-false}
 else
   WALK_CNI=${WALK_CNI:-cilium} WALK_ADDRESSES=${WALK_ADDRESSES:-static} WALK_CONTROLPLANES=${WALK_CONTROLPLANES:-1}
-  WALK_CABLE=${WALK_CABLE:-net0} WALK_ADVANCED=${WALK_ADVANCED:-later}
+  WALK_CABLE=${WALK_CABLE:-net0} WALK_ADVANCED=${WALK_ADVANCED:-later} WALK_TUPPR=${WALK_TUPPR:-true}
 fi
+WALK_KUBERNETES=${WALK_KUBERNETES:-v1.37.3}
 [ "$WALK_CNI" = cilium ] && WALK_ENCRYPTION=${WALK_ENCRYPTION:-true} || WALK_ENCRYPTION=false
 # The version the machines run: Talos's, or HeimdallOS's own. talosctl stays Talos's, which
-# HeimdallOS keeps its API for.
+# HeimdallOS keeps its API for. newest is the one that they're upgraded to.
 case $WALK_DISTRIBUTION in
-  talos) WALK_VERSION=$TALOS_VERSION ;;
-  heimdallos) WALK_VERSION=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.3} ;;
+  talos) newest=$TALOS_VERSION WALK_FROM=${WALK_FROM:-v1.15.0-rc.0} ;;
+  heimdallos) newest=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.3} WALK_FROM=${WALK_FROM:-v1.15.0-heimdall.2} ;;
   *) die "WALK_DISTRIBUTION is $WALK_DISTRIBUTION: want talos or heimdallos" ;;
 esac
 # An installer of our own: for Secure Boot, and for HeimdallOS, which has no Image Factory.
 own_installer=false
 if [ "$WALK_SECUREBOOT" = true ] || [ "$WALK_DISTRIBUTION" != talos ]; then own_installer=true; fi
+[ "$own_installer" = true ] || WALK_UPGRADE=false
+if [ "$WALK_UPGRADE" = true ]; then WALK_VERSION=$WALK_FROM; else WALK_VERSION=$newest; fi
 first=$((WALK_NODES - 1)) last=node-$WALK_NODES
 [ "$first" -ge 1 ] || die "WALK_NODES is $WALK_NODES: want 2 at least, since the last one joins later"
 WALK_DIR="$PWD/build/walkthrough"
@@ -249,6 +255,7 @@ for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do req
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
 [ "$WALK_ENCRYPTION" != true ] || require_tool tcpdump "install tcpdump: it shows whether the traffic between pods is encrypted"
+[ "$WALK_UPGRADE $WALK_TUPPR" != "true true" ] || require_tool helm "install Helm: it installs tuppr, in place of Flux"
 require_container_cli
 if [ -d "$WALK_DIR" ] || [ -d "$WALK_STATE" ]; then
   die "$WALK_DIR or $WALK_STATE exists: 'just lab walkthrough destroy' first"
@@ -289,6 +296,8 @@ installer="$LAB_GATEWAY:$registry_port/talos/installer"
 distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI" --addresses "$WALK_ADDRESSES")
 [ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
 [ "$WALK_ENCRYPTION" != true ] || distflags+=(--pod-encryption)
+[ "$WALK_TUPPR" != true ] || distflags+=(--tuppr)
+[ "$WALK_UPGRADE" != true ] || distflags+=(--kubernetes-version "$WALK_KUBERNETES")
 # A post-quantum Talos API (ML-DSA-65 CA): every talosctl call and Thyra's sync below
 # then shake hands with ML-DSA certificates.
 pqcflags=()
@@ -714,24 +723,25 @@ wait_for "a pod in place of a VM answers on lan and on VLAN 30" 120 guest_answer
 wait_for "pods still reach each other, a Service, and this machine with Multus" 120 reach
 encrypted # also with the machines' addresses on a bridge
 
-if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
-  step "11. An upgrade with Secure Boot: a second signed installer (docs/secure-boot.md, Upgrades)"
-  # This one lives in zot itself, as thyra init offers with a cache: thyra pushes it with
+if [ "$WALK_UPGRADE" = true ]; then
+  step "11. An upgrade from $WALK_VERSION to $newest: a new version in cluster.yaml, and thyra sync"
+  # Its installer lives in zot itself, as thyra init offers with a cache: thyra pushes it with
   # zot's admin login, the machines pull it with theirs.
-  installer2="$LAB_GATEWAY:$zot_port/talos/installer-2"
-  INSTALLER=$installer2 yq -i '.spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
+  VERSION=$newest INSTALLER="$LAB_GATEWAY:$zot_port/talos/installer-2" yq -i '.spec.talos.version = strenv(VERSION) |
+    .spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
     .spec.talos.installer = strenv(INSTALLER)' "$cluster"
   run talos installer
-  commit "walkthrough: upgrade to the second installer"
+  commit "walkthrough: upgrade to $newest"
   run plan
   run sync --yes
+  WALK_VERSION=$newest
   for a in "${addrs[@]}"; do
-    sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
+    booted "$a"
     cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
-    [ "$sb" = true ] || die "$a lost Secure Boot in the upgrade"
     [[ "$cmdline" == *thyra.walkthrough=upgraded* ]] || die "$a did not boot the second installer: $cmdline"
-    note "$a: upgraded, secureBoot=$sb"
   done
+  in_cluster "$WALK_NODES"
+  wait_for "a pod on $last still finds what was on its other disk" 120 photos grep "from before" /photos/note
   zot_holds "talos/installer-2" || die "zot doesn't hold the upgrade's installer"
   note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
   # What zot's web UI shows: the installer is signed, by a key zot trusts.
@@ -744,7 +754,45 @@ if [ "$WALK_SECUREBOOT" = true ] && [ "$WALK_UPGRADE" = true ]; then
   note "zot shows it as signed, with the key in .thyra/image-signing"
 fi
 
-if [ "$own_installer" = true ] && [ "$WALK_UPGRADE" = true ]; then
+if [ "$WALK_UPGRADE" = true ]; then
+  if [ "$WALK_TUPPR" = true ]; then by=tuppr; else by="talosctl upgrade-k8s"; fi
+  step "Kubernetes, from $WALK_KUBERNETES to a newer one: thyra sync leaves it alone, and $by upgrades it"
+  # The version and tuppr are those that thyra init writes for a new cluster. Flux would install tuppr.
+  git init -q -b main "$WALK_DIR/flux"
+  thyra init "$WALK_DIR/flux" --yes --distribution "$WALK_DISTRIBUTION" --installer "$installer" --thyra-url "https://$LAB_GATEWAY:8443" \
+    --flux-operator --repo-url https://git.example.com/walkthrough.git > "$WALK_DIR/flux.log" 2>&1 || { cat "$WALK_DIR/flux.log"; die "thyra init failed"; }
+  kubernetes=$(yq .spec.kubernetesVersion "$WALK_DIR/flux/machineconfig/cluster.yaml")
+  # kubelets <version>: the version that every machine runs.
+  kubelets() { kubectl get nodes -o json | jq -e --arg v "$1" 'all(.items[].status.nodeInfo.kubeletVersion; . == $v)' > /dev/null; }
+
+  VERSION=$kubernetes yq -i '.spec.kubernetesVersion = strenv(VERSION)' "$cluster"
+  commit "walkthrough: Kubernetes $kubernetes"
+  run sync --yes
+  kubelets "$WALK_KUBERNETES" || die "thyra sync upgraded Kubernetes: $(kubectl get nodes)"
+
+  if [ "$WALK_TUPPR" = true ]; then
+    tuppr="$WALK_DIR/flux/infrastructure/tuppr"
+    chart() { yq "select(.kind == \"OCIRepository\") | .spec.$1" "$tuppr/controller/tuppr.yaml"; }
+    kubectl apply -f "$tuppr/controller/namespace.yaml"
+    helm install tuppr "$(chart url)" --version "$(chart ref.tag)" --namespace system-upgrade --wait --timeout 10m
+    wait_for "tuppr takes a KubernetesUpgrade" 120 kubectl apply -f "$tuppr/upgrades/kubernetes-upgrade.yaml"
+    upgraded() {
+      [ "$(kubectl get kubernetesupgrade kubernetes -o jsonpath='{.status.phase}')" != Completed ] || return 0
+      kubectl get kubernetesupgrade kubernetes -o yaml
+      kubectl -n system-upgrade get pods
+      kubectl -n system-upgrade logs deployment/tuppr --tail=30
+      kubectl -n system-upgrade logs -l app.kubernetes.io/part-of=tuppr --tail=30
+      return 1
+    }
+    wait_for "tuppr has upgraded Kubernetes to $kubernetes" 1500 upgraded
+  else
+    timeout 25m talosctl -n "$(address node-1)" upgrade-k8s --to "$kubernetes"
+  fi
+  kubelets "$kubernetes" || die "a machine is left on another Kubernetes: $(kubectl get nodes)"
+  in_cluster "$WALK_NODES"
+fi
+
+if [ "$WALK_UPGRADE" = true ]; then
   step "12. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
   run talos extensions add binfmt-misc --machine "$last" --yes
   [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
