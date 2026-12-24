@@ -1,6 +1,8 @@
 name: tuppr-issue
 
 # Only on this branch: the steps in our issue for tuppr, as they're written there, and its workaround.
+# The machines have a schematic, as anything from the Image Factory does. hack/lab/tuppr-talos.sh
+# has the ones without.
 on:
   push:
     branches: [claude/project-thread-orvi5i]
@@ -16,15 +18,8 @@ env:
 
 jobs:
   steps:
-    name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {name: with a schematic, profile: ephemeral, says: does not embed the runtime schematic}
-          - {name: without a schematic, profile: none, says: "for image registry.example.com:v1.14.1"}
     steps:
       - name: Install QEMU and talosctl
         run: |
@@ -38,7 +33,6 @@ jobs:
           kind: TalosCluster
           metadata: {name: port}
           spec:
-            profile: ${{ matrix.profile }}
             kubernetes-version: v1.34.0
             controlplanes: {count: 1, memory: 2GiB}
             workers: {count: 1, memory: 2GiB}
@@ -60,7 +54,7 @@ jobs:
         env:
           SCHEMATIC: ${{ steps.cluster.outputs.schematic-id }}
           NODES: ${{ steps.cluster.outputs.controlplane-ips }},${{ steps.cluster.outputs.worker-ips }}
-          SAYS: ${{ matrix.says }}
+          SAYS: does not embed the runtime schematic
         run: |
           status() { kubectl get talosupgrade cluster -o jsonpath="{.status.$1}" 2> /dev/null || true; }
           look() {
@@ -69,15 +63,13 @@ jobs:
           }
           talosctl -n "$NODES" get extensions
           look
-          image=registry.example.com:5000/installer:$TALOS_FROM
-          [ -z "$SCHEMATIC" ] || image=factory.talos.dev:443/metal-installer/$SCHEMATIC:$TALOS_FROM
 
           echo "== 1. Name the port"
           cat > port.yaml <<PORT
           apiVersion: v1alpha1
           kind: UnattendedInstallConfig
           installer:
-            image: $image
+            image: factory.talos.dev:443/metal-installer/$SCHEMATIC:$TALOS_FROM
           PORT
           cat port.yaml
           talosctl -n "$NODES" patch machineconfig --mode no-reboot --patch @port.yaml
@@ -103,8 +95,6 @@ jobs:
 
           echo "== The workaround"
           kubectl annotate nodes --all tuppr.home-operations.com/factory-url=factory.talos.dev:443/metal-installer
-          # What the Image Factory calls its installer without extensions.
-          [ -n "$SCHEMATIC" ] || kubectl annotate nodes --all tuppr.home-operations.com/schematic=376567988ad370138ad8b2698212367b8edcb69b5fd68c80be1f2ec7d603b4ba
           said=""
           until [ "$(status phase)" = Completed ]; do
             now="$(status phase): $(status message)"
