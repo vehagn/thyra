@@ -292,7 +292,7 @@ func TestResumeForgets(t *testing.T) {
 	}
 
 	b := l.bootstrapper("thyra bootstrap", "n")
-	if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), "https://192.0.2.10:6443"); err != nil {
+	if err := setEndpoint(b.w.ClusterDir(render.ClusterFile), "https://192.0.2.10:6443"); err != nil {
 		t.Fatal(err)
 	}
 

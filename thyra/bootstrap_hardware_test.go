@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -196,7 +195,7 @@ func (b *bootstrapper) waitingH5(t *testing.T, name, role string) *waitingMachin
 func (b *bootstrapper) read(t *testing.T, file string) string {
 	t.Helper()
 
-	data, err := os.ReadFile(filepath.Join(b.w.ClusterDir(), file))
+	data, err := os.ReadFile(b.w.ClusterDir(file))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +289,7 @@ func TestSelectDiskWhere(t *testing.T) {
 		}, true},
 		"a role's selector goes before the common one": {func(t *testing.T, b *bootstrapper, _ *waitingMachine) {
 			doc := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.transport == \"nvme\"\n"
-			if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), "worker/install.yaml"), []byte(doc), 0o644); err != nil {
+			if err := os.WriteFile(b.w.ClusterDir("worker/install.yaml"), []byte(doc), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}, true},
@@ -438,7 +437,7 @@ func TestSuggestWatchdog(t *testing.T) {
 				t.Errorf("no %q in\n%s", c.says, out)
 			}
 
-			if fileExists(filepath.Join(b.w.ClusterDir(), watchdogFile)) != c.writes {
+			if fileExists(b.w.ClusterDir(watchdogFile)) != c.writes {
 				t.Fatalf("%s written: %v, want %v", watchdogFile, !c.writes, c.writes)
 			}
 

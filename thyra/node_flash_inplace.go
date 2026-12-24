@@ -267,7 +267,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return errors.New("cluster.yaml has no endpoint, and we need Kubernetes to write to a boot medium in place")
 	}
 
-	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
+	bundle, err := w.Bundle()
 	if err != nil {
 		return err
 	}

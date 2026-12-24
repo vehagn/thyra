@@ -112,10 +112,8 @@ func WaitForMaintenance(ctx context.Context, log *slog.Logger, address string, t
 			return fmt.Errorf("it isn't in maintenance mode after %s: %s", timeout, why)
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(every):
+		if err := Sleep(ctx, every); err != nil {
+			return err
 		}
 	}
 }

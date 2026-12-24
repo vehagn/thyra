@@ -13,6 +13,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/resources/hardware"
+	"github.com/siderolabs/talos/pkg/machinery/role"
 
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -54,7 +55,7 @@ func TestAdminCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := AdminTalosConfig(bundle, []string{"192.0.2.11"})
+	cfg, err := TalosConfig(bundle, []string{"192.0.2.11"}, role.Admin)
 	if err != nil {
 		t.Fatal(err)
 	}

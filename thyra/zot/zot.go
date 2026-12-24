@@ -10,7 +10,6 @@
 package zot
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -18,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"go.yaml.in/yaml/v4"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // Image is zot's container image, pinned.
@@ -323,24 +322,9 @@ func MirrorsFile(address string, upstreams []Upstream, caPEM []byte) ([]byte, er
 	b.WriteString("# and straight to the registry when zot is down or doesn't answer.\n")
 	b.WriteString("# Written by thyra zot config; run it again rather than edit this file.\n")
 
-	var body bytes.Buffer
+	body, err := yamldoc.Marshal(docs...)
 
-	enc := yaml.NewEncoder(&body)
-	enc.SetIndent(2)
-
-	for _, d := range docs {
-		if err := enc.Encode(d); err != nil {
-			return nil, err
-		}
-	}
-
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-
-	b.Write(body.Bytes())
-
-	return []byte(b.String()), nil
+	return append([]byte(b.String()), body...), err
 }
 
 // Compose is a compose.yaml that runs zot from the folder it is in: for a NAS or any
@@ -484,25 +468,10 @@ func (c InCluster) FluxManifests() ([]byte, error) {
 		},
 	}
 
-	var b bytes.Buffer
+	body, err := yamldoc.Marshal(docs...)
 
-	b.WriteString("# zot, the machines' registry cache, in the cluster (thyra zot cluster). Its config,\n")
-	b.WriteString("# logins and certificate are the Secret " + Namespace + "/" + SecretName + ", which thyra makes, never in git.\n")
-
-	enc := yaml.NewEncoder(&b)
-	enc.SetIndent(2)
-
-	for _, d := range docs {
-		if err := enc.Encode(d); err != nil {
-			return nil, err
-		}
-	}
-
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-
-	return b.Bytes(), nil
+	return append([]byte("# zot, the machines' registry cache, in the cluster (thyra zot cluster). Its config,\n"+
+		"# logins and certificate are the Secret "+Namespace+"/"+SecretName+", which thyra makes, never in git.\n"), body...), err
 }
 
 // ValuesFile is the values for a helm install without Flux.
@@ -512,22 +481,9 @@ func (c InCluster) ValuesFile() ([]byte, error) {
 		return nil, err
 	}
 
-	var b bytes.Buffer
+	body, err := yamldoc.Marshal(values)
 
-	b.WriteString("# zot's chart values (thyra zot cluster). Without Flux:\n")
-	b.WriteString("#   helm upgrade --install zot " + Chart + " --version " + ChartVersion + " -n " + Namespace + " -f values.yaml\n")
-	b.WriteString("# The Secret " + Namespace + "/" + SecretName + " (config, logins, certificate) is thyra's, never in git.\n")
-
-	enc := yaml.NewEncoder(&b)
-	enc.SetIndent(2)
-
-	if err := enc.Encode(values); err != nil {
-		return nil, err
-	}
-
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-
-	return b.Bytes(), nil
+	return append([]byte("# zot's chart values (thyra zot cluster). Without Flux:\n"+
+		"#   helm upgrade --install zot "+Chart+" --version "+ChartVersion+" -n "+Namespace+" -f values.yaml\n"+
+		"# The Secret "+Namespace+"/"+SecretName+" (config, logins, certificate) is thyra's, never in git.\n"), body...), err
 }

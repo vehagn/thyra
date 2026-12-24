@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -47,7 +48,7 @@ func (o *checkout) bundle() (*secrets.Bundle, error) {
 		return nil, err
 	}
 
-	return secrets.LoadBundle(o.w.File(workspace.SecretsBundle))
+	return o.w.Bundle()
 }
 
 // syncTargets is a runner with admin access minted from the bundle, for as long as the
@@ -95,6 +96,17 @@ func (o *checkout) syncTargets(ctx context.Context, bundle *secrets.Bundle, inv 
 	}
 
 	return &rollout.Runner{Machines: &rollout.TalosMachines{Config: talosCfg}, Gates: checker, Kube: checker.Kube}, cleanup, nil
+}
+
+// writeDoc writes a document in the cluster's folder, and says what is in it.
+func writeDoc(w *workspace.Workspace, name string, data []byte, about string) error {
+	if err := os.WriteFile(w.ClusterDir(name), data, 0o644); err != nil {
+		return err
+	}
+
+	item(w.Path(name), about)
+
+	return nil
 }
 
 // warnTracked warns about a file that holds what (the cluster's keys, say) where git would

@@ -120,7 +120,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	var written []string
 
-	if fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)) {
+	if fileExists(w.ClusterDir(render.ClusterFile)) {
 		ignoredFlags(o, w.Path()+"/cluster.yaml is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
 			"name", "distribution", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
 			"installer", "ntp", "install-disk", "control-plane-workloads",

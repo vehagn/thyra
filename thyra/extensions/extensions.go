@@ -5,6 +5,7 @@ package extensions
 
 import (
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 )
@@ -62,7 +63,7 @@ func resolve(catalogue []string, t string) (string, error) {
 // Suggest is up to three catalogue names close to typed: those that contain it, then
 // those a couple of letters away.
 func Suggest(catalogue []string, typed string) []string {
-	typed = typed[strings.LastIndex(typed, "/")+1:]
+	typed = path.Base(typed)
 
 	type match struct {
 		name string
@@ -72,7 +73,7 @@ func Suggest(catalogue []string, typed string) []string {
 	var ms []match
 
 	for _, c := range catalogue {
-		base := c[strings.LastIndex(c, "/")+1:]
+		base := path.Base(c)
 
 		switch d := distance(base, typed); {
 		case len(typed) >= 3 && strings.Contains(base, typed):
@@ -193,7 +194,7 @@ name: binfmt_misc
 // README is the extension's README in siderolabs/extensions at version, or "" when it
 // has none Thyra knows of.
 func README(name, version string) string {
-	dir, ok := readmes[name[strings.LastIndex(name, "/")+1:]]
+	dir, ok := readmes[path.Base(name)]
 	if !ok || !strings.HasPrefix(name, "siderolabs/") {
 		return ""
 	}

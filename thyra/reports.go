@@ -11,6 +11,7 @@ import (
 
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/peer"
 )
@@ -68,10 +69,8 @@ func (r *reports) Publish(ctx context.Context, req *events.EventRequest) (*event
 		// All this travels in clear text, and a machine that can't fetch its config would send
 		// the URL that it tried, with its token. So it waits here until it has its config.
 		for asked := r.store.now().Add(-time.Minute); !r.store.ServedSince(addr, asked); {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(time.Second):
+			if err := rollout.Sleep(ctx, time.Second); err != nil {
+				return nil, err
 			}
 		}
 	}

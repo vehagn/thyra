@@ -501,7 +501,7 @@ func cmdRestore(fs *flag.FlagSet) run {
 		switch {
 		case w.Context == nil:
 			return fmt.Errorf("%s doesn't contain %s, so it isn't a complete backup of a cluster", pos[0], workspace.ContextFile)
-		case !fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)):
+		case !fileExists(w.ClusterDir(render.ClusterFile)):
 			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
 		case len(there) > 0:
 			aside := workspace.DirName + ".before"

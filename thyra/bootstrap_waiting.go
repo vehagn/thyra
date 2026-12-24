@@ -20,10 +20,12 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
+	"github.com/siderolabs/talos/pkg/machinery/role"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -145,7 +147,7 @@ func (b *bootstrapper) hold(name, role string, m Machine) error {
 
 	w := &waitingMachine{keys: keys, doc: doc}
 
-	data, err := v1alpha1.Marshal(keys)
+	data, err := yamldoc.Marshal(keys)
 	if err != nil {
 		return err
 	}
@@ -176,7 +178,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 		return nil, err
 	}
 
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +263,7 @@ func (b *bootstrapper) saveWaiting(w *waitingMachine) error {
 	}
 
 	for name, v := range files {
-		data, err := v1alpha1.Marshal(v)
+		data, err := yamldoc.Marshal(v)
 		if err != nil {
 			return err
 		}
@@ -578,7 +580,7 @@ func (b *bootstrapper) answers(ctx context.Context, w *waitingMachine) (hw *mach
 // install gives the machines that wait their real configs, and waits until each of machines
 // runs from the disk it installed on.
 func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) error {
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return err
 	}
@@ -703,7 +705,7 @@ func (b *bootstrapper) handOver(ctx context.Context) {
 
 // talosAt is a client for the Talos API of the machine at address, with keys.
 func talosAt(ctx context.Context, keys *secrets.Bundle, address string) (*talosclient.Client, context.Context, error) {
-	cfg, err := rollout.AdminTalosConfig(keys, []string{address})
+	cfg, err := rollout.TalosConfig(keys, []string{address}, role.Admin)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -713,15 +715,22 @@ func talosAt(ctx context.Context, keys *secrets.Bundle, address string) (*talosc
 	return c, talosclient.WithNode(ctx, address), err
 }
 
+// reach is a machine in the cluster, once it has shown that it is that machine.
+func reach(ctx context.Context, keys *secrets.Bundle, m render.Machine) (rollout.Node, error) {
+	machines, err := rollout.AdminMachines(keys)
+	if err != nil {
+		return nil, err
+	}
+
+	node, _, err := rollout.Reach(ctx, machines, m)
+
+	return node, err
+}
+
 // talosOf is a client for the Talos API of a machine in the cluster, once it has shown that it
 // is that machine.
 func talosOf(ctx context.Context, keys *secrets.Bundle, m render.Machine) (*talosclient.Client, context.Context, error) {
-	cfg, err := rollout.AdminTalosConfig(keys, []string{m.Address})
-	if err != nil {
-		return nil, nil, err
-	}
-
-	node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
+	node, err := reach(ctx, keys, m)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -794,12 +803,12 @@ func readWatchdogs(ctx context.Context, c *talosclient.Client) (found []hardware
 
 // applyConfig gives a machine a config, which it takes on without a reboot.
 func applyConfig(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error {
-	cfg, err := rollout.AdminTalosConfig(keys, []string{address})
+	machines, err := rollout.AdminMachines(keys)
 	if err != nil {
 		return err
 	}
 
-	node, err := (&rollout.TalosMachines{Config: cfg}).Node(ctx, address)
+	node, err := machines.Node(ctx, address)
 	if err != nil {
 		return err
 	}

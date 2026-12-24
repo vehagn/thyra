@@ -22,8 +22,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/imager/quirks"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -118,7 +118,7 @@ func (b *bootstrapper) wantsVolumes(w *waitingMachine) (bool, error) {
 		return b.partitioned, nil
 	}
 
-	data, err := os.ReadFile(filepath.Join(b.w.ClusterDir(), volumesFile))
+	data, err := os.ReadFile(b.w.ClusterDir(volumesFile))
 	if err == nil || !b.o.advanced {
 		return render.OnlyComments(data), nil
 	}
@@ -198,7 +198,7 @@ func (b *bootstrapper) encryption(w *waitingMachine) (string, error) {
 
 	for _, d := range cfg.Documents() {
 		if v, ok := d.(*blockconfig.VolumeConfigV1Alpha1); ok && v.MetaName == constants.EphemeralPartitionLabel && !v.EncryptionSpec.IsZero() {
-			data, err := v1alpha1.Marshal(map[string]any{"encryption": v.EncryptionSpec})
+			data, err := yamldoc.Marshal(map[string]any{"encryption": v.EncryptionSpec})
 
 			return string(data), err
 		}
@@ -430,20 +430,16 @@ func (x *partitions) who() string {
 
 // write writes the documents, if there are any, and says who gets what.
 func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error {
-	what, file := x.who(), filepath.Join(w.ClusterDir(), volumesFile)
+	what := x.who()
 
 	if len(x.docs) == 0 {
 		okf("%s", capitalise(what))
 
-		if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(w.ClusterDir(volumesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	} else {
-		item(filepath.Join(w.Path(), volumesFile), what)
-
-		if err := os.WriteFile(file, []byte(volumesHead+"---\n"+strings.Join(x.docs, "---\n")), 0o644); err != nil {
-			return err
-		}
+	} else if err := writeDoc(w, volumesFile, []byte(volumesHead+"---\n"+strings.Join(x.docs, "---\n")), what); err != nil {
+		return err
 	}
 
 	x.sayLeft(disks)

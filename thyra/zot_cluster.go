@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -97,7 +96,7 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 		}
 
 		box("Next",
-			"Start by committing and pushing "+file+" and "+filepath.Join(w.Path(), "common", mirrorsFile)+".",
+			"Start by committing and pushing "+file+" and "+w.Path("common", mirrorsFile)+".",
 			"Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync` to make the machines use it.",
 			"If you build your own installer, you also have to push it there with `thyra talos installer`.",
 			"Lastly, you can stop the zot on this computer with `thyra zot down`.",
@@ -116,7 +115,7 @@ func fileExists(path string) bool {
 // applyZotSecret creates or updates the Secret with .thyra/zot's files, with a cluster
 // admin minted from the bundle for the occasion.
 func applyZotSecret(w *workspace.Workspace, inv *render.Inventory) error {
-	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
+	bundle, err := w.Bundle()
 	if err != nil {
 		return err
 	}
@@ -126,15 +125,9 @@ func applyZotSecret(w *workspace.Workspace, inv *render.Inventory) error {
 		return err
 	}
 
-	data := map[string][]byte{}
-
-	for _, f := range []string{zot.ConfigFile, zot.Htpasswd, zot.Credentials, zot.CertFile, zot.KeyFile} {
-		b, err := os.ReadFile(w.File(workspace.ZotDir, f))
-		if err != nil {
-			return err
-		}
-
-		data[f] = b
+	data, err := zotFiles(w)
+	if err != nil {
+		return err
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)

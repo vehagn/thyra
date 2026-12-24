@@ -32,6 +32,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/internal/schematic"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // Group, Version and APIVersion of every kind here.
@@ -201,7 +202,7 @@ func (s *MachineSpec) PatchDocuments() ([][]byte, error) {
 			return nil, fmt.Errorf("spec.patches[%d]: want a Talos document (a mapping), not %s", i, s.Patches[i].ShortTag())
 		}
 
-		data, err := Marshal(&s.Patches[i])
+		data, err := yamldoc.Marshal(&s.Patches[i])
 		if err != nil {
 			return nil, fmt.Errorf("spec.patches[%d]: %w", i, err)
 		}
@@ -420,24 +421,6 @@ func DecodeFile[T Object](path, kind string, newObj func() T) ([]T, error) {
 	}
 
 	return Decode(path, data, kind, newObj)
-}
-
-// Marshal writes an object as YAML, two-space indented as Kubernetes manifests are.
-func Marshal(v any) ([]byte, error) {
-	var buf bytes.Buffer
-
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-
-	if err := enc.Encode(v); err != nil {
-		return nil, err
-	}
-
-	if err := enc.Close(); err != nil {
-		return nil, err
-	}
-
-	return buf.Bytes(), nil
 }
 
 // NewMachine is a Machine with its type filled in.

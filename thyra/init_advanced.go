@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"path/filepath"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -17,7 +16,7 @@ var afterBoot = []struct{ file, about, question string }{
 
 // settled reports whether a file in the cluster's folder is there, with more than that comment.
 func settled(w *workspace.Workspace, file string) bool {
-	data, err := os.ReadFile(filepath.Join(w.ClusterDir(), file))
+	data, err := os.ReadFile(w.ClusterDir(file))
 
 	return err == nil && !render.OnlyComments(data)
 }
@@ -46,10 +45,8 @@ func askForLater(p *prompter, w *workspace.Workspace, o *bootstrapOptions) error
 			continue
 		}
 
-		item(filepath.Join(w.Path(), x.file), "we fill this in during the bootstrap")
-
-		if err := os.WriteFile(filepath.Join(w.ClusterDir(), x.file),
-			[]byte("# thyra bootstrap asks about "+x.about+" once the first machine has booted, and writes them here.\n"), 0o644); err != nil {
+		doc := "# thyra bootstrap asks about " + x.about + " once the first machine has booted, and writes them here.\n"
+		if err := writeDoc(w, x.file, []byte(doc), "we fill this in during the bootstrap"); err != nil {
 			return err
 		}
 	}

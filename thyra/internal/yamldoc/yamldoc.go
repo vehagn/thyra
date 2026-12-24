@@ -1,0 +1,136 @@
+// Package yamldoc reads, edits, and writes YAML documents. An edit leaves the rest of a file as
+// it was, comments included.
+package yamldoc
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+
+	"go.yaml.in/yaml/v4"
+)
+
+// Marshal is docs as YAML documents, two-space indented as Kubernetes manifests are.
+func Marshal[T any](docs ...T) ([]byte, error) {
+	var buf bytes.Buffer
+
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+
+	for _, d := range docs {
+		if err := enc.Encode(d); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+
+	return buf.Bytes(), nil
+}
+
+// Nodes are the documents in data.
+func Nodes(data []byte) ([]*yaml.Node, error) {
+	var docs []*yaml.Node
+
+	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
+		var n yaml.Node
+
+		err := dec.Decode(&n)
+		if errors.Is(err, io.EOF) {
+			return docs, nil
+		}
+
+		if err != nil {
+			return nil, fmt.Errorf("document %d: %w", len(docs)+1, err)
+		}
+
+		docs = append(docs, &n)
+	}
+}
+
+// Edit changes the spec in a file with one document.
+func Edit(file string, edit func(spec *yaml.Node)) error {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+
+	docs, err := Nodes(data)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file, err)
+	}
+
+	if len(docs) != 1 {
+		return fmt.Errorf("%s has to hold a single document", file)
+	}
+
+	spec := Get(docs[0].Content[0], "spec")
+	if spec == nil || spec.Kind != yaml.MappingNode {
+		return fmt.Errorf("%s has no spec", file)
+	}
+
+	edit(spec)
+
+	out, err := Marshal(docs[0])
+	if err != nil {
+		return err
+	}
+
+	return os.WriteFile(file, out, 0o644)
+}
+
+// Get is what m has at key, or nil.
+func Get(m *yaml.Node, key string) *yaml.Node {
+	if i := index(m, key); i >= 0 {
+		return m.Content[i+1]
+	}
+
+	return nil
+}
+
+// Child is what m has at key, or a new node of that kind if there's nothing. It's in block
+// style, since a {} or [] in the file gets more in it.
+func Child(m *yaml.Node, key string, kind yaml.Kind) *yaml.Node {
+	v := Get(m, key)
+	if v == nil {
+		v = &yaml.Node{Kind: kind}
+		m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, v)
+	}
+
+	if v.Tag == "!!null" {
+		v.Kind, v.Tag, v.Value = kind, "", ""
+	}
+
+	v.Style = 0
+
+	return v
+}
+
+// Set gives m a string at key.
+func Set(m *yaml.Node, key, value string) {
+	v := Child(m, key, yaml.ScalarNode)
+	v.Kind, v.Tag, v.Value = yaml.ScalarNode, "!!str", value
+}
+
+// Delete takes key out of m.
+func Delete(m *yaml.Node, key string) {
+	if i := index(m, key); i >= 0 {
+		m.Content = slices.Delete(m.Content, i, i+2)
+	}
+}
+
+// index is where key is in m, or -1.
+func index(m *yaml.Node, key string) int {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return i
+		}
+	}
+
+	return -1
+}

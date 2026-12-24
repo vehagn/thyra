@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
@@ -27,7 +28,7 @@ func TestChangeExtensions(t *testing.T) {
 
 	dir := filepath.Join(root, "machineconfig")
 	for i, n := range []string{"hilbert", "germain"} {
-		data, err := v1alpha1.Marshal(v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
+		data, err := yamldoc.Marshal(v1alpha1.NewMachine(n, v1alpha1.MachineSpec{
 			Role: v1alpha1.RoleControlPlane, UUID: "00000000-0000-0000-0000-00000000000" + string(rune('1'+i)), Address: "192.168.1.1" + string(rune('0'+i)),
 		}))
 		if err != nil {

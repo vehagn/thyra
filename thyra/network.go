@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 
@@ -19,6 +18,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // staticLink is the alias Thyra gives the link a machine's static address is on.
@@ -472,7 +472,7 @@ func setMachineStatic(file, name string, s staticNet) error {
 	}
 
 	return editMachine(file, func(spec, list *yaml.Node) {
-		setScalar(spec, "address", s.address.Addr().String())
+		yamldoc.Set(spec, "address", s.address.Addr().String())
 
 		list.Content = slices.DeleteFunc(list.Content, s.replaces)
 		for i := range patches {
@@ -481,68 +481,7 @@ func setMachineStatic(file, name string, s staticNet) error {
 	})
 }
 
-// editMachine changes the spec in a Machine file, and the list of patches there. The rest of
-// the file, comments included, stays as it is.
+// editMachine changes the spec in a Machine file, and the list of patches there.
 func editMachine(file string, edit func(spec, patches *yaml.Node)) error {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
-
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return fmt.Errorf("%s: want one Machine", file)
-	}
-
-	spec := mapValue(doc.Content[0], "spec")
-	if spec == nil || spec.Kind != yaml.MappingNode {
-		return fmt.Errorf("%s: no spec", file)
-	}
-
-	list := mapValue(spec, "patches")
-	if list == nil {
-		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "patches"}, &yaml.Node{Kind: yaml.SequenceNode})
-		list = spec.Content[len(spec.Content)-1]
-	}
-
-	edit(spec, list)
-
-	var out bytes.Buffer
-
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-
-	if err := enc.Encode(&doc); err != nil {
-		return err
-	}
-
-	if err := enc.Close(); err != nil {
-		return err
-	}
-
-	return os.WriteFile(file, out.Bytes(), 0o644)
-}
-
-func mapValue(m *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
-		}
-	}
-
-	return nil
-}
-
-func setScalar(m *yaml.Node, key, value string) {
-	if v := mapValue(m, key); v != nil {
-		v.Kind, v.Tag, v.Value, v.Style = yaml.ScalarNode, "!!str", value, 0
-
-		return
-	}
-
-	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, &yaml.Node{Kind: yaml.ScalarNode, Value: value})
+	return yamldoc.Edit(file, func(spec *yaml.Node) { edit(spec, yamldoc.Child(spec, "patches", yaml.SequenceNode)) })
 }

@@ -128,10 +128,8 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 			return fmt.Errorf("couldn't drain %s within %s. These pods are still running: %s", node, timeout, strings.Join(waiting, ", "))
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(interval):
+		if err := Sleep(ctx, interval); err != nil {
+			return err
 		}
 	}
 }

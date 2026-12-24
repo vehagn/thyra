@@ -136,12 +136,7 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 			}
 		}
 
-		cfg, err := rollout.AdminTalosConfig(bundle, []string{m.Address})
-		if err != nil {
-			return err
-		}
-
-		node, _, err := rollout.Reach(ctx, &rollout.TalosMachines{Config: cfg}, m)
+		node, err := reach(ctx, bundle, m)
 		if err != nil {
 			return fmt.Errorf("%s doesn't answer: %s. It may be turned off, already reset, or in maintenance mode", name, silence(err))
 		}

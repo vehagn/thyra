@@ -27,7 +27,7 @@ func ApplyNetwork(ctx context.Context, machines Machines, m render.Machine, node
 	}
 
 	for answers := 0; time.Until(reverts) > 5*every; { // the rest is for the last apply
-		if err := sleep(ctx, every); err != nil {
+		if err := Sleep(ctx, every); err != nil {
 			return nil, err
 		}
 
@@ -46,7 +46,7 @@ func ApplyNetwork(ctx context.Context, machines Machines, m render.Machine, node
 		next.Close()
 	}
 
-	if err := sleep(ctx, time.Until(reverts)); err != nil {
+	if err := Sleep(ctx, time.Until(reverts)); err != nil {
 		return nil, err
 	}
 
@@ -55,7 +55,7 @@ func ApplyNetwork(ctx context.Context, machines Machines, m render.Machine, node
 			return nil, fmt.Errorf("%s didn't answer at %s with its new network, so it went back to the old one. Nothing has changed (%w)", m.Name, m.Address, err)
 		}
 
-		if err := sleep(ctx, every); err != nil {
+		if err := Sleep(ctx, every); err != nil {
 			return nil, err
 		}
 	}

@@ -173,19 +173,11 @@ func IssueCert(caDir, outDir string, kt KeyType, names ...string) error {
 		return err
 	}
 
-	key, err := ecdsa.GenerateKey(caKey.Curve, rand.Reader)
-	if err != nil {
-		return err
-	}
-
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: names[0]},
-		NotBefore:             time.Now().Add(-time.Minute),
-		NotAfter:              time.Now().Add(ServerValidity),
-		KeyUsage:              x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		BasicConstraintsValid: true,
+		Subject:     pkix.Name{CommonName: names[0]},
+		NotAfter:    time.Now().Add(ServerValidity),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 
 	for _, n := range names {
@@ -196,16 +188,9 @@ func IssueCert(caDir, outDir string, kt KeyType, names ...string) error {
 		}
 	}
 
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &key.PublicKey, caKey)
-	if err != nil {
-		return err
-	}
+	_, _, err = issue(tmpl, caCert, caKey, caKey.Curve, filepath.Join(outDir, ServerCert), filepath.Join(outDir, ServerKey))
 
-	if err := writePEM(filepath.Join(outDir, ServerKey), key); err != nil {
-		return err
-	}
-
-	return writeFile(filepath.Join(outDir, ServerCert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	return err
 }
 
 // EnsureCA makes the private CA in dir, with a kt key (empty: DefaultKeyType), unless
@@ -229,23 +214,32 @@ func newCA(dir string, kt KeyType) (*x509.Certificate, *ecdsa.PrivateKey, error)
 		kt = DefaultKeyType
 	}
 
-	key, err := ecdsa.GenerateKey(kt.curve(), rand.Reader)
+	tmpl := &x509.Certificate{
+		Subject:        pkix.Name{CommonName: "Thyra private CA"},
+		NotAfter:       time.Now().Add(CAValidity),
+		KeyUsage:       x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		IsCA:           true,
+		MaxPathLenZero: true,
+	}
+
+	return issue(tmpl, nil, nil, kt.curve(), filepath.Join(dir, CACert), filepath.Join(dir, CAKey))
+}
+
+// issue makes a key, and its certificate from tmpl, and writes both. Without a CA it signs
+// itself.
+func issue(tmpl, ca *x509.Certificate, caKey *ecdsa.PrivateKey, curve elliptic.Curve, certFile, keyFile string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
+	key, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	tmpl := &x509.Certificate{
-		SerialNumber:          serial(),
-		Subject:               pkix.Name{CommonName: "Thyra private CA"},
-		NotBefore:             time.Now().Add(-time.Minute),
-		NotAfter:              time.Now().Add(CAValidity),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		MaxPathLenZero:        true,
+	if ca == nil {
+		ca, caKey = tmpl, key
 	}
 
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	tmpl.SerialNumber, tmpl.NotBefore, tmpl.BasicConstraintsValid = serial(), time.Now().Add(-time.Minute), true
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca, &key.PublicKey, caKey)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -255,15 +249,15 @@ func newCA(dir string, kt KeyType) (*x509.Certificate, *ecdsa.PrivateKey, error)
 		return nil, nil, err
 	}
 
-	if err := writePEM(filepath.Join(dir, CAKey), key); err != nil {
+	if err := writePEM(keyFile, key); err != nil {
 		return nil, nil, err
 	}
 
-	return cert, key, writeFile(filepath.Join(dir, CACert), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	return cert, key, writeFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
 func loadCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
-	certPEM, err := os.ReadFile(filepath.Join(dir, CACert))
+	cert, err := readCert(filepath.Join(dir, CACert))
 	if err != nil {
 		return nil, nil, err
 	}
@@ -273,16 +267,9 @@ func loadCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 		return nil, nil, err
 	}
 
-	cb, _ := pem.Decode(certPEM)
 	kb, _ := pem.Decode(keyPEM)
-
-	if cb == nil || kb == nil {
-		return nil, nil, fmt.Errorf("%s: not a PEM CA certificate and key", dir)
-	}
-
-	cert, err := x509.ParseCertificate(cb.Bytes)
-	if err != nil {
-		return nil, nil, err
+	if kb == nil {
+		return nil, nil, fmt.Errorf("%s: no PEM key", filepath.Join(dir, CAKey))
 	}
 
 	anyKey, err := parseKey(kb)
@@ -306,19 +293,23 @@ func parseKey(b *pem.Block) (any, error) {
 	return x509.ParseECPrivateKey(b.Bytes)
 }
 
-// CheckSignedBy checks that the certificate in certFile is signed by the CA in caPEM.
-func CheckSignedBy(certFile string, caPEM []byte) error {
-	data, err := os.ReadFile(certFile)
+func readCert(file string) (*x509.Certificate, error) {
+	data, err := os.ReadFile(file)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	b, _ := pem.Decode(data)
 	if b == nil {
-		return fmt.Errorf("%s: no PEM certificate", certFile)
+		return nil, fmt.Errorf("%s: no PEM certificate", file)
 	}
 
-	cert, err := x509.ParseCertificate(b.Bytes)
+	return x509.ParseCertificate(b.Bytes)
+}
+
+// CheckSignedBy checks that the certificate in certFile is signed by the CA in caPEM.
+func CheckSignedBy(certFile string, caPEM []byte) error {
+	cert, err := readCert(certFile)
 	if err != nil {
 		return err
 	}
@@ -335,17 +326,7 @@ func CheckSignedBy(certFile string, caPEM []byte) error {
 
 // CertNames are the DNS names and IP addresses a certificate file is for.
 func CertNames(path string) ([]string, time.Time, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, time.Time{}, err
-	}
-
-	b, _ := pem.Decode(data)
-	if b == nil {
-		return nil, time.Time{}, fmt.Errorf("%s: no PEM certificate", path)
-	}
-
-	cert, err := x509.ParseCertificate(b.Bytes)
+	cert, err := readCert(path)
 	if err != nil {
 		return nil, time.Time{}, err
 	}

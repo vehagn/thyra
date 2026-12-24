@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -256,10 +257,8 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 			b.explainSilence(unnamed)
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
+		if err := rollout.Sleep(ctx, 5*time.Second); err != nil {
+			return err
 		}
 	}
 

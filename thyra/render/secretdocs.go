@@ -1,12 +1,10 @@
 package render
 
 import (
-	"bytes"
-	"errors"
 	"fmt"
-	"io"
 	"slices"
 
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -17,40 +15,34 @@ var SecretKinds = []string{"RegistryAuthConfig", "RegistryTLSConfig"}
 // ParseSecretDocuments reads YAML documents of SecretKinds, as in .thyra/registry-auth.yaml.
 // An empty input has none.
 func ParseSecretDocuments(name string, data []byte) ([]Document, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
+	nodes, err := yamldoc.Nodes(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
 
-	var docs []Document
+	docs := make([]Document, len(nodes))
 
-	for i := 1; ; i++ {
-		var node yaml.Node
-
-		err := dec.Decode(&node)
-		if errors.Is(err, io.EOF) {
-			return docs, nil
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("%s: document %d: %w", name, i, err)
-		}
-
+	for i, node := range nodes {
 		var head struct {
 			APIVersion string `yaml:"apiVersion"`
 			Kind       string `yaml:"kind"`
 		}
 
 		if err := node.Decode(&head); err != nil {
-			return nil, fmt.Errorf("%s: document %d: %w", name, i, err)
+			return nil, fmt.Errorf("%s: document %d: %w", name, i+1, err)
 		}
 
 		if head.APIVersion != "v1alpha1" || !slices.Contains(SecretKinds, head.Kind) {
-			return nil, fmt.Errorf("%s: document %d is %s %s: only %v go with the secrets", name, i, head.APIVersion, head.Kind, SecretKinds)
+			return nil, fmt.Errorf("%s: document %d is %s %s: only %v go with the secrets", name, i+1, head.APIVersion, head.Kind, SecretKinds)
 		}
 
-		out, err := yaml.Marshal(&node)
+		out, err := yaml.Marshal(node)
 		if err != nil {
 			return nil, err
 		}
 
-		docs = append(docs, Document{Name: fmt.Sprintf("%s: %s", name, head.Kind), Data: out})
+		docs[i] = Document{Name: fmt.Sprintf("%s: %s", name, head.Kind), Data: out}
 	}
+
+	return docs, nil
 }

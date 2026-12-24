@@ -217,18 +217,18 @@ func (b *bootstrapper) notRunning(ctx context.Context) error {
 
 // etcdStarter starts the cluster's etcd, new or from a snapshot.
 func (b *bootstrapper) etcdStarter() (*rollout.Bootstrapper, error) {
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return nil, err
 	}
 
-	cfg, err := rollout.AdminTalosConfig(bundle, b.inv.ControlPlaneAddresses())
+	machines, err := rollout.AdminMachines(bundle)
 	if err != nil {
 		return nil, err
 	}
 
 	return &rollout.Bootstrapper{
-		Machines: &rollout.TalosMachines{Config: cfg}, Snapshot: b.o.restoreEtcd, Wait: 10 * time.Minute, Log: slog.New(logHandler()),
+		Machines: machines, Snapshot: b.o.restoreEtcd, Wait: 10 * time.Minute, Log: slog.New(logHandler()),
 	}, nil
 }
 
@@ -525,7 +525,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return err
 	}

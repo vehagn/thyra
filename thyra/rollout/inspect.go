@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -98,7 +99,7 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	recorded, reasons := m.Action, m.Reasons
 	m.Action, m.Reasons, m.Diff = plan.ActionNone, nil, ""
 
-	switch from, missing := installerIn(data), missingExtensions(running, m.Extensions); {
+	switch from, missing := installerIn(data), MissingExtensions(running, m.Extensions); {
 	case from == "" && recorded == plan.ActionUpgrade:
 		m.Action, m.Reasons = recorded, reasons[:1]
 	case from != "" && render.ImageRepository(from) != render.ImageRepository(m.Installer):
@@ -158,10 +159,10 @@ func installerIn(config []byte) string {
 	return ""
 }
 
-// missingExtensions are those of want that a machine doesn't run.
-func missingExtensions(running, want []string) []string {
+// MissingExtensions are those of want that a machine doesn't run.
+func MissingExtensions(running, want []string) []string {
 	return slices.DeleteFunc(slices.Clone(want), func(e string) bool {
-		return slices.Contains(running, e[strings.LastIndex(e, "/")+1:])
+		return slices.Contains(running, path.Base(e))
 	})
 }
 

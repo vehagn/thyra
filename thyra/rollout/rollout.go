@@ -592,10 +592,8 @@ func (r *Runner) settle(ctx context.Context, log *slog.Logger, res *plan.Result,
 			return fmt.Errorf("it wasn't ready for %s in a row within %s: %s", want, r.rebootTimeout(), why)
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(every):
+		if err := Sleep(ctx, every); err != nil {
+			return err
 		}
 	}
 }
@@ -618,7 +616,7 @@ func (r *Runner) uncordon(ctx context.Context, node string) error {
 
 		r.log().Info("waiting for the Kubernetes API to uncordon", "machine", node, "err", err)
 
-		if err := sleep(ctx, r.interval()); err != nil {
+		if err := Sleep(ctx, r.interval()); err != nil {
 			return err
 		}
 	}
@@ -640,10 +638,8 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 	said := start
 
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(r.interval()):
+		if err := Sleep(ctx, r.interval()); err != nil {
+			return err
 		}
 
 		id, err := node.BootID(ctx)
@@ -709,10 +705,8 @@ func (r *Runner) gate(ctx context.Context, res *plan.Result, ro *state.Rollout, 
 
 		r.log().Info("waiting for the cluster to be healthy", "machine", ro.Node, "step", step, "failing", gates.Failing(ro.Gates))
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(r.interval()):
+		if err := Sleep(ctx, r.interval()); err != nil {
+			return err
 		}
 	}
 }
@@ -806,7 +800,7 @@ func checkExtensions(ctx context.Context, node Node, want []string) error {
 		return fmt.Errorf("its extensions: %w", err)
 	}
 
-	if missing := missingExtensions(running, want); len(missing) > 0 {
+	if missing := MissingExtensions(running, want); len(missing) > 0 {
 		return fmt.Errorf("it came back without %s (it runs %s), which its installer doesn't have. "+
 			"Build it again with thyra talos installer, and then sync again", strings.Join(missing, ", "), orNone(running))
 	}

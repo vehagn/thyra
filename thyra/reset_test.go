@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
@@ -180,13 +181,13 @@ func TestKeepOrRestart(t *testing.T) {
 		if c.machine {
 			doc := v1alpha1.NewMachine("node-1", v1alpha1.MachineSpec{Role: render.RoleControlPlane, UUID: uuid1, Address: "192.0.2.11"})
 
-			data, err := v1alpha1.Marshal(doc)
+			data, err := yamldoc.Marshal(doc)
 			if err == nil {
-				err = os.WriteFile(filepath.Join(w.ClusterDir(), render.MachinesFolder, "node-1.yaml"), data, 0o644)
+				err = os.WriteFile(w.ClusterDir(render.MachinesFolder, "node-1.yaml"), data, 0o644)
 			}
 
 			if err == nil {
-				err = setEndpoint(filepath.Join(w.ClusterDir(), render.ClusterFile), "https://192.0.2.11:6443")
+				err = setEndpoint(w.ClusterDir(render.ClusterFile), "https://192.0.2.11:6443")
 			}
 
 			if err != nil {
@@ -195,7 +196,7 @@ func TestKeepOrRestart(t *testing.T) {
 		}
 
 		if c.broken {
-			if err := os.WriteFile(filepath.Join(w.ClusterDir(), render.ClusterFile), []byte("kind: Cluster\n"), 0o644); err != nil {
+			if err := os.WriteFile(w.ClusterDir(render.ClusterFile), []byte("kind: Cluster\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -208,7 +209,7 @@ func TestKeepOrRestart(t *testing.T) {
 			t.Errorf("%q: %v", c.answers, err)
 		}
 
-		if got := fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)); got != (c.cluster != goes) {
+		if got := fileExists(w.ClusterDir(render.ClusterFile)); got != (c.cluster != goes) {
 			t.Errorf("%q: cluster.yaml there: %v", c.answers, got)
 		}
 

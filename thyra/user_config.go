@@ -32,7 +32,7 @@ func userRegistryAuth() string { return filepath.Join(userConfigDir(), workspace
 // workspaceClusterName is the name of the cluster in a workspace's cluster.yaml, else its
 // folder's name.
 func workspaceClusterName(w *workspace.Workspace) string {
-	clusters, err := v1alpha1.DecodeFile(filepath.Join(w.ClusterDir(), "cluster.yaml"), v1alpha1.KindCluster,
+	clusters, err := v1alpha1.DecodeFile(w.ClusterDir("cluster.yaml"), v1alpha1.KindCluster,
 		func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if err == nil && len(clusters) == 1 {
 		return clusters[0].Metadata.Name

@@ -23,6 +23,7 @@ package workspace
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -33,7 +34,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // DirName is the local folder's name, beside .git.
@@ -135,7 +138,7 @@ func Create(root string, c *v1alpha1.Context) (*Workspace, error) {
 
 // Save writes the Context.
 func (w *Workspace) Save() error {
-	data, err := v1alpha1.Marshal(w.Context)
+	data, err := yamldoc.Marshal(w.Context)
 	if err != nil {
 		return err
 	}
@@ -155,24 +158,28 @@ func (w *Workspace) File(elem ...string) string {
 
 // Branch is the branch Thyra follows.
 func (w *Workspace) Branch() string {
-	if b := w.Context.Spec.Repository.Branch; b != "" {
-		return b
-	}
-
-	return DefaultBranch
+	return cmp.Or(w.Context.Spec.Repository.Branch, DefaultBranch)
 }
 
-// Path is the folder in the repository with cluster.yaml.
-func (w *Workspace) Path() string {
-	if p := w.Context.Spec.Repository.Path; p != "" {
+// Path is the folder in the repository with cluster.yaml, or a path inside it.
+func (w *Workspace) Path(elem ...string) string {
+	p := cmp.Or(w.Context.Spec.Repository.Path, DefaultPath)
+	if len(elem) == 0 {
 		return p
 	}
 
-	return DefaultPath
+	return filepath.Join(append([]string{p}, elem...)...)
 }
 
-// ClusterDir is the folder with cluster.yaml in this checkout.
-func (w *Workspace) ClusterDir() string { return filepath.Join(w.Root, filepath.FromSlash(w.Path())) }
+// ClusterDir is the folder with cluster.yaml in this checkout, or a path inside it.
+func (w *Workspace) ClusterDir(elem ...string) string {
+	return filepath.Join(w.Root, filepath.FromSlash(w.Path(elem...)))
+}
+
+// Bundle is the cluster's Talos secrets.
+func (w *Workspace) Bundle() (*secrets.Bundle, error) {
+	return secrets.LoadBundle(w.File(SecretsBundle))
+}
 
 // Has reports whether a file in the .thyra folder exists.
 func (w *Workspace) Has(elem ...string) bool {

@@ -1,12 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/binary"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/netip"
 	"os"
@@ -18,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // linkDocs are the documents for links that every machine gets, from common/: bridges, VLANs,
@@ -51,20 +49,15 @@ func readLinkDocs(dir string, more []byte) (linkDocs, error) {
 }
 
 func decodeLinkDocs(data []byte) (docs linkDocs, err error) {
-	for dec := yaml.NewDecoder(bytes.NewReader(data)); ; {
-		var n yaml.Node
-		if err := dec.Decode(&n); err != nil {
-			if errors.Is(err, io.EOF) {
-				err = nil
-			}
+	nodes, err := yamldoc.Nodes(data)
 
-			return docs, err
-		}
-
-		if d := readNetPatch(&n); d.Patch == "" && (d.isLink() || d.Kind == netconfig.DHCPv4Kind) {
+	for _, n := range nodes {
+		if d := readNetPatch(n); d.Patch == "" && (d.isLink() || d.Kind == netconfig.DHCPv4Kind) {
 			docs = append(docs, d)
 		}
 	}
+
+	return docs, err
 }
 
 // find is the document that a link's addresses go into, or nil.

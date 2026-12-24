@@ -33,9 +33,9 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
@@ -136,7 +136,7 @@ func newLab(t *testing.T, static bool, count int) *lab {
 		t.Fatal(err)
 	}
 
-	data, err := v1alpha1.Marshal(l.keys)
+	data, err := yamldoc.Marshal(l.keys)
 	if err != nil {
 		t.Fatal(err)
 	}

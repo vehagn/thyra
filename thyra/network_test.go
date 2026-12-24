@@ -19,6 +19,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
@@ -200,7 +201,7 @@ func TestStaticMachineRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := v1alpha1.Marshal(v1alpha1.NewMachine("hilbert", v1alpha1.MachineSpec{
+	data, err := yamldoc.Marshal(v1alpha1.NewMachine("hilbert", v1alpha1.MachineSpec{
 		Role: v1alpha1.RoleControlPlane, UUID: "00000000-0000-0000-0000-000000000001", Address: "192.168.1.203", Patches: patches,
 	}))
 	if err != nil {

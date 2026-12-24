@@ -11,6 +11,7 @@ import (
 	"github.com/siderolabs/crypto/x509"
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+	"github.com/siderolabs/talos/pkg/machinery/role"
 )
 
 // A post-quantum Talos API: the certificates a sync mints are ML-DSA, and they shake
@@ -26,7 +27,7 @@ func TestPQCAdminCredentials(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cfg, err := AdminTalosConfig(bundle, []string{"192.0.2.11"})
+	cfg, err := TalosConfig(bundle, []string{"192.0.2.11"}, role.Admin)
 	if err != nil {
 		t.Fatal(err)
 	}

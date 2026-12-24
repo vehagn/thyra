@@ -142,7 +142,7 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 
 // aboutClass says where a class is, and which machines have it.
 func (b *bootstrapper) aboutClass(class string, settled []*waitingMachine) string {
-	about := filepath.Join(b.w.Path(), render.ClassesFolder, class) + "/"
+	about := b.w.Path(render.ClassesFolder, class) + "/"
 
 	var like []string
 
@@ -334,13 +334,13 @@ func (b *bootstrapper) nameClass(w *waitingMachine) error {
 // makeClass writes the settings of a machine that differs into a class, and gives it that.
 func (b *bootstrapper) makeClass(w *waitingMachine, class string) error {
 	dir := filepath.Join(render.ClassesFolder, class)
-	if err := os.MkdirAll(filepath.Join(b.w.ClusterDir(), dir), 0o755); err != nil {
+	if err := os.MkdirAll(b.w.ClusterDir(dir), 0o755); err != nil {
 		return err
 	}
 
 	for _, f := range ownFiles {
 		name := filepath.Join(dir, filepath.Base(f))
-		file := filepath.Join(b.w.ClusterDir(), name)
+		file := b.w.ClusterDir(name)
 
 		d, ok := w.hw.own[f]
 		text := fmt.Sprintf("# What machines of the class %s get on top of %s. Thyra wrote this from %s's\n# hardware.\n", class, f, w.name())
@@ -348,7 +348,7 @@ func (b *bootstrapper) makeClass(w *waitingMachine, class string) error {
 		switch {
 		case ok:
 			text += "---\n" + strings.Join(d.docs, "---\n")
-			item(filepath.Join(b.w.Path(), name), d.about)
+			item(b.w.Path(name), d.about)
 		case f == installFile && len(w.hw.own) == 0: // git doesn't keep an empty folder
 		default:
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {

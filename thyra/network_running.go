@@ -6,17 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
-	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // addNetworks asks about the networks of a cluster that runs already, with --advanced, and
@@ -34,7 +31,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	if !fileExists(filepath.Join(b.w.ClusterDir(), networksFile)) { // else thyra init has asked
+	if !fileExists(b.w.ClusterDir(networksFile)) { // else thyra init has asked
 		if want, err = b.p.yesNo("Set up VLANs, bridges for VMs, or a storage network?", true); err != nil || !want {
 			return false, err
 		}
@@ -58,7 +55,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 
 	section("Config")
 
-	if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), networksFile), nets.common(), 0o644); err != nil {
+	if err := os.WriteFile(b.w.ClusterDir(networksFile), nets.common(), 0o644); err != nil {
 		return false, err
 	}
 
@@ -86,7 +83,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 // running are the machines of a cluster that runs, control planes first, with the network
 // ports they have, by their names, and their addresses.
 func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
-	keys, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	keys, err := b.w.Bundle()
 	if err != nil {
 		return nil, err
 	}
@@ -124,7 +121,7 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 	first := machines[0]
 
 	for _, w := range machines {
-		if fileExists(filepath.Join(b.w.ClusterDir(), linksFile)) { // else it asks, under a title of its own
+		if fileExists(b.w.ClusterDir(linksFile)) { // else it asks, under a title of its own
 			section("%s's network ports", w.name())
 		}
 

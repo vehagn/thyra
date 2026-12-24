@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -261,7 +262,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		moved := was != nil && len(b.inv.Machines) == 0 && is == api(was) && is != endpoint
 
 		if is == "" || moved {
-			if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), endpoint); err != nil {
+			if err := setEndpoint(b.w.ClusterDir(render.ClusterFile), endpoint); err != nil {
 				return err
 			}
 
@@ -270,13 +271,13 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 	}
 
 	for i, d := range docs {
-		data, err := v1alpha1.Marshal(d)
+		data, err := yamldoc.Marshal(d)
 		if err != nil {
 			return err
 		}
 
 		file := filepath.Join(render.MachinesFolder, names[i]+".yaml")
-		if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), file), data, 0o644); err != nil {
+		if err := os.WriteFile(b.w.ClusterDir(file), data, 0o644); err != nil {
 			return err
 		}
 
@@ -371,12 +372,11 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 		}
 
 		if ok {
-			file := filepath.Join(b.w.ClusterDir(), render.ClusterFile)
-			if err := editList(file, clusterExtensionsPath, every, nil); err != nil {
+			if err := editList(b.w.ClusterDir(render.ClusterFile), clusterExtensionsPath, every, nil); err != nil {
 				return err
 			}
 
-			item(filepath.Join(b.w.Path(), render.ClusterFile), "extensions "+strings.Join(every, ", "))
+			item(b.w.Path(render.ClusterFile), "extensions "+strings.Join(every, ", "))
 
 			if err := b.reload(); err != nil {
 				return err
@@ -413,8 +413,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 // suggestWatchdog offers a new cluster the hardware watchdog, if its machines have one: Talos
 // then pings it, and it resets a machine that hangs hard (kernel lockup, no more pings).
 func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
-	file := filepath.Join(b.w.ClusterDir(), watchdogFile)
-	if fileExists(file) || len(b.inv.Machines) > 0 || !b.p.interactive() {
+	if fileExists(b.w.ClusterDir(watchdogFile)) || len(b.inv.Machines) > 0 || !b.p.interactive() {
 		return nil
 	}
 
@@ -453,13 +452,7 @@ device: /dev/watchdog0
 timeout: 1m
 `
 
-	if err := os.WriteFile(file, []byte(doc), 0o644); err != nil {
-		return err
-	}
-
-	item(filepath.Join(b.w.Path(), watchdogFile), "/dev/watchdog0, 1m")
-
-	return nil
+	return writeDoc(b.w, watchdogFile, []byte(doc), "/dev/watchdog0, 1m")
 }
 
 func roleWords(role string) string {

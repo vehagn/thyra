@@ -1,23 +1,21 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/extensions"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -25,8 +23,8 @@ import (
 
 // The official extensions of a schematic, in cluster.yaml and in a Machine.
 var (
-	clusterExtensionsPath = []string{"spec", "talos", "schematic", "customization", "systemExtensions", "officialExtensions"}
-	machineExtensionsPath = []string{"spec", "extensions"}
+	clusterExtensionsPath = []string{"talos", "schematic", "customization", "systemExtensions", "officialExtensions"}
+	machineExtensionsPath = []string{"extensions"}
 )
 
 // cmdExtensionsList shows the extensions the cluster's machines get, the installers that
@@ -99,14 +97,7 @@ func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inv
 }
 
 func missingNote(want, running []string) string {
-	var missing []string
-
-	for _, e := range want {
-		if !slices.Contains(running, e[strings.LastIndex(e, "/")+1:]) {
-			missing = append(missing, e)
-		}
-	}
-
+	missing := rollout.MissingExtensions(running, want)
 	if len(missing) == 0 {
 		return ""
 	}
@@ -127,29 +118,17 @@ func orNone(s []string) string {
 func runningExtensions(ctx context.Context, w *workspace.Workspace, inv *render.Inventory) map[string][]string {
 	out := map[string][]string{}
 
-	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
+	bundle, err := w.Bundle()
 	if err != nil {
 		return out
 	}
 
-	var addrs []string
-
-	for _, m := range inv.Machines {
-		if m.Address != "" {
-			addrs = append(addrs, m.Address)
-		}
-	}
-
-	if len(addrs) == 0 {
-		return out
-	}
-
-	cfg, err := rollout.AdminTalosConfig(bundle, addrs)
+	machines, err := rollout.AdminMachines(bundle)
 	if err != nil {
 		return out
 	}
 
-	machines := &rollout.TalosMachines{Config: cfg, Timeout: 5 * time.Second}
+	machines.Timeout = 5 * time.Second
 
 	for _, m := range inv.Machines {
 		if m.Address == "" {
@@ -521,10 +500,10 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 		return nil
 	}
 
-	base := name[strings.LastIndex(name, "/")+1:]
+	base := path.Base(name)
 
 	if machine == "" {
-		file := filepath.Join(w.ClusterDir(), "common", base+".yaml")
+		file := w.ClusterDir("common", base+".yaml")
 
 		if _, err := os.Stat(file); err == nil {
 			infof("There's already a config for %s in %s, so we'll use that", name, relPath(w, file))
@@ -567,10 +546,10 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 
 // leftConfig points at what configures an extension that is gone.
 func leftConfig(w *workspace.Workspace, machine, name string) {
-	base := name[strings.LastIndex(name, "/")+1:]
+	base := path.Base(name)
 
 	if machine == "" {
-		file := filepath.Join(w.ClusterDir(), "common", base+".yaml")
+		file := w.ClusterDir("common", base+".yaml")
 		if _, err := os.Stat(file); err == nil {
 			warnf("The config for %[2]s is still in %[1]s, so make sure to remove that file in the same commit", relPath(w, file), name)
 		}
@@ -610,159 +589,55 @@ func reinstalled(before, after *render.Inventory) []string {
 	return out
 }
 
-// editList adds and removes scalars in the list at path in a file with one YAML
-// document, making the path when it isn't there and dropping the list when it ends up
-// empty. The rest of the file, comments and all, stays.
+// editList adds and removes scalars in the list at path in the spec of a file, making the path
+// when it isn't there, and dropping what ends up empty.
 func editList(file string, path, add, remove []string) error {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return err
-	}
+	return yamldoc.Edit(file, func(spec *yaml.Node) {
+		at := []*yaml.Node{spec}
 
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-
-	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
-		return fmt.Errorf("%s has to hold a single document", file)
-	}
-
-	parents := []*yaml.Node{doc.Content[0]}
-	node := doc.Content[0]
-
-	for i, key := range path {
-		next := mapValue(node, key)
-		if next == nil {
-			if len(add) == 0 {
-				return nil // nothing to take away
-			}
-
+		for i, key := range path {
 			kind := yaml.MappingNode
 			if i == len(path)-1 {
 				kind = yaml.SequenceNode
 			}
 
-			next = &yaml.Node{Kind: kind}
-			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: key}, next)
+			at = append(at, yamldoc.Child(at[i], key, kind))
 		}
 
-		next.Style = 0
-		node = next
-		parents = append(parents, node)
-	}
+		list := at[len(path)]
 
-	for _, e := range add {
-		if !slices.ContainsFunc(node.Content, func(n *yaml.Node) bool { return n.Value == e }) {
-			node.Content = append(node.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: e})
-		}
-	}
-
-	node.Content = slices.DeleteFunc(node.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
-
-	// An emptied list goes, and so does each mapping it leaves empty, up to spec.
-	for i := len(path) - 1; i >= 1 && len(parents[i+1].Content) == 0; i-- {
-		deleteKey(parents[i], path[i])
-	}
-
-	return writeYAML(file, &doc)
-}
-
-func deleteKey(m *yaml.Node, key string) {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			m.Content = slices.Delete(m.Content, i, i+2)
-
-			return
-		}
-	}
-}
-
-func writeYAML(file string, doc *yaml.Node) error {
-	var out bytes.Buffer
-
-	enc := yaml.NewEncoder(&out)
-	enc.SetIndent(2)
-
-	if err := enc.Encode(doc); err != nil {
-		return err
-	}
-
-	if err := enc.Close(); err != nil {
-		return err
-	}
-
-	return os.WriteFile(file, out.Bytes(), 0o644)
-}
-
-// docKey is a Talos document's kind and name, which say what it configures.
-type docKey struct{ kind, name string }
-
-func docKeys(docs string) ([]docKey, []*yaml.Node, error) {
-	var keys []docKey
-
-	var nodes []*yaml.Node
-
-	dec := yaml.NewDecoder(strings.NewReader(docs))
-
-	for {
-		var n yaml.Node
-		if err := dec.Decode(&n); err != nil {
-			if errors.Is(err, io.EOF) {
-				break
+		for _, e := range add {
+			if !slices.ContainsFunc(list.Content, func(n *yaml.Node) bool { return n.Value == e }) {
+				list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: e})
 			}
-
-			return nil, nil, err
 		}
 
-		m := n.Content[0]
-		keys = append(keys, docKey{kind: scalarAt(m, "kind"), name: scalarAt(m, "name")})
-		nodes = append(nodes, m)
-	}
+		list.Content = slices.DeleteFunc(list.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
 
-	return keys, nodes, nil
-}
-
-func scalarAt(m *yaml.Node, key string) string {
-	if v := mapValue(m, key); v != nil {
-		return v.Value
-	}
-
-	return ""
+		for i := len(path); i > 0 && len(at[i].Content) == 0; i-- {
+			yamldoc.Delete(at[i-1], path[i-1])
+		}
+	})
 }
 
 // hasPatches says whether a Machine's spec.patches hold a document of each kind and
 // name docs have.
 func hasPatches(file, docs string) (bool, error) {
-	keys, _, err := docKeys(docs)
+	m, err := readMachine(file)
 	if err != nil {
 		return false, err
 	}
 
-	data, err := os.ReadFile(file)
+	want, err := yamldoc.Nodes([]byte(docs))
 	if err != nil {
 		return false, err
 	}
 
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, err
-	}
+	have := patchNames(m.Spec.Patches)
 
-	patches := mapValue(mapValue(doc.Content[0], "spec"), "patches")
-	if patches == nil {
-		return false, nil
-	}
-
-	for _, k := range keys {
-		if !slices.ContainsFunc(patches.Content, func(p *yaml.Node) bool {
-			return scalarAt(p, "kind") == k.kind && scalarAt(p, "name") == k.name
-		}) {
-			return false, nil
-		}
-	}
-
-	return true, nil
+	return !slices.ContainsFunc(want, func(d *yaml.Node) bool {
+		return !slices.Contains(have, patchNames([]yaml.Node{*d.Content[0]})[0])
+	}), nil
 }
 
 // addPatches appends docs to a Machine's spec.patches, unless it has them (by kind and
@@ -772,34 +647,14 @@ func addPatches(file, docs string) (bool, error) {
 		return false, err
 	}
 
-	_, nodes, err := docKeys(docs)
+	nodes, err := yamldoc.Nodes([]byte(docs))
 	if err != nil {
 		return false, err
 	}
 
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return false, err
-	}
-
-	var doc yaml.Node
-	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return false, err
-	}
-
-	spec := mapValue(doc.Content[0], "spec")
-	if spec == nil {
-		return false, fmt.Errorf("%s has no spec", file)
-	}
-
-	patches := mapValue(spec, "patches")
-	if patches == nil {
-		patches = &yaml.Node{Kind: yaml.SequenceNode}
-		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: "patches"}, patches)
-	}
-
-	patches.Style = 0
-	patches.Content = append(patches.Content, nodes...)
-
-	return true, writeYAML(file, &doc)
+	return true, editMachine(file, func(_, patches *yaml.Node) {
+		for _, d := range nodes {
+			patches.Content = append(patches.Content, d.Content[0])
+		}
+	})
 }

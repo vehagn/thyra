@@ -27,6 +27,7 @@ import (
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -190,7 +191,7 @@ func configureZot(w *workspace.Workspace, address string, extra []string) (strin
 		return "", err
 	}
 
-	mirrorsPath := filepath.Join(w.ClusterDir(), "common", mirrorsFile)
+	mirrorsPath := w.ClusterDir("common", mirrorsFile)
 	if err := os.MkdirAll(filepath.Dir(mirrorsPath), 0o755); err != nil {
 		return "", err
 	}
@@ -352,10 +353,8 @@ func startZot(ctx context.Context, w *workspace.Workspace) error {
 			return fmt.Errorf("zot at %s: %v (status %d)\n%s", local, err, status, strings.TrimSpace(string(logs)))
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(time.Second):
+		if err := rollout.Sleep(ctx, time.Second); err != nil {
+			return err
 		}
 	}
 
@@ -376,10 +375,8 @@ func portFree(ctx context.Context, port string) error {
 			return l.Close()
 		}
 
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(500 * time.Millisecond):
+		if err := rollout.Sleep(ctx, 500*time.Millisecond); err != nil {
+			return err
 		}
 	}
 
@@ -490,7 +487,7 @@ func cmdZotDown(fs *flag.FlagSet) runIn {
 		}
 
 		okf("Stopped zot. Its images are still in .thyra/zot/data")
-		hintf("The machines now pull straight from the registries. If you don't want to use zot any more, delete %s, commit the change, and run thyra sync", filepath.Join(w.Path(), "common", mirrorsFile))
+		hintf("The machines now pull straight from the registries. If you don't want to use zot any more, delete %s, commit the change, and run thyra sync", w.Path("common", mirrorsFile))
 
 		return nil
 	}
@@ -589,14 +586,12 @@ func cmdZotBundle(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		dir := w.File(workspace.ZotDir)
+		files, err := zotFiles(w)
+		if err != nil {
+			return err
+		}
 
-		for _, f := range []string{zot.ConfigFile, zot.Htpasswd, zot.Credentials, zot.CertFile, zot.KeyFile} {
-			data, err := os.ReadFile(filepath.Join(dir, f))
-			if err != nil {
-				return err
-			}
-
+		for f, data := range files {
 			if err := workspace.WritePrivate(filepath.Join(out, f), data); err != nil {
 				return err
 			}
@@ -608,10 +603,26 @@ func cmdZotBundle(fs *flag.FlagSet) runIn {
 
 		item(out+"/", "copy this folder to that host, and run "+code("docker compose up -d")+" (or podman compose) there")
 		warnf("It contains the logins and the certificate key for zot, so make sure to copy it over e.g. ssh, and to keep it to yourself")
-		hintf("Next, commit %s, and run thyra sync to make the machines use it", filepath.Join(w.Path(), "common", mirrorsFile))
+		hintf("Next, commit %s, and run thyra sync to make the machines use it", w.Path("common", mirrorsFile))
 
 		return nil
 	}
+}
+
+// zotFiles are the files that zot reads, from .thyra/zot.
+func zotFiles(w *workspace.Workspace) (map[string][]byte, error) {
+	files := map[string][]byte{}
+
+	for _, f := range []string{zot.ConfigFile, zot.Htpasswd, zot.Credentials, zot.CertFile, zot.KeyFile} {
+		data, err := os.ReadFile(w.File(workspace.ZotDir, f))
+		if err != nil {
+			return nil, err
+		}
+
+		files[f] = data
+	}
+
+	return files, nil
 }
 
 // isLocalAddress reports whether host is one of this machine's addresses.

@@ -231,7 +231,7 @@ encryption:
 	b := testHome(t, strings.Join([]string{theKingston, "100GB", "data", onKingston, "50GB", filesystem, "osd", onKingston, allOfIt, raw, noVolume}, "\n")+"\n")
 	b.o.advanced = true
 
-	if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), "common/encryption.yaml"), []byte(encryption), 0o644); err != nil {
+	if err := os.WriteFile(b.w.ClusterDir("common/encryption.yaml"), []byte(encryption), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -271,7 +271,7 @@ func TestVolumesWithYes(t *testing.T) {
 			"---\napiVersion: v1alpha1\nkind: SwapVolumeConfig\nname: swap\nprovisioning:\n  diskSelector:\n    match: system_disk\n  maxSize: 8GB\n" +
 			"---\napiVersion: v1alpha1\nkind: VolumeConfig\nname: EPHEMERAL\nprovisioning:\n  maxSize: 100GB\n",
 	} {
-		if err := os.WriteFile(filepath.Join(b.w.ClusterDir(), file), []byte(data), 0o644); err != nil {
+		if err := os.WriteFile(b.w.ClusterDir(file), []byte(data), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

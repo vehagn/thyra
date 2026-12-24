@@ -169,11 +169,11 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 		}
 	}
 
-	file := filepath.Join(b.w.ClusterDir(), installFile)
+	file := b.w.ClusterDir(installFile)
 
 	if before, err := os.ReadFile(file); err == nil && everywhere && len(b.inv.Machines) == 0 {
 		if setInstallSelector(file, sel) == nil && b.disksStand() {
-			item(filepath.Join(b.w.Path(), installFile), sel)
+			item(b.w.Path(installFile), sel)
 
 			return nil
 		}

@@ -7,12 +7,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -48,24 +49,12 @@ func readLogins(file string) ([]*yaml.Node, error) {
 
 	defer clear(data)
 
-	var docs []*yaml.Node
-
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-
-	for {
-		var n yaml.Node
-
-		err := dec.Decode(&n)
-		if errors.Is(err, io.EOF) {
-			return docs, nil
-		}
-
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file, err)
-		}
-
-		docs = append(docs, &n)
+	docs, err := yamldoc.Nodes(data)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
 	}
+
+	return docs, nil
 }
 
 func loginName(n *yaml.Node) (kind, name string) {
@@ -75,15 +64,19 @@ func loginName(n *yaml.Node) (kind, name string) {
 	return head.Kind, head.Name
 }
 
+func isLogin(d *yaml.Node, host string) bool {
+	kind, name := loginName(d)
+
+	return kind == "RegistryAuthConfig" && name == host
+}
+
 // hasRegistryLogin reports whether the workspace, or ~/.config/thyra for every cluster,
 // keeps a login for host.
 func hasRegistryLogin(w *workspace.Workspace, host string) bool {
 	for _, file := range []string{w.File(workspace.RegistryAuth), userRegistryAuth()} {
 		docs, _ := readLogins(file)
-		for _, d := range docs {
-			if kind, name := loginName(d); kind == "RegistryAuthConfig" && name == host {
-				return true
-			}
+		if slices.ContainsFunc(docs, func(d *yaml.Node) bool { return isLogin(d, host) }) {
+			return true
 		}
 	}
 
@@ -148,37 +141,21 @@ func saveRegistryLogin(file, host, user, password string) error {
 		return err
 	}
 
-	var buf bytes.Buffer
-
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-
-	for _, d := range docs {
-		if kind, name := loginName(d); kind == "RegistryAuthConfig" && name == host {
-			continue
-		}
-
-		if err := enc.Encode(d); err != nil {
-			return err
-		}
-	}
-
-	login := registryLogin{APIVersion: "v1alpha1", Kind: "RegistryAuthConfig", Name: host, Username: user, Password: password}
-	if err := enc.Encode(&login); err != nil {
+	var login yaml.Node
+	if err := login.Encode(registryLogin{APIVersion: "v1alpha1", Kind: "RegistryAuthConfig", Name: host, Username: user, Password: password}); err != nil {
 		return err
 	}
 
-	if err := enc.Close(); err != nil {
+	docs = slices.DeleteFunc(docs, func(d *yaml.Node) bool { return isLogin(d, host) })
+
+	data, err := yamldoc.Marshal(append(docs, &login)...)
+	if err != nil {
 		return err
 	}
 
-	defer clear(buf.Bytes())
+	defer clear(data)
 
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
-		return err
-	}
-
-	return workspace.WritePrivate(file, buf.Bytes())
+	return workspace.WritePrivate(file, data)
 }
 
 // askRegistryLogin asks for a read-only login for host and keeps it.

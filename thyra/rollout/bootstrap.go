@@ -63,7 +63,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 		b.log().Info("waiting for control planes to answer",
 			"machines", strings.Join(unreachable, ", "), "until", patience.Format(time.TimeOnly))
 
-		if err := sleep(ctx, b.interval()); err != nil {
+		if err := Sleep(ctx, b.interval()); err != nil {
 			return "", err
 		}
 	}
@@ -110,7 +110,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 
 		b.log().Info("can't start etcd yet, trying again", "machine", first.Name, "err", err)
 
-		if err := sleep(ctx, b.interval()); err != nil {
+		if err := Sleep(ctx, b.interval()); err != nil {
 			return "", err
 		}
 	}
@@ -193,7 +193,7 @@ func (b *Bootstrapper) wait(ctx context.Context, node Node, deadline time.Time) 
 			return fmt.Errorf("started etcd, but it has no members after %s: %v", b.timeout(), err)
 		}
 
-		if err := sleep(ctx, b.interval()); err != nil {
+		if err := Sleep(ctx, b.interval()); err != nil {
 			return err
 		}
 	}
@@ -233,7 +233,8 @@ func (b *Bootstrapper) timeout() time.Duration {
 	return b.Timeout
 }
 
-func sleep(ctx context.Context, d time.Duration) error {
+// Sleep waits for d, or until ctx is over.
+func Sleep(ctx context.Context, d time.Duration) error {
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

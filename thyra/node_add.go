@@ -142,7 +142,7 @@ func (b *bootstrapper) saySettings(names []string) error {
 		return nil
 	}
 
-	keys, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	keys, err := b.w.Bundle()
 	if err != nil {
 		return err
 	}
@@ -230,7 +230,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 		}
 	}
 
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return err
 	}

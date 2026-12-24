@@ -7,7 +7,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -68,7 +67,7 @@ func (b *bootstrapper) tryNetworks(ctx context.Context, w *waitingMachine, nets 
 		return b.tryNetwork(ctx, w)
 	}
 
-	file := filepath.Join(b.w.ClusterDir(), networksFile)
+	file := b.w.ClusterDir(networksFile)
 	before, _ := os.ReadFile(file)
 
 	if err := os.WriteFile(file, nets.common(), 0o644); err != nil {
@@ -195,12 +194,12 @@ func (b *bootstrapper) tryNetwork(ctx context.Context, w *waitingMachine) error 
 // tryConfig has the machine at an address try a config with another network, on which it is
 // m, and keep it if it answers there (rollout.ApplyNetwork).
 func tryConfig(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
-	cfg, err := rollout.AdminTalosConfig(keys, []string{address})
+	machines, err := rollout.AdminMachines(keys)
 	if err != nil {
 		return err
 	}
 
-	return tryOn(ctx, &rollout.TalosMachines{Config: cfg}, address, m, config, time.Second)
+	return tryOn(ctx, machines, address, m, config, time.Second)
 }
 
 func tryOn(ctx context.Context, machines rollout.Machines, address string, m render.Machine, config []byte, every time.Duration) error {

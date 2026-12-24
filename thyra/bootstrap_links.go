@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -87,7 +85,7 @@ func checkAlias(v string, taken []string) error {
 // asked on the first machine. One that differs from the others is asked about its own. A link
 // without a bus path is named by its MAC, for this machine alone.
 func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
-	name, hw, file := w.name(), w.hw, filepath.Join(b.w.ClusterDir(), linksFile)
+	name, hw := w.name(), w.hw
 
 	known, err := b.linkNames(w)
 	if err != nil {
@@ -172,13 +170,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		buf.WriteString(busAliasDoc(hw.aliases[l.Name], l.BusPath))
 	}
 
-	if err := os.WriteFile(file, []byte(buf.String()), 0o644); err != nil {
-		return err
-	}
-
-	item(filepath.Join(b.w.Path(), linksFile), fmt.Sprintf("%d %s", len(common), plural(len(common), "port name", "port names")))
-
-	return nil
+	return writeDoc(b.w, linksFile, []byte(buf.String()), fmt.Sprintf("%d %s", len(common), plural(len(common), "port name", "port names")))
 }
 
 // askLinkNames asks what to call each link. The ports on a machine don't say which link they

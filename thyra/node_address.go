@@ -4,10 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
-	"path/filepath"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -88,12 +86,12 @@ func cmdNodeAddress(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		file := filepath.Join(w.ClusterDir(), render.MachinesFolder, name+".yaml")
+		file := w.ClusterDir(render.MachinesFolder, name+".yaml")
 		if err := setMachineStatic(file, name, s); err != nil {
 			return err
 		}
 
-		item(filepath.Join(w.Path(), render.MachinesFolder, name+".yaml"), fmt.Sprintf("%s on the link with MAC %s, gateway %s", s.address, s.mac, s.gateway))
+		item(w.Path(render.MachinesFolder, name+".yaml"), fmt.Sprintf("%s on the link with MAC %s, gateway %s", s.address, s.mac, s.gateway))
 
 		box("Next",
 			"Take a look at it, then commit and apply it with",
@@ -109,7 +107,7 @@ func cmdNodeAddress(fs *flag.FlagSet) runIn {
 // installedLease reads the lease of an installed machine, with the cluster's own
 // certificates.
 func installedLease(ctx context.Context, w *workspace.Workspace, m render.Machine, ip netip.Addr) (lease, error) {
-	bundle, err := secrets.LoadBundle(w.File(workspace.SecretsBundle))
+	bundle, err := w.Bundle()
 	if err != nil {
 		return lease{}, err
 	}

@@ -78,7 +78,7 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		})}, nil
 	}
 
-	if err != nil || !fileExists(filepath.Join(w.ClusterDir(), render.ClusterFile)) {
+	if err != nil || !fileExists(w.ClusterDir(render.ClusterFile)) {
 		return err
 	}
 
@@ -301,7 +301,7 @@ func moveAside(root, aside string, paths []string) error {
 
 // enrolledMachines are the machines the Cluster names in machines/.
 func enrolledMachines(w *workspace.Workspace) []string {
-	files, _ := filepath.Glob(filepath.Join(w.ClusterDir(), "machines", "*.yaml"))
+	files, _ := filepath.Glob(w.ClusterDir("machines", "*.yaml"))
 
 	var names []string
 	for _, f := range files {

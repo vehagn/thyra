@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -160,7 +159,7 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 		return nil, nil, err
 	}
 
-	bundle, err := secrets.LoadBundle(b.w.File(workspace.SecretsBundle))
+	bundle, err := b.w.Bundle()
 	if err != nil {
 		return nil, nil, err
 	}

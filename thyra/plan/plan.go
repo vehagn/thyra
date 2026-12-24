@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -100,7 +101,7 @@ func (m *Machine) Known(running []string) []string {
 
 	for _, e := range running {
 		for _, full := range slices.Concat(m.Extensions, m.recorded) {
-			if full[strings.LastIndex(full, "/")+1:] == e {
+			if path.Base(full) == e {
 				out = append(out, full)
 
 				break

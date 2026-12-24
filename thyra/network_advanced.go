@@ -105,7 +105,7 @@ func (b *bootstrapper) wantsNetworks() (bool, error) {
 
 	docs, err := readLinkDocs(b.w.ClusterDir(), nil)
 
-	return b.o.advanced && len(docs) == 0 || fileExists(filepath.Join(b.w.ClusterDir(), networksFile)), err
+	return b.o.advanced && len(docs) == 0 || fileExists(b.w.ClusterDir(networksFile)), err
 }
 
 // askNetworks asks about the networks, by the links of the first of these machines, which have
@@ -570,19 +570,17 @@ func (n *networks) keep(b *bootstrapper) error {
 		names[i] = x.link()
 	}
 
-	item(filepath.Join(b.w.Path(), networksFile), strings.Join(names, ", "))
+	item(b.w.Path(networksFile), strings.Join(names, ", "))
 
 	write := func(file, doc, what string) error {
-		if fileExists(filepath.Join(b.w.ClusterDir(), file)) {
-			warnf("%s is already there, and is left as it is. For these networks it needs to say:", filepath.Join(b.w.Path(), file))
+		if fileExists(b.w.ClusterDir(file)) {
+			warnf("%s is already there, and is left as it is. For these networks it needs to say:", b.w.Path(file))
 			say("%s", indent(doc))
 
 			return nil
 		}
 
-		item(filepath.Join(b.w.Path(), file), what)
-
-		return os.WriteFile(filepath.Join(b.w.ClusterDir(), file), []byte(doc), 0o644)
+		return writeDoc(b.w, file, []byte(doc), what)
 	}
 
 	if n.several() {
@@ -610,11 +608,11 @@ func (n *networks) keep(b *bootstrapper) error {
 		}
 
 		if !n.running { // else Thyra wouldn't reach Kubernetes until a control plane has it (next)
-			if err := setEndpoint(filepath.Join(b.w.ClusterDir(), render.ClusterFile), n.endpoint()); err != nil {
+			if err := setEndpoint(b.w.ClusterDir(render.ClusterFile), n.endpoint()); err != nil {
 				return err
 			}
 
-			item(filepath.Join(b.w.Path(), render.ClusterFile), "endpoint "+n.endpoint())
+			item(b.w.Path(render.ClusterFile), "endpoint "+n.endpoint())
 		}
 	}
 

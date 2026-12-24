@@ -80,26 +80,26 @@ func KubernetesVersion(cfg config.Config) (string, error) {
 // ImageTag is an image reference's tag, without a digest: v1.35.0 of
 // registry.k8s.io/kube-apiserver:v1.35.0, empty if it has none.
 func ImageTag(ref string) string {
-	ref, _, _ = strings.Cut(ref, "@")
+	_, tag := splitImage(ref)
 
-	slash := strings.LastIndex(ref, "/")
-	if colon := strings.LastIndex(ref, ":"); colon > slash {
-		return ref[colon+1:]
-	}
-
-	return ""
+	return tag
 }
 
 // ImageRepository is an image reference without its tag and digest:
 // factory.talos.dev/metal-installer/<id> of factory.talos.dev/metal-installer/<id>:v1.15.0.
 // A registry's port is kept.
 func ImageRepository(ref string) string {
+	repo, _ := splitImage(ref)
+
+	return repo
+}
+
+func splitImage(ref string) (repo, tag string) {
 	ref, _, _ = strings.Cut(ref, "@")
 
-	slash := strings.LastIndex(ref, "/")
-	if colon := strings.LastIndex(ref, ":"); colon > slash {
-		return ref[:colon]
+	if colon := strings.LastIndex(ref, ":"); colon > strings.LastIndex(ref, "/") {
+		return ref[:colon], ref[colon+1:]
 	}
 
-	return ref
+	return ref, ""
 }

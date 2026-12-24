@@ -35,11 +35,6 @@ const CredentialTTL = 2 * time.Hour
 // one at a time, and each may wait out the gates' and the drain's timeouts and a reboot.
 func SyncTTL(n int) time.Duration { return CredentialTTL * time.Duration(1+n) }
 
-// AdminTalosConfig mints a short-lived os:admin client certificate from the bundle.
-func AdminTalosConfig(bundle *secrets.Bundle, endpoints []string) (*clientconfig.Config, error) {
-	return TalosConfig(bundle, endpoints, role.Admin)
-}
-
 // TalosConfig mints a short-lived client certificate with roles from the bundle.
 func TalosConfig(bundle *secrets.Bundle, endpoints []string, roles ...role.Role) (*clientconfig.Config, error) {
 	return TalosConfigFor(bundle, "thyra", endpoints, CredentialTTL, roles...)
@@ -96,6 +91,13 @@ type TalosMachines struct {
 	Config *clientconfig.Config
 	// Timeout bounds the reachability check. Default 10s.
 	Timeout time.Duration
+}
+
+// AdminMachines reaches machines with a short-lived os:admin client certificate from the bundle.
+func AdminMachines(bundle *secrets.Bundle) (*TalosMachines, error) {
+	cfg, err := TalosConfig(bundle, nil, role.Admin)
+
+	return &TalosMachines{Config: cfg}, err
 }
 
 // Node connects to the machine at address.

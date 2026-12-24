@@ -13,6 +13,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -127,7 +128,7 @@ func (b *bootstrapper) isoOf(m *v1alpha1.Machine) string {
 
 // keepPrevious keeps a Machine for the one that takes its place.
 func (b *bootstrapper) keepPrevious(m *v1alpha1.Machine) error {
-	data, err := v1alpha1.Marshal(m)
+	data, err := yamldoc.Marshal(m)
 	if err != nil {
 		return err
 	}
@@ -204,7 +205,7 @@ var hardwareFields = []string{"mac(", "hardware_addr", "permanent_addr", ".seria
 // address, its serial number or the like.
 func ofHardware(p *yaml.Node, m *v1alpha1.Machine) bool {
 	d := readNetPatch(p)
-	text, err := v1alpha1.Marshal(p)
+	text, err := yamldoc.Marshal(p)
 
 	// Unless it makes way for a volume of the machine's own.
 	without := d.Patch == "delete" && strings.HasSuffix(d.Kind, "VolumeConfig") && !slices.ContainsFunc(m.Spec.Patches, func(p yaml.Node) bool {
