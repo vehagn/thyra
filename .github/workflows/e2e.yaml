@@ -29,8 +29,8 @@ concurrency:
 
 env:
   # Pinned like the devcontainer. Update them together.
-  TALOS_VERSION: v1.15.0-rc.0
-  TALOSCTL_SHA256: efa65cd6be20d8ad0a406285d07163cb182ecf0af333c91e1740cc1dd555d736
+  TALOS_VERSION: v1.15.0
+  TALOSCTL_SHA256: 609de34d0484df86edd70c75b6718e5de7260f11ca7b55cd68bc629d8fccd8da
   # HeimdallOS keeps Talos's API: the same talosctl manages it. Its extensions come from
   # the siderolabs/extensions release built for the kernel it carries.
   HEIMDALLOS_VERSION: v1.15.0-heimdall.3

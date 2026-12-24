@@ -194,5 +194,5 @@ func defaultTalosVersion() string {
 		}
 	}
 
-	return "v1.15.0-rc.0"
+	return "v1.15.0"
 }
