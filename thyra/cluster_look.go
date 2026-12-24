@@ -153,10 +153,9 @@ var actionWords = map[string]string{
 
 // syncWords says what a sync would do to a machine, and what to know about that.
 func syncWords(m plan.Machine) (cell, string) {
-	why := slices.Clone(m.Reasons)
-	if m.Action == plan.ActionApply { // which says so
-		why = slices.DeleteFunc(why, func(r string) bool { return r == rollout.NewConfig })
-	}
+	does := cell{actionWords[m.Action], actionStyle(m.Action)}
+	// The action says that already, or installs Talos, which always comes with one.
+	why := slices.DeleteFunc(slices.Clone(m.Reasons), func(r string) bool { return r == rollout.NewConfig })
 
 	if m.Live != nil {
 		switch {
@@ -169,11 +168,17 @@ func syncWords(m plan.Machine) (cell, string) {
 		}
 
 		if m.Action != plan.ActionInstall && m.Live.Silent+m.Live.Problem != "" {
-			return cell{actionWords[m.Action] + "?", styleWarn}, strings.Join(why, ". ")
+			does = cell{does.text + "?", styleWarn}
 		}
 	}
 
-	return cell{actionWords[m.Action], actionStyle(m.Action)}, strings.Join(why, ". ")
+	for i := range why {
+		if i > 0 {
+			why[i] = capitalise(why[i])
+		}
+	}
+
+	return does, strings.Join(why, ". ")
 }
 
 // writeChanges writes a line per machine: what a sync would do to it.
