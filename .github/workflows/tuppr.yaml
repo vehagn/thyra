@@ -1,6 +1,6 @@
 name: tuppr
 
-# Only on this branch: does a changed tuppr upgrade HeimdallOS from zot? (hack/lab/tuppr-talos.sh)
+# Only on this branch: does a changed tuppr upgrade Talos from zot? (hack/lab/tuppr-talos.sh)
 on:
   push:
     branches: [claude/project-thread-orvi5i]
@@ -22,19 +22,24 @@ env:
   YQ_SHA256: 129534601871538efe0ba4c5e62a34fb1d5f469bcb975c4fddeb467d82974973
   CRANE_VERSION: v0.22.1
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
-  # TODO: vehagn/tuppr, fix/installer-registry-port. Until that's there, this tries the test itself.
-  TUPPR_REPO: https://github.com/home-operations/tuppr
-  TUPPR_BRANCH: main
+  TUPPR_REPO: https://github.com/vehagn/tuppr
+  TUPPR_BRANCH: fix/installer-registry-port
 
 jobs:
   walkthrough:
-    name: tuppr upgrades HeimdallOS
+    name: tuppr upgrades ${{ matrix.distribution }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        # heimdallos has 1 control plane and 2 workers, and talos has 3 control planes.
+        distribution: [heimdallos, talos]
     env:
       # The imager needs a privileged container with loop devices: the runner's Docker.
       CONTAINER_CLI: docker
-      WALK_DISTRIBUTION: heimdallos
+      WALK_DISTRIBUTION: ${{ matrix.distribution }}
+      WALK_TUPPR: "true"
     steps:
       - name: Checkout
         run: |
@@ -78,7 +83,6 @@ jobs:
         env:
           WALK_NODES: 3
           WALK_TUPPR_TALOS: 10.5.0.1:5000/tuppr:changed
-          WALK_TUPPR_ANNOTATE: "true"
         run: just lab walkthrough
       - name: Collect logs
         if: failure() || cancelled()
@@ -91,7 +95,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: failure() || cancelled()
         with:
-          name: walkthrough-logs-heimdallos
+          name: walkthrough-logs-${{ matrix.distribution }}
           path: logs/
       - name: Destroy
         if: always()
