@@ -79,6 +79,12 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 			return err
 		}
 
+		unlock, err := opts.lock()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+
 		l, err := opts.lookAway(ctx)
 		if err != nil {
 			return err

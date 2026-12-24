@@ -455,6 +455,10 @@ func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.
 		cluster.Endpoint = "https://192.0.2.10:6443"
 	}
 
+	if b.kubernetes != "" {
+		cluster.KubernetesVersion = b.kubernetes
+	}
+
 	return &render.Renderer{Dir: b.w.ClusterDir(), TalosVersion: b.inv.Spec.Talos.Version, Vars: vars, Secrets: keys}, cluster, err
 }
 

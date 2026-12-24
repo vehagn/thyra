@@ -146,6 +146,7 @@ func TestNodeAdd(t *testing.T) {
 	l.git("commit", "-qm", "a change for every machine")
 
 	l.switchOn(l.machine("node-2", uuid2, "192.0.2.102"))
+	l.kubernetes = "v1.35.4" // tuppr has upgraded it, and cluster.yaml says v1.35.2
 
 	const (
 		worker  = "" // the default: with two control planes etcd stops when either does
@@ -159,6 +160,10 @@ func TestNodeAdd(t *testing.T) {
 	l.wantInstalled()
 	l.wantNodes([]string{"node-1", "node-2"}, []string{"node-1"})
 	l.wantPlan(map[string]string{"node-1": plan.ActionApply, "node-2": plan.ActionNone})
+
+	if c := l.machines[1].config; !bytes.Contains(c, []byte("kubelet:v1.35.4")) || bytes.Contains(c, []byte("v1.35.2")) {
+		t.Errorf("node-2 doesn't get the version of Kubernetes that the cluster runs:\n%s", c)
+	}
 
 	if !bytes.Equal(l.machines[0].config, before) {
 		t.Error("node-1 got a new config")
@@ -174,11 +179,63 @@ func TestNodeAdd(t *testing.T) {
 	}
 }
 
+// The node commands stop before they do anything where the cluster's config isn't what git has on
+// the branch Thyra follows, or another command is changing the cluster.
+func TestNodeCommandsRefuse(t *testing.T) {
+	l := newCluster(t, true, 2, 1)
+	t.Chdir(l.dir)
+
+	w := newTestWorkspace(t, l.dir, "main")
+	w.Context = v1alpha1.NewContext("local", w.Context.Spec)
+
+	if err := w.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	refused := func(why string, args ...string) {
+		t.Helper()
+
+		if err := dispatch(append([]string{"node"}, args...)); err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("%s: %v, want %q", args, err, why)
+		}
+	}
+
+	all := [][]string{{"add", "node-3"}, {"remove", "node-2", "--yes"}, {"replace", "node-2", "--yes"}}
+
+	unlock, err := (&checkout{w: w}).lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, args := range append(all, []string{"reset", "node-2", "--yes"}) {
+		refused("another thyra command is changing the cluster already", args...)
+	}
+
+	unlock()
+	l.git("switch", "-qc", "wip")
+
+	for _, args := range all {
+		refused("Thyra follows main here (.thyra/context.yaml), but wip is checked out", args...)
+	}
+
+	l.git("switch", "-q", "main")
+	l.write("machineconfig/common/draft.yaml", "machine:\n  sysctls:\n    kernel.panic: \"10\"\n")
+
+	refused("machineconfig/common/draft.yaml has uncommitted changes", all[0]...)
+	refused("machineconfig/common/draft.yaml has uncommitted changes", all[2]...)
+
+	if l.machines[1].reset != nil {
+		t.Error("node-2 was reset")
+	}
+}
+
 // A machine that joins gets what the others have unless you say so, so that is listed first.
 func TestNodeAddSaysSettings(t *testing.T) {
 	l := newCluster(t, false, 1, 1)
 	l.write("machineconfig/common/networks.yaml", "apiVersion: v1alpha1\nkind: VLANConfig\nname: iot\nvlanID: 20\nparent: lan\n---\n"+
 		"apiVersion: v1alpha1\nkind: BridgeConfig\nname: br-iot\nlinks: [iot]\n")
+	l.git("add", ".")
+	l.git("commit", "-qm", "networks")
 
 	out := captureUI(t)
 	l.broken = "etcd" // it stops right after the list

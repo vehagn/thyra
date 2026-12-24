@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -563,11 +564,7 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 
 	switch {
 	case err == nil:
-		if b := g.branch(); b != w.Branch() {
-			return nil, false, fmt.Errorf("Thyra follows %s here (.thyra/context.yaml), but %s is checked out", w.Branch(), b)
-		}
-
-		return w, true, nil
+		return w, true, onBranch(g, w)
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, false, err
 	}
@@ -577,6 +574,15 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 			URL: orDefault(o.repoURL, g.remoteURL()), Branch: orDefault(g.branch(), workspace.DefaultBranch), Path: o.path,
 		},
 	})}, false, nil
+}
+
+// onBranch checks that the branch Thyra follows is checked out, since our commits go there.
+func onBranch(g gitRepo, w *workspace.Workspace) error {
+	if b := g.branch(); b != w.Branch() {
+		return fmt.Errorf("Thyra follows %s here (.thyra/context.yaml), but %s is checked out. Switch to %s with git switch, and try again", w.Branch(), cmp.Or(b, "no branch"), w.Branch())
+	}
+
+	return nil
 }
 
 // makeWorkspace writes .thyra/context.yaml.

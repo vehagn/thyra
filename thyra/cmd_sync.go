@@ -135,12 +135,7 @@ func syncHead(ctx context.Context, opts *checkout, o syncOptions) (*state.Rollou
 		return nil, err
 	}
 
-	dir, err := opts.state()
-	if err != nil {
-		return nil, err
-	}
-
-	unlock, err := dir.Lock()
+	unlock, err := opts.lock()
 	if err != nil {
 		return nil, err
 	}

@@ -165,6 +165,12 @@ func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 	b := newBootstrapper(w, p, o, bootstrapCommand)
 	defer func() { b.stopThyra() }()
 
+	unlock, err := b.opts.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	stayAwake()
 
 	return b.run(ctx)
@@ -281,6 +287,9 @@ type bootstrapper struct {
 	written bool
 	// adding: this is node add, so a new machine may differ from the ones that are there.
 	adding bool
+	// kubernetes is the version that the running cluster has, if there is one: new machines get
+	// that rather than cluster.yaml's.
+	kubernetes string
 	// partitioned: this run has asked about the partitions.
 	partitioned bool
 
@@ -345,6 +354,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	if done, err := b.addNetworks(ctx); err != nil || done && len(names) == 0 {
+		return err
+	}
+
+	if err := b.askKubernetes(ctx, names); err != nil {
 		return err
 	}
 

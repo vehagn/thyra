@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
@@ -70,12 +72,22 @@ func onCluster(ctx context.Context, o *bootstrapOptions, cmd string, args []stri
 		return err
 	}
 
+	if err := onBranch(gitRepo{dir: w.Root}, w); err != nil {
+		return err
+	}
+
 	if err := (gitRepo{dir: w.Root}).ignoresKeys(); err != nil {
 		return err
 	}
 
 	b := newBootstrapper(w, newPrompter(o.yes), o, cmd, args...)
 	defer func() { b.stopThyra() }()
+
+	unlock, err := b.opts.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	if err := b.reload(); err != nil {
 		return err
@@ -98,6 +110,10 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 	}
 
 	if err := b.resume(); err != nil {
+		return err
+	}
+
+	if err := b.allCommitted(names); err != nil {
 		return err
 	}
 
@@ -138,6 +154,29 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 	}
 
 	return b.join(ctx, joining)
+}
+
+// allCommitted checks that a machine that joins gets nothing the others can't get from git. The
+// files that an earlier run wrote for the machines are fine, since this one commits them.
+func (b *bootstrapper) allCommitted(names []string) error {
+	ours := []string{}
+	for _, n := range names {
+		ours = append(ours, b.machinePath(n))
+	}
+
+	if len(b.waiting) > 0 {
+		ours = append(ours, b.w.Path(render.ClusterFile), b.w.Path(render.MachinesFolder)+"/", b.w.Path(render.ClassesFolder)+"/")
+	}
+
+	files := slices.DeleteFunc(b.g.uncommitted(b.w.Path()), func(f string) bool {
+		return slices.ContainsFunc(ours, func(o string) bool { return f == o || strings.HasSuffix(o, "/") && strings.HasPrefix(f, o) })
+	})
+	if len(files) == 0 {
+		return nil
+	}
+
+	return fmt.Errorf("%s %s uncommitted changes, which a new machine would get, but not the others. Commit or undo them, and try again",
+		listed(files, "files"), plural(len(files), "has", "have"))
 }
 
 // saySettings lists what new machines get like every other one, or by their class.
@@ -305,6 +344,10 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 			b.inv.Cluster.Endpoint, err)
 	}
 
+	if b.kubernetes, err = b.runningKubernetes(ctx, runner, names); err != nil {
+		return err
+	}
+
 	controlPlane := slices.ContainsFunc(b.machines(), func(m render.Machine) bool { return slices.Contains(names, m.Name) && isControlPlane(m) })
 	for _, role := range b.roles {
 		controlPlane = controlPlane || role == render.RoleControlPlane
@@ -319,6 +362,74 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 	}
 
 	return nil
+}
+
+// askKubernetes is for a bootstrap that adds machines to a cluster that runs already.
+func (b *bootstrapper) askKubernetes(ctx context.Context, names []string) error {
+	known, err := b.known()
+	if err != nil || len(known) == 0 || len(names)+len(b.waiting) == 0 {
+		return err
+	}
+
+	bundle, err := b.w.Bundle()
+	if err != nil {
+		return err
+	}
+
+	runner, done, err := b.opts.syncTargets(ctx, bundle, b.inv)
+	if err != nil {
+		return err
+	}
+	defer done()
+
+	if b.kubernetes, err = b.runningKubernetes(ctx, runner, names); err != nil {
+		warnf("%s. We go by cluster.yaml, which says %s", capitalise(err.Error()), b.inv.Cluster.EffectiveKubernetesVersion())
+	}
+
+	return nil
+}
+
+// runningKubernetes is the version of Kubernetes that the control planes run, but for the ones in
+// joining. Halfway through an upgrade it's the older one, since a kubelet mustn't be newer than
+// any API server. It isn't cluster.yaml's if tuppr upgrades Kubernetes, or somebody by hand.
+func (b *bootstrapper) runningKubernetes(ctx context.Context, runner *rollout.Runner, joining []string) (string, error) {
+	oldest, errs := "", []error{errors.New("we can't tell which version of Kubernetes the cluster runs, since no control plane answers")}
+
+	for _, m := range without(b.inv, joining...).Machines {
+		if !isControlPlane(m) || b.waits(m.Name) != nil {
+			continue
+		}
+
+		version, err := kubernetesOf(ctx, runner, m.Address)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %s", m.Name, silence(err)))
+		} else if oldest == "" || distro.Older(version, oldest) {
+			oldest = version
+		}
+	}
+
+	if oldest == "" {
+		return "", errors.Join(errs...)
+	}
+
+	if want := b.inv.Cluster.EffectiveKubernetesVersion(); oldest != want {
+		infof("The cluster runs Kubernetes %s, though cluster.yaml says %s. New machines get %s as well", oldest, want, oldest)
+	}
+
+	return oldest, nil
+}
+
+func kubernetesOf(ctx context.Context, runner *rollout.Runner, address string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	node, err := runner.Machines.Node(ctx, address)
+	if err != nil {
+		return "", err
+	}
+	defer node.Close()
+
+	return node.KubernetesVersion(ctx)
 }
 
 func isControlPlane(m render.Machine) bool { return m.Role == render.RoleControlPlane }

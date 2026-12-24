@@ -91,6 +91,8 @@ type lab struct {
 	etcd []string
 	// broken is a rollout gate that fails.
 	broken string
+	// kubernetes is the version that every machine runs, if not cluster.yaml's.
+	kubernetes string
 }
 
 // h5Disks are the disks of an Odroid H5, as Talos names them.
@@ -630,7 +632,13 @@ func (n *labNode) UUID(context.Context) (string, error) {
 	return m.uuid, nil
 }
 
-func (n *labNode) KubernetesVersion(context.Context) (string, error) { return "v1.35.2", nil }
+func (n *labNode) KubernetesVersion(context.Context) (string, error) {
+	if _, err := n.machine(); err != nil {
+		return "", err
+	}
+
+	return cmp.Or(n.l.kubernetes, "v1.35.2"), nil
+}
 
 func (n *labNode) DryRun(_ context.Context, config []byte) (bool, error) {
 	m, err := n.machine()

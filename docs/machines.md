@@ -29,7 +29,11 @@ before Talos is installed and the machine joins the cluster.
 You can also add several machines at the same time by listing all their names.
 
 The other machines are left alone. If you've committed changes for them as well, those have to wait for the next
-`thyra sync`.
+`thyra sync`. Changes you haven't committed have to be either committed or undone first, since only the new
+machine would get them.
+
+The new machine gets the same version of Kubernetes as the control planes are running, even if `cluster.yaml` says
+something else.
 
 If you have fewer than three control planes, Thyra asks if the new machine should be one. You can answer in
 advance by saying how many you want in total, e.g. `--controlplanes 3`.

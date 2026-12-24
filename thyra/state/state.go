@@ -255,8 +255,8 @@ func writeAtomic(path string, data []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-// Lock takes the folder for one sync at a time. The lock goes with the process, so a
-// crashed sync leaves none behind.
+// Lock takes the folder for one command that changes the cluster at a time. The lock goes with
+// the process, so a crashed one leaves none behind.
 func (d Dir) Lock() (unlock func(), err error) {
 	f, err := os.OpenFile(filepath.Join(string(d), "sync.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
@@ -266,7 +266,7 @@ func (d Dir) Lock() (unlock func(), err error) {
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
 
-		return nil, errors.New("another sync is already running. You can see how far it has come with thyra status")
+		return nil, errors.New("another thyra command is changing the cluster already. Wait until it's done, and try again (you can see how far a sync has come with thyra status)")
 	}
 
 	return func() {
