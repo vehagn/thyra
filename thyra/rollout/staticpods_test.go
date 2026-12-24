@@ -33,18 +33,22 @@ func TestStaticPodPending(t *testing.T) {
 		return s
 	}
 
+	soon, later := updated.Add(40*time.Second), updated.Add(5*time.Minute)
+
 	tests := []struct {
 		name    string
+		now     time.Time
 		status  *corev1.PodStatus
 		pending bool
 	}{
-		{"restarted after the update", status(true, updated.Add(25*time.Second)), false},
-		{"started in the same second", status(true, updated.Truncate(time.Second)), false},
-		{"not restarted yet", status(true, updated.Add(-time.Minute)), true},
-		{"one container not restarted yet", status(true, updated.Add(time.Second), updated.Add(-time.Minute)), true},
-		{"not ready", status(false, updated.Add(25*time.Second)), true},
-		{"no containers", status(true), true},
-		{"container waiting", &corev1.PodStatus{
+		{"restarted after the update", soon, status(true, updated.Add(25*time.Second)), false},
+		{"started in the same second", soon, status(true, updated.Truncate(time.Second)), false},
+		{"not restarted yet", soon, status(true, updated.Add(-time.Minute)), true},
+		{"one container not restarted yet", soon, status(true, updated.Add(time.Second), updated.Add(-time.Minute)), true},
+		{"the same manifest came back", later, status(true, updated.Add(-time.Minute)), false},
+		{"not ready", later, status(false, updated.Add(25*time.Second)), true},
+		{"no containers", later, status(true), true},
+		{"container waiting", later, &corev1.PodStatus{
 			Conditions:        []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}},
 			ContainerStatuses: []corev1.ContainerStatus{{Name: "c", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{}}}},
 		}, true},
@@ -52,7 +56,7 @@ func TestStaticPodPending(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			reason := staticPodPending(updated, tt.status)
+			reason := staticPodPending(updated, tt.now, tt.status)
 			if tt.pending != (reason != "") {
 				t.Errorf("pending %v, reason %q", tt.pending, reason)
 			}
