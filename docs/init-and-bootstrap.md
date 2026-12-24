@@ -155,7 +155,7 @@ flowchart TD
   own -- yes --> repo("Which repository should the installer go to?<br/>Is that repository private?"):::ask --> flux
   own -- no --> flux("Add the Flux Operator?"):::ask
   flux -- "yes, but there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> tuppr
-  flux --> tuppr("Let tuppr upgrade Talos and Kubernetes?"):::ask
+  flux --> tuppr("Let tuppr upgrade Kubernetes?"):::ask
   tuppr --> all("Use these settings?"):::ask
   all -- yes --> files(["4. Files and keys"]):::go
   all -- "no, keep my answers<br/>as defaults" --> again(["3. Settings"]):::go
@@ -193,7 +193,7 @@ You can add `--advanced` to get even more questions, which are marked in the sec
 | **Add-ons** | | |
 | [Flux Operator](https://fluxcd.control-plane.io/operator/) | | no |
 | URL that Flux can pull from, if the repository has no remote | | |
-| tuppr for upgrades | | yes with Flux, otherwise no |
+| tuppr for upgrading Kubernetes | | yes with Flux, otherwise no |
 
 Some of the questions depend on each other. If you've picked HeimdallOS or Secure Boot we have to
 [build our own installer](images.md#your-own-installer), and it has to be kept somewhere. The registry cache is

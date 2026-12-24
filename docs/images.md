@@ -25,11 +25,11 @@ care of this.
 HeimdallOS only supports amd64 at the time of writing. It also doesn't have its own system extensions yet,
 though it can use the ones from Talos Linux as long as they're built for the same kernel. This is why you'll
 find an `extensionsVersion` next to the `version` in `cluster.yaml`. Make sure to change both of them when you
-upgrade.
+[upgrade](changes.md#upgrades).
 
-You can switch a running cluster from one to the other by upgrading each machine with `talosctl upgrade`, and
-then changing `distribution`, `version`, and `installer` in `cluster.yaml`. Thyra doesn't help you with this,
-and we don't recommend it unless you like to live dangerously.
+You can switch a running cluster from one to the other by changing `distribution`, `version`, and `installer` in
+`cluster.yaml`, and then upgrading it. We haven't tested this, and don't recommend it unless you like to live
+dangerously.
 
 ## Schematics
 
@@ -243,9 +243,6 @@ another registry.
 
 This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.talos.installer`
 to the new address and run `thyra talos installer` again.
-
-If you let [tuppr](changes.md#upgrades) do the upgrades, it also needs to look up images in zot. You then have
-to give it both a login and the certificate authority through the values for its Helm chart.
 
 ### Ports
 

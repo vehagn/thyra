@@ -39,7 +39,8 @@ column shows what it's going to do with each machine
 
 - `in sync` — nothing, since the machine already has everything.
 - `new config` — apply the new configuration. The machine doesn't have to restart.
-- `reinstall` — install Talos again with other [extensions](#reinstalling), which includes a restart.
+- `upgrade` — install a [newer version](#upgrades) of Talos, which includes a restart.
+- `reinstall` — install Talos again with other [extensions](#reinstalling), which also includes a restart.
 
 You can answer `d` to see exactly which lines are going to change, or yes to go ahead. The machines are then
 updated one at a time.
@@ -59,7 +60,7 @@ These checks are called gates. By default there are three of them
 
 - `etcd` — all the members of etcd are up and running, and have a vote.
 - `nodes` — all the nodes are `Ready` in Kubernetes.
-- `tuppr` — there isn't an [upgrade](#upgrades) going on.
+- `tuppr` — there isn't an [upgrade of Kubernetes](#kubernetes) going on.
 
 If a gate fails, Thyra waits for up to 30 minutes for the cluster to recover before giving up.
 
@@ -100,7 +101,7 @@ The *RolloutPolicy* has a few other settings you might want to change
 | Setting | Default | Description |
 |---|---|---|
 | `paused` | `false` | stop all changes until you set it back |
-| `drain` | `true` | move the pods to other machines before a reinstall |
+| `drain` | `true` | move the pods to other machines before an upgrade or a reinstall |
 | `drainTimeout` | `15m` | how long to wait for the pods to move |
 | `gateTimeout` | `30m` | how long to wait for a gate |
 | `readyFor` | `30s` | how long a machine has to be ready before moving on |
@@ -129,61 +130,99 @@ the old one by itself, and the sync stops.
 
 ## Upgrades
 
-New versions of Talos and Kubernetes are handled by [tuppr](https://github.com/home-operations/tuppr) instead of
-Thyra. It's a small controller that runs in the cluster and upgrades one machine at a time with health checks of
-its own.
+To upgrade Talos, we change its version in `cluster.yaml`
+
+```yaml
+spec:
+  talos:
+    version: v1.15.1
+```
+
+If you use HeimdallOS or Secure Boot you have [your own installer](images.md#your-own-installer), and we have to
+build it again for the new version by running
+
+```sh
+thyra talos installer
+```
+
+Next, we commit the change and run `thyra sync`
+
+```
+$ thyra sync
+   … Asking the machines what they're running
+
+== Sync home with da243f359e7c feat(home): upgrade Talos
+     MACHINE  ROLE           SYNC
+     node-1   control plane  upgrade  Talos v1.15.0 → v1.15.1
+     node-2   worker         upgrade  Talos v1.15.0 → v1.15.1
+     node-3   worker         upgrade  Talos v1.15.0 → v1.15.1
+   · To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data
+     is kept
+Apply these changes? (d: show the diff) [Y/n/d]
+```
+
+If you say yes, the machines are upgraded one at a time, in the same way as when they're
+[reinstalled](#reinstalling).
+
+You shouldn't skip any minor versions, since Talos is only
+[tested with upgrades](https://docs.siderolabs.com/talos/v1.14/configure-your-talos-cluster/lifecycle-management/upgrading-talos)
+from one to the next. Each version of Talos also only works with some versions of Kubernetes. If Talos doesn't
+support the step you're about to take, Thyra tells you before it changes anything.
+
+### Going back
+
+A sync never installs an older version of Talos than the one a machine is running. If the new one turns out to
+be a mistake, you can instead go back to the previous installation, which Talos keeps on the disk. We haven't
+tested this together with Thyra, but it should be a matter of running
+
+```sh
+export TALOSCONFIG=$PWD/.thyra/talosconfig
+talosctl --nodes <address> rollback
+```
+
+Remember to change the version in `cluster.yaml` back as well, otherwise the next sync upgrades the machine
+again.
+
+### Kubernetes
+
+Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it for new
+machines, so changing it doesn't upgrade anything by itself.
+
+Upgrading the machines you already have is instead a job for [tuppr](https://github.com/home-operations/tuppr),
+which is a small controller that runs in the cluster.
 
 You can add it by saying yes when `thyra init` asks, or with `--tuppr`. If you use Flux, you'll find the
 manifests in `infrastructure/tuppr/`. Without Flux, Thyra only gives tuppr access to the Talos API, and
 installing it is left as an exercise to the reader.
 
-The versions are in two resources, a *TalosUpgrade* and a *KubernetesUpgrade*. To upgrade, we change the version
-there, as well as in `cluster.yaml`, and push the change. Flux should then pick it up, and tuppr takes it from
-there.
+The version is in a *KubernetesUpgrade* in `infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml`. To upgrade,
+we change it there, as well as in `cluster.yaml`, and push the change. Flux should then pick it up, and tuppr
+takes it from there. Make sure to keep the two the same, otherwise your next machine starts out with an old
+version.
 
-The version in `cluster.yaml` is only used for new machines, so changing it doesn't upgrade anything by itself.
-It should still be the same as the one in tuppr though, otherwise your next machine starts out with an old
-version. If you use [Renovate](https://docs.renovatebot.com), it should update both at the same time.
+With HeimdallOS, you'll also find a version of `talosctl` in the same file. This is the tool that tuppr does the
+upgrade with, and HeimdallOS doesn't publish its own. If you've upgraded to a new minor version of HeimdallOS,
+change this to the same minor version of Talos.
 
-If you build [your own installer](images.md#your-own-installer), make sure to push the one for the new version
-before tuppr goes looking for it.
+Both files have comments for [Renovate](https://docs.renovatebot.com), so that it can update the versions at the
+same time. It doesn't read them by default though, so you have to add a
+[custom manager](https://docs.renovatebot.com/modules/manager/regex) first.
 
 Thyra and tuppr stay out of each other's way. A sync waits for an ongoing upgrade to finish, and never changes
-which version a machine is running.
+which version of Kubernetes a machine is running. tuppr can upgrade Talos too, but the two of them might then
+disagree on the version. A sync therefore doesn't upgrade Talos if there's a *TalosUpgrade* in the cluster.
 
 Note that tuppr has full access to the Talos API, and so does everyone who can create a pod in the
 `system-upgrade` namespace. Make sure to not use that namespace for anything else.
 
-### Upgrading by hand
-
-If you'd rather do without tuppr, you can use `talosctl`. We haven't tested this together with Thyra, but it
-should go something like this.
-
-First, change `version` in `cluster.yaml`. If you use your own installer, also run `thyra talos installer`.
-Commit the change, and run `thyra sync` to update the configuration.
-
-We then need the name of the installer for each machine, which we can find by running
-
-```sh
-thyra talos extensions list
-```
-
-With that in hand, we can upgrade the first machine by running
+If you'd rather do without tuppr, you can upgrade all of the machines with a single command
 
 ```sh
 export TALOSCONFIG=$PWD/.thyra/talosconfig
-talosctl --nodes <address> upgrade --image <installer>
-```
-
-Wait until `thyra status` says that the cluster is healthy before moving on to the next one.
-
-Kubernetes is easier, since a single command upgrades all of the machines
-
-```sh
 talosctl --nodes <address of a control plane> upgrade-k8s --to <version>
 ```
 
-Lastly, change `kubernetesVersion` in `cluster.yaml` to match.
+and then change `kubernetesVersion` in `cluster.yaml` to match.
 
 ## Reinstalling
 
@@ -192,7 +231,7 @@ Talos is immutable, so we can't add a driver to a machine that's already running
 together with the kernel arguments.
 
 This means that a machine has to be reinstalled if you change its extensions. `thyra sync` takes care of this,
-and the diagram below shows what happens to each machine
+and the diagram below shows what happens to each machine. It's the same as for an [upgrade](#upgrades).
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
@@ -208,10 +247,10 @@ sequenceDiagram
       T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
     end
     T->>N: read boot_id
-    T->>N: upgrade to the new installer, same version
+    T->>N: upgrade to the new installer
     Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
     N->>N: install, reboot
-    loop until a new boot_id on the same version, or 30 min
+    loop until a new boot_id on the right version, or 30 min
       T->>N: boot_id, version?
     end
     loop until ready for readyFor in a row
@@ -225,7 +264,7 @@ sequenceDiagram
   end
 ```
 
-*Reinstalling a machine with the same version of Talos, but another image.*
+*Installing Talos again, either from another image or in a newer version.*
 
 In short, the pods are moved to other machines before Talos is installed again, and the machine is put back to
 work once it's ready.
@@ -233,8 +272,8 @@ work once it's ready.
 If the image isn't in the registry, Thyra tells you before it touches anything. After the restart, it checks
 that the machine has all the extensions it should, and stops if it doesn't.
 
-Don't upgrade Talos and change the extensions in the same commit. Thyra reinstalls a machine with the version
-it's already running, and stops if that's another version than the one in `cluster.yaml`.
+If you're about to upgrade Talos anyway, you can change the extensions in the same commit. The machines then only
+have to restart once.
 
 ## Rendering
 
