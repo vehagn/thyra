@@ -203,6 +203,9 @@ Some of the questions depend on each other. If you've picked HeimdallOS or Secur
 [build our own installer](images.md#your-own-installer), and it has to be kept somewhere. The registry cache is
 a convenient place for it, though if you don't want one, you're asked for a repository in another registry.
 
+Building new installers in the cluster is convenient, though the cluster then gets a copy of the keys they're
+signed with. Thyra lists [the dangers](security.md#keys-in-the-cluster) before you answer.
+
 [tuppr](https://github.com/home-operations/tuppr) needs full access to the Talos API to do its job, and it's
 installed by Flux. It's therefore only suggested if you've also added Flux.
 

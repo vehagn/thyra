@@ -296,12 +296,18 @@ Have the cluster build its installers. When the version of Talos or the extensio
 Flux starts a build of the installers that the registry doesn't have. They're signed with the same
 keys as the ones you build here, so this copies those keys to a Secret in the cluster.
 
+Everyone who can push to the repository, or who takes over the cluster, can then get hold of the keys,
+and sign an operating system that your machines trust. That's why we ask first. If you don't want that,
+keep building the installers here with thyra talos installer.
+
 You need an installer of your own (spec.talos.installer), Flux, and a registry that's always running.
 Run it again if you've changed the keys, the registry, or its login.`
 
 // cmdClusterBuilds is thyra talos cluster-builds: have a cluster that's running build its installers,
 // or give it the keys again.
-func cmdClusterBuilds(*flag.FlagSet) runIn {
+func cmdClusterBuilds(fs *flag.FlagSet) runIn {
+	yes := fs.Bool("yes", false, "don't ask before copying the keys to the cluster")
+
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
 		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
@@ -323,9 +329,28 @@ func cmdClusterBuilds(*flag.FlagSet) runIn {
 		c := &modules.Cluster{Workspace: w, OwnInstaller: true, ClusterBuilds: true, Values: scaffold.Values{
 			Name: inv.Cluster.Name, TalosVersion: t.Version, KubernetesVersion: inv.Cluster.KubernetesVersion, Distribution: t.Distribution,
 			DistributionTitle: distro.MustGet(t.Distribution).Title, Installer: t.Installer, TalosPath: w.Path(), FluxPath: synced,
+			SecureBoot: t.SecureBoot,
 		}}
 		l := newModules(&bootstrapOptions{})
 		ui := moduleUI{newPrompter(true), &bootstrapOptions{}}
+
+		// Only the first time: after that, the cluster has the keys already.
+		if !clusterBuilds(w) {
+			installer.Warn(ui, t.SecureBoot)
+
+			p := newPrompter(*yes)
+			if !*yes && !p.interactive() {
+				return errors.New("this copies the keys to the cluster, so it needs a yes from you. Run it in a terminal, or add --yes")
+			}
+
+			if ok, err := p.yesNo("Copy the keys to the cluster?", *yes); err != nil {
+				return err
+			} else if !ok {
+				infof("Nothing has changed")
+
+				return nil
+			}
+		}
 
 		var written []string
 

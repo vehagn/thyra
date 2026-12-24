@@ -169,8 +169,10 @@ Building an installer by hand for each new version of Talos gets old fairly quic
 [Flux](bootstrap.md#flux), the cluster can do it for you. All that's left is to change the version in
 `cluster.yaml` and push it.
 
-The price is that the keys the installers are signed with have to be in the cluster as well. Take a look at
-[what this means](security.md#keys-in-the-cluster) before you decide.
+> [!WARNING]
+> The keys that the installers are signed with then have to be in the cluster as well. Anyone who gets hold of
+> them can sign an operating system that your machines trust. This is why it's turned off by default, and you
+> should read about [the dangers](security.md#keys-in-the-cluster) before you turn it on.
 
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneX", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
@@ -188,7 +190,7 @@ For a new cluster, answer yes when `thyra init` asks if it should build new inst
 thyra talos cluster-builds
 ```
 
-and push the files that it adds to `infrastructure/`.
+and push the files that it adds to `infrastructure/` and `clusters/`. It asks before it copies the keys.
 
 The *Job* runs Thyra inside the same container image that we otherwise use to build the installers, and only
 builds the ones that the registry doesn't have. To see how it's doing, run

@@ -81,42 +81,72 @@ func New(version string) *modules.Module {
 	content, _ := fs.Sub(files, "files")
 	d := &data{Image: Image, Version: version, Keys: Keys, SecureBoot: SecureBoot, DockerConfig: DockerConfig}
 
-	return &modules.Module{
+	asked := false
+	m := &modules.Module{
 		Name: Name, Title: "Installer builds", Stage: modules.Addons,
-		Flag:  Flag,
-		Usage: "build the installers for new versions of Talos in the cluster, with Flux. The keys they're signed with are copied to a Secret there (needs --flux-operator)",
-		Ask: func(ui modules.UI, c *modules.Cluster, again bool) (bool, error) {
-			if c.FluxPath == "" || !c.OwnInstaller {
-				return false, nil
-			}
-
-			ui.Hint("The machines upgrade Talos from an installer that we build for each version. The cluster can do that")
-			ui.Hint("by itself when you change the version in git. It then needs a copy of the keys in .thyra/ that sign the")
-			ui.Hint("installer, and a registry that's always running")
-
-			return ui.YesNo("Build new installers in the cluster?", again && c.ClusterBuilds)
-		},
-		Setup: func(_ modules.UI, c *modules.Cluster) error {
-			if c.FluxPath == "" {
-				return errors.New("--" + Flag + " needs Flux, which starts the builds. Add it with --flux-operator")
-			}
-
-			if !c.OwnInstaller {
-				return errors.New("--" + Flag + " is for an installer of your own (--secure-boot, --installer, or HeimdallOS), and the Image Factory builds yours")
-			}
-
-			c.ClusterBuilds = true
-
-			dist := distro.MustGet(c.Distribution)
-			d.Imager, d.NodeArch = dist.ImagerRepository(), ""
-
-			if len(dist.Architectures) == 1 {
-				d.NodeArch = dist.Architectures[0]
-			}
-
-			return nil
-		},
-		Summary: func(*modules.Cluster) string { return "in the cluster, for new versions and extensions" },
-		Files:   content, Data: d,
+		Flag: Flag,
+		Usage: "build the installers for new versions of Talos in the cluster, with Flux. This copies the keys they're signed with to the cluster, " +
+			"where others may get hold of them (needs --flux-operator)",
+		Files: content, Data: d,
+		Summary: func(*modules.Cluster) string { return "in the cluster, which gets a copy of the signing keys" },
 	}
+
+	m.Ask = func(ui modules.UI, c *modules.Cluster, again bool) (bool, error) {
+		if c.FluxPath == "" || !c.OwnInstaller || !ui.Interactive() {
+			return false, nil
+		}
+
+		asked = true
+
+		ui.Hint("The machines upgrade Talos from an installer that we build and sign for each version. The cluster can")
+		ui.Hint("do that by itself when you change the version in git. It then needs a registry that's always running,")
+		ui.Hint("and a copy of the keys in .thyra/ that sign the installer")
+		Warn(ui, c.SecureBoot)
+
+		return ui.YesNo("Build new installers in the cluster? (This copies the keys to it)", again && m.On)
+	}
+
+	m.Setup = func(ui modules.UI, c *modules.Cluster) error {
+		if c.FluxPath == "" {
+			return errors.New("--" + Flag + " needs Flux, which starts the builds. Add it with --flux-operator")
+		}
+
+		if !c.OwnInstaller {
+			return errors.New("--" + Flag + " is for an installer of your own (--secure-boot, --installer, or HeimdallOS), and the Image Factory builds yours")
+		}
+
+		// The flag answers the question, though it doesn't say what comes with it.
+		if !asked && !c.ClusterBuilds {
+			Warn(ui, c.SecureBoot)
+		}
+
+		c.ClusterBuilds = true
+
+		dist := distro.MustGet(c.Distribution)
+		d.Imager, d.NodeArch = dist.ImagerRepository(), ""
+
+		if len(dist.Architectures) == 1 {
+			d.NodeArch = dist.Architectures[0]
+		}
+
+		return nil
+	}
+
+	return m
+}
+
+// Warn says what it means that the keys are in the cluster. docs/security.md has the details.
+func Warn(ui modules.UI, secureBoot bool) {
+	ui.Warn("Everyone who can push to the repository, or who takes over the cluster, can then get hold of the keys")
+
+	if secureBoot {
+		ui.Warn("With the keys, they can sign another operating system that your machines start as if it was yours")
+		ui.Warn("If they also get hold of a machine, they can read its disks, even if they're encrypted with the TPM")
+		ui.Warn("Throwing them out isn't enough. The keys work until you've replaced them in the firmware of every machine")
+	} else {
+		ui.Warn("With the keys, they can sign and push another installer as if it was yours")
+	}
+
+	ui.Warn("If tuppr upgrades Talos, a new version that's pushed is installed without asking you first")
+	ui.Hint("Read more in https://github.com/vehagn/thyra/blob/main/docs/security.md#keys-in-the-cluster")
 }

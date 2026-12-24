@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,10 +14,12 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -252,6 +255,53 @@ func TestBuildInClusterNeeds(t *testing.T) {
 		})}
 		if _, err := askSettings(&prompter{yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// The keys only leave .thyra/ after a yes, from someone who has heard what comes with it.
+func TestBuildInClusterAsks(t *testing.T) {
+	var asked strings.Builder
+
+	said := captureUI(t)
+	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--build-in-cluster=false")
+	t.Chdir(w.Root)
+
+	if clusterBuilds(w) || strings.Contains(said.String(), "get hold of the keys") {
+		t.Errorf("it isn't optional:\n%s", said.String())
+	}
+
+	if err := dispatch([]string{"talos", "cluster-builds"}); err == nil || !strings.Contains(err.Error(), "needs a yes from you") || clusterBuilds(w) {
+		t.Errorf("went on without a yes: %v", err)
+	}
+
+	if !strings.Contains(said.String(), "firmware of every machine") {
+		t.Errorf("doesn't say what may happen:\n%s", said.String())
+	}
+
+	for name, x := range map[string]struct {
+		secureBoot bool
+		answer     string
+		on         bool
+	}{"enter": {true, "\n", false}, "yes": {false, "y\n", true}} {
+		said.Reset()
+
+		o := &bootstrapOptions{}
+		m := installerModule()
+		c := &modules.Cluster{OwnInstaller: true, Values: scaffold.Values{FluxPath: "clusters/home", SecureBoot: x.secureBoot, Distribution: "talos"}}
+		p := &prompter{in: bufio.NewReader(strings.NewReader(x.answer)), out: &asked, tty: true}
+
+		on, err := m.Ask(moduleUI{p, o}, c, false)
+		if err != nil || on != x.on {
+			t.Errorf("%s: %t, %v", name, on, err)
+		}
+
+		if err := m.Setup(moduleUI{p, o}, c); err != nil {
+			t.Fatal(err)
+		}
+
+		if n := strings.Count(said.String(), "get hold of the keys"); n != 1 || strings.Contains(said.String(), "firmware") != x.secureBoot {
+			t.Errorf("%s: said it %d times:\n%s", name, n, said.String())
 		}
 	}
 }
