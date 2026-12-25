@@ -337,11 +337,9 @@ func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.P
 		infof("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
 	}
 
-	if d := l.res.Rollout.Drain; d == nil || *d {
-		for _, m := range part.Machines {
-			if m.Installs() {
-				warnBare(ctx, l.runner, m.Name)
-			}
+	for _, m := range part.Machines {
+		if m.Installs() && (l.res.Rollout.Drain == nil || *l.res.Rollout.Drain) {
+			warnBare(ctx, l.runner, m.Name)
 		}
 	}
 
