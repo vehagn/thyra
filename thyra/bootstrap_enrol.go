@@ -40,30 +40,37 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 	}
 
 	for _, n := range missing {
-		path := isoPath(b.w, n, b.inv.Spec.Talos.Version)
-		isos[n] = path
-
-		current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path)
+		path, err := b.iso(ctx, n)
 		if err != nil {
 			return nil, err
 		}
 
-		if current {
-			okf("Using the existing %s %s", path, ui.style(styleDim, "(delete it to build it again)"))
-
-			continue
-		}
-
-		if _, err := os.Stat(path); err == nil {
-			infof("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
-		}
-
-		if _, err := buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), n, path); err != nil {
-			return nil, err
-		}
+		isos[n] = path
 	}
 
 	return isos, nil
+}
+
+// iso is the boot ISO of a machine, which is built unless it's there already.
+func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
+	path := isoPath(b.w, name, b.inv.Spec.Talos.Version)
+
+	current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
+	if err != nil {
+		return "", err
+	}
+
+	if current {
+		okf("Using the existing %s %s", path, ui.style(styleDim, "(delete it to build it again)"))
+
+		return path, nil
+	}
+
+	if _, err := os.Stat(path); err == nil {
+		infof("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
+	}
+
+	return b.buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
 }
 
 // startThyra has the machines' requests answered from here on, until stopThyra.

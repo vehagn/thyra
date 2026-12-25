@@ -284,11 +284,6 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	sum, err := fileSHA256(iso)
-	if err != nil {
-		return err
-	}
-
 	media, err := machineMedia(ctx, bundle, m, st.Size())
 	if err != nil {
 		return fmt.Errorf("couldn't read %s's disks over the Talos API: %w", name, err)
@@ -299,17 +294,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	rc, err := rollout.AdminKubeConfigFor(bundle, inv.Cluster.Endpoint, time.Hour)
-	if err != nil {
-		return err
-	}
-
-	kube, err := kubernetes.NewForConfig(rc)
-	if err != nil {
-		return err
-	}
-
-	node, err := kubeNodeFor(ctx, kube, name, ip)
+	n, err := flashNodeOf(ctx, bundle, inv.Cluster.Endpoint, name, ip)
 	if err != nil {
 		return err
 	}
@@ -322,7 +307,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		say("     %s    %s", ui.style(styleDim, "id"), med.link)
 	}
 
-	say("     %s  %s, through a privileged pod in %s", ui.style(styleDim, "node"), node, flashPodNamespace)
+	say("     %s  %s, through a privileged pod in %s", ui.style(styleDim, "node"), n.name, flashPodNamespace)
 
 	switch {
 	case confirm != "" && strings.TrimPrefix(confirm, "/dev/") != med.id:
@@ -345,7 +330,65 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		}
 	}
 
-	return flashOnNode(ctx, rc, kube, node, med, iso, st.Size(), sum)
+	return n.flash(ctx, med, iso)
+}
+
+// flashNode is the Kubernetes node of a machine whose boot medium gets a new ISO.
+type flashNode struct {
+	rc   *rest.Config
+	kube kubernetes.Interface
+	name string
+}
+
+func flashNodeOf(ctx context.Context, bundle *secrets.Bundle, endpoint, machine string, ip netip.Addr) (*flashNode, error) {
+	rc, err := rollout.AdminKubeConfigFor(bundle, endpoint, time.Hour)
+	if err != nil {
+		return nil, err
+	}
+
+	kube, err := kubernetes.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+
+	node, err := kubeNodeFor(ctx, kube, machine, ip)
+
+	return &flashNode{rc, kube, node}, err
+}
+
+// bootMedium is the one disk of a running machine that holds a boot ISO.
+func bootMedium(ctx context.Context, bundle *secrets.Bundle, m render.Machine, isoBytes int64) (medium, error) {
+	media, err := machineMedia(ctx, bundle, m, isoBytes)
+	if err != nil {
+		return medium{}, fmt.Errorf("couldn't read its disks: %w", err)
+	}
+
+	return pickMedium(media, "")
+}
+
+// flashMachine writes an ISO to the boot medium of a running machine.
+func flashMachine(ctx context.Context, bundle *secrets.Bundle, endpoint string, m render.Machine, iso string) error {
+	st, err := os.Stat(iso)
+	if err != nil {
+		return err
+	}
+
+	med, err := bootMedium(ctx, bundle, m, st.Size())
+	if err != nil {
+		return err
+	}
+
+	ip, err := netip.ParseAddr(m.Address)
+	if err != nil {
+		return err
+	}
+
+	n, err := flashNodeOf(ctx, bundle, endpoint, m.Name, ip)
+	if err != nil {
+		return err
+	}
+
+	return n.flash(ctx, med, iso)
 }
 
 // machineMedia reads a running machine's disks with the cluster's own certificates.
@@ -410,9 +453,23 @@ got=$(head -c "$iso_bytes" "$dev" | sha256sum | cut -d' ' -f1)
 echo "$got"
 `
 
-// flashOnNode writes the ISO through a privileged pod pinned to the node, and removes the
-// pod afterwards, whatever happened.
-func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface, node string, med medium, iso string, isoBytes int64, sum string) error {
+// flash writes the ISO through a privileged pod pinned to the node, and removes the pod
+// afterwards, whatever happened.
+func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
+	rc, kube, node := n.rc, n.kube, n.name
+
+	st, err := os.Stat(iso)
+	if err != nil {
+		return err
+	}
+
+	isoBytes := st.Size()
+
+	sum, err := fileSHA256(iso)
+	if err != nil {
+		return err
+	}
+
 	suffix := make([]byte, 3)
 	_, _ = rand.Read(suffix)
 

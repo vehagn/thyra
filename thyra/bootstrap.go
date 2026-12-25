@@ -306,6 +306,11 @@ type bootstrapper struct {
 	// its volumes.
 	wipeDisk func(ctx context.Context, keys *secrets.Bundle, address, disk string) error
 	volumes  func(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error)
+	// buildISO builds a machine's boot ISO, medium finds the one disk of a running machine that
+	// holds one, and flash writes a new one there.
+	buildISO func(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error)
+	medium   func(ctx context.Context, keys *secrets.Bundle, m render.Machine, isoBytes int64) (medium, error)
+	flash    func(ctx context.Context, keys *secrets.Bundle, endpoint string, m render.Machine, iso string) error
 }
 
 // newBootstrapper is a run of cmd in a workspace.
@@ -317,6 +322,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
+		buildISO: buildISO, medium: bootMedium, flash: flashMachine,
 	}
 }
 

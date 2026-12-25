@@ -35,6 +35,7 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
@@ -50,6 +51,8 @@ import (
 // of the config it has, and it installs once, on the first disk that config picks.
 type bootedMachine struct {
 	uuid, token string
+	// iso is the name of the ISO on its boot medium, which has that token.
+	iso string
 	// dhcp is its address until a config gives it another.
 	address, dhcp string
 	disks         []hardware.Disk
@@ -89,6 +92,8 @@ type lab struct {
 	keys *secrets.Bundle
 	kube *fake.Clientset
 	etcd []string
+	// noMedium has us not find the machines' boot media.
+	noMedium bool
 	// broken is a rollout gate that fails.
 	broken string
 	// kubernetes is the version that every machine runs, if not cluster.yaml's.
@@ -210,7 +215,7 @@ func (l *lab) machine(name, uuid, address string) *bootedMachine {
 		l.t.Fatal(err)
 	}
 
-	return &bootedMachine{uuid: uuid, token: token, address: address, dhcp: address, disks: h5Disks(l.t)}
+	return &bootedMachine{uuid: uuid, token: token, iso: name, address: address, dhcp: address, disks: h5Disks(l.t)}
 }
 
 func (l *lab) git(args ...string) string {
@@ -782,11 +787,52 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	}
 	b.store, b.serve = l.store, func(*Server) (func(), error) { return func() {}, nil }
 	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
+	b.buildISO, b.medium, b.flash = l.buildISO, l.medium, l.flash
 	b.try = func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
 		return tryOn(ctx, labMachines{l, keys}, address, m, config, 40*time.Millisecond)
 	}
 
 	return b
+}
+
+// buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
+// unless that is still installed.
+func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, _ *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
+	token, err := w.NodeToken(name)
+	if err != nil {
+		return "", err
+	}
+
+	for _, m := range slices.Concat(l.machines, l.next) {
+		if m.iso == name && m.name == "" {
+			m.token = token
+		}
+	}
+
+	l.ask()
+
+	return path, workspace.WritePrivate(path, []byte(token))
+}
+
+func (l *lab) medium(context.Context, *secrets.Bundle, render.Machine, int64) (medium, error) {
+	if l.noMedium {
+		return medium{}, errors.New("no disk on the machine holds a boot ISO")
+	}
+
+	return medium{id: "mmcblk0", iso: true}, nil
+}
+
+// flash writes an ISO to the boot medium of a machine that runs.
+func (l *lab) flash(_ context.Context, keys *secrets.Bundle, _ string, m render.Machine, iso string) error {
+	on, err := l.at(keys, m.Address)
+	if err != nil {
+		return err
+	}
+
+	token, err := os.ReadFile(iso)
+	on.iso, on.token = m.Name, string(token)
+
+	return err
 }
 
 // run is thyra bootstrap from the questions on, a new run each time.

@@ -237,7 +237,7 @@ func (b *bootstrapper) returns(m render.Machine) error {
 	}
 
 	b.back[m.Name], b.roles[m.Name] = doc, m.Role
-	b.o.sharedISO = b.o.sharedISO || b.isoOf(doc) == sharedToken
+	b.o.sharedISO = b.o.sharedISO || b.hasSharedToken(doc)
 
 	return nil
 }

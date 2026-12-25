@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +24,10 @@ const nodeReplaceUsage = `usage: thyra node replace <name> [flags]
 Install a machine again, or put another one in its place under the same name. We first take the
 machine out, like thyra node remove does. Next, we wait for the one that boots from the ISO with
 that name, like thyra node add does.
+
+It gets a new token, so the old boot ISO no longer works. If you install the same machine again,
+we write the new ISO to its boot medium before we wipe it, or ask you to do it if we can't. With
+--shared-iso, it boots from the ISO that the machines share, and that keeps its token.
 
 The new machine takes over the role, the static address, and the classes, extensions, and
 patches from git. Patches that go by the hardware, e.g. a MAC address or a serial number, are
@@ -80,7 +86,6 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 
 	if previous != nil && b.waits(name) == nil {
 		b.roles = map[string]string{name: previous.Spec.Role}
-		b.o.sharedISO = b.o.sharedISO || b.isoOf(previous) == sharedToken
 		b.sayInherited(previous)
 	}
 
@@ -107,27 +112,113 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 		return nil
 	}
 
-	iso, write := b.isoOf(l.doc), "thyra node flash "+l.m.Name+" --in-place"
-	if iso == sharedToken {
-		write = "thyra node flash " + iso
+	if b.o.sharedISO {
+		current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), sharedToken, isoPath(b.w, sharedToken, b.inv.Spec.Talos.Version))
+		if err == nil && !current {
+			warnf("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
+			hintf("To write a new one first, while %s still runs, use %s", l.m.Name, code("thyra node flash "+sharedToken))
+		}
+
+		return err
 	}
 
-	current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), iso, isoPath(b.w, iso, b.inv.Spec.Talos.Version))
-	if err == nil && !current {
-		warnf("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
-		hintf("To write a new one first, while %s still runs, use %s", l.m.Name, code(write))
+	bundle, err := b.w.Bundle()
+	if err != nil {
+		return err
+	}
+
+	med, err := b.medium(ctx, bundle, l.m, 0)
+
+	switch {
+	case err == nil:
+		l.medium = &med
+	case b.o.yes:
+		return fmt.Errorf("%s gets a new token, so its boot medium needs a new ISO, and we can't write that from here: %w. Run it without --yes, and we wait until you've done it", l.m.Name, err)
+	}
+
+	return nil
+}
+
+// renew gives a machine that's replaced a new token, and with that a new boot ISO, since the old one
+// may be on a medium that somebody else has by now. A machine that comes back itself gets the ISO before it's
+// wiped, since it boots from it next.
+func (b *bootstrapper) renew(ctx context.Context, l *leaver) error {
+	name := l.m.Name
+
+	// An earlier run that got this far has done it, and its ISO may be on the medium already.
+	if !b.o.sharedISO && !fileExists(b.w.File(workspace.WaitingDir, name, previousFile)) {
+		if err := b.forgetToken(name); err != nil {
+			return err
+		}
+	}
+
+	if err := b.keepPrevious(l.doc); err != nil {
+		return err
+	}
+
+	if b.o.sharedISO || !b.o.reboot {
+		return nil
+	}
+
+	section("Boot medium")
+
+	iso, err := b.iso(ctx, name)
+	if err != nil {
+		return err
+	}
+
+	if l.medium != nil {
+		bundle, err := b.w.Bundle()
+		if err != nil {
+			return err
+		}
+
+		if err = b.flash(ctx, bundle, b.inv.Cluster.Endpoint, l.m, iso); err == nil || ctx.Err() != nil {
+			return err
+		}
+
+		if !b.p.interactive() {
+			return fmt.Errorf("couldn't write the new ISO to %s's boot medium, so it stays in the cluster: %w", name, err)
+		}
+
+		warnf("We couldn't write to its boot medium: %v", err)
+	}
+
+	box("Your turn", "In another terminal, write the new ISO to "+name+"'s boot medium by running", "  `thyra node flash "+name+"`",
+		"and put it back in the machine. If it can't come out, you can also write to it",
+		"from the inside by adding --in-place --disk <disk>.")
+	b.p.forgetTyped()
+
+	ok, err := b.p.yesNo("Does "+name+" have the new ISO in it?", false)
+	if err == nil && !ok {
+		err = fmt.Errorf("stopped, and %s is still in the cluster. Run %s again once it has the new ISO", name, b.again())
 	}
 
 	return err
 }
 
-// isoOf is the name of the ISO a machine booted from: its own, or the one that all have.
-func (b *bootstrapper) isoOf(m *v1alpha1.Machine) string {
-	if t, _ := b.w.ReadSecret(filepath.Join(workspace.NodesDir, sharedToken+".token")); t != "" && workspace.SHA256(t) == m.Spec.TokenSHA256 {
-		return sharedToken
+// forgetToken throws away a machine's token, and the boot ISOs that have it. The next ISO gets a
+// new one.
+func (b *bootstrapper) forgetToken(name string) error {
+	files, err := filepath.Glob(b.w.File(workspace.ISODir, name+"-v[0-9]*.iso*"))
+	if err != nil {
+		return err
 	}
 
-	return m.Metadata.Name
+	for _, f := range append(files, b.w.File(workspace.NodesDir, name+".token")) {
+		if err := os.Remove(f); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// hasSharedToken reports whether a machine booted from the ISO that all of them have.
+func (b *bootstrapper) hasSharedToken(m *v1alpha1.Machine) bool {
+	t, _ := b.w.ReadSecret(filepath.Join(workspace.NodesDir, sharedToken+".token"))
+
+	return t != "" && workspace.SHA256(t) == m.Spec.TokenSHA256
 }
 
 // keepPrevious keeps a Machine for the one that takes its place.

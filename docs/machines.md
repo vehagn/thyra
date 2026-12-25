@@ -91,8 +91,12 @@ waits for a machine to take its place. The new one gets the same name, role, and
 Note that a pod without e.g. a *Deployment* behind it isn't recreated on another machine. Thyra lists those
 before it asks if you want to go ahead.
 
-Thyra asks if it's the same machine that's coming back. If it is, it restarts by itself, and should start from
-the boot medium if you've left it in. Some machines insist on starting from the disk that was just wiped, and
+The machine that takes its place gets [a new token](enrolment.md#a-new-token), so the old boot ISO no longer
+works.
+
+Thyra asks if it's the same machine that's coming back. If it is, Thyra writes a new ISO to its boot medium
+before anything is wiped. If the medium isn't in the machine, you're asked to write the ISO yourself. The machine
+then restarts by itself, and should start from the boot medium. Some machines insist on starting from the disk that was just wiped, and
 then you have to pick the boot medium in the firmware's boot menu.
 
 If it's another machine, the old one is turned off, and you can boot the new one from an ISO with the same name.
@@ -113,6 +117,10 @@ thyra node remove node-3
 which moves its pods, takes it out of etcd if it's a control plane, wipes its system disk, and turns it off. The
 machine's file is then removed from git in a commit of its own. Data on the other disks is left as it is.
 
+The token of the machine is thrown away as well, so its boot ISO no longer works. If you add the machine again,
+you get a new ISO. An ISO that the machines share (`--shared-iso`) keeps its token, since the others might still
+need it.
+
 If the address of the machine is also the address of the cluster, you have to
 [move the endpoint](networks-and-disks.md#moving-the-endpoint) first.
 
@@ -125,7 +133,7 @@ removes it from etcd, before it's removed from Kubernetes and git.
 Note that the disk of the old machine still has the keys to the cluster. If you manage to bring it back to life,
 don't let it start from that disk, since it will try to join the cluster again.
 
-To wipe the disk, start the machine from its boot ISO and pick *Reset system disk* in the boot menu. If the
+To wipe the disk, start the machine from its boot ISO, even though the token in it is an old one, and pick *Reset system disk* in the boot menu. If the
 machine doesn't use UEFI, it's called *Reset Talos installation*.
 
 ## Resetting a machine

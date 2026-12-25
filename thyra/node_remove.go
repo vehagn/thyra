@@ -32,8 +32,8 @@ are left alone.
   · A machine that doesn't answer can't be drained or wiped. We take it out anyway if you say
     so, but make sure you don't start it from its old system disk again
   · Only the system disk is wiped, so data on its other disks is kept
-  · Its token and boot ISO are kept in .thyra/, in case you want to add it back with
-    thyra node add
+  · Its token no longer works, so neither does its boot ISO. If you add it back with
+    thyra node add, we build a new one
   · If it's interrupted, you can run it again to continue`
 
 func cmdNodeRemove(fs *flag.FlagSet) run {
@@ -67,6 +67,10 @@ type leaver struct {
 	rest   *render.Inventory
 	runner *rollout.Runner
 	policy *gates.Rollout
+	// replaced: another machine takes its place, or the machine itself. That has to boot a new
+	// ISO, on medium if we can write to it.
+	replaced bool
+	medium   *medium
 }
 
 func (b *bootstrapper) remove(ctx context.Context, name string) error {
@@ -80,10 +84,15 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 	case !listed && fileExists(waiting):
 		okf("%s hadn't joined the cluster yet, and we no longer wait for it", name)
 
-		return os.RemoveAll(waiting)
+		return errors.Join(os.RemoveAll(waiting), b.forgetToken(name))
 	default:
-		if _, err := b.takeOut(ctx, name, false); err != nil {
+		doc, err := b.takeOut(ctx, name, false)
+		if err != nil {
 			return err
+		}
+
+		if b.hasSharedToken(doc) {
+			hintf("%s booted from the ISO that the machines share. To give that a new token as well, run %s", name, code("thyra node iso "+sharedToken+" --new-token"))
 		}
 	}
 
@@ -93,7 +102,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 	}
 
 	okf("%s is out of the cluster", ui.style(styleBold, name))
-	hintf("Its token and boot ISO are still in .thyra/. To add it back, run %s", code("thyra node add "+name))
+	hintf("Its boot medium doesn't work any more. To add it back, run %s, which builds a new ISO", code("thyra node add "+name))
 
 	return nil
 }
@@ -109,7 +118,7 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 	}
 	defer done()
 
-	if replace {
+	if l.replaced = replace; replace {
 		if err := b.whoComes(ctx, l); err != nil {
 			return nil, err
 		}
@@ -120,7 +129,7 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 	}
 
 	if replace {
-		if err := b.keepPrevious(l.doc); err != nil {
+		if err := b.renew(ctx, l); err != nil {
 			return nil, err
 		}
 	}
@@ -234,6 +243,16 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 	infof("Its Kubernetes node and its file in git will be removed")
 
 	switch {
+	case !l.replaced || b.o.sharedISO:
+	case l.medium != nil:
+		infof("It gets a new token, so we first write a new ISO to its boot medium, %s (%s)", l.medium.id, l.medium.describe())
+	case b.o.reboot:
+		infof("It gets a new token, so its boot medium needs a new ISO. We build that first, and wait until you've written it")
+	default:
+		infof("The one that takes its place gets a new token, so it has to boot from a new ISO")
+	}
+
+	switch {
 	case b.o.yes && doubt == "":
 		return nil
 	case b.o.yes:
@@ -284,6 +303,12 @@ func (b *bootstrapper) leave(ctx context.Context, l *leaver) error {
 		return err == nil || apierrors.IsNotFound(err), err
 	}); err != nil {
 		return err
+	}
+
+	if !l.replaced {
+		if err := b.forgetToken(l.m.Name); err != nil {
+			return err
+		}
 	}
 
 	if err := os.Remove(machineFile(b.w.ClusterDir(), l.m.Name)); err != nil {

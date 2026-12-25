@@ -113,8 +113,9 @@ The boot medium isn't used once Talos is installed, so an old one is usually fin
 
 ### A new token
 
-A machine keeps its token, also when you remove it and add it again. If you've lost track of a boot medium, you
-can make it useless by running
+A machine gets a new token when you [replace it](machines.md#replacing-a-machine), or when you remove it and add
+it again. In between it keeps the one it has. If you've lost track of a boot medium, you can make it useless by
+running
 
 ```sh
 thyra node iso node-1 --new-token

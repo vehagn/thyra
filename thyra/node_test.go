@@ -362,6 +362,16 @@ func TestNodeRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Its boot ISO is of no use any more.
+	w := newTestWorkspace(t, l.dir, "main")
+	if fileExists(isoPath(w, "node-3", "v1.15.0")) || !fileExists(isoPath(w, "node-2", "v1.15.0")) {
+		t.Error("node-3's ISO should be gone, and node-2's should not")
+	}
+
+	if token, err := w.NodeToken("node-3"); err != nil || token == node3.token {
+		t.Errorf("node-3 still has its token: %v", err)
+	}
+
 	l.wantNodes(all[:2], all[:2])
 	l.wantInstalled()
 	l.wantPlan(map[string]string{"node-1": plan.ActionNone, "node-2": plan.ActionNone})
@@ -479,20 +489,59 @@ func TestNodeReplace(t *testing.T) {
 
 	check(testUUID, 4)
 
-	if is := l.machineDoc("node-2"); !reflect.DeepEqual(is, was) {
-		t.Errorf("its Machine was\n%+v\nand is\n%+v", was, is)
+	// It has a new token of its own, from the ISO that we wrote to its boot medium.
+	renewed := func(old string) {
+		t.Helper()
+
+		is := l.machineDoc("node-2")
+		if node2.token == old || node2.iso != "node-2" || is.TokenSHA256 != workspace.SHA256(node2.token) {
+			t.Errorf("it had token %s, and has %s from the ISO %s, with the hash %s in git", old, node2.token, node2.iso, is.TokenSHA256)
+		}
+
+		if is.TokenSHA256 = was.TokenSHA256; !reflect.DeepEqual(is, was) {
+			t.Errorf("its Machine was\n%+v\nand is\n%+v", was, is)
+		}
 	}
 
-	// Since then its boot medium got the ISO of its own name.
-	node2.token = l.machine("node-2", testUUID, "").token
+	renewed(shared.token)
 
-	if err := l.replace("node-2", itself, takeOut, commitTakeOut, noExtension, wipe, commitMachines); err != nil {
+	if token, err := newTestWorkspace(t, l.dir, "main").NodeToken(sharedToken); err != nil || token != shared.token {
+		t.Errorf("the token of the others is %q, %v", token, err)
+	}
+
+	// Where we can't write to its boot medium, you do that before it's wiped.
+	l.noMedium, node2.reset = true, nil
+	before := node2.token
+
+	err := l.node("replace", nil, func(ctx context.Context, b *bootstrapper) error {
+		b.p.yes, b.o.yes, b.o.reboot = true, true, true
+
+		return b.replace(ctx, "node-2")
+	})
+	if err == nil || !strings.Contains(err.Error(), "its boot medium needs a new ISO") {
+		t.Errorf("with --yes: %v", err)
+	}
+
+	if err := l.replace("node-2", itself, takeOut, "n"); err == nil || !strings.Contains(err.Error(), "node-2 is still in the cluster") {
+		t.Errorf("without a new ISO: %v", err)
+	}
+
+	if node2.reset != nil {
+		t.Errorf("it was reset with %+v", node2.reset)
+	}
+
+	// The one you've written by the next run still works.
+	w := newTestWorkspace(t, l.dir, "main")
+	if node2.token, err = w.NodeToken("node-2"); err != nil {
 		t.Fatal(err)
 	}
 
-	if is := l.machineDoc("node-2"); is.TokenSHA256 != workspace.SHA256(node2.token) {
-		t.Errorf("its Machine has the token hash %s", is.TokenSHA256)
+	if err := l.replace("node-2", itself, takeOut, "y", commitTakeOut, noExtension, wipe, commitMachines); err != nil {
+		t.Fatal(err)
 	}
+
+	check(testUUID, 4)
+	renewed(before)
 }
 
 // The list has what each machine runs, also when one doesn't answer, and a node that git
