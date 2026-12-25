@@ -552,6 +552,16 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 		}
 	}
 
+	if clusterBuilds(w) {
+		if err := buildsOverTLS(w, o.installer); err != nil {
+			return written, err
+		}
+
+		if err := askPushLogin(p, w, o.installer); err != nil {
+			return written, err
+		}
+	}
+
 	checkInstallerRepo(w, o.installer, hasRegistryLogin(w, host))
 
 	return written, nil

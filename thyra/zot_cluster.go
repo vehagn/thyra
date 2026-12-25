@@ -3,15 +3,11 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	flag "github.com/spf13/pflag"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -133,28 +129,5 @@ func applyZotSecret(w *workspace.Workspace, inv *render.Inventory) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: zot.Namespace}}
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: zot.SecretName, Namespace: zot.Namespace,
-			Labels: map[string]string{"app.kubernetes.io/managed-by": "thyra"}},
-		Data: data,
-	}
-
-	api := kube.CoreV1().Secrets(zot.Namespace)
-
-	if _, err := api.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-
-		if _, err := api.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("update: %w", err)
-		}
-	}
-
-	return nil
+	return applySecret(ctx, kube, zot.Namespace, zot.SecretName, data)
 }

@@ -1,0 +1,375 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/modules"
+	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/tuppr"
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+// buildingCluster is a repository whose cluster builds its installers, with Secure Boot.
+func buildingCluster(t *testing.T, args ...string) *workspace.Workspace {
+	t.Helper()
+
+	o, _, err := initOptions(append(append([]string{
+		"--yes", "--name", "home", "--secure-boot", "--thyra-url", "https://192.0.2.5:8443", "--flux-operator",
+		"--repo-url", "https://git.example.com/home.git", "--build-in-cluster", "--tuppr",
+	}, args...), t.TempDir())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w, err := workspace.Create(o.folder, v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+		Repository: v1alpha1.RepositorySpec{URL: o.repoURL, Branch: "main"}, Thyra: v1alpha1.ThyraSpec{URL: o.thyraURL},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	p := &prompter{yes: true}
+
+	c, err := askSettings(p, w, o, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := writeSettings(p, w, o, c); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := keys.SecureBootKeys(w.File(workspace.SecureBootDir), "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	return w
+}
+
+func readFile(t *testing.T, elem ...string) string {
+	t.Helper()
+
+	data, err := os.ReadFile(filepath.Join(elem...))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return string(data)
+}
+
+// The Secret has to be a .thyra/ that thyra talos installer can use, from files alone.
+func TestBuildInCluster(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+	if !clusterBuilds(w) || !tupprUpgradesTalos(w) || !installed(w).has(installer.Name) {
+		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
+	}
+
+	// The machines also use the logins that you have for all your clusters, so tuppr has to as well.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
+	for file, login := range map[string]string{w.File(workspace.RegistryPush): "robot", userRegistryAuth(): "reader"} {
+		if err := saveRegistryLogin(file, "registry.example.com", login, "hunter2"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// tuppr would only be in the way of a sync that upgrades too.
+	up := &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionUpgrade}}}
+	if err := canSync(t.Context(), w, &clusterLook{}, up); err == nil || !strings.Contains(err.Error(), "the cluster upgrades Talos by itself") {
+		t.Errorf("thyra sync upgrades Talos too: %v", err)
+	}
+
+	kube := fake.NewClientset()
+
+	// Twice, since you do it again when the keys have changed.
+	for range 2 {
+		if err := applyInstallerSecrets(t.Context(), kube, w, func(string, string) {}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	secret := func(namespace, name string) *corev1.Secret {
+		s, err := kube.CoreV1().Secrets(namespace).Get(t.Context(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return s
+	}
+
+	s := secret(installer.Namespace, installer.SecretName)
+	pod := t.TempDir()
+
+	for _, k := range installer.Keys {
+		data, ok := s.Data[k.Key]
+		if !ok {
+			t.Errorf("no %s, so the pod wouldn't start", k.Key)
+		}
+
+		if err := workspace.WritePrivate(filepath.Join(pod, workspace.DirName, k.Path), data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	in, err := workspace.Open(pod)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if in.Path() != w.Path() || in.Context.Spec.Repository.URL != "" || in.Context.Spec.Thyra.URL != "" {
+		t.Errorf("the settings in the pod: %+v", in.Context.Spec)
+	}
+
+	for _, f := range []string{"uki-signing-key.pem", "uki-signing-cert.pem", "pcr-signing-key.pem"} {
+		if want := readFile(t, w.File(workspace.SecureBootDir, f)); want == "" || readFile(t, in.File(workspace.SecureBootDir, f)) != want || string(s.Data[f]) != want {
+			t.Errorf("%s isn't the one in .thyra/", f)
+		}
+	}
+
+	// The folder is read-only there, so nothing may be written.
+	if err := os.Chmod(in.File(workspace.ImageSigningDir, keys.ImageSigningPub), 0o400); err != nil {
+		t.Fatal(err)
+	}
+
+	before, _ := os.Stat(in.File(workspace.ImageSigningDir, keys.ImageSigningPub))
+
+	key, made, err := keys.EnsureImageSigningKey(in.File(workspace.ImageSigningDir))
+	if err != nil || made {
+		t.Errorf("made another key to sign with: %t, %v", made, err)
+	}
+
+	if after, _ := os.Stat(in.File(workspace.ImageSigningDir, keys.ImageSigningPub)); !os.SameFile(before, after) || !before.ModTime().Equal(after.ModTime()) {
+		t.Error("it wrote the public key again")
+	}
+
+	if own, _, err := keys.EnsureImageSigningKey(w.File(workspace.ImageSigningDir)); err != nil || !own.Equal(key) {
+		t.Errorf("it signs with another key than we do: %v", err)
+	}
+
+	// The build can push, and tuppr can only read.
+	for _, x := range []struct {
+		data []byte
+		want string
+	}{
+		{s.Data[installer.DockerConfig], "cm9ib3Q6aHVudGVyMg=="},
+		{secret(tuppr.Namespace, tuppr.RegistrySecret).Data["config.json"], "cmVhZGVyOmh1bnRlcjI="},
+	} {
+		var cfg struct {
+			Auths map[string]struct{ Auth string }
+		}
+		if err := json.Unmarshal(x.data, &cfg); err != nil || len(cfg.Auths) != 1 || cfg.Auths["registry.example.com"].Auth != x.want {
+			t.Errorf("logins %s, %v", x.data, err)
+		}
+	}
+}
+
+// With the installer in zot, the build gets zot's own login, and tuppr leaves Talos alone: it can't
+// handle the port.
+func TestBuildInClusterWithZot(t *testing.T) {
+	w := buildingCluster(t, "--zot", "nas.example.com")
+	if !clusterBuilds(w) || tupprUpgradesTalos(w) || fileExists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
+		t.Error("tuppr upgrades Talos from a registry with a port")
+	}
+
+	data, err := buildSecret(w)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if string(data["zot-admin-password"]) != readFile(t, w.File(workspace.ZotDir, "admin-password")) || !strings.Contains(string(data["context.yaml"]), "nas.example.com:5443") {
+		t.Errorf("the build can't push to zot: %s", data["context.yaml"])
+	}
+
+	if fix := installerFix(w, "x"); !strings.Contains(fix, "The cluster builds it") {
+		t.Error(fix)
+	}
+}
+
+// kustomize needs every file by its name, so the list follows the machines.
+func TestListMachines(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+	list := func() string {
+		if _, err := listMachines(w); err != nil {
+			t.Fatal(err)
+		}
+
+		return readFile(t, w.Root, installer.Machines)
+	}
+
+	if got := list(); !strings.Contains(got, "files: []") {
+		t.Errorf("without machines:\n%s", got)
+	}
+
+	for _, n := range []string{"node-2", "node-1"} {
+		if err := os.WriteFile(w.ClusterDir(render.MachinesFolder, n+".yaml"), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := list()
+	for _, n := range []string{"node-1", "node-2"} {
+		file := "../../../machineconfig/machines/" + n + ".yaml"
+		if !strings.Contains(got, "- "+file+"\n") || !fileExists(filepath.Join(w.Root, filepath.Dir(installer.Machines), file)) {
+			t.Errorf("no %s:\n%s", file, got)
+		}
+	}
+
+	if strings.Contains(got, "README") {
+		t.Errorf("not only machines:\n%s", got)
+	}
+
+	// Not in a repository that has no use for it.
+	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
+	if file, err := listMachines(other); file != "" || err != nil || fileExists(filepath.Join(other.Root, installer.Machines)) {
+		t.Errorf("wrote %q, %v", file, err)
+	}
+}
+
+// It's only for those who have an installer of their own, and Flux to start the builds.
+func TestBuildInClusterNeeds(t *testing.T) {
+	for want, args := range map[string][]string{
+		"needs Flux":        {"--secure-boot"},
+		"the Image Factory": {"--distribution", "talos", "--flux-operator", "--repo-url", "https://git.example.com/home.git"},
+	} {
+		o, _, err := initOptions(append(append([]string{"--yes", "--build-in-cluster"}, args...), t.TempDir())...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w := &workspace.Workspace{Root: o.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+			Repository: v1alpha1.RepositorySpec{URL: o.repoURL, Branch: "main"},
+		})}
+		if _, err := askSettings(&prompter{yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}
+
+// The keys only leave .thyra/ after a yes, from someone who has heard what comes with it.
+func TestBuildInClusterAsks(t *testing.T) {
+	var asked strings.Builder
+
+	said := captureUI(t)
+	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--build-in-cluster=false")
+	t.Chdir(w.Root)
+
+	if clusterBuilds(w) || strings.Contains(said.String(), "get hold of the keys") {
+		t.Errorf("it isn't optional:\n%s", said.String())
+	}
+
+	if err := dispatch([]string{"talos", "cluster-builds"}); err == nil || !strings.Contains(err.Error(), "needs a yes from you") || clusterBuilds(w) {
+		t.Errorf("went on without a yes: %v", err)
+	}
+
+	if !strings.Contains(said.String(), "firmware of every machine") {
+		t.Errorf("doesn't say what may happen:\n%s", said.String())
+	}
+
+	for name, x := range map[string]struct {
+		secureBoot bool
+		answer     string
+		on         bool
+	}{"enter": {true, "\n", false}, "yes": {false, "y\n", true}} {
+		said.Reset()
+
+		o := &bootstrapOptions{}
+		m := installerModule()
+		c := &modules.Cluster{OwnInstaller: true, Values: scaffold.Values{FluxPath: "clusters/home", SecureBoot: x.secureBoot, Distribution: "talos"}}
+		p := &prompter{in: bufio.NewReader(strings.NewReader(x.answer)), out: &asked, tty: true}
+
+		on, err := m.Ask(moduleUI{p, o}, c, false)
+		if err != nil || on != x.on {
+			t.Errorf("%s: %t, %v", name, on, err)
+		}
+
+		if err := m.Setup(moduleUI{p, o}, c); err != nil {
+			t.Fatal(err)
+		}
+
+		if n := strings.Count(said.String(), "get hold of the keys"); n != 1 || strings.Contains(said.String(), "firmware") != x.secureBoot {
+			t.Errorf("%s: said it %d times:\n%s", name, n, said.String())
+		}
+	}
+}
+
+func TestImageVersion(t *testing.T) {
+	was := version
+	defer func() { version = was }()
+
+	for v, want := range map[string]string{
+		"dev": "main", "v0.2.0": "v0.2.0", "v0.2.0-rc.1": "v0.2.0-rc.1", "v0.2.0-5-g0123abc": "main", "dev-0123456789ab": "main",
+	} {
+		if version = v; imageVersion() != want {
+			t.Errorf("%s: %s, want %s", v, imageVersion(), want)
+		}
+	}
+}
+
+// The login that pushes is the cluster's only, so the machines never get it.
+func TestRegistryLoginPush(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+	t.Chdir(w.Root)
+
+	in, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stdin := os.Stdin
+	os.Stdin = in
+
+	defer func() { os.Stdin = stdin }()
+
+	if _, err := out.WriteString("hunter2\n"); err != nil {
+		t.Fatal(err)
+	}
+
+	out.Close()
+
+	if err := dispatch([]string{"talos", "registry-login", "--push", "--username", "robot", "--password-stdin", "registry.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if l, err := loginsIn(w.File(workspace.RegistryPush)); err != nil || l["registry.example.com"].Username != "robot" || l["registry.example.com"].Password != "hunter2" {
+		t.Errorf("logins %v, %v", l, err)
+	}
+
+	if fileExists(w.File(workspace.RegistryAuth)) {
+		t.Error("the machines got the login that pushes")
+	}
+
+	if err := dispatch([]string{"talos", "registry-login", "--push", "--user", "registry.example.com"}); err == nil {
+		t.Error("--push and --user go together")
+	}
+}
+
+// The build in the cluster can't tell that a registry goes without TLS, so it's turned down here.
+func TestBuildNeedsTLS(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.lan:5000/talos")
+	if err := buildsOverTLS(w, "registry.lan:5000/talos"); err != nil {
+		t.Fatal(err)
+	}
+
+	mirror := "apiVersion: v1alpha1\nkind: RegistryMirrorConfig\nname: registry.lan:5000\nendpoints: [{url: 'http://registry.lan:5000'}]\n"
+	if err := os.WriteFile(w.ClusterDir("common", "registry.yaml"), []byte(mirror), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := buildsOverTLS(w, "registry.lan:5000/talos"); err == nil || !strings.Contains(err.Error(), "doesn't use TLS") {
+		t.Errorf("err %v", err)
+	}
+}

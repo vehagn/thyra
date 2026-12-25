@@ -102,7 +102,10 @@ func MustGet(name string) Distribution {
 }
 
 // Imager is the imager of a version, which builds boot media and installers.
-func (d Distribution) Imager(version string) string { return d.Registry + "/imager:" + version }
+func (d Distribution) Imager(version string) string { return d.ImagerRepository() + ":" + version }
+
+// ImagerRepository is where the imagers of all its versions are.
+func (d Distribution) ImagerRepository() string { return d.Registry + "/imager" }
 
 // InstallerBase is the installer an installer of our own is built from.
 func (d Distribution) InstallerBase(version string) string {

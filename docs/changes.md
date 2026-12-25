@@ -146,6 +146,9 @@ build it again for the new version by running
 thyra talos installer
 ```
 
+You can also have the [cluster build it](images.md#building-in-the-cluster). In that case all you have to do is
+to commit and push the change, and the machines are upgraded for you.
+
 Next, we commit the change and run `thyra sync`
 
 ```
@@ -212,7 +215,8 @@ same time. It doesn't read them by default though, so you have to add a
 
 Thyra and tuppr stay out of each other's way. A sync waits for an ongoing upgrade to finish, and never changes
 which version of Kubernetes a machine is running. tuppr can upgrade Talos too, but the two of them might then
-disagree on the version. A sync therefore doesn't upgrade Talos if there's a *TalosUpgrade* in the cluster.
+disagree on the version. A sync therefore doesn't upgrade Talos if there's a *TalosUpgrade* in the cluster. You
+have one if tuppr upgrades to installers that the [cluster builds](images.md#building-in-the-cluster).
 
 Note that tuppr has full access to the Talos API, and so does everyone who can create a pod in the
 `system-upgrade` namespace. Make sure to not use that namespace for anything else.
@@ -274,7 +278,8 @@ If the image isn't in the registry, Thyra tells you before it touches anything. 
 that the machine has all the extensions it should, and stops if it doesn't.
 
 If you're about to upgrade Talos anyway, you can change the extensions in the same commit. The machines then only
-have to restart once.
+have to restart once. The exception is if tuppr upgrades Talos from installers that the
+[cluster builds](images.md#building-in-the-cluster), since it can't do both at the same time.
 
 ## Rendering
 

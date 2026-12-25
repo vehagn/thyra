@@ -215,3 +215,30 @@ func TestParts(t *testing.T) {
 		t.Errorf("a template with a mistake: %v", err)
 	}
 }
+
+// A template can leave its file out, and a running cluster only gets what the parts have.
+func TestWriteParts(t *testing.T) {
+	root := t.TempDir()
+	p := Part{Name: "x", Files: fstest.MapFS{
+		"infrastructure/always.yaml":     {Data: []byte("a: b\n")},
+		"infrastructure/never.yaml.tmpl": {Data: []byte("[[ if .SecureBoot ]]a: b[[ end ]]\n")},
+	}}
+
+	v := values()
+	v.FluxPath = "clusters/home"
+
+	written, err := WriteParts(root, v, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if want := []string{"infrastructure/x/always.yaml"}; !slices.Equal(written, want) {
+		t.Errorf("wrote %v, want %v", written, want)
+	}
+
+	v.SecureBoot = true
+
+	if written, err = WriteParts(root, v, p); err != nil || !slices.Equal(written, []string{"infrastructure/x/never.yaml"}) {
+		t.Errorf("wrote %v, %v", written, err)
+	}
+}

@@ -1,0 +1,6 @@
+# Anyone who can start a pod here can read the keys that the installers are signed with, so
+# nothing else should run in this namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: talos-installer

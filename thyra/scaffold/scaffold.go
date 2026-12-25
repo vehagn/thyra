@@ -3,7 +3,8 @@
 // modules add to it (package modules).
 //
 // Files ending in .tmpl are text/template with [[ ]] delimiters, so that Thyra's own
-// ${VARIABLES} and Go templates in the documents pass through.
+// ${VARIABLES} and Go templates in the documents pass through. One that comes out empty isn't
+// written.
 package scaffold
 
 import (
@@ -142,14 +143,7 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 
 	var written []string
 
-	write := func(file string, data []byte) error {
-		ok, err := writeNew(filepath.Join(root, filepath.FromSlash(file)), data)
-		if ok {
-			written = append(written, file)
-		}
-
-		return err
-	}
+	write := writer(root, &written)
 
 	core, err := fs.Sub(files, "files")
 	if err != nil {
@@ -170,6 +164,29 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 	if err != nil {
 		return written, err
 	}
+
+	more, err := writeParts(root, v, parts, core)
+
+	return append(written, more...), err
+}
+
+// WriteParts writes only what the parts have, for a cluster that's there already. It returns the
+// files it wrote, relative to root.
+func WriteParts(root string, v Values, parts ...Part) ([]string, error) {
+	core, err := fs.Sub(files, "files")
+	if err != nil {
+		return nil, err
+	}
+
+	v.BootstrapPath = BootstrapPath
+
+	return writeParts(root, v, parts, core)
+}
+
+func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, error) {
+	var written []string
+
+	write := writer(root, &written)
 
 	explained := false
 
@@ -201,6 +218,18 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 	}
 
 	return written, nil
+}
+
+// writer writes files that aren't there yet, and lists them in written.
+func writer(root string, written *[]string) func(file string, data []byte) error {
+	return func(file string, data []byte) error {
+		ok, err := writeNew(filepath.Join(root, filepath.FromSlash(file)), data)
+		if ok {
+			*written = append(*written, file)
+		}
+
+		return err
+	}
 }
 
 // Paths are the files that Write makes for a part, relative to the checkout root.
@@ -253,6 +282,10 @@ func walk(files fs.FS, folder string, v Values, data any, do func(rel string, da
 		content, err := fill(files, file, v, data)
 		if err != nil {
 			return err
+		}
+
+		if strings.HasSuffix(file, ".tmpl") && len(bytes.TrimSpace(content)) == 0 {
+			return nil
 		}
 
 		return do(strings.TrimSuffix(strings.TrimPrefix(file, folder+"/"), ".tmpl"), content)

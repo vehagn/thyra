@@ -42,6 +42,12 @@ const (
 	SecureBootInstaller = "secureboot-installer"
 )
 
+// SecureBootMount is where the imager looks for the Secure Boot keys.
+const SecureBootMount = "/secureboot"
+
+// SecureBootFiles are the keys that it reads there.
+var SecureBootFiles = []string{"uki-signing-key.pem", "uki-signing-cert.pem", "pcr-signing-key.pem"}
+
 // Engine is the container engine to run the imager with: CONTAINER_CLI, else podman,
 // else docker.
 func Engine() (string, error) {
@@ -97,6 +103,9 @@ func Ready(ctx context.Context) error {
 type Build struct {
 	// Engine runs the container; empty: Engine().
 	Engine string
+	// Binary is an imager to run as it is, inside its own container image, rather than in a
+	// container of its own. It reads the Secure Boot keys from SecureBootMount.
+	Binary string
 	// Distribution and TalosVersion pick the imager, e.g. ghcr.io/siderolabs/imager:<version>.
 	// An empty Distribution is Talos.
 	Distribution string
@@ -106,8 +115,7 @@ type Build struct {
 	Kind string
 	// Out is the folder the imager writes to; it is emptied first.
 	Out string
-	// SecureBootDir holds uki-signing-key.pem, uki-signing-cert.pem and
-	// pcr-signing-key.pem: the secureboot kinds need it.
+	// SecureBootDir holds SecureBootFiles: the secureboot kinds need it.
 	SecureBootDir string
 	// Args go to the imager after the kind and --arch.
 	Args []string
@@ -137,14 +145,6 @@ func (b *Build) SecureBoot() bool { return strings.HasPrefix(b.Kind, "secureboot
 
 // Run runs the imager and returns the path of what it made.
 func (b *Build) Run(ctx context.Context) (string, error) {
-	engine := b.Engine
-	if engine == "" {
-		var err error
-		if engine, err = Engine(); err != nil {
-			return "", err
-		}
-	}
-
 	out, err := filepath.Abs(b.Out)
 	if err != nil {
 		return "", err
@@ -158,35 +158,34 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	args := []string{"run", "--rm", "--privileged", "-v", out + ":/out"}
+	keys := ""
 
 	if b.SecureBoot() {
 		if b.SecureBootDir == "" {
 			return "", errors.New("we need the signing keys to build an image for Secure Boot. You can create them with thyra talos keys")
 		}
 
-		keys, err := filepath.Abs(b.SecureBootDir)
-		if err != nil {
+		if keys, err = filepath.Abs(b.SecureBootDir); err != nil {
 			return "", err
 		}
 
-		for _, f := range []string{"uki-signing-key.pem", "uki-signing-cert.pem", "pcr-signing-key.pem"} {
+		for _, f := range SecureBootFiles {
 			if _, err := os.Stat(filepath.Join(keys, f)); err != nil {
 				return "", fmt.Errorf("couldn't read the Secure Boot keys, which you can create with thyra talos keys: %w", err)
 			}
 		}
-
-		args = append(args, "-v", keys+":/secureboot:ro")
 	}
 
-	args = append(args, b.Image(), b.Kind, "--arch", b.Arch)
-	args = append(args, b.Args...)
+	command, err := b.command(out, keys)
+	if err != nil {
+		return "", err
+	}
 
-	cmd := exec.CommandContext(ctx, engine, args...)
+	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Stdout, cmd.Stderr = b.Output, b.Output
 
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("the Talos imager failed (%s %s, %w)", engine, b.Image(), err)
+		return "", fmt.Errorf("the Talos imager failed (%s %s, %w)", command[0], b.Image(), err)
 	}
 
 	file := filepath.Join(out, b.File())
@@ -195,6 +194,36 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 	}
 
 	return file, nil
+}
+
+// command is what runs the imager: a container, or Binary. out and keys are the folders that it
+// writes to and reads the Secure Boot keys from. Without Secure Boot, keys is empty.
+func (b *Build) command(out, keys string) ([]string, error) {
+	args := append([]string{b.Kind, "--arch", b.Arch}, b.Args...)
+
+	if b.Binary != "" {
+		// Its image says which version it builds, whatever we tag the result with.
+		if v := os.Getenv("VERSION"); v != "" && v != b.TalosVersion {
+			return nil, fmt.Errorf("this is the imager for Talos %s, and we need the one for %s (%s)", v, b.TalosVersion, b.Image())
+		}
+
+		return append([]string{b.Binary}, append(args, "--output", out)...), nil
+	}
+
+	engine := b.Engine
+	if engine == "" {
+		var err error
+		if engine, err = Engine(); err != nil {
+			return nil, err
+		}
+	}
+
+	run := []string{engine, "run", "--rm", "--privileged", "-v", out + ":/out"}
+	if keys != "" {
+		run = append(run, "-v", keys+":"+SecureBootMount+":ro")
+	}
+
+	return append(append(run, b.Image()), args...), nil
 }
 
 // SchematicArgs are the imager arguments that stand for a schematic: every official

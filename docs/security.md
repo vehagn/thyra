@@ -18,6 +18,40 @@ somewhere safe.
 Thyra only runs when you run it. It reads the keys when a command needs them, and nothing is left running in the
 background with access to your cluster.
 
+### Keys in the cluster
+
+If you let the [cluster build its own installers](images.md#building-in-the-cluster), it needs the keys that the
+installers are signed with. Thyra then copies these to a *Secret* in the `talos-installer` namespace, straight
+from `.thyra/` and without going through git.
+
+- The [Secure Boot](secure-boot.md) keys.
+- The key for [signing](images.md#signatures) the container images.
+- A login that can push to the registry.
+
+This is turned off by default, and Thyra tells you what you're getting into before it copies anything. These are
+the dangers in a bit more detail.
+
+First, more people can get hold of the keys. This goes for everyone who can read *Secrets* or create pods in
+that namespace, and for everyone who can push to the branch that Flux syncs, since Flux applies whatever is
+there. Make sure to protect the branch, and to not run anything else in the namespace.
+
+Next, the keys are worth more than the cluster itself. Someone who has taken over the cluster can already do as
+they please with it. With the Secure Boot keys they can also sign another operating system, which your machines
+start as if it was yours. If they get their hands on one of the machines as well, they can use it to unlock
+[disks](secure-boot.md#encrypting-the-disks) that are encrypted with the TPM.
+
+The keys also still work after you've thrown the intruder out. Installing the cluster again doesn't help. You'd
+have to create new keys, and replace the old ones in the firmware of every machine.
+
+Lastly, nobody asks you before an upgrade. If tuppr upgrades Talos, a new version is installed on the machines
+once it's pushed, one at a time. With `thyra sync` you get to see the changes first.
+
+If any of this bothers you, keep building the installers on your own computer. It's one more command for each
+upgrade, and the keys never leave `.thyra/`.
+
+Note that *Secrets* are stored in etcd, so the keys are also in its snapshots. The keys to the cluster itself,
+in `cluster-secrets.yaml`, are never copied.
+
 ## Boot media
 
 The boot ISO of a machine contains a token, which is what the machine uses to

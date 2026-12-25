@@ -158,18 +158,33 @@ func saveRegistryLogin(file, host, user, password string) error {
 	return workspace.WritePrivate(file, data)
 }
 
+// login is one that we ask for: who uses it, what we call it, and the scope it needs on ghcr.io.
+type login struct{ who, about, scope string }
+
 // askRegistryLogin asks for a read-only login for host and keeps it.
 func askRegistryLogin(p *prompter, file, host string) error {
+	return askLogin(p, file, host, pullLogin(host))
+}
+
+func pullLogin(host string) login {
+	return login{who: "the machines", about: "the machines' login for " + host, scope: "read:packages"}
+}
+
+func pushLogin(host string) login {
+	return login{who: "the cluster", about: "the cluster's login for pushing to " + host, scope: "write:packages"}
+}
+
+func askLogin(p *prompter, file, host string, l login) error {
 	if host == "ghcr.io" {
-		hintf("For ghcr.io, use your GitHub user name, and a classic token with only read:packages")
+		hintf("For ghcr.io, use your GitHub user name, and a classic token with only %s", l.scope)
 	}
 
-	user, err := p.ask("Which user name should the machines use for "+host+"?", "")
+	user, err := p.ask("Which user name should "+l.who+" use for "+host+"?", "")
 	if err != nil {
 		return err
 	}
 
-	token, err := p.secret("Which password? (Or a read-only token)")
+	token, err := p.secret("Which password? (Or a token)")
 	if err != nil {
 		return err
 	}
@@ -186,7 +201,7 @@ func askRegistryLogin(p *prompter, file, host string) error {
 		return err
 	}
 
-	item(file, "the machines' login for "+host+". Git ignores it")
+	item(file, l.about+". Git ignores it")
 
 	return nil
 }
@@ -196,6 +211,7 @@ func askRegistryLogin(p *prompter, file, host string) error {
 func cmdRegistryLogin(fs *flag.FlagSet) run {
 	username := fs.String("username", "", "user name (asked when not given)")
 	passwordStdin := fs.Bool("password-stdin", false, "read the password or token from standard input")
+	push := fs.Bool("push", false, "save it for the cluster to push installers with, instead of for the machines (see thyra talos cluster-builds)")
 	user := fs.Bool("user", false, "save it in ~/.config/thyra for all your clusters, instead of in .thyra/ for this one")
 
 	return func(_ context.Context, pos []string) error {
@@ -203,7 +219,12 @@ func cmdRegistryLogin(fs *flag.FlagSet) run {
 			return missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra talos registry-login <host> [--username <name>] [--password-stdin]")
 		}
 
-		file := userRegistryAuth()
+		if *push && *user {
+			return errors.New("--push is for one cluster, so it doesn't go with --user")
+		}
+
+		host := registryHost(pos[0])
+		file, l := userRegistryAuth(), pullLogin(host)
 
 		if !*user {
 			w, err := workspace.Find(".")
@@ -212,12 +233,14 @@ func cmdRegistryLogin(fs *flag.FlagSet) run {
 			}
 
 			file = w.File(workspace.RegistryAuth)
+
+			if *push {
+				file, l = w.File(workspace.RegistryPush), pushLogin(host)
+			}
 		}
 
-		host := registryHost(pos[0])
-
 		if *username == "" || !*passwordStdin {
-			return askRegistryLogin(newPrompter(false), file, host)
+			return askLogin(newPrompter(false), file, host, l)
 		}
 
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
@@ -231,7 +254,7 @@ func cmdRegistryLogin(fs *flag.FlagSet) run {
 			return err
 		}
 
-		item(file, "the machines' login for "+host+". It's saved with the secrets bundle, and isn't in git")
+		item(file, l.about+". It's saved with the secrets bundle, and isn't in git")
 
 		return nil
 	}
