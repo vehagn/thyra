@@ -19,8 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {name: "tuppr's main, with a port", repo: home-operations/tuppr, branch: main, port: ":443", refused: true}
-          - {name: "the fix, with a port", repo: vehagn/tuppr, branch: fix/installer-registry-port, port: ":443"}
+          - {name: "the fix, with a port", repo: vehagn/tuppr, branch: claude/installer-registry-port, port: ":443"}
+          - {name: "the fix, without a port", repo: vehagn/tuppr, branch: claude/installer-registry-port}
     steps:
       - name: Check out ${{ matrix.repo }}, ${{ matrix.branch }}
         run: |

@@ -4,7 +4,7 @@ name: tuppr
 on:
   push:
     branches: [claude/project-thread-orvi5i]
-    paths: [hack/lab/**, thyra/**]
+    paths: [.github/workflows/tuppr.yaml, hack/lab/**, thyra/**]
 
 permissions:
   contents: read
@@ -24,7 +24,7 @@ env:
   CRANE_VERSION: v0.22.1
   CRANE_SHA256: 0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0
   TUPPR_REPO: https://github.com/vehagn/tuppr
-  TUPPR_BRANCH: fix/installer-registry-port
+  TUPPR_BRANCH: claude/installer-registry-port
 
 jobs:
   walkthrough:
