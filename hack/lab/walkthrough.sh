@@ -839,7 +839,20 @@ lab_sudo cp "$firmware.new" "$firmware"
 last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S 'del(.tokenSha256)'; }
 last_token() { yq '.spec.tokenSha256' "$machines/$last.yaml"; }
 before=$(last_spec) token=$(last_token) flashed=$(cat "$repo/.thyra/nodes/$last.token")
+# A VM's firmware doesn't find the mmc disk every time it starts, and then has nothing to boot.
+lost() { lab_sudo grep -ac "No bootable option or device was found" "$vms/$(vm_name "$at").log" || true; }
+restarts=0 seen=$(lost)
 start replace node replace "$last" --reboot --yes --timeout 40m
+until_it replace "== Boot 1 machine"
+until grep -q "Found $last at" "$WALK_DIR/replace.log" || is_over replace || [ "$restarts" = 3 ]; do
+  sleep 5
+  [ "$(lost)" -gt "$seen" ] || continue
+  restarts=$((restarts + 1)) seen=$(lost)
+  note "the firmware of $last's VM didn't find its mmc disk, so we turn it off and on again"
+  vm "$at" poweroff
+  sleep 5
+  vm "$at" poweron
+done
 until_it replace "$last has its config"
 blank_mmc "$at"
 finish replace
