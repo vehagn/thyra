@@ -224,6 +224,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 
 		infof("We'll drain it and wipe its system disk, before it %s", map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
 		infof("Data on its other disks is kept")
+		warnBare(ctx, l.runner, name)
 	}
 
 	if n := len(l.rest.ControlPlaneAddresses()); isControlPlane(l.m) {

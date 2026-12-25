@@ -88,6 +88,9 @@ thyra node replace node-2
 This moves the pods to other machines, takes the machine out of the cluster, and wipes its system disk. Next, it
 waits for a machine to take its place. The new one gets the same name, role, and settings.
 
+Note that a pod without e.g. a *Deployment* behind it isn't recreated on another machine. Thyra lists those
+before it asks if you want to go ahead.
+
 Thyra asks if it's the same machine that's coming back. If it is, it restarts by itself, and should start from
 the boot medium if you've left it in. Some machines insist on starting from the disk that was just wiped, and
 then you have to pick the boot medium in the firmware's boot menu.

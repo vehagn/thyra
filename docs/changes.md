@@ -108,6 +108,9 @@ The *RolloutPolicy* has a few other settings you might want to change
 | `readyFor` | `30s` | how long a machine has to be ready before moving on |
 | `rebootMode` | `default` | use `powercycle` if your hardware doesn't like to restart without going through the firmware |
 
+Pods without e.g. a *Deployment* behind them aren't recreated on another machine once they've been moved. If there
+are any, `thyra sync` lists them before it asks if you want to go ahead.
+
 ### Skipping a check
 
 Sometimes the cluster is unhealthy because of the very thing you're trying to fix. You can then leave out a gate

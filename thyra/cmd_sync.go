@@ -298,6 +298,17 @@ func checkTuppr(ctx context.Context, g rollout.Gates) error {
 	return nil
 }
 
+// warnBare warns about the pods that are gone for good once we've drained a machine.
+func warnBare(ctx context.Context, r *rollout.Runner, machine string) {
+	switch bare, err := r.Bare(ctx, machine); {
+	case err != nil:
+		warnf("We couldn't check if there are pods on %s that nothing recreates: %v", machine, err)
+	case len(bare) > 0:
+		warnf("Nothing recreates %s on %s, so %s gone once we've drained it: %s",
+			plural(len(bare), "this pod", "these pods"), machine, plural(len(bare), "it's", "they're"), strings.Join(bare, ", "))
+	}
+}
+
 // syncQuestion shows what a sync does, and asks.
 type syncQuestion struct {
 	p         *prompter
@@ -309,7 +320,7 @@ type syncQuestion struct {
 	wait *spinner
 }
 
-func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Plan) error {
+func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.Plan) error {
 	q.wait.end()
 	section("Sync %s with %s %s", l.res.Inventory.Cluster.Name, shortHash(part.Hash), ui.style(styleDim, part.Subject))
 	indented(func(w io.Writer) { writeChanges(w, ui, part.Machines) })
@@ -324,6 +335,14 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 
 	if slices.ContainsFunc(part.Machines, plan.Machine.Installs) {
 		infof("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
+	}
+
+	if d := l.res.Rollout.Drain; d == nil || *d {
+		for _, m := range part.Machines {
+			if m.Installs() {
+				warnBare(ctx, l.runner, m.Name)
+			}
+		}
 	}
 
 	switch {

@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -299,6 +300,23 @@ func TestDrainComesBack(t *testing.T) {
 	r := &Runner{Kube: kube, Interval: time.Millisecond}
 	if ours, err := r.Drain(t.Context(), "node-1", time.Second); err != nil || !ours || evicted != 1 {
 		t.Fatalf("%v, ours %v, evicted %d times", err, ours, evicted)
+	}
+}
+
+// Only a pod that nothing recreates is gone for good after a drain.
+func TestBare(t *testing.T) {
+	owned, bare, daemon, done, elsewhere := pod("owned", "node-1", "ReplicaSet"), pod("bare", "node-1", ""), pod("daemon", "node-1", "DaemonSet"),
+		pod("done", "node-1", ""), pod("elsewhere", "node-2", "")
+	owned.OwnerReferences[0].Controller = ptr.To(true)
+	done.Status.Phase = corev1.PodSucceeded
+
+	for _, p := range []*corev1.Pod{bare, done, elsewhere} {
+		p.OwnerReferences = nil
+	}
+
+	r := &Runner{Kube: fake.NewClientset(owned, bare, daemon, done, elsewhere)}
+	if got, err := r.Bare(t.Context(), "node-1"); err != nil || !slices.Equal(got, []string{"default/bare"}) {
+		t.Errorf("bare pods %q, %v", got, err)
 	}
 }
 
