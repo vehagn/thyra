@@ -703,7 +703,7 @@ nodes=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select
 
 # Multus as it comes, at its latest release, though with more memory than the 50 MB that its
 # daemon would be stopped at.
-curl -fsSL "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$MULTUS_VERSION/deployments/multus-daemonset-thick.yml" \
+curl -fsSL --retry 5 "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$MULTUS_VERSION/deployments/multus-daemonset-thick.yml" \
   | TAG=$MULTUS_VERSION-thick yq '(select(.kind == "DaemonSet") | .spec.template.spec) |=
       ((.containers[0], .initContainers[0]).image |= sub("snapshot-thick$", strenv(TAG)) | .containers[0].resources.limits.memory = "300Mi")' \
   | kubectl apply -f -
