@@ -68,13 +68,13 @@ func installerModule() *modules.Module {
 
 // clusterBuilds reports whether the cluster builds its installers.
 func clusterBuilds(w *workspace.Workspace) bool {
-	return fileExists(filepath.Join(w.Root, installer.Job))
+	return fileExists(filepath.Join(w.Root, installer.Job(flux.SyncPath(w))))
 }
 
 // tupprUpgradesTalos reports whether tuppr upgrades Talos to the version in git, once the cluster has
 // built its installers.
 func tupprUpgradesTalos(w *workspace.Workspace) bool {
-	return clusterBuilds(w) && fileExists(filepath.Join(w.Root, tuppr.TalosFile))
+	return clusterBuilds(w) && fileExists(filepath.Join(w.Root, tuppr.TalosFile(flux.SyncPath(w))))
 }
 
 // listMachines tells the build in the cluster which files the machines are in, since kustomize has to
@@ -90,7 +90,8 @@ func listMachines(w *workspace.Workspace) (string, error) {
 		return "", err
 	}
 
-	up := strings.Repeat("../", strings.Count(installer.Machines, "/"))
+	machines := installer.Machines(flux.SyncPath(w))
+	up := strings.Repeat("../", strings.Count(machines, "/"))
 	list := []string{}
 
 	for _, f := range files {
@@ -113,17 +114,17 @@ func listMachines(w *workspace.Workspace) (string, error) {
 
 	data := append([]byte("# The machines, some of which may have extensions of their own. Thyra writes this list each time it\n"+
 		"# commits a machine. If you add or remove one by hand, change it here too.\n"), body...)
-	file := filepath.Join(w.Root, installer.Machines)
+	file := filepath.Join(w.Root, machines)
 
 	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {
-		return installer.Machines, nil
+		return machines, nil
 	}
 
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return "", err
 	}
 
-	return installer.Machines, os.WriteFile(file, data, 0o644)
+	return machines, os.WriteFile(file, data, 0o644)
 }
 
 // applyInstallerSecrets gives the cluster what it needs to build the installers: the keys, and a login
@@ -333,9 +334,9 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		synced := flux.SyncPath(w.Root)
+		synced := flux.SyncPath(w)
 		if synced == "" {
-			return fmt.Errorf("this needs Flux, which starts the builds, and there's no %s/20-flux.yaml here", scaffold.BootstrapPath)
+			return fmt.Errorf("this needs Flux, which starts the builds, and there's no %s/20-flux.yaml here", scaffold.BootstrapPath(w.Path()))
 		}
 
 		section("Installer builds in the cluster")
@@ -410,7 +411,7 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 		}
 
 		if len(written) > 0 {
-			box("Next", "Commit and push "+scaffold.InfrastructurePath(installer.Name)+"/ and "+synced+"/.",
+			box("Next", "Commit and push "+scaffold.InfrastructurePath(synced, installer.Name)+"/ and "+synced+"/.",
 				"Flux then starts the first build, which has nothing to do if the installer is already there.")
 		}
 

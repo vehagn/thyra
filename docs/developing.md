@@ -104,9 +104,9 @@ The first folder in `files/` decides where a file ends up
 | Folder | Goes to |
 |---|---|
 | `machineconfig/` | the cluster's folder, as Talos documents for `common/`, `controlplane/` or `worker/` |
-| `bootstrap/` | `bootstrap/`, which `thyra bootstrap` applies once, in alphabetical order |
+| `bootstrap/` | `bootstrap/` next to the cluster's folder, which `thyra bootstrap` applies once, in alphabetical order |
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
-| `infrastructure/` | `infrastructure/<module>/`, for a Kustomization in `flux/` to apply |
+| `infrastructure/` | `infrastructure/<module>/` next to `clusters/`, for a Kustomization in `flux/` to apply |
 
 Files ending in `.tmpl` are [templates](https://pkg.go.dev/text/template), though with `[[ ]]` instead of the
 usual curly braces, since Helm and friends already use those. You can use the settings of the cluster, e.g.

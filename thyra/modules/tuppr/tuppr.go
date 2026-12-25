@@ -83,8 +83,10 @@ func New(talosctl string) *modules.Module {
 	}
 }
 
-// TalosFile is the TalosUpgrade, if tuppr upgrades Talos.
-var TalosFile = scaffold.InfrastructurePath("tuppr") + "/talos/talos-upgrade.yaml"
+// TalosFile is the TalosUpgrade, if tuppr upgrades Talos, by the folder that Flux syncs.
+func TalosFile(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/talos/talos-upgrade.yaml"
+}
 
 // upgradesTalos says if tuppr can upgrade Talos by itself: the cluster has to build the installer.
 // tuppr 0.5.16 also takes a port in the registry's address for the start of the tag. It waits for an

@@ -4,7 +4,7 @@ kind: Kustomization
 resources:
   - talos-upgrade.yaml
   # Only for the version below. local-config leaves it out of what Flux applies.
-  - ../../../[[ .TalosPath ]]/cluster.yaml
+  - [[ rel (print .InfrastructurePath "/tuppr/talos") .TalosPath ]]/cluster.yaml
 patches:
   - target:
       group: thyroros.dev

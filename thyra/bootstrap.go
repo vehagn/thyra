@@ -614,7 +614,8 @@ func (b *bootstrapper) accessFiles() error {
 // applyBootstrap applies the repository's bootstrap folder once, as soon as
 // Kubernetes answers.
 func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error {
-	dir := filepath.Join(b.w.Root, scaffold.BootstrapPath)
+	folder := scaffold.BootstrapPath(b.w.Path())
+	dir := filepath.Join(b.w.Root, folder)
 	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
@@ -631,7 +632,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 	a.ready = run.ready
 
-	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", scaffold.BootstrapPath)
+	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", folder)
 
 	return a.applyFolder(ctx, dir)
 }

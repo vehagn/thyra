@@ -30,12 +30,13 @@ const (
 	SecretName = "thyra"
 )
 
-// Job and Machines are the files that Flux applies: the build, and the list of machines, which
-// Thyra keeps up to date.
-var (
-	Job      = scaffold.InfrastructurePath(Name) + "/job.yaml"
-	Machines = scaffold.InfrastructurePath(Name) + "/machines/kustomization.yaml"
-)
+// Job is the build that Flux applies, by the folder that Flux syncs.
+func Job(fluxPath string) string { return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml" }
+
+// Machines is the list of machines for the build, which Thyra keeps up to date.
+func Machines(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
+}
 
 // Image is Thyra's own container image.
 const Image = "ghcr.io/vehagn/thyra/thyra"
