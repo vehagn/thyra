@@ -359,13 +359,14 @@ note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ]
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
 mkdir -p "$WALK_DIR/talosctl"
+cd_iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso" # an upgrade changes the version later on
 # --with-iommu comes with a second NIC, net1, and --with-lldp has a switch announce itself on net0.
 # The main disk has some 1.5 GB more than Talos needs, for a volume.
 (cd "$WALK_DIR/talosctl" && lab_sudo talosctl cluster create dev --name "$WALK_NAME" --state "$WALK_STATE" \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
-  --iso-path "$repo/.thyra/iso/shared-$WALK_VERSION.iso" --skip-injecting-config --wait=false "${tpm[@]}" \
+  --iso-path "$cd_iso" --skip-injecting-config --wait=false "${tpm[@]}" \
   --with-iommu --with-lldp \
   --disk-driver virtio --disk 13312 \
   --extra-disks 2 --extra-disks-on-controlplanes --extra-disks-size 2048 --extra-disks-drivers mmc,scsi)
@@ -829,7 +830,6 @@ mmc=$(mmc_of "$at")
 # blank_mmc <address>: once a machine is installed, a VM's firmware would start an ISO there rather
 # than its disk.
 blank_mmc() { lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$1")-1.disk" bs=1M count=512 conv=notrunc status=none; }
-cd_iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso"
 mv "$cd_iso" "$WALK_DIR/shared.iso"
 truncate -s 1M "$cd_iso"
 # Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
