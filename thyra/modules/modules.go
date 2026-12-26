@@ -175,7 +175,7 @@ func (m *Module) BootstrapFile() string {
 		return ""
 	}
 
-	only, err := fs.Sub(m.Files, scaffold.BootstrapPath)
+	only, err := fs.Sub(m.Files, "bootstrap")
 	if err != nil {
 		return ""
 	}

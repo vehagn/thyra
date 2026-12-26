@@ -427,7 +427,8 @@ served "$first"
 said() { grep -q "$2" "$WALK_DIR/$1.log" || die "$1.log doesn't say '$2'"; }
 said bootstrap "Install on which disk?"
 said bootstrap "at switch.example.com (Ethernet test port)"
-said bootstrap "node-1 has one (i6300ESB timer)" # the watchdog that talosctl gives its VMs
+# talosctl gives its VMs an i6300ESB, and the chipset has an iTCO. The first one that Linux finds is watchdog0.
+said bootstrap 'node-1 has one (\(i6300ESB timer\|iTCO_wdt\))'
 if [ "$WALK_CABLE" = net0 ]; then said bootstrap "node-1 answers again. It reaches Thyra through"; else said bootstrap "has lost its cable"; fi
 [ "$WALK_ADDRESSES" != static ] || said bootstrap "node-1 didn't answer at 10.6.0.2 with its new network, so it went back to the old one"
 if [ "$WALK_ADVANCED" = start ]; then

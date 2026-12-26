@@ -73,7 +73,7 @@ func bootstrapFlags(fs *flag.FlagSet, o *bootstrapOptions, full bool) {
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra uses (default: the checked-out one, or main)")
 	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what's checked out")
-	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents")
+	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents. bootstrap/ goes next to it")
 	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")

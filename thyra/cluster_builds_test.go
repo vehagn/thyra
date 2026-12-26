@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,7 +38,7 @@ func buildingCluster(t *testing.T, args ...string) *workspace.Workspace {
 	}
 
 	w, err := workspace.Create(o.folder, v1alpha1.NewContext("local", v1alpha1.ContextSpec{
-		Repository: v1alpha1.RepositorySpec{URL: o.repoURL, Branch: "main"}, Thyra: v1alpha1.ThyraSpec{URL: o.thyraURL},
+		Repository: v1alpha1.RepositorySpec{URL: o.repoURL, Branch: "main", Path: o.path}, Thyra: v1alpha1.ThyraSpec{URL: o.thyraURL},
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -207,7 +209,7 @@ func TestListMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return readFile(t, w.Root, installer.Machines)
+		return readFile(t, w.Root, installer.Machines("clusters/home"))
 	}
 
 	if got := list(); !strings.Contains(got, "files: []") {
@@ -223,7 +225,7 @@ func TestListMachines(t *testing.T) {
 	got := list()
 	for _, n := range []string{"node-1", "node-2"} {
 		file := "../../../machineconfig/machines/" + n + ".yaml"
-		if !strings.Contains(got, "- "+file+"\n") || !fileExists(filepath.Join(w.Root, filepath.Dir(installer.Machines), file)) {
+		if !strings.Contains(got, "- "+file+"\n") || !fileExists(filepath.Join(w.Root, filepath.Dir(installer.Machines("clusters/home")), file)) {
 			t.Errorf("no %s:\n%s", file, got)
 		}
 	}
@@ -234,7 +236,7 @@ func TestListMachines(t *testing.T) {
 
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := listMachines(other); file != "" || err != nil || fileExists(filepath.Join(other.Root, installer.Machines)) {
+	if file, err := listMachines(other); file != "" || err != nil || fileExists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -371,5 +373,59 @@ func TestBuildNeedsTLS(t *testing.T) {
 
 	if err := buildsOverTLS(w, "registry.lan:5000/talos"); err == nil || !strings.Contains(err.Error(), "doesn't use TLS") {
 		t.Errorf("err %v", err)
+	}
+}
+
+// With a folder for each tool, bootstrap/ and infrastructure/ go along, and everything that points at
+// a file still finds it. What Flux syncs may be a list of yours already.
+func TestFolderPerTool(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--path", "thyra/machineconfig", "--flux-path", "flux/clusters/home")
+	if !clusterBuilds(w) || !tupprUpgradesTalos(w) || !installed(w).has("flux") {
+		t.Fatal("Thyra doesn't find its own files")
+	}
+
+	if err := os.WriteFile(w.ClusterDir(render.MachinesFolder, "node-1.yaml"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := listMachines(w); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, gone := range []string{"bootstrap", "infrastructure", "clusters", "machineconfig"} {
+		if fileExists(filepath.Join(w.Root, gone)) {
+			t.Errorf("%s/ is at the root", gone)
+		}
+	}
+
+	upwards, kustomization := regexp.MustCompile(`(?m)^\s+- (\.\./\S+)$`), regexp.MustCompile(`(?m)^  path: (\S+)$`)
+	seen := 0
+
+	for _, file := range there(t, w.Root) {
+		if !strings.HasPrefix(file, "flux/") {
+			continue
+		}
+
+		from := map[string]*regexp.Regexp{filepath.Dir(filepath.Join(w.Root, file)): upwards}
+		if strings.HasPrefix(file, "flux/clusters/home/t") {
+			from[w.Root] = kustomization
+		}
+
+		for dir, re := range from {
+			for _, m := range re.FindAllStringSubmatch(readFile(t, w.Root, file), -1) {
+				if seen++; !fileExists(filepath.Join(dir, m[1])) {
+					t.Errorf("%s points at %s, which isn't there", file, m[1])
+				}
+			}
+		}
+	}
+
+	if seen < 8 {
+		t.Errorf("only %d files are pointed at", seen)
+	}
+
+	own, applied := initDocuments(w)
+	if !slices.Equal(own, []string{"thyra/machineconfig", "thyra/bootstrap"}) || !slices.Contains(applied, "flux/infrastructure/tuppr/controller/tuppr.yaml") {
+		t.Errorf("starting over moves %v and %v", own, applied)
 	}
 }

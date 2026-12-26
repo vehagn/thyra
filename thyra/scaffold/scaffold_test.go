@@ -242,3 +242,56 @@ func TestWriteParts(t *testing.T) {
 		t.Errorf("wrote %v, %v", written, err)
 	}
 }
+
+func TestFolders(t *testing.T) {
+	for talos, want := range map[string]string{
+		"machineconfig": "bootstrap", ".": "bootstrap", "./machineconfig/": "bootstrap", "thyra/machineconfig": "thyra/bootstrap",
+	} {
+		if got := BootstrapPath(talos); got != want {
+			t.Errorf("BootstrapPath(%q) = %q, want %q", talos, got, want)
+		}
+	}
+
+	for flux, want := range map[string]string{
+		"": "infrastructure/x", "clusters/home": "infrastructure/x", "flux/clusters/home/": "flux/infrastructure/x", "kubernetes/home": "infrastructure/x",
+	} {
+		if got := InfrastructurePath(flux, "x"); got != want {
+			t.Errorf("InfrastructurePath(%q) = %q, want %q", flux, got, want)
+		}
+	}
+}
+
+// Flux only applies what a kustomization.yaml lists, so ours have to be in there too.
+func TestAddResources(t *testing.T) {
+	files := []string{"clusters/home/README.md", "clusters/home/flux-system/flux-instance.yaml", "clusters/home/tuppr.yaml", "infrastructure/tuppr/x.yaml"}
+
+	for name, x := range map[string]struct{ before, after string }{
+		"a list":        {"# Mine\nresources:\n  # The network\n  - cilium.yaml\n", "# Mine\nresources:\n  # The network\n  - cilium.yaml\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
+		"listed":        {"resources: [./tuppr.yaml, flux-system/]\n", "resources: [./tuppr.yaml, flux-system/]\n"},
+		"an empty list": {"kind: Kustomization\nresources: []\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
+		"no list":       {"kind: Kustomization\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
+	} {
+		root := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(root, "clusters/home"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if changed, err := AddResources(root, "clusters/home", files...); changed != "" || err != nil {
+			t.Errorf("without a kustomization.yaml: %q, %v", changed, err)
+		}
+
+		file := filepath.Join(root, "clusters/home/kustomization.yaml")
+		if err := os.WriteFile(file, []byte(x.before), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		changed, err := AddResources(root, "clusters/home", files...)
+		if err != nil || (changed != "") != (x.before != x.after) {
+			t.Errorf("%s: %q, %v", name, changed, err)
+		}
+
+		if data, _ := os.ReadFile(file); string(data) != x.after {
+			t.Errorf("%s:\n%s", name, data)
+		}
+	}
+}

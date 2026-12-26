@@ -64,6 +64,9 @@ type Values struct {
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
+	// InfrastructurePath is the folder that has one for each module that Flux applies from there.
+	// Write fills it in.
+	InfrastructurePath string
 	// FluxPath is the folder that Flux syncs, e.g. clusters/<name>. Empty without Flux.
 	FluxPath string
 	// NTPServers go in common/time.yaml; none is DefaultNTP.
@@ -92,21 +95,38 @@ type Part struct {
 // places says where the files of a Part go, by the folder they are in. Those for Flux are only
 // written if Flux syncs a folder.
 func (p Part) places(v Values) map[string]string {
-	to := map[string]string{"machineconfig": v.TalosPath, "bootstrap": BootstrapPath}
+	to := map[string]string{"machineconfig": v.TalosPath, "bootstrap": BootstrapPath(v.TalosPath)}
 
 	if v.FluxPath != "" {
-		to["flux"], to["infrastructure"] = v.FluxPath, InfrastructurePath(p.Name)
+		to["flux"], to["infrastructure"] = v.FluxPath, InfrastructurePath(v.FluxPath, p.Name)
 	}
 
 	return to
 }
 
-// InfrastructurePath is the folder that Flux applies a module from.
-func InfrastructurePath(module string) string { return "infrastructure/" + module }
+// InfrastructurePath is the folder that Flux applies a module from: infrastructure/ beside
+// clusters/, if the folder that Flux syncs is in one, and otherwise at the repository's root.
+func InfrastructurePath(fluxPath, module string) string {
+	root := "."
+	if clusters := path.Dir(path.Clean(fluxPath)); path.Base(clusters) == "clusters" {
+		root = path.Dir(clusters)
+	}
 
-// BootstrapPath is the folder, from the repository's root, of what thyra bootstrap
-// applies to a new cluster once Kubernetes answers.
-const BootstrapPath = "bootstrap"
+	return path.Join(root, "infrastructure", module)
+}
+
+// BootstrapPath is the folder, from the repository's root, of what thyra bootstrap applies to a new
+// cluster once Kubernetes answers. It's beside the one with cluster.yaml.
+func BootstrapPath(talosPath string) string {
+	return path.Join(path.Dir(path.Clean(filepath.ToSlash(talosPath))), "bootstrap")
+}
+
+// withPaths fills in the folders that follow from the others.
+func (v Values) withPaths() Values {
+	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath, "")
+
+	return v
+}
 
 // Write writes the scaffold into the checkout root: machineconfig/ under v.TalosPath, and what
 // the parts have. A file that exists is left as it is. It returns the files it wrote, relative
@@ -131,7 +151,7 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 
 	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
-	v.BootstrapPath = BootstrapPath
+	v = v.withPaths()
 
 	if len(v.NTPServers) == 0 {
 		v.NTPServers = []string{DefaultNTP}
@@ -178,9 +198,7 @@ func WriteParts(root string, v Values, parts ...Part) ([]string, error) {
 		return nil, err
 	}
 
-	v.BootstrapPath = BootstrapPath
-
-	return writeParts(root, v, parts, core)
+	return writeParts(root, v.withPaths(), parts, core)
 }
 
 func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, error) {
@@ -189,6 +207,8 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 	write := writer(root, &written)
 
 	explained := false
+
+	var synced []string
 
 	for _, p := range parts {
 		to := p.places(v)
@@ -209,15 +229,26 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 				}
 			}
 
+			before := len(written)
+
 			if err := walk(p.Files, folder, v, p.Data, func(rel string, data []byte) error {
 				return write(path.Join(dest, rel), data)
 			}); err != nil {
 				return written, fmt.Errorf("%s: %w", p.Name, err)
 			}
+
+			if folder == "flux" {
+				synced = append(synced, written[before:]...)
+			}
 		}
 	}
 
-	return written, nil
+	list, err := AddResources(root, v.FluxPath, synced...)
+	if list != "" {
+		written = append(written, list)
+	}
+
+	return written, err
 }
 
 // writer writes files that aren't there yet, and lists them in written.
@@ -346,6 +377,12 @@ func fill(files fs.FS, file string, v Values, module any) ([]byte, error) {
 			pad := strings.Repeat(" ", n)
 
 			return pad + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+pad)
+		},
+		// rel is the way to a folder in the repository from another one.
+		"rel": func(from, to string) (string, error) {
+			out, err := filepath.Rel(filepath.FromSlash(from), filepath.FromSlash(to))
+
+			return filepath.ToSlash(out), err
 		},
 		// include is another of the module's files, filled in the same way.
 		"include": func(other string) (string, error) {

@@ -1,6 +1,6 @@
 # The build takes everything from [[ .TalosPath ]]/, so there's nothing to change here when you
 # upgrade Talos. To see what comes out of this, run
-# kubectl kustomize --load-restrictor LoadRestrictionsNone infrastructure/talos-installer
+# kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/talos-installer
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: talos-installer
@@ -9,11 +9,11 @@ resources:
   - job.yaml
   - machines
   # Only for the version below. local-config leaves it out of what Flux applies.
-  - ../../[[ .TalosPath ]]/cluster.yaml
+  - [[ rel (print .InfrastructurePath "/talos-installer") .TalosPath ]]/cluster.yaml
 configMapGenerator:
   - name: cluster
     files:
-      - ../../[[ .TalosPath ]]/cluster.yaml
+      - [[ rel (print .InfrastructurePath "/talos-installer") .TalosPath ]]/cluster.yaml
 patches:
   - target:
       group: thyroros.dev

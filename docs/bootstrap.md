@@ -184,6 +184,14 @@ infrastructure/talos-installer/   optional: the Job that builds the installers i
 The files in `machineconfig/` are regular Talos documents, except for `cluster.yaml`, `rollout.yaml`, and the
 ones in `machines/`, which are Thyra's own.
 
+If you'd rather have the files for each tool in a folder of their own, you can move them with
+
+```sh
+thyra init --path thyra/machineconfig --flux-operator --flux-path flux/clusters/home
+```
+
+where `bootstrap/` always ends up next to `machineconfig/`, and `infrastructure/` next to `clusters/`.
+
 Thyra goes by the last commit on your computer, and doesn't need access to your git host. You can therefore wait
 with pushing the changes, though Flux won't see them until you do.
 
@@ -243,6 +251,9 @@ running is the same as what's in git.
 If you say yes to Flux, Thyra creates a *FluxInstance* in `clusters/<name>/flux-system/flux-instance.yaml`. This
 tells the Flux Operator to install Flux, and to sync everything in `clusters/<name>/`. Since the *FluxInstance*
 is in that folder too, you can change Flux itself with a commit.
+
+If you already have a `kustomization.yaml` in that folder, Flux only applies what it lists. Thyra therefore adds
+its own files to the list as well.
 
 The *FluxInstance* asks for version `2.x`, which means that new releases of Flux are installed automatically. If
 you'd rather decide when to upgrade, you can change this to a specific version.
@@ -325,7 +336,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--yes` | | use the defaults instead of asking |
 | `--clone <url>` | | clone a repository first |
 | `--branch <name>`, `--new-branch` | the current branch | use another branch, or create it |
-| `--path` | `machineconfig` | the folder for the configuration, e.g. `clusters/home/machineconfig` if you have several clusters |
+| `--path` | `machineconfig` | the folder for the configuration, e.g. `thyra/home/machineconfig` if you have several clusters. `bootstrap/` goes next to it |
 | `--name` | the name of the folder | the name of the cluster |
 | `--distribution` | `heimdallos` | [HeimdallOS](images.md#talos-linux-or-heimdallos), or `talos` for Talos Linux |
 | `--talos-version`, `--kubernetes-version` | the ones Thyra is made for | the versions to install |
@@ -342,7 +353,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--install-disk <selector>` | `disk.transport == "nvme"` | the disk to install on, as a Talos disk selector |
 | `--control-plane-workloads=false` | | keep regular pods off the control planes |
 | `--flux-operator` | | install [Flux](#flux) |
-| `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs |
+| `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs. `infrastructure/` goes next to `clusters/` |
 | `--build-in-cluster` | | let the cluster [build its own installers](images.md#building-in-the-cluster), which needs Flux |
 | `--tuppr` | on with Flux | let [tuppr](changes.md#kubernetes) upgrade Kubernetes |
 | `--key-type` | `ecdsa-p384` | the type of key for the [private CA](security.md#certificates), or `ecdsa-p256` |
