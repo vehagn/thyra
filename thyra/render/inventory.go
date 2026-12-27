@@ -63,6 +63,8 @@ type Machine struct {
 	Address string
 	// Extensions are the official extensions it runs on top of the Cluster's.
 	Extensions []string
+	// WaitForThyra is how long its boot medium waits for Thyra, if not as long as the Cluster says.
+	WaitForThyra *v1alpha1.Duration
 	// SchematicID is the ID of its schematic: the Cluster's with its Extensions.
 	SchematicID string
 }
@@ -159,7 +161,7 @@ func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (M
 	return Machine{
 		Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
 		MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
-		Extensions: m.Spec.Extensions, SchematicID: id,
+		Extensions: m.Spec.Extensions, WaitForThyra: m.Spec.WaitForThyra, SchematicID: id,
 	}, nil
 }
 

@@ -13,6 +13,9 @@ type Config struct {
 	Token string `json:"token"`
 	// RestartAfter is how many seconds a person gets to read why the machine restarts.
 	RestartAfter int `json:"restartAfter"`
+	// Wait is how many seconds Thyra has to answer, and 0 or less is until it does. Without it, the
+	// machine doesn't wait for a Thyra that isn't running.
+	Wait *int `json:"wait,omitempty"`
 }
 
 // Request is a machine that asks what to start.

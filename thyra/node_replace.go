@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 	flag "github.com/spf13/pflag"
@@ -300,6 +301,7 @@ func (b *bootstrapper) previous(name string) (*v1alpha1.Machine, error) {
 func inherit(m, previous *v1alpha1.Machine) (left []yaml.Node) {
 	m.Metadata = previous.Metadata
 	m.Spec.Classes, m.Spec.Extensions = previous.Spec.Classes, previous.Spec.Extensions
+	m.Spec.WaitForThyra = previous.Spec.WaitForThyra
 
 	same, static := m.Spec.UUID == previous.Spec.UUID, staticOf(previous)
 
@@ -361,6 +363,14 @@ func ofHardware(p *yaml.Node, m *v1alpha1.Machine) bool {
 	})
 }
 
+func waitWords(d v1alpha1.Duration) string {
+	if d <= 0 {
+		return "until we answer"
+	}
+
+	return time.Duration(d).String()
+}
+
 // sayInherited shows what the new machine takes over, and what it doesn't.
 func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 	m := v1alpha1.NewMachine(previous.Metadata.Name, v1alpha1.MachineSpec{})
@@ -384,6 +394,10 @@ func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 
 	if a := staticOf(previous); a != nil {
 		okf("Address: %s", a.address)
+	}
+
+	if d := m.Spec.WaitForThyra; d != nil {
+		okf("Waits for Thyra: %s", waitWords(*d))
 	}
 
 	if len(m.Spec.Patches) > 0 {

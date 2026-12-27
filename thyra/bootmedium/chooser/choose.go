@@ -88,7 +88,7 @@ func choose(conf *protocol.Config, say func(string, ...any)) error {
 		return errors.New("Talos is on more than one disk, so we can't tell which one to start. Pick one in the firmware's boot menu")
 	}
 
-	entry, err := startNext(disks[0])
+	entry, err := startNext(disks[0], conf)
 	if err != nil {
 		return fmt.Errorf("couldn't have the firmware start %s: %w", disks[0].Name, err)
 	}

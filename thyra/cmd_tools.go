@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -399,6 +400,16 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 
 	conf := &protocol.Config{URL: spec.Enrolment.URL, Token: token, RestartAfter: int(spec.Enrolment.RestartAfterOrDefault().Seconds())}
 
+	wait, err := waitForThyra(w, spec, dir, name)
+	if err != nil {
+		return err
+	}
+
+	if wait != nil {
+		seconds := int(math.Ceil(time.Duration(*wait).Seconds())) // 0 is forever
+		conf.Wait = &seconds
+	}
+
 	if ca := enrolCA(w, spec, dir); ca != "" {
 		pem, err := os.ReadFile(ca)
 		if err != nil {
@@ -412,6 +423,28 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 	b.Extra, err = bootmedium.Initramfs(b.Arch, conf)
 
 	return err
+}
+
+// waitForThyra is how long a machine that's installed waits for us on its boot medium: what its Machine
+// says, else what the Cluster does. It's nil if neither says.
+func waitForThyra(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (*v1alpha1.Duration, error) {
+	inv, err := render.LoadMachines(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, m := range inv.Machines {
+		if m.Name == name && m.WaitForThyra != nil {
+			return m.WaitForThyra, nil
+		}
+	}
+
+	// On its way out of the cluster, to be installed again.
+	if m, err := readMachine(w.File(workspace.WaitingDir, name, previousFile)); err == nil && m.Spec.WaitForThyra != nil {
+		return m.Spec.WaitForThyra, nil
+	}
+
+	return spec.Enrolment.WaitForThyra, nil
 }
 
 // mediumHostname is what a machine is called while it runs from its boot medium, so that its screen and
@@ -479,6 +512,10 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	os.RemoveAll(b.Out)
 	item(out, "gets its config from "+enrolURL)
 	hintf("It contains %s token, so make sure to keep it to yourself", whose)
+
+	if wait, _ := waitForThyra(w, spec, dir, name); wait != nil && *wait <= 0 {
+		hintf("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
+	}
 
 	if spec.Talos.SecureBoot {
 		sid, _ := spec.Talos.SchematicID()

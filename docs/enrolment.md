@@ -127,8 +127,28 @@ name. It gets its own name when Talos is installed.
 The machine gives up on Thyra within 15 seconds of having a network, or after a minute without one. It then restarts
 once to get to the disk, so each start takes a bit longer than when the disk comes first in the boot order.
 
+#### Waiting longer for Thyra
+
+If you'd rather have a machine wait for Thyra, you can set `waitForThyra` in its Machine
+
+```yaml
+kind: Machine
+metadata:
+  name: node-1
+spec:
+  waitForThyra: 180s
+```
+
+or `spec.enrolment.waitForThyra` in `cluster.yaml` for all of them. `180s` gives you three minutes to start Thyra, whereas
+`0` has the machine wait until Thyra answers. The setting is part of the ISO, so you need to write a new one with e.g.
+`thyra node flash node-1 --in-place`.
+
+Be careful with `0`, since the machine then waits every time it starts, e.g. after a power cut, or when `thyra sync`
+restarts it to upgrade Talos. If you set it for the whole cluster, nothing comes back before you've started Thyra. To
+get a waiting machine going without Thyra, pick its disk in the firmware's boot menu.
+
 This only works with UEFI. The machine asks the firmware to start from the disk the next time, though not every firmware
-listens. If it's back at the boot medium after five attempts in 15 minutes, it stops and says so on the screen. You
+listens. If it's back at the boot medium after five attempts in a row, it stops and says so on the screen. You
 then have to put the disk first in the boot order.
 
 ISOs from before Thyra could do this stop with a message that Talos is already installed. To replace the ISO inside a

@@ -40,7 +40,11 @@ type client struct {
 	http *http.Client
 	req  protocol.Request
 
-	every, noAnswer time.Duration
+	every, noAnswer, noNetwork time.Duration
+	// patient: you've said how long to wait, so a computer that turns us away isn't an answer.
+	patient, forever bool
+	// remind is how often we say that we wait, as Talos keeps writing to the screen.
+	remind time.Duration
 }
 
 func newClient(conf *protocol.Config, uuid string, disks []disk) (*client, error) {
@@ -58,7 +62,13 @@ func newClient(conf *protocol.Config, uuid string, disks []disk) (*client, error
 		http: &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: t, DisableKeepAlives: true}},
 		req:  protocol.Request{UUID: strings.ToLower(strings.TrimSpace(uuid)), Token: conf.Token, Start: rand.Text()},
 
-		every: time.Second, noAnswer: noAnswer,
+		every: time.Second, noAnswer: noAnswer, noNetwork: noNetwork, remind: time.Minute,
+	}
+
+	if conf.Wait != nil {
+		c.patient, c.forever = true, *conf.Wait <= 0
+		c.noAnswer = time.Duration(*conf.Wait) * time.Second
+		c.noNetwork = max(noNetwork, c.noAnswer)
 	}
 
 	for _, d := range disks {
@@ -74,6 +84,7 @@ func (c *client) ask(say func(string, ...any)) protocol.Answer {
 	var (
 		start   = time.Now()
 		network time.Time // since when there is one
+		said    time.Time // that we wait
 		refused int
 		waits   bool
 	)
@@ -93,29 +104,47 @@ func (c *client) ask(say func(string, ...any)) protocol.Answer {
 
 			network, refused, waits = time.Time{}, 0, true
 			start = time.Now()
-		case errors.Is(err, errNotThyra):
+		case errors.Is(err, errNotThyra) && !c.patient:
 			say("%v, so we start the disk", err)
 
 			return protocol.Answer{Do: protocol.Start}
 		case errors.Is(err, syscall.ENETUNREACH), errors.As(err, &dns): // Talos hasn't set up the network yet
-		case errors.Is(err, syscall.ECONNREFUSED):
-			refused++
 		default:
-			refused = 0
+			if refused++; !errors.Is(err, syscall.ECONNREFUSED) {
+				refused = 0
+			}
 
 			if network.IsZero() {
 				network = time.Now()
 			}
 		}
 
-		if refused >= refusals || !network.IsZero() && time.Since(network) > c.noAnswer || time.Since(start) > noNetwork {
+		since, limit := network, c.noAnswer
+		if network.IsZero() {
+			since, limit = start, c.noNetwork
+		}
+
+		if !c.forever && (refused >= refusals && !c.patient || time.Since(since) > limit) {
 			say("Thyra doesn't answer, so we start the disk (%v)", err)
 
 			return protocol.Answer{Do: protocol.Start}
 		}
 
+		if err != nil && c.patient && time.Since(said) > c.remind {
+			said = time.Now()
+			say("Waiting for Thyra %s (%v). To start the disk now, pick it in the firmware's boot menu", c.howLong(), err)
+		}
+
 		time.Sleep(c.every)
 	}
+}
+
+func (c *client) howLong() string {
+	if c.forever {
+		return "until it answers"
+	}
+
+	return fmt.Sprintf("for up to %d seconds", int(c.noAnswer.Seconds()))
 }
 
 // wiped tells Thyra that the disk is wiped. It asks for its config next, so nothing is lost if

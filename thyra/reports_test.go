@@ -25,7 +25,9 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/anypb"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/bootmedium"
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/keys"
 )
 
@@ -357,4 +359,46 @@ func TestMediumHostname(t *testing.T) {
 			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 	}
+}
+
+// A machine waits as long as its Machine says, else as long as the Cluster does.
+func TestWaitForThyra(t *testing.T) {
+	l := newCluster(t, false, 1, 1)
+	b := l.bootstrapper("thyra bootstrap")
+	dir, spec := b.w.ClusterDir(), &v1alpha1.ClusterSpec{}
+
+	check := func(when, want string) {
+		t.Helper()
+
+		got := ""
+		if d, err := waitForThyra(b.w, spec, dir, "node-1"); err != nil {
+			t.Fatal(err)
+		} else if d != nil {
+			got = time.Duration(*d).String()
+		}
+
+		if got != want {
+			t.Errorf("%s: %q, want %q", when, got, want)
+		}
+	}
+
+	check("nobody says", "")
+
+	minutes := v1alpha1.Duration(3 * time.Minute)
+	spec.Enrolment.WaitForThyra = &minutes
+
+	check("the Cluster says", "3m0s")
+
+	file := filepath.Join(dir, render.MachinesFolder, "node-1.yaml")
+
+	data, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(file, bytes.Replace(data, []byte("spec:\n"), []byte("spec:\n  waitForThyra: 0\n"), 1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	check("the Machine says", "0s")
 }

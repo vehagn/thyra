@@ -73,3 +73,6 @@ spec:
     # How long an installed machine that starts from its boot medium shows what it's about
     # to do, before it restarts from its disk. It takes a new boot medium to change it.
     # restartAfter: 10s
+    # How long it waits for Thyra before that, e.g. 180s, or 0 to wait until Thyra answers.
+    # Without this it's 15 seconds. A Machine can have its own (spec.waitForThyra).
+    # waitForThyra: 180s

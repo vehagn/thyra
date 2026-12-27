@@ -612,6 +612,8 @@ func TestInherit(t *testing.T) {
 - {apiVersion: v1alpha1, kind: BridgeConfig, name: br-cctv, hardwareAddr: 02:00:00:00:00:02, addresses: [{address: 10.0.1.1/24}]}
 `})
 
+	doc = strings.Replace(doc, "spec:\n", "spec:\n  waitForThyra: 0\n", 1)
+
 	if err := os.WriteFile(file, []byte(strings.Replace(doc, "patches:\n    \n", "patches:\n", 1)), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -634,6 +636,10 @@ func TestInherit(t *testing.T) {
 
 		if kept := patchNames(m.Spec.Patches); !slices.Equal(kept, want.kept) || !slices.Equal(left, want.left) {
 			t.Errorf("%s: kept %q and left %q, want %q and %q", uuid, kept, left, want.kept, want.left)
+		}
+
+		if m.Spec.WaitForThyra == nil || *m.Spec.WaitForThyra != 0 {
+			t.Errorf("%s waits for us for %v", uuid, m.Spec.WaitForThyra)
 		}
 
 		if !slices.Equal(m.Spec.Classes, previous.Spec.Classes) || !slices.Equal(m.Spec.Extensions, previous.Spec.Extensions) {

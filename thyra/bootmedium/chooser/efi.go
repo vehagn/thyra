@@ -18,6 +18,8 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 )
 
 const (
@@ -31,7 +33,7 @@ const (
 
 // startNext has the firmware start a disk the next time, and only then. It returns the boot
 // entry's name.
-func startNext(d disk) (string, error) {
+func startNext(d disk, conf *protocol.Config) (string, error) {
 	// The kernel makes this folder when it was started with UEFI.
 	if _, err := os.Stat(filepath.Dir(efivars)); errors.Is(err, fs.ErrNotExist) {
 		return "", errors.New("the machine wasn't started with UEFI")
@@ -46,10 +48,19 @@ func startNext(d disk) (string, error) {
 		return "", fmt.Errorf("can't change the firmware's variables: %w", err)
 	}
 
-	return firmware{efivars}.startNext(d, time.Now())
+	f := firmware{dir: efivars, each: time.Duration(conf.RestartAfter) * time.Second}
+	if conf.Wait != nil {
+		f.each += time.Duration(max(*conf.Wait, 0)) * time.Second
+	}
+
+	return f.startNext(d, time.Now())
 }
 
-type firmware struct{ dir string }
+type firmware struct {
+	dir string
+	// each is how long a start takes because you've asked for it.
+	each time.Duration
+}
 
 func (f firmware) startNext(d disk, now time.Time) (string, error) {
 	// Don't rely on BootCurrent, since not every firmware has it.
@@ -90,16 +101,17 @@ func (f firmware) notInCircles(now time.Time) error {
 	const name = "ThyraStarts"
 
 	count, since := uint32(0), now.Unix()
+	within := circleWithin + circle*f.each
 
 	if data, err := f.read(name, ours); err == nil && len(data) == 12 {
 		n, t := binary.LittleEndian.Uint32(data), int64(binary.LittleEndian.Uint64(data[4:])) //nolint:gosec // a time
-		if age := now.Unix() - t; age >= 0 && age < int64(circleWithin.Seconds()) {
+		if age := now.Unix() - t; age >= 0 && age < int64(within.Seconds()) {
 			count, since = n, t
 		}
 	}
 
 	if count >= circle {
-		return fmt.Errorf("the firmware has started the boot medium %d times in %d minutes, though we asked it to start the disk. Put the disk first in its boot order", count+1, int(circleWithin.Minutes()))
+		return fmt.Errorf("the firmware has started the boot medium %d times in %d minutes, though we asked it to start the disk. Put the disk first in its boot order", count+1, int(within.Minutes()))
 	}
 
 	data := binary.LittleEndian.AppendUint32(nil, count+1)

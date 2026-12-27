@@ -96,7 +96,7 @@ func (f firmware) variable(t *testing.T, name string) []byte {
 }
 
 func TestStartNext(t *testing.T) {
-	f, now := firmware{t.TempDir()}, time.Unix(1_800_000_000, 0)
+	f, now := firmware{dir: t.TempDir()}, time.Unix(1_800_000_000, 0)
 
 	if _, err := f.startNext(installedDisk(), now); err == nil || !strings.Contains(err.Error(), "none of its variables") {
 		t.Errorf("without variables: %v", err)
@@ -145,6 +145,17 @@ func TestStartNext(t *testing.T) {
 
 	if _, err := f.startNext(installedDisk(), now.Add(circleWithin)); err != nil {
 		t.Errorf("a while later: %v", err)
+	}
+
+	// Starts that wait for Thyra are further apart.
+	slow := firmware{dir: t.TempDir(), each: 10 * time.Minute}
+	put(t, filepath.Join(slow.dir, "Boot0000-"+global), "\x07\x00\x00\x00"+string(other))
+
+	for i := range circle + 1 {
+		_, err := slow.startNext(installedDisk(), now.Add(time.Duration(i)*11*time.Minute))
+		if stops := err != nil && strings.Contains(err.Error(), "6 times in 65 minutes"); stops != (i == circle) || err != nil && !stops {
+			t.Errorf("slow start %d: %v", i+1, err)
+		}
 	}
 
 	// A clock that was wrong is no reason to stop.
@@ -218,7 +229,10 @@ func TestAsk(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		c.every, c.noAnswer = time.Millisecond, 50*time.Millisecond
+		c.every, c.remind = time.Millisecond, 20*time.Millisecond
+		if c.noAnswer = 50 * time.Millisecond; c.patient {
+			c.noAnswer = 200 * time.Millisecond
+		}
 
 		var said strings.Builder
 
@@ -255,7 +269,23 @@ func TestAsk(t *testing.T) {
 		t.Errorf("another certificate: %q, and it sent %+v", do, got)
 	}
 
+	// When you've said how long to wait, only Thyra decides before that.
+	patient, minute, forever := conf, 60, 0
+
+	for _, patient.Wait = range []*int{&minute, &forever} {
+		if do, said := ask(patient, "", "", "", protocol.Wait, protocol.Wipe); do != protocol.Wipe || !strings.Contains(said, "Waiting for Thyra") {
+			t.Errorf("waiting for %d s: %q, %s", *patient.Wait, do, said)
+		}
+	}
+
 	srv.Close()
+
+	began := time.Now()
+
+	patient.Wait = &minute
+	if do, said := ask(patient); do != protocol.Start || time.Since(began) < 200*time.Millisecond || strings.Count(said, "Waiting for Thyra") < 2 {
+		t.Errorf("Thyra isn't running, and we wait: %q after %s, %s", do, time.Since(began), said)
+	}
 
 	if do, said := ask(conf); do != protocol.Start || !strings.Contains(said, "doesn't answer") {
 		t.Errorf("Thyra isn't running: %q, %s", do, said)

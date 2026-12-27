@@ -141,6 +141,11 @@ type EnrolmentSpec struct {
 	// what it's about to do on the screen, before it restarts (default 10s, at most 5m). Boot
 	// media carry it too.
 	RestartAfter *Duration `yaml:"restartAfter,omitempty" json:"restartAfter,omitempty"`
+	// WaitForThyra is how long an installed machine that starts from its boot medium waits for
+	// Thyra to answer, once it has a network, before it starts its disk. 0 or less waits
+	// until Thyra answers, however long that takes. Without it, the machine gives Thyra 15
+	// seconds, and less if nothing listens there. A Machine can have its own. Boot media carry it.
+	WaitForThyra *Duration `yaml:"waitForThyra,omitempty" json:"waitForThyra,omitempty"`
 }
 
 // NetworkSpec is how machines get their addresses.
@@ -190,6 +195,8 @@ type MachineSpec struct {
 	// need. A machine with its own has its own schematic, and so its own installer
 	// (<installer>/<schematic id>:<version>); changing them reinstalls it alone.
 	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
+	// WaitForThyra is the Cluster's spec.enrolment.waitForThyra for this machine alone.
+	WaitForThyra *Duration `yaml:"waitForThyra,omitempty" json:"waitForThyra,omitempty"`
 	// Patches are Talos documents only this machine gets, such as its static addresses
 	// or a disk of its own, applied after common/, its role's folder and its classes. Each is a plain
 	// Talos document (apiVersion v1alpha1 and a kind, or a v1alpha1 patch), written as
