@@ -1,0 +1,45 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Once a week, since each pull request that touches the code sets up clusters on virtual machines",
+  "extends": ["config:recommended", ":semanticCommits", "schedule:weekly"],
+  "prConcurrentLimit": 3,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The versions in Go code with a renovate comment on the line above",
+      "managerFilePatterns": ["/\\.go$/"],
+      "matchStrings": [
+        "// renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+(const )?\\w+\\s+= \"([^\":]+:)?(?<currentValue>[^\"@:]+)(@(?<currentDigest>sha256:[a-f0-9]+))?\""
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "The tools that just and CI run with go run",
+      "managerFilePatterns": ["/^just/.+\\.just$/", "/^\\.github/workflows/.+\\.yaml$/"],
+      "matchStrings": ["go -C thyra run (?<depName>\\S+?)/cmd/\\S+@(?<currentValue>v\\S+)"],
+      "datasourceTemplate": "go"
+    }
+  ],
+  "packageRules": [
+    {
+      "groupName": "GitHub Actions",
+      "matchManagers": ["github-actions"]
+    },
+    {
+      "groupName": "Go modules",
+      "matchManagers": ["gomod"],
+      "matchUpdateTypes": ["minor", "patch", "digest"]
+    },
+    {
+      "groupName": "Kubernetes",
+      "matchManagers": ["gomod"],
+      "matchPackageNames": ["k8s.io/**", "sigs.k8s.io/**"]
+    },
+    {
+      "description": "These decide what new clusters get, and have versions and checksums elsewhere that have to move along by hand (.devcontainer/Containerfile, e2e.yaml, distro.go)",
+      "matchPackageNames": ["github.com/siderolabs/talos/**", "HeimdallOS/heimdall"],
+      "groupName": "Talos",
+      "dependencyDashboardApproval": true
+    }
+  ]
+}

@@ -21,6 +21,7 @@ import (
 )
 
 // Image is zot's container image, pinned.
+// renovate: datasource=docker depName=ghcr.io/project-zot/zot
 const Image = "ghcr.io/project-zot/zot:v2.1.24@sha256:d8e106547699efc16c0267d7ff29efd7b17d93ecfc8c3b4d76437c2a690d9030"
 
 // DefaultPort is where zot listens unless the address says otherwise. Not 5000, the
