@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -114,7 +115,7 @@ func listenAddress(w *workspace.Workspace) string {
 		return ":8443"
 	}
 
-	return ":" + orDefault(u.Port(), "8443")
+	return ":" + cmp.Or(u.Port(), "8443")
 }
 
 // openLog opens the log of what a run does in the background.

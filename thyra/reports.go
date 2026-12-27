@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -31,7 +32,7 @@ func reportsTo(enrolURL string) (string, error) {
 		return "", err
 	}
 
-	return net.JoinHostPort(u.Hostname(), orDefault(u.Port(), "443")), nil
+	return net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), "443")), nil
 }
 
 // reports takes what the machines send.

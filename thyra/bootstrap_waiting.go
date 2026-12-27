@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -92,7 +93,7 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 		doc.Spec.Patches = append(doc.Spec.Patches, patches...)
 	}
 
-	doc.Spec.Address = orDefault(w.hw.address, doc.Spec.Address)
+	doc.Spec.Address = cmp.Or(w.hw.address, doc.Spec.Address)
 
 	return &doc, nil
 }
@@ -112,7 +113,7 @@ func (w *waitingMachine) static() *staticNet {
 		return w.hw.static
 	}
 
-	return staticOf(&v1alpha1.Machine{Spec: v1alpha1.MachineSpec{Address: orDefault(w.hw.address, w.doc.Spec.Address), Patches: w.patches()}})
+	return staticOf(&v1alpha1.Machine{Spec: v1alpha1.MachineSpec{Address: cmp.Or(w.hw.address, w.doc.Spec.Address), Patches: w.patches()}})
 }
 
 // main is the address that Thyra reaches the machine at once it has its own network.

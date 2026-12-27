@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"runtime/debug"
@@ -203,7 +204,7 @@ func (o *bootstrapOptions) versionDefaults() {
 	d := distro.MustGet(o.distribution)
 
 	if !o.set["talos-version"] {
-		o.talosVersion = orDefault(d.Version, defaultTalosVersion())
+		o.talosVersion = cmp.Or(d.Version, defaultTalosVersion())
 	}
 
 	if !o.set["extensions-version"] {

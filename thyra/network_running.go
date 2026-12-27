@@ -134,7 +134,7 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 
 		if on, was := w.hw.aliases[link], first.hw.aliases[first.hw.lease.link]; on != was || w.hw.lease.address.Masked() != first.hw.lease.address.Masked() {
 			return nil, fmt.Errorf("%s has %s on %s, whereas %s has %s on %s. We can only set up networks for machines that are on the same network, through the same port",
-				first.name(), first.hw.lease.address, orDefault(was, first.hw.lease.link), w.name(), w.hw.lease.address, orDefault(on, link))
+				first.name(), first.hw.lease.address, cmp.Or(was, first.hw.lease.link), w.name(), w.hw.lease.address, cmp.Or(on, link))
 		}
 	}
 

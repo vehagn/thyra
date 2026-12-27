@@ -659,7 +659,7 @@ func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle,
 		return ctx.Err()
 	}
 
-	warnf("%s", orDefault(why, capitalise(err.Error())))
+	warnf("%s", cmp.Or(why, capitalise(err.Error())))
 	hintf("The machine runs without it for now. You can take a look with %s", code("talosctl -n "+m.Address+" get volumestatus"))
 
 	return nil

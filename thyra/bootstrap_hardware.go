@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -126,7 +127,7 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 func showHardware(hw *machineHardware) {
 	r := hw.report
 
-	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+orDefault(prefixed(", BIOS ", r.System.BIOSVersion), "")))
+	row("system", strings.TrimSpace(r.System.Manufacturer+" "+r.System.Product+cmp.Or(prefixed(", BIOS ", r.System.BIOSVersion), "")))
 
 	cpu := r.CPU.Model
 	if r.CPU.Cores > 0 {

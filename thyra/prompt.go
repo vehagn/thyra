@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -338,7 +339,7 @@ func (p *prompter) letter(question, letters string) (string, error) {
 			return "", err
 		}
 
-		answer = orDefault(answer, def)
+		answer = cmp.Or(answer, def)
 
 		for _, l := range all {
 			if strings.EqualFold(answer[:1], l) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -96,13 +97,13 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 
 	rows := [][2]string{
 		{"cluster", inv.Cluster.Name},
-		{"endpoint", orDefault(spec.Endpoint, "the first control plane, once it has booted")},
+		{"endpoint", cmp.Or(spec.Endpoint, "the first control plane, once it has booted")},
 		{"OS", runs},
 		{"installer", installer},
 		{"Secure Boot", yesOrNo(t.SecureBoot)},
 		{"addresses", addresses},
 		{"machines", machines},
-		{"Thyra", orDefault(spec.Enrolment.URL, orDefault(w.Context.Spec.Thyra.URL, "not set"))},
+		{"Thyra", cmp.Or(spec.Enrolment.URL, cmp.Or(w.Context.Spec.Thyra.URL, "not set"))},
 		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
 	}
 

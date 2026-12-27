@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"net/url"
@@ -266,7 +267,7 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 				return err
 			}
 		} else {
-			branch := orDefault(o.branch, workspace.DefaultBranch)
+			branch := cmp.Or(o.branch, workspace.DefaultBranch)
 			okf("git init (branch %s)", branch)
 
 			if _, err := g.run("init", "-q", "-b", branch); err != nil {
@@ -277,7 +278,7 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 
 	// An empty clone has no branch yet: start the one to follow.
 	if !g.hasCommits() {
-		branch := orDefault(o.branch, orDefault(g.branch(), workspace.DefaultBranch))
+		branch := cmp.Or(o.branch, cmp.Or(g.branch(), workspace.DefaultBranch))
 		if _, err := g.run("symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
 			return err
 		}

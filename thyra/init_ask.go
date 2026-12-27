@@ -90,7 +90,7 @@ func (a *asker) cluster() (err error) {
 			def = strings.Trim(clusterName.ReplaceAllString(strings.ToLower(filepath.Base(a.w.Root)), "-"), "-")
 		}
 
-		if o.name, err = p.askValid("What should the cluster be called?", orDefault(def, "cluster"), checkClusterName); err != nil {
+		if o.name, err = p.askValid("What should the cluster be called?", cmp.Or(def, "cluster"), checkClusterName); err != nil {
 			return err
 		}
 	}
@@ -121,7 +121,7 @@ func (a *asker) cluster() (err error) {
 
 	a.c.Values = scaffold.Values{
 		Name: o.name, TalosVersion: o.talosVersion, Arch: o.arch, TalosPath: a.w.Path(),
-		Distribution: o.distribution, ExtensionsVersion: o.extensions, KubernetesVersion: withV(orDefault(o.kubeVersion, render.DefaultKubernetesVersion())),
+		Distribution: o.distribution, ExtensionsVersion: o.extensions, KubernetesVersion: withV(cmp.Or(o.kubeVersion, render.DefaultKubernetesVersion())),
 	}
 
 	return nil
@@ -221,7 +221,7 @@ func (a *asker) thyraURL() (string, error) {
 	if !a.o.set["thyra-url"] {
 		if a.p.interactive() {
 			hintf("Thyra runs on this machine while the others install. This address goes in their boot media, so it")
-			hintf("should stay the same. We have %s here", orDefault(describeAddresses(), "none that we can see"))
+			hintf("should stay the same. We have %s here", cmp.Or(describeAddresses(), "none that we can see"))
 		}
 
 		if answer == "" {
@@ -289,7 +289,7 @@ func (a *asker) security() (err error) {
 		if o.keyType, err = p.choose("Which key type for the private CA? (It signs Thyra's and zot's certificates)", []choice{
 			{string(keys.ECDSAP384), "ECDSA P-384, as Talos uses"},
 			{string(keys.ECDSAP256), "ECDSA P-256, for clients that don't support P-384"},
-		}, orDefault(o.keyType, string(keys.DefaultKeyType))); err != nil {
+		}, cmp.Or(o.keyType, string(keys.DefaultKeyType))); err != nil {
 			return err
 		}
 	}
@@ -418,7 +418,7 @@ func (a *asker) addons() error {
 
 	for _, m := range a.o.modules {
 		if m.Stage == modules.Addons {
-			flags = append(flags, orDefault(m.Flag, m.Name))
+			flags = append(flags, cmp.Or(m.Flag, m.Name))
 		}
 	}
 
@@ -449,7 +449,7 @@ func (a *asker) show() {
 		{"Thyra", a.c.EnrolmentURL},
 		{"NTP", strings.Join(a.c.NTPServers, ", ")},
 		{"Secure Boot", yesOrNo(o.secureBoot)},
-		{"installer", orDefault(o.installer, "the Image Factory")},
+		{"installer", cmp.Or(o.installer, "the Image Factory")},
 	}
 
 	if o.pqc {
@@ -581,7 +581,7 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 
 	return &workspace.Workspace{Root: g.dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
 		Repository: v1alpha1.RepositorySpec{
-			URL: orDefault(o.repoURL, g.remoteURL()), Branch: orDefault(g.branch(), workspace.DefaultBranch), Path: o.path,
+			URL: cmp.Or(o.repoURL, g.remoteURL()), Branch: cmp.Or(g.branch(), workspace.DefaultBranch), Path: o.path,
 		},
 	})}, false, nil
 }

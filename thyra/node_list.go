@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -79,7 +80,7 @@ func writeNodes(w io.Writer, nodes []listedNode) {
 		}
 
 		if n.State != "Ready" {
-			node = cell{orDefault(n.State, "none"), styleWarn}
+			node = cell{cmp.Or(n.State, "none"), styleWarn}
 		}
 
 		if n.Plan == "" {

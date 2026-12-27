@@ -284,11 +284,3 @@ func (f *pushFilter) line(l []byte) {
 
 	f.w.Write(l)
 }
-
-func orDefault(s, def string) string {
-	if s == "" {
-		return def
-	}
-
-	return s
-}

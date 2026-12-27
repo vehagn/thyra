@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -243,9 +244,9 @@ func (b *bootstrapper) saySettings(names []string) error {
 
 	row("disk", "the one that matches "+disk)
 	row("port names", strings.Join(ports, ", ")) // without any, we do ask
-	row("networks", orDefault(strings.Join(networks, ", "), "no VLANs or bridges"))
-	row("partitions", orDefault(strings.Join(partitions, ", "), "none for your own data"))
-	row("extensions", orDefault(strings.Join(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
+	row("networks", cmp.Or(strings.Join(networks, ", "), "no VLANs or bridges"))
+	row("partitions", cmp.Or(strings.Join(partitions, ", "), "none for your own data"))
+	row("extensions", cmp.Or(strings.Join(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
 	row("watchdog", watchdog)
 
 	if !b.p.interactive() {

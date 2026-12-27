@@ -148,7 +148,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 
 	where := ""
 	if l.link != "" {
-		where = fmt.Sprintf(" (On %s, with prefix length)", orDefault(l.alias, l.link))
+		where = fmt.Sprintf(" (On %s, with prefix length)", cmp.Or(l.alias, l.link))
 	}
 
 	answer, err := p.askValid(fmt.Sprintf("Which address should %s have?%s", name, where), prefixString(s.address), checkHostPrefix)

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -227,7 +228,7 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	printCommit(w, p)
 
 	if p.Applied != p.Hash && p.Changes() {
-		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last synced"), orDefault(shortHash(p.Applied), "none yet"))
+		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last synced"), cmp.Or(shortHash(p.Applied), "none yet"))
 	}
 
 	if len(p.Machines) > 0 {
