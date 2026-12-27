@@ -892,7 +892,8 @@ booted "$at"
 
 step "Install it again from there, though it's off: thyra node replace $last"
 before=$(last_spec) token=$(last_token) wipes=$(console "Wiping ")
-photos sh -c 'echo "from before that" > /photos/note'
+# Its pod may still be starting. The power goes right after, so it has to be on the disk by then.
+wait_for "a pod on $last writes to its other disk" 120 photos sh -c 'echo "from before that" > /photos/note && sync'
 vm "$at" poweroff
 wait_for "$last doesn't answer" 60 bash -c "! talosctl -n $at -e $at version --timeout 3s"
 start medium node replace "$last" --timeout 40m
