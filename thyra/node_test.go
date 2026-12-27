@@ -138,6 +138,8 @@ func (l *lab) wantPlan(want map[string]string) {
 // A machine joins a running cluster alone: what git has for another one waits for thyra
 // sync.
 func TestNodeAdd(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, false, 1, 1)
 	before := bytes.Clone(l.machines[0].config)
 
@@ -262,6 +264,8 @@ func TestNodeAddSaysSettings(t *testing.T) {
 // Two machines become control planes three and two. The run is cut off before they get their
 // configs, and the next one goes on without a question.
 func TestNodeAddControlPlanes(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, true, 1, 1)
 	l.switchOn(l.machine("node-2", uuid2, "192.0.2.102"))
 	l.switchOn(l.machine("node-3", testUUID, "192.0.2.103"))
@@ -300,6 +304,8 @@ func TestNodeAddControlPlanes(t *testing.T) {
 // A machine leaves only with a yes, and only where the cluster can do without it. One that
 // is off leaves too, but --yes doesn't say so.
 func TestNodeRemove(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, true, 3, 3)
 	all := []string{"node-1", "node-2", "node-3"}
 
@@ -404,6 +410,8 @@ func TestNodeRemove(t *testing.T) {
 // Another machine takes over a worker's name with all that its Machine has, save what goes by
 // the old hardware.
 func TestNodeReplace(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, true, 2, 1)
 	file := "machineconfig/machines/node-2.yaml"
 
@@ -552,6 +560,8 @@ func TestNodeReplace(t *testing.T) {
 // The list has what each machine runs, also when one doesn't answer, and a node that git
 // doesn't have.
 func TestNodeList(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, false, 2, 1)
 	l.machines[1].off = true
 
@@ -594,6 +604,8 @@ node-9   worker         192.0.2.109  no answer  v1.35.2     NotReady, cordoned  
 // own. Another one in its place doesn't get those that go by the old hardware, nor what the
 // static address's documents say beside it.
 func TestInherit(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "node-1.yaml")
 	doc := testdocs.Machines(testdocs.M{Name: "node-1", Role: "worker", UUID: uuid1, Address: "192.0.2.11", Classes: []string{"big"},
 		Extensions: []string{"siderolabs/i915"}, Patches: `

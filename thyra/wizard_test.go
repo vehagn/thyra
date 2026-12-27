@@ -13,6 +13,8 @@ import (
 )
 
 func TestZotAddress(t *testing.T) {
+	t.Parallel()
+
 	w := &workspace.Workspace{Context: &v1alpha1.Context{}}
 
 	if got := zotAddress(w, &bootstrapOptions{}); got != "" {
@@ -39,6 +41,8 @@ func TestZotAddress(t *testing.T) {
 }
 
 func TestWizardChecks(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct {
 		check func(string) error
 		in    string
@@ -94,6 +98,8 @@ func TestWizardChecks(t *testing.T) {
 }
 
 func TestWithV(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{"1.35.0": "v1.35.0", "v1.35.0": "v1.35.0", " v1.15.0-rc.0 ": "v1.15.0-rc.0"} {
 		if got := withV(in); got != want {
 			t.Errorf("withV(%q) = %q, want %q", in, got, want)
@@ -102,6 +108,8 @@ func TestWithV(t *testing.T) {
 }
 
 func TestCELError(t *testing.T) {
+	t.Parallel()
+
 	err := checkDiskSelector("disk.size >")
 	if err == nil || strings.Contains(err.Error(), "<input>") || strings.Contains(err.Error(), "expecting") {
 		t.Errorf("want the gist of the CEL error: %v", err)
@@ -111,6 +119,8 @@ func TestCELError(t *testing.T) {
 // With --advanced the install disk is picked from each machine's own, unless you write a
 // selector.
 func TestAskInstallDisk(t *testing.T) {
+	t.Parallel()
+
 	const small = `disk.transport == "nvme" && disk.size < 300u * GB`
 
 	for answers, want := range map[string]string{

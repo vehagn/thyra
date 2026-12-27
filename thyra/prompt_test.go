@@ -10,6 +10,8 @@ import (
 
 // Enter takes the answer in upper case. The end of the input, or Ctrl-D, isn't an answer.
 func TestDecisions(t *testing.T) {
+	t.Parallel()
+
 	with := func(in string) *prompter {
 		return &prompter{in: bufio.NewReader(strings.NewReader(in)), out: io.Discard, tty: true}
 	}

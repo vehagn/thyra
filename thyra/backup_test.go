@@ -62,7 +62,6 @@ func filesIn(t *testing.T, dir string) map[string]string {
 // A cluster's keys go into a backup, and come back in a clone of its repository. What we can make
 // again stays out.
 func TestBackupAndRestore(t *testing.T) {
-	isolateGit(t)
 	captureUI(t)
 
 	backupWork = 10
@@ -251,6 +250,8 @@ func TestBrokenBackup(t *testing.T) {
 
 // etcd is only restored with the keys that it was made with.
 func TestRestoreEtcdNeedsKeys(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 
 	snapshot := filepath.Join(dir, "etcd.snapshot")

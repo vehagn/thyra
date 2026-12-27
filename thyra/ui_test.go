@@ -26,6 +26,8 @@ func TestSpinnerEndTwice(t *testing.T) {
 
 // Long lines break between words, under the text of the first, and styles don't count.
 func TestWrap(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct{ in, want string }{
 		{"   ! a machine that is off", "   ! a machine\n     that is off"},
 		{"   \033[33m! a machine that is off\033[0m", "   \033[33m! a machine\n     that is off\033[0m"},

@@ -13,6 +13,8 @@ import (
 )
 
 func TestParseDisk(t *testing.T) {
+	t.Parallel()
+
 	d, ok := parseDisk("disk6\t62625000000\tMassStorageClass (USB)\n")
 	if !ok || d.name != "disk6" || d.bytes != 62625000000 || d.label != "MassStorageClass (USB)" {
 		t.Errorf("%+v %v", d, ok)
@@ -26,6 +28,8 @@ func TestParseDisk(t *testing.T) {
 }
 
 func TestHumanSize(t *testing.T) {
+	t.Parallel()
+
 	for n, want := range map[int64]string{242528256: "243 MB", 1_500_000_000: "1.5 GB", 62_625_000_000: "63 GB"} {
 		if got := humanSize(n); got != want {
 			t.Errorf("humanSize(%d) = %s, want %s", n, got, want)
@@ -35,6 +39,8 @@ func TestHumanSize(t *testing.T) {
 
 // flash.sh takes its steps, and refuses what it doesn't know.
 func TestFlashScriptSteps(t *testing.T) {
+	t.Parallel()
+
 	if _, err := flashStep("list"); err != nil {
 		t.Errorf("list: %v", err)
 	}
@@ -54,6 +60,8 @@ func TestFlashScriptSteps(t *testing.T) {
 
 // The disk picked from the list is one flash.sh knows by the name it gave it: sdb is /dev/sdb.
 func TestFlashDiskNames(t *testing.T) {
+	t.Parallel()
+
 	disks, _ := filepath.Glob("/sys/class/block/*/device")
 	if len(disks) == 0 {
 		t.Skip("no disk here")
@@ -130,7 +138,6 @@ func TestFlashChecksAgain(t *testing.T) {
 
 // The ISO is the one for the cluster's version, or else the newest, which isn't the last one by name.
 func TestFlashImage(t *testing.T) {
-	isolateGit(t)
 	captureUI(t)
 
 	repo := filepath.Join(t.TempDir(), "cluster")
@@ -155,6 +162,8 @@ func TestFlashImage(t *testing.T) {
 
 // An ISO's fingerprint changes with what the machine reads from it: URL, token, CA.
 func TestISOInputs(t *testing.T) {
+	t.Parallel()
+
 	w := &workspace.Workspace{Root: t.TempDir(), Context: &v1alpha1.Context{}}
 	b := &imager.Build{Distribution: "heimdallos", TalosVersion: "v1.15.0-heimdall.3", Arch: "amd64", Kind: imager.SecureBootISO,
 		Args: []string{"--extra-kernel-arg", "talos.config=https://10.144.12.11:8443/v1/config?token=x"}}

@@ -75,6 +75,8 @@ func TestSystemDisk(t *testing.T) {
 }
 
 func TestPickMediumFindsTheISO(t *testing.T) {
+	t.Parallel()
+
 	media, err := readMedia(context.Background(), installedMachine(t), 300<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -101,6 +103,8 @@ func TestPickMediumFindsTheISO(t *testing.T) {
 }
 
 func TestPickMediumRefuses(t *testing.T) {
+	t.Parallel()
+
 	media, err := readMedia(context.Background(), installedMachine(t), 300<<20)
 	if err != nil {
 		t.Fatal(err)
@@ -135,6 +139,8 @@ func TestPickMediumRefuses(t *testing.T) {
 }
 
 func TestPickMediumSystemDiskWithoutPartitions(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	st := state.WrapCore(inmem.NewState())
 
@@ -167,6 +173,8 @@ func TestPickMediumSystemDiskWithoutPartitions(t *testing.T) {
 }
 
 func TestFlashPodIsPinnedAndPrivileged(t *testing.T) {
+	t.Parallel()
+
 	p := flashPod("node-1", "thyra-flash-abc")
 
 	if p.Namespace != "kube-system" || p.Spec.NodeName != "node-1" || p.Spec.RestartPolicy != "Never" {

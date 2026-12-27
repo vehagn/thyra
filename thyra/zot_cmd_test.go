@@ -14,6 +14,8 @@ import (
 // A port another program holds is an error that says so, before zot is started; a free
 // one is fine.
 func TestPortFree(t *testing.T) {
+	t.Parallel()
+
 	l, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +36,8 @@ func TestPortFree(t *testing.T) {
 
 // A default thyra offers is a port nothing here holds: the next one up when it is taken.
 func TestFreePort(t *testing.T) {
+	t.Parallel()
+
 	l, err := net.Listen("tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
@@ -55,6 +59,8 @@ func TestFreePort(t *testing.T) {
 // This machine's addresses leave out loopback, and the guess for Thyra's URL is one of
 // them (or the route's, without any).
 func TestLocalAddresses(t *testing.T) {
+	t.Parallel()
+
 	addrs := localAddresses()
 	for _, a := range addrs {
 		if strings.HasPrefix(a.ip, "127.") {
@@ -69,6 +75,8 @@ func TestLocalAddresses(t *testing.T) {
 
 // Only a registry that the machines reach over plain HTTP gets that from Thyra, too.
 func TestPlainHTTP(t *testing.T) {
+	t.Parallel()
+
 	w := newTestWorkspace(t, t.TempDir(), "main")
 	w.Context.Spec.Zot = &v1alpha1.ZotSpec{Upstreams: []string{"http://192.0.2.9:5000"}}
 

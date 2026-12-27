@@ -28,7 +28,7 @@ func newRenderer(t *testing.T, dir string) *Renderer {
 		t.Fatal(err)
 	}
 
-	sb, err := secrets.NewBundle(secrets.NewFixedClock(time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)), contract)
+	sb, err := secrets.NewBundle(secrets.NewFixedClock(time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)), contract, secrets.WithECDSAServiceAccountKey())
 	if err != nil {
 		t.Fatal(err)
 	}

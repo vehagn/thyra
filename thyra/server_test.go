@@ -77,6 +77,8 @@ func (e *testEnv) approve(uuid, config string) {
 }
 
 func TestUnknownMachineIsPending(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	code, body := e.fetch(testUUID, testNodeToken)
@@ -90,6 +92,8 @@ func TestUnknownMachineIsPending(t *testing.T) {
 }
 
 func TestApprovedConfigIsServedOnce(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	e.approve(testUUID, "machine: {}\n")
@@ -110,6 +114,8 @@ func TestApprovedConfigIsServedOnce(t *testing.T) {
 }
 
 func TestWrongTokenGetsNothing(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	e.approve(testUUID, "machine: {}\n")
@@ -128,6 +134,8 @@ func TestWrongTokenGetsNothing(t *testing.T) {
 
 // The UUID isn't a secret, so somebody who only knows that doesn't get in the way of the machine.
 func TestUUIDAlone(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	e.fetch(testUUID, testNodeToken)
@@ -146,6 +154,8 @@ func TestUUIDAlone(t *testing.T) {
 }
 
 func TestApprovalExpires(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	e.approve(testUUID, "machine: {}\n")
@@ -158,6 +168,8 @@ func TestApprovalExpires(t *testing.T) {
 }
 
 func TestBadRequests(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	for _, uuid := range []string{"", "not-a-uuid", "../../etc"} {
@@ -168,6 +180,8 @@ func TestBadRequests(t *testing.T) {
 }
 
 func TestTableIsBoundedAndKeepsApprovals(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 
 	approved := "00000000-0000-0000-0000-000000000000"
@@ -191,6 +205,8 @@ func TestTableIsBoundedAndKeepsApprovals(t *testing.T) {
 // A machine without a serial number sends the variable as it stands: it has no
 // serial.
 func TestNoSerial(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 	uuid := "03000200-0400-0500-0006-0007000800aa"
 
@@ -208,6 +224,8 @@ func TestNoSerial(t *testing.T) {
 // Firmware that was never given a serial number says "Default string" (the Odroid H5's):
 // a space is fine.
 func TestSerialWithSpace(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 	uuid := "1e000000-4506-43e1-0101-001e0645e144"
 

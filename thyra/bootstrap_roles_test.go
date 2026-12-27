@@ -33,6 +33,8 @@ const (
 // Without --nodes, a new cluster has one machine, and one with machines gets none: Enter
 // must never wait for a node-1 that isn't there. A count goes on past the names taken.
 func TestNodeNames(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct {
 		machines map[string]string
 		flag     string
@@ -69,6 +71,8 @@ func TestNodeNames(t *testing.T) {
 }
 
 func TestNewControlPlanes(t *testing.T) {
+	t.Parallel()
+
 	for _, c := range []struct{ have, machines, adding, want, out int }{
 		{0, 0, 1, 0, 1}, // one machine: a control plane
 		{0, 0, 2, 0, 1}, // two: one control plane and a worker, never two

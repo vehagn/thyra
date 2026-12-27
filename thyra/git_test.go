@@ -25,6 +25,8 @@ func link(t *testing.T, dir, name, target string) {
 
 // The keys only go where no commit takes them along.
 func TestIgnoresKeys(t *testing.T) {
+	t.Parallel()
+
 	for name, c := range map[string]struct {
 		make func(t *testing.T, r *gittest.Repo, g gitRepo)
 		want string
@@ -47,7 +49,6 @@ func TestIgnoresKeys(t *testing.T) {
 		}, "git has files in .thyra/, e.g. .thyra/ca"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			isolateGit(t)
 
 			r := gittest.New(t, "sha256")
 			g := gitRepo{dir: r.Dir}
@@ -64,7 +65,7 @@ func TestIgnoresKeys(t *testing.T) {
 // A file that git can't tell about counts as one it could commit, and one outside a checkout
 // doesn't.
 func TestTracks(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 
 	r := gittest.New(t, "sha256")
 	r.Commit("ignore", map[string]string{".gitignore": "/secret/\n", "shared/readme": "for all\n"})
@@ -83,7 +84,6 @@ func TestTracks(t *testing.T) {
 
 // Neither thyra init nor thyra restore writes keys through a link that a clone came with.
 func TestKeysNotThroughLink(t *testing.T) {
-	isolateGit(t)
 	captureUI(t)
 	t.Setenv("HOME", t.TempDir())
 

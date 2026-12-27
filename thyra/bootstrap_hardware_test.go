@@ -105,6 +105,8 @@ func h5(t *testing.T) state.State {
 }
 
 func TestFromTalosHints(t *testing.T) {
+	t.Parallel()
+
 	rep, err := hardware.FromTalos(context.Background(), h5(t))
 	if err != nil {
 		t.Fatal(err)
@@ -265,6 +267,8 @@ func TestHardwareStepAsks(t *testing.T) {
 // With --yes nothing is guessed: a selector that picks two disks stops it, with the disks as
 // they were.
 func TestPickInstallDiskYes(t *testing.T) {
+	t.Parallel()
+
 	b := testHome(t, "")
 	b.p = &prompter{yes: true}
 
@@ -277,6 +281,8 @@ func TestPickInstallDiskYes(t *testing.T) {
 // then install elsewhere than settled, or machines are installed by it already: then it goes
 // into the one Machine.
 func TestSelectDiskWhere(t *testing.T) {
+	t.Parallel()
+
 	const kingston = `disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`
 
 	for name, c := range map[string]struct {
@@ -331,6 +337,8 @@ func TestSelectDiskWhere(t *testing.T) {
 
 // The wipe question: p picks the disks again, and only a yes goes on.
 func TestConfirmInstalls(t *testing.T) {
+	t.Parallel()
+
 	b := testHome(t, "3\np\n2\ny\n")
 
 	w := b.waitingH5(t, "node-1", render.RoleControlPlane)
@@ -363,6 +371,8 @@ func TestConfirmInstalls(t *testing.T) {
 // What every machine of a new cluster wants goes into cluster.yaml, where the machines added
 // later get it too. The rest goes to the machines that want it.
 func TestSuggestExtensions(t *testing.T) {
+	t.Parallel()
+
 	const ucode, i915, nic = "siderolabs/intel-ucode", "siderolabs/i915", "siderolabs/realtek-firmware"
 
 	for name, c := range map[string]struct {
@@ -458,6 +468,8 @@ func TestSuggestWatchdog(t *testing.T) {
 }
 
 func TestCheckAlias(t *testing.T) {
+	t.Parallel()
+
 	for v, ok := range map[string]bool{"": false, "lan": true, "ceph-10g": true, "eth0": false, "enp1s0": false, "LAN": false, "averyveryverylongname": false, "lo": false} {
 		if err := checkAlias(v, []string{"taken"}); (err == nil) != ok {
 			t.Errorf("checkAlias(%q): %v", v, err)

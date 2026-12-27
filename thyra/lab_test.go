@@ -118,7 +118,6 @@ func h5Disks(t *testing.T) []hardware.Disk {
 // so on.
 func newLab(t *testing.T, static bool, count int) *lab {
 	t.Helper()
-	isolateGit(t)
 
 	// The machines ask from here, each saying what its address is.
 	from := func(h http.Handler) http.Handler {
@@ -794,9 +793,6 @@ func (n *labNode) RemoveEtcdMember(_ context.Context, name, _ string) (bool, err
 // machines.
 func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	w := newTestWorkspace(l.t, l.dir, "main")
-	// The Image Factory: away.
-	l.t.Setenv("TALOS_FACTORY_URL", "http://127.0.0.1:1")
-
 	p := &prompter{in: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), out: io.Discard, tty: true}
 
 	b := newBootstrapper(w, p, &bootstrapOptions{timeout: time.Minute, controlPlanes: 1}, cmd)

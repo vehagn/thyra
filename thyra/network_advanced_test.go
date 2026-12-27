@@ -85,6 +85,8 @@ func wantNetworks(t *testing.T, m *bootedMachine, want ...string) {
 // machine, and then each machine for its own address. Everything comes out as plain documents,
 // and Cilium gets what it needs for them.
 func TestNetworks(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 2)
 
 	if _, err := scaffold.Write(l.dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: "machineconfig"}, cilium.New().Part()); err != nil {
@@ -218,6 +220,8 @@ func ciliumValues(t *testing.T, root string) map[string]any {
 // A machine that Thyra doesn't reach on its new networks goes back, and everything about them is
 // asked again. What it then tried isn't, by the next run either.
 func TestNetworksAreTried(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, true, 1)
 
 	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(
@@ -309,6 +313,8 @@ func TestAdvancedStartsOver(t *testing.T) {
 
 // Where no other machine says which addresses the machines have on a network, that is asked.
 func TestNetworksWithoutMachines(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 1)
 
 	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat([]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph}, theNetworks,
@@ -334,6 +340,8 @@ func TestNetworksWithoutMachines(t *testing.T) {
 }
 
 func TestCheckSubnet(t *testing.T) {
+	t.Parallel()
+
 	n := &networks{pods: mustPrefix("10.244.0.0/16"), list: []*clusterNetwork{
 		{name: "lan", subnet: mustPrefix("192.168.1.0/24")}, {name: "iot", vlan: 30, vms: true}, {name: "ceph", subnet: mustPrefix("10.10.10.0/24")},
 	}}
@@ -351,6 +359,8 @@ func TestCheckSubnet(t *testing.T) {
 }
 
 func TestCheckHost(t *testing.T) {
+	t.Parallel()
+
 	subnet, taken := mustPrefix("10.10.8.0/22"), map[netip.Addr]string{mustAddr("10.10.10.11"): "node-1"}
 
 	for v, ok := range map[string]bool{

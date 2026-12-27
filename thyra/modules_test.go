@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 
@@ -61,6 +60,8 @@ func everyModule(t *testing.T, distribution string) (root string, written []stri
 // TestModulesRender writes a cluster with every module, and renders a control plane
 // and a worker from it: every document must be valid Talos config.
 func TestModulesRender(t *testing.T) {
+	t.Parallel()
+
 	root, written := everyModule(t, distro.Talos)
 
 	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
@@ -101,7 +102,7 @@ func TestModulesRender(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bundle, err := secrets.NewBundle(secrets.NewFixedClock(secrets.NewClock().Now()), nil)
+	bundle, err := throwaway()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,6 +197,8 @@ func TestModulesRender(t *testing.T) {
 
 // TestModules: what every module has to have, so that a new one works with the rest.
 func TestModules(t *testing.T) {
+	t.Parallel()
+
 	o := &bootstrapOptions{}
 	names, files := map[string]bool{}, map[string]string{}
 
@@ -268,6 +271,8 @@ func TestModules(t *testing.T) {
 // tuppr runs talosctl from Talos's own image for the version that the machines run. Another
 // distribution's versions aren't among those.
 func TestTupprsTalosctl(t *testing.T) {
+	t.Parallel()
+
 	for distribution, want := range map[string]int{distro.Talos: 0, distro.HeimdallOS: 1} {
 		root, _ := everyModule(t, distribution)
 
@@ -330,6 +335,8 @@ const enter = "\n"
 
 // Enter all the way is a cluster with HeimdallOS, Cilium, and zot here with the installer in it.
 func TestAskDefaults(t *testing.T) {
+	t.Parallel()
+
 	o, c, _ := settle(t, "", "home\n"+strings.Repeat(enter, 9))
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "zot"}) || c.Name != "home" || !o.pqc || o.zot != "here" ||
@@ -356,6 +363,8 @@ func moduleNames(l moduleList) []string {
 // A no to all of it asks again, with what you answered as the defaults, so that one mistake
 // doesn't cost you the rest.
 func TestAskAgain(t *testing.T) {
+	t.Parallel()
+
 	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nelsewhere\nnas.example.com\ny\nn\nn\nn\n"
 	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 11))
 
@@ -368,6 +377,8 @@ func TestAskAgain(t *testing.T) {
 // Without a remote, Flux can still be picked: it needs to know where it will pull from. tuppr
 // follows it.
 func TestAskFluxWithoutRemote(t *testing.T) {
+	t.Parallel()
+
 	o, c, _ := settle(t, "", "home\ntalos\n\n\n\n\n\n"+"y\n\ngit@github.com:example/home.git\n\n\n")
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
@@ -388,6 +399,8 @@ func TestAskFluxWithoutRemote(t *testing.T) {
 // Only Flux installs tuppr, so without it tuppr doesn't get its access to the machines, unless you
 // ask for it.
 func TestTupprWithoutFlux(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		want bool
 		args []string
@@ -403,6 +416,8 @@ func TestTupprWithoutFlux(t *testing.T) {
 
 // An installer of your own elsewhere: no cache by default, and the machines may need a login.
 func TestAskInstallerElsewhere(t *testing.T) {
+	t.Parallel()
+
 	o, c, _ := settle(t, "", "home\n\n\n\n\n\nnone\nghcr.io/you/talos\n\n\n\n\n")
 
 	if c.Installer != "ghcr.io/you/talos" || !o.installerLogin || o.modules.on().has("zot") {
@@ -412,6 +427,8 @@ func TestAskInstallerElsewhere(t *testing.T) {
 
 // --advanced asks for more in each part.
 func TestAskAdvanced(t *testing.T) {
+	t.Parallel()
+
 	o, c, out := settle(t, "", "home\ntalos\n1.15.1\n1.35.3\narm64\n"+ // the cluster
 		"\n\nntp.example.com\n\ny\n"+ // network
 		"\nn\n2\n"+ // security
@@ -444,6 +461,8 @@ func ciliumEncryption(t *testing.T, o *bootstrapOptions, c *modules.Cluster) map
 
 // Traffic between pods is only encrypted if you ask for it, and only Cilium can.
 func TestPodEncryption(t *testing.T) {
+	t.Parallel()
+
 	o, c, _ := settle(t, "", "", "--yes", "--pod-encryption")
 	if e := ciliumEncryption(t, o, c); e["enabled"] != true || e["type"] != "wireguard" {
 		t.Errorf("--pod-encryption: %v", e)
@@ -472,6 +491,8 @@ func TestPodEncryption(t *testing.T) {
 }
 
 func TestChoiceFlag(t *testing.T) {
+	t.Parallel()
+
 	_, fs, err := initOptions("--cni", "calico")
 	if err == nil || !strings.Contains(err.Error(), "cilium or flannel") {
 		t.Errorf("--cni calico: %v", err)
@@ -485,6 +506,8 @@ func TestChoiceFlag(t *testing.T) {
 // A bootstrap makes two commits, and asks once whether to push: after the last one. With a Flux to
 // start, which needs the commit, that comes right before it starts.
 func TestPushIsAskedOnce(t *testing.T) {
+	t.Parallel()
+
 	for _, withFlux := range []bool{false, true} {
 		l := newLab(t, false, 1)
 		remote := filepath.Join(t.TempDir(), "origin.git")

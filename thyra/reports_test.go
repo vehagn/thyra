@@ -35,6 +35,8 @@ import (
 // machine stopped, and keeps one that goes on from sending more before it has its config. Its
 // API is on that port too, over TLS only.
 func TestReports(t *testing.T) {
+	t.Parallel()
+
 	e := newTestEnv(t)
 	dir, addr := t.TempDir(), freeAddress(t)
 
@@ -155,6 +157,8 @@ func TestReports(t *testing.T) {
 // A machine that restarts while its report waits doesn't leave the old one behind, and strangers
 // can't pile them up.
 func TestReportsHeld(t *testing.T) {
+	t.Parallel()
+
 	r := &reports{held: map[string]context.CancelCauseFunc{}}
 
 	first, doneFirst, err := r.hold(t.Context(), "192.0.2.1")
@@ -200,6 +204,8 @@ func freeAddress(t *testing.T) string {
 }
 
 func TestReportsTo(t *testing.T) {
+	t.Parallel()
+
 	for url, want := range map[string]string{
 		"https://192.0.2.5:8443":    "192.0.2.5:8443",
 		"https://thyra.example.com": "thyra.example.com:443",

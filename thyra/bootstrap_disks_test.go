@@ -18,6 +18,8 @@ import (
 // An H5: two NVMe drives and the eMMC it booted from. The scaffold's old default picked
 // both NVMe drives, and Talos wiped the first (the Ceph drive).
 func TestInstallDisksH5(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	st := state.WrapCore(inmem.NewState())
 
@@ -73,6 +75,8 @@ func TestInstallDisksH5(t *testing.T) {
 }
 
 func TestDiskSelector(t *testing.T) {
+	t.Parallel()
+
 	disks := []hardware.Disk{
 		{ID: "nvme0n1", DiskSpec: block.DiskSpec{Transport: "nvme", Model: "Micron_7450_MTFDKBA480TFR", BusPath: "/pci0000:00/0000:00:1c.0/0000:04:00.0/nvme"}},
 		{ID: "nvme1n1", DiskSpec: block.DiskSpec{Transport: "nvme", Model: "KINGSTON SEDC2000BYM8240G", BusPath: "/pci0000:00/0000:00:1d.0/0000:05:00.0/nvme"}},
@@ -101,6 +105,8 @@ func TestDiskSelector(t *testing.T) {
 }
 
 func TestSetInstallSelector(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "install.yaml")
 	orig := "# Where it installs.\n#   match: not this one\napiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.transport == \"nvme\"\n  wipe: true\n"
 

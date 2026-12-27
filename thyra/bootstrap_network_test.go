@@ -8,6 +8,8 @@ import (
 // A static address that Thyra doesn't reach the machine at is asked for again: the machine
 // tried it, and went back. The next run finds the machine at the one that it kept.
 func TestStaticAddressIsTried(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, true, 1)
 
 	_, err := l.run([]string{"node-1"}, commitCluster, theKingston, fromTheList, nameLAN, nameCeph,

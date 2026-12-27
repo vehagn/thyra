@@ -224,6 +224,8 @@ func TestOwnDHCPOfARunningCluster(t *testing.T) {
 
 // A machine's own documents for its network only change where those in common/ need it.
 func TestMoveLan(t *testing.T) {
+	t.Parallel()
+
 	const (
 		bridge = "{kind: BridgeConfig, name: br-lan, links: [lan]}"
 		dhcp   = "{kind: DHCPv4Config, name: lan}"

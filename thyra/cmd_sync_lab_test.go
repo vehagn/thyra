@@ -115,6 +115,8 @@ func TestSyncAmended(t *testing.T) {
 // A machine that came up without an extension is told of, and only reinstalled by a sync that
 // asks.
 func TestSyncInBackground(t *testing.T) {
+	t.Parallel()
+
 	l := newRunningCluster(t, false, 1, 1)
 	l.edit("machineconfig/machines/node-1.yaml", "  role: controlplane\n", "  role: controlplane\n  extensions: [siderolabs/i915]\n")
 	l.git("commit", "-qam", "a GPU for node-1")
@@ -149,6 +151,8 @@ func TestSyncUpgrades(t *testing.T) {
 
 // tuppr would move the machines back to the version that it has.
 func TestSyncBesideTuppr(t *testing.T) {
+	t.Parallel()
+
 	kinds := map[schema.GroupVersionResource]string{{Group: "tuppr.home-operations.com", Version: "v1alpha1", Resource: "talosupgrades"}: "TalosUpgradeList"}
 	theirs := &unstructured.Unstructured{Object: map[string]any{
 		"apiVersion": "tuppr.home-operations.com/v1alpha1", "kind": "TalosUpgrade", "metadata": map[string]any{"name": "talos"},
@@ -165,6 +169,8 @@ func TestSyncBesideTuppr(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
+
 	l := newRunningCluster(t, false, 2, 1)
 	l.machines[1].off, l.broken = true, "nodes"
 

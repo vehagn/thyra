@@ -9,6 +9,8 @@ import (
 )
 
 func TestCapitalise(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{
 		"no cluster.yaml here":                  "No cluster.yaml here",
 		"/home/runner/cluster: no cluster.yaml": "/home/runner/cluster: no cluster.yaml",
@@ -31,6 +33,8 @@ func TestCapitalise(t *testing.T) {
 // A Ctrl-C or an exit code never reaches fang, whose error path asks the terminal for
 // its colours and could wait for a reply the waiting prompt had taken.
 func TestQuieten(t *testing.T) {
+	t.Parallel()
+
 	for _, want := range []error{errInterrupted, exitCode(2)} {
 		root := &cobra.Command{Use: "thyra"}
 		root.AddCommand(&cobra.Command{Use: "init", RunE: func(*cobra.Command, []string) error { return want }})

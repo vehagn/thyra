@@ -172,6 +172,8 @@ func TestNodeAddDifferent(t *testing.T) {
 // Without a name for its type, a machine's own settings are its Machine's patches. Another one
 // that takes its place keeps those that don't go by the hardware.
 func TestNodeAddDifferentAlone(t *testing.T) {
+	t.Parallel()
+
 	l := newMixedCluster(t)
 	l.switchOn(l.other("node-2", uuid2, "192.0.2.102"))
 
@@ -203,6 +205,8 @@ func TestNodeAddDifferentAlone(t *testing.T) {
 
 // Picking the disk again writes the class again.
 func TestNodeAddDifferentAgain(t *testing.T) {
+	t.Parallel()
+
 	l := newMixedCluster(t)
 	l.switchOn(l.other("node-2", uuid2, "192.0.2.102"))
 
@@ -233,6 +237,8 @@ func TestNodeAddDifferentAgain(t *testing.T) {
 
 // A class that isn't there stops node add before anything is built.
 func TestNodeAddUnknownClass(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, false, 1, 1)
 
 	if err := l.node("add", nil, func(ctx context.Context, b *bootstrapper) error {

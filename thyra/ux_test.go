@@ -46,7 +46,6 @@ func TestUnknownCommand(t *testing.T) {
 
 // A clone has the machines, and not their keys: new ones are never made without a yes.
 func TestInitInAClone(t *testing.T) {
-	isolateGit(t)
 	captureUI(t)
 
 	dir := t.TempDir()
@@ -92,7 +91,6 @@ func TestInitInAClone(t *testing.T) {
 
 // Before it asks anything, bootstrap knows if it can commit, and build the ISOs.
 func TestCanBootstrap(t *testing.T) {
-	isolateGit(t)
 
 	dir, bin := t.TempDir(), t.TempDir()
 	o := &bootstrapOptions{folder: dir, path: "machineconfig"}
@@ -128,6 +126,8 @@ func TestCanBootstrap(t *testing.T) {
 }
 
 func TestUncommitted(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 0)
 	g := gitRepo{dir: l.dir}
 
@@ -176,7 +176,6 @@ func TestSyncProgress(t *testing.T) {
 // A folder for zot on another host is never set up for this computer's address, and git leaves its
 // logins and key alone.
 func TestZotBundle(t *testing.T) {
-	isolateGit(t)
 	captureUI(t)
 	t.Chdir(t.TempDir())
 

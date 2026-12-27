@@ -11,6 +11,8 @@ import (
 )
 
 func TestLastLine(t *testing.T) {
+	t.Parallel()
+
 	for in, want := range map[string]string{
 		"": "",
 		"◎ Downloading artifacts...\n✔ Download completed in 3s\n◎ Waiting for Flux instance to be ready...\n": "Waiting for Flux instance to be ready...",
@@ -24,6 +26,8 @@ func TestLastLine(t *testing.T) {
 
 // The newest of a Job's pods is the one whose log counts.
 func TestJobLog(t *testing.T) {
+	t.Parallel()
+
 	pod := func(name string, age time.Duration) *corev1.Pod {
 		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{
 			Name: name, Namespace: "kube-system", Labels: map[string]string{"job-name": "flux-install"},

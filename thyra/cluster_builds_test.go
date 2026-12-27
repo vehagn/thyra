@@ -225,6 +225,8 @@ func TestBuildInClusterWithZot(t *testing.T) {
 
 // kustomize needs every file by its name, so the list follows the machines.
 func TestListMachines(t *testing.T) {
+	t.Parallel()
+
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
 	list := func() string {
 		if _, err := listMachines(w); err != nil {
@@ -265,6 +267,8 @@ func TestListMachines(t *testing.T) {
 
 // It's only for those who have an installer of their own, and Flux to start the builds.
 func TestBuildInClusterNeeds(t *testing.T) {
+	t.Parallel()
+
 	for want, args := range map[string][]string{
 		"needs Flux":        {"--secure-boot"},
 		"the Image Factory": {"--distribution", "talos", "--flux-operator", "--repo-url", "https://git.example.com/home.git"},
@@ -417,6 +421,8 @@ func TestRegistryLoginPush(t *testing.T) {
 
 // The build in the cluster can't tell that a registry goes without TLS, so it's turned down here.
 func TestBuildNeedsTLS(t *testing.T) {
+	t.Parallel()
+
 	w := buildingCluster(t, "--installer", "registry.lan:5000/talos")
 	if err := buildsOverTLS(w, "registry.lan:5000/talos"); err != nil {
 		t.Fatal(err)
@@ -435,6 +441,8 @@ func TestBuildNeedsTLS(t *testing.T) {
 // With a folder for each tool, bootstrap/ and infrastructure/ go along, and everything that points at
 // a file still finds it. What Flux syncs may be a list of yours already.
 func TestFolderPerTool(t *testing.T) {
+	t.Parallel()
+
 	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--path", "thyra/machineconfig", "--flux-path", "flux/clusters/home")
 	if !clusterBuilds(w) || !tupprUpgradesTalos(w) || !installed(w).has("flux") {
 		t.Fatal("Thyra doesn't find its own files")

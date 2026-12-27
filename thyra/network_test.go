@@ -14,7 +14,6 @@ import (
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 
@@ -27,6 +26,8 @@ import (
 // readLease finds the link that holds the address Thyra saw, and that link's gateway
 // and DNS: not the other NIC's.
 func TestReadLease(t *testing.T) {
+	t.Parallel()
+
 	ctx := context.Background()
 	st := state.WrapCore(inmem.NewState())
 
@@ -88,6 +89,8 @@ func TestReadLease(t *testing.T) {
 }
 
 func TestAskStatic(t *testing.T) {
+	t.Parallel()
+
 	l := lease{link: "enp2s0", mac: "00:1e:06:00:00:02", address: netip.MustParsePrefix("192.168.1.203/24"),
 		gateway: netip.MustParseAddr("192.168.1.1"), dns: []netip.Addr{netip.MustParseAddr("192.168.1.1")}}
 
@@ -112,6 +115,8 @@ func TestAskStatic(t *testing.T) {
 }
 
 func TestCheckStatic(t *testing.T) {
+	t.Parallel()
+
 	for v, ok := range map[string]bool{
 		"192.168.1.20/24": true, "192.168.1.20": false, "192.168.1.0/24": false, "fd00::1/64": false, "10.0.0.1/31": false,
 	} {
@@ -131,6 +136,8 @@ func TestCheckStatic(t *testing.T) {
 // A machine's second static address takes the place of the first alone: its link keeps the name
 // it has by MAC, and the other link its address.
 func TestStaticAddressAgain(t *testing.T) {
+	t.Parallel()
+
 	file := filepath.Join(t.TempDir(), "node-1.yaml")
 	doc := `apiVersion: thyroros.dev/v1alpha1
 kind: Machine
@@ -174,6 +181,8 @@ spec:
 // A static address written into a Machine renders as valid Talos config, a second
 // time replaces the first, and the rest of the file stays.
 func TestStaticMachineRenders(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 
 	v := scaffold.Values{Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64",
@@ -243,7 +252,7 @@ func TestStaticMachineRenders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	bundle, err := secrets.NewBundle(secrets.NewFixedClock(secrets.NewClock().Now()), nil)
+	bundle, err := throwaway()
 	if err != nil {
 		t.Fatal(err)
 	}

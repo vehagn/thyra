@@ -23,6 +23,8 @@ import (
 // A new cluster of a control plane and a worker, with static addresses: every question
 // comes while the disks are untouched, and then each machine installs once, on its own disk.
 func TestBootstrapNewMachines(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, true, 2)
 
 	b, err := l.run([]string{"node-1", "node-2"}, commitCluster,
@@ -72,6 +74,8 @@ func TestBootstrapNewMachines(t *testing.T) {
 // Without a yes nothing is wiped and no Machine is written. The next run asks about the same
 // machines again, also about one that was switched off and on in between.
 func TestBootstrapGoesOnWithWaitingMachines(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 2)
 	names := []string{"node-1", "node-2"}
 
@@ -103,6 +107,8 @@ func TestBootstrapGoesOnWithWaitingMachines(t *testing.T) {
 // A bootstrap that stops once the machines are in git has nothing left to ask: the next one
 // hands them their configs if they haven't got them, also after they were switched off and on.
 func TestBootstrapHandsOverLater(t *testing.T) {
+	t.Parallel()
+
 	for cut, restarts := range map[string]bool{"apply": true, "installed": false} {
 		t.Run("cut at "+cut, func(t *testing.T) {
 			l := newLab(t, false, 2)
@@ -160,6 +166,8 @@ func (l *lab) wipe(m *bootedMachine) {
 // The only control plane can't be replaced. Reset, it is where the next bootstrap starts a
 // new cluster, with the Machine it has in git: only what that leaves open is asked.
 func TestBootstrapStartsOver(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, true, 1, 1)
 	head, m := l.git("rev-parse", "HEAD"), l.machines[0]
 
@@ -187,6 +195,8 @@ func TestBootstrapStartsOver(t *testing.T) {
 // you take it out of git or not. Once a bootstrap has installed it again, with another schematic
 // here, nothing is left to do for a sync.
 func TestBootstrapAfterAWipeFromTheBootMenu(t *testing.T) {
+	t.Parallel()
+
 	for _, listed := range []bool{true, false} {
 		t.Run(fmt.Sprintf("in git: %t", listed), func(t *testing.T) {
 			l := newCluster(t, true, 1, 1)
@@ -231,6 +241,8 @@ func TestBootstrapAfterAWipeFromTheBootMenu(t *testing.T) {
 // picks two. Talos would wipe the first of them, so this is asked as for a new machine, also
 // by a run after one that wiped nothing, and then with what git says by now.
 func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
+	t.Parallel()
+
 	l := newCluster(t, false, 1, 1)
 	m := l.machines[0]
 
@@ -280,6 +292,8 @@ func TestBootstrapSettlesWhatGitLeavesOpen(t *testing.T) {
 // "No" forgets the machines that wait: they are new again, once they ask. A machine whose
 // name another one got meanwhile is forgotten without a question.
 func TestResumeForgets(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 2)
 
 	if _, err := l.run([]string{"node-1", "node-2"}, commitCluster, theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog, "n"); err == nil {

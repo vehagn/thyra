@@ -54,6 +54,8 @@ func wantVolumes(t *testing.T, m *bootedMachine, kingston, micron string) {
 // machine. Every machine gets them, each that has another disk's contents to lose is asked, and
 // one without the room goes on without.
 func TestVolumes(t *testing.T) {
+	t.Parallel()
+
 	l := newLab(t, false, 2)
 	w := newTestWorkspace(t, l.dir, "main")
 
@@ -162,6 +164,8 @@ provisioning:
 // Picking the disks again asks about the partitions again, too, and wipes nothing for the ones
 // that you no longer want.
 func TestVolumesAreAskedAgain(t *testing.T) {
+	t.Parallel()
+
 	const pickAgain, theSame = "p", ""
 
 	l := newLab(t, false, 1)
@@ -217,6 +221,8 @@ func TestVolumesStay(t *testing.T) {
 // A volume with a filesystem is encrypted like Talos's own data. A raw one isn't: its software
 // gets the partition as it is.
 func TestVolumesAreEncrypted(t *testing.T) {
+	t.Parallel()
+
 	const encryption = `apiVersion: v1alpha1
 kind: VolumeConfig
 name: EPHEMERAL
@@ -262,6 +268,8 @@ encryption:
 // With --yes no disk but the one to install on is wiped: a machine goes on without a volume that
 // you wrote yourself, if there's no room.
 func TestVolumesWithYes(t *testing.T) {
+	t.Parallel()
+
 	b := testHome(t, "")
 	b.p.yes = true
 
@@ -295,6 +303,8 @@ func TestVolumesWithYes(t *testing.T) {
 
 // Only the disk that you said yes to is wiped.
 func TestWipeDisks(t *testing.T) {
+	t.Parallel()
+
 	b := testHome(t, "")
 	b.store = NewStore(1)
 
@@ -340,6 +350,8 @@ func TestCheckVolumes(t *testing.T) {
 }
 
 func TestCheckSize(t *testing.T) {
+	t.Parallel()
+
 	for v, want := range map[string]uint64{
 		"100GB": 100_000_000_000, "100 gb": 100_000_000_000, "1.5GiB": 1_610_612_736, "200G": 200_000_000_000,
 		"100": 0, "1,5GB": 0, "-20GB": 0, "50%": 0, "": 0, "all": 0, // no size with a unit

@@ -20,6 +20,8 @@ import (
 )
 
 func TestIgnoreResets(t *testing.T) {
+	t.Parallel()
+
 	root := t.TempDir()
 	_ = os.WriteFile(filepath.Join(root, ".gitignore"), []byte("/.thyra/"), 0o644)
 
@@ -39,7 +41,6 @@ func TestIgnoreResets(t *testing.T) {
 // own in the folder Flux syncs.
 func setUp(t *testing.T, folder string) *workspace.Workspace {
 	t.Helper()
-	isolateGit(t)
 
 	dir := t.TempDir()
 	if _, err := (gitRepo{dir: dir}).run("init", "-q", "-b", "main"); err != nil {
@@ -103,6 +104,8 @@ func there(t *testing.T, root string) []string {
 // stay where they are, and so do the keys unless you want new ones. A cluster's folder that
 // is the repository itself is no exception.
 func TestRestart(t *testing.T) {
+	t.Parallel()
+
 	yours := []string{"README.md", "clusters/home/apps.yaml"}
 	keys := []string{
 		".thyra/ca/ca.key", ".thyra/cluster-secrets.yaml", ".thyra/iso/node-1.iso", ".thyra/nodes/node-1.token",
@@ -158,6 +161,8 @@ func TestRestart(t *testing.T) {
 // What init asks where a cluster is set up already: Enter keeps it. Starting over keeps the
 // keys unless you say no, and asks once more where a machine may still run the cluster.
 func TestKeepOrRestart(t *testing.T) {
+	t.Parallel()
+
 	const (
 		stays, goes, fails = "stays", "goes", "fails"
 	)
@@ -232,7 +237,7 @@ func TestKeepOrRestart(t *testing.T) {
 // also for what .thyra/ holds beside the keys, but with the same keys. The next commit then
 // takes out what the new cluster hasn't got.
 func TestInitStartsOver(t *testing.T) {
-	isolateGit(t)
+	t.Parallel()
 
 	dir := t.TempDir()
 

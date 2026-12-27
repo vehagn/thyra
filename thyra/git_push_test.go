@@ -17,6 +17,8 @@ import (
 // GitHub's and GitLab's hints to open a pull (merge) request go; anything else the
 // remote says stays.
 func TestPushFilter(t *testing.T) {
+	t.Parallel()
+
 	in := "remote: \n" +
 		"remote: Create a pull request for 'feature/new-homelab' on GitHub by visiting:\n" +
 		"remote:      https://github.com/vehagn/homelab/pull/new/feature/new-homelab\n" +
@@ -45,11 +47,11 @@ func TestPushFilter(t *testing.T) {
 // commitAndPush with --yes shows what it commits, commits it, and pushes the branch to
 // origin. Whether the commit is signed is git's own setting.
 func TestCommitAndPushShowsTheCommit(t *testing.T) {
+	t.Parallel()
+
 	if _, err := exec.LookPath("ssh-keygen"); err != nil {
 		t.Skip("no ssh-keygen")
 	}
-
-	isolateGit(t)
 
 	home := t.TempDir()
 	key := filepath.Join(home, "id_ed25519")
@@ -185,13 +187,6 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 }
 
-// isolateGit keeps this machine's own git config (a signing key, say) out of a test.
-func isolateGit(t *testing.T) {
-	t.Helper()
-	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-}
-
 func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 	t.Helper()
 
@@ -202,6 +197,8 @@ func newTestWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 
 // The settings say which CNI by the files that install one.
 func TestCNISummary(t *testing.T) {
+	t.Parallel()
+
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "machineconfig"), 0o755); err != nil {
 		t.Fatal(err)
@@ -234,6 +231,8 @@ func TestCNISummary(t *testing.T) {
 
 // HeimdallOS is what init writes unless told otherwise, each with its own versions.
 func TestDistributionDefaults(t *testing.T) {
+	t.Parallel()
+
 	for _, tc := range []struct {
 		args                []string
 		dist, version, exts string
@@ -256,6 +255,8 @@ func TestDistributionDefaults(t *testing.T) {
 // The bootstrap folder's files: every document an object, empty and comment-only ones
 // skipped, and one without a name refused.
 func TestDecodeManifests(t *testing.T) {
+	t.Parallel()
+
 	objs, err := decodeManifests([]byte("# a comment\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: a\n  namespace: kube-system\n---\n---\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: b\n"))
 	if err != nil || len(objs) != 2 || objs[1].GetKind() != "Job" || objs[0].GetNamespace() != "kube-system" {
 		t.Fatalf("%v, %v", objs, err)
