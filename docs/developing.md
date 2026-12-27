@@ -19,6 +19,7 @@ thyra/                Thyra (Go)
   modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
   scaffold/           what thyra init writes into a cluster's repository
   workspace/          the .thyra folder
+  git/                git in the cluster's repository, and that the keys stay out of it
   keys/               secrets bundle, private CA, Secure Boot keys
   bootmedium/         what an installed machine does when it starts from its boot ISO. go generate compiles it
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
@@ -67,7 +68,7 @@ tells you what they're about
 | `zot*.go`, `registry_auth.go` | the registry cache, and logins for registries |
 | `modules.go` | which modules there are, and the questions about them |
 | `backup.go`, `reset.go` | `thyra backup`, `thyra restore`, and `thyra reset` |
-| `checkout.go`, `cluster_look.go`, `git.go` | the cluster's repository, and what the machines are running |
+| `checkout.go`, `cluster_look.go` | the cluster's repository, and what the machines are running |
 
 As an example, we can follow `thyra sync` from start to finish
 

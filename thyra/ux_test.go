@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -64,7 +65,7 @@ func TestInitInAClone(t *testing.T) {
 		}
 	}
 
-	if _, err := (gitRepo{dir: dir}).run("init", "-q", "-b", "main"); err != nil {
+	if _, err := (git.Repo{Dir: dir}).Run("init", "-q", "-b", "main"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +76,7 @@ func TestInitInAClone(t *testing.T) {
 	}
 
 	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader("\n")), Out: io.Discard, TTY: true}
-	if err := keysElsewhere(p, gitRepo{dir: dir}, &bootstrapOptions{path: "machineconfig"}); err == nil {
+	if err := keysElsewhere(p, git.Repo{Dir: dir}, &bootstrapOptions{path: "machineconfig"}); err == nil {
 		t.Fatal("Enter made new keys")
 	}
 
@@ -84,7 +85,7 @@ func TestInitInAClone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := keysElsewhere(p, gitRepo{dir: dir}, &bootstrapOptions{path: "machineconfig"}); err != nil {
+	if err := keysElsewhere(p, git.Repo{Dir: dir}, &bootstrapOptions{path: "machineconfig"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -129,12 +130,12 @@ func TestUncommitted(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, false, 0)
-	g := gitRepo{dir: l.dir}
+	g := git.Repo{Dir: l.dir}
 
 	l.git("add", "-A")
 	l.git("commit", "-qm", "start")
 
-	if got := g.uncommitted("machineconfig"); len(got) > 0 {
+	if got := g.Uncommitted("machineconfig"); len(got) > 0 {
 		t.Fatalf("a clean checkout: %q", got)
 	}
 
@@ -142,7 +143,7 @@ func TestUncommitted(t *testing.T) {
 	l.write("machineconfig/common/new.yaml", "")
 	l.write("README.md", "")
 
-	if got, want := g.uncommitted("machineconfig"), []string{"machineconfig/common/time.yaml", "machineconfig/common/new.yaml"}; !slices.Equal(got, want) {
+	if got, want := g.Uncommitted("machineconfig"), []string{"machineconfig/common/time.yaml", "machineconfig/common/new.yaml"}; !slices.Equal(got, want) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }

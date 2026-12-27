@@ -16,6 +16,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -91,7 +92,7 @@ func initWorkspace(p *ui.Prompter, o *bootstrapOptions) (*workspace.Workspace, [
 		return nil, nil, err
 	}
 
-	g := gitRepo{dir: root}
+	g := git.Repo{Dir: root}
 
 	if ui.Stderr.Styled {
 		ui.Print(strings.TrimSuffix(banner(true), "\n"))
@@ -103,7 +104,7 @@ func initWorkspace(p *ui.Prompter, o *bootstrapOptions) (*workspace.Workspace, [
 		return nil, nil, err
 	}
 
-	if err := g.keepsOut(); err != nil {
+	if err := g.KeepsOut(); err != nil {
 		return nil, nil, err
 	}
 
@@ -178,7 +179,7 @@ func initWorkspace(p *ui.Prompter, o *bootstrapOptions) (*workspace.Workspace, [
 		return nil, nil, err
 	}
 
-	if err := g.ignoresKeys(); err != nil {
+	if err := g.IgnoresKeys(); err != nil {
 		return nil, nil, err
 	}
 
@@ -191,10 +192,10 @@ func initWorkspace(p *ui.Prompter, o *bootstrapOptions) (*workspace.Workspace, [
 
 // keysElsewhere stops before it makes new keys for machines that have others: in a clone, git has
 // the machines, and .thyra/ with their keys is still on the computer that they were set up from.
-func keysElsewhere(p *ui.Prompter, g gitRepo, o *bootstrapOptions) error {
+func keysElsewhere(p *ui.Prompter, g git.Repo, o *bootstrapOptions) error {
 	folder := o.path
 
-	if w, err := workspace.Open(g.dir); err == nil {
+	if w, err := workspace.Open(g.Dir); err == nil {
 		folder = w.Path()
 
 		if w.Has(workspace.SecretsBundle) {
@@ -202,10 +203,10 @@ func keysElsewhere(p *ui.Prompter, g gitRepo, o *bootstrapOptions) error {
 		}
 	}
 
-	files, _ := filepath.Glob(filepath.Join(g.dir, folder, render.MachinesFolder, "*.yaml"))
+	files, _ := filepath.Glob(filepath.Join(g.Dir, folder, render.MachinesFolder, "*.yaml"))
 
 	// thyra reset has just moved them aside, on request.
-	moved, _ := filepath.Glob(filepath.Join(g.dir, workspace.DirName+".reset-*", workspace.DirName, workspace.SecretsBundle))
+	moved, _ := filepath.Glob(filepath.Join(g.Dir, workspace.DirName+".reset-*", workspace.DirName, workspace.SecretsBundle))
 	if len(files) == 0 || len(moved) > 0 {
 		return nil
 	}
@@ -251,52 +252,52 @@ func ignoredFlags(o *bootstrapOptions, how string, flags ...string) {
 
 // ensureCheckout clones or inits the folder when it is no checkout, and switches to the
 // branch to follow.
-func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
-	if !g.isCheckout() {
-		if entries, err := os.ReadDir(g.dir); err == nil && len(entries) > 0 && o.clone != "" {
-			return fmt.Errorf("%s isn't empty. Clone into a new folder instead", g.dir)
+func ensureCheckout(g git.Repo, o *bootstrapOptions) error {
+	if !g.IsCheckout() {
+		if entries, err := os.ReadDir(g.Dir); err == nil && len(entries) > 0 && o.clone != "" {
+			return fmt.Errorf("%s isn't empty. Clone into a new folder instead", g.Dir)
 		}
 
-		if err := os.MkdirAll(g.dir, 0o755); err != nil {
+		if err := os.MkdirAll(g.Dir, 0o755); err != nil {
 			return err
 		}
 
 		if o.clone != "" {
 			ui.OK("git clone %s", o.clone)
 
-			if err := (gitRepo{dir: filepath.Dir(g.dir)}).interactive("clone", "-q", o.clone, g.dir); err != nil {
+			if err := (git.Repo{Dir: filepath.Dir(g.Dir)}).Interactive("clone", "-q", o.clone, g.Dir); err != nil {
 				return err
 			}
 		} else {
 			branch := cmp.Or(o.branch, workspace.DefaultBranch)
 			ui.OK("git init (branch %s)", branch)
 
-			if _, err := g.run("init", "-q", "-b", branch); err != nil {
+			if _, err := g.Run("init", "-q", "-b", branch); err != nil {
 				return err
 			}
 		}
 	}
 
 	// An empty clone has no branch yet: start the one to follow.
-	if !g.hasCommits() {
-		branch := cmp.Or(o.branch, cmp.Or(g.branch(), workspace.DefaultBranch))
-		if _, err := g.run("symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
+	if !g.HasCommits() {
+		branch := cmp.Or(o.branch, cmp.Or(g.Branch(), workspace.DefaultBranch))
+		if _, err := g.Run("symbolic-ref", "HEAD", "refs/heads/"+branch); err != nil {
 			return err
 		}
 	}
 
 	switch {
-	case o.branch == "" || o.branch == g.branch():
-	case o.newBranch && !g.branchExists(o.branch):
+	case o.branch == "" || o.branch == g.Branch():
+	case o.newBranch && !g.BranchExists(o.branch):
 		ui.OK("git switch -c %s", o.branch)
 
-		if _, err := g.run("switch", "-q", "-c", o.branch); err != nil {
+		if _, err := g.Run("switch", "-q", "-c", o.branch); err != nil {
 			return err
 		}
-	case g.branchExists(o.branch):
+	case g.BranchExists(o.branch):
 		ui.OK("git switch %s", o.branch)
 
-		if _, err := g.run("switch", "-q", o.branch); err != nil {
+		if _, err := g.Run("switch", "-q", o.branch); err != nil {
 			return err
 		}
 	default:

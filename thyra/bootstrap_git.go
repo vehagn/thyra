@@ -19,7 +19,7 @@ func commitMessage(inv *render.Inventory, kind, what string) string {
 // commitCluster commits what init wrote and you changed: everything but new machines.
 func (b *bootstrapper) commitCluster() error {
 	kind, does := "feat", "add"
-	if b.g.committed(b.w.Path() + "/" + render.ClusterFile) {
+	if b.g.Committed(b.w.Path() + "/" + render.ClusterFile) {
 		kind, does = "chore", "update"
 	}
 
@@ -55,22 +55,22 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		}
 
 		for _, f := range added {
-			if b.g.has(f) {
+			if b.g.Has(f) {
 				paths = append(paths, f)
 			}
 		}
 	}
 
-	if err := b.g.ignoresKeys(); err != nil {
+	if err := b.g.IgnoresKeys(); err != nil {
 		return err
 	}
 
-	files, err := b.g.stage(paths...)
+	files, err := b.g.Stage(paths...)
 	if err != nil {
 		return err
 	}
 
-	push := !b.o.noPush && b.g.remoteURL() != ""
+	push := !b.o.noPush && b.g.RemoteURL() != ""
 
 	if len(files) > 0 {
 		if message, err = b.previewCommit(message, files); err != nil {
@@ -82,7 +82,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 				strings.Join(paths, " "), b.again())
 		}
 
-		if err := b.g.commitStaged(message, files...); err != nil {
+		if err := b.g.CommitStaged(message, files...); err != nil {
 			return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 		}
 
@@ -93,7 +93,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		return nil
 	}
 
-	if ahead, _ := b.g.run("rev-list", "--count", "@{upstream}..HEAD"); ahead == "0" {
+	if ahead, _ := b.g.Run("rev-list", "--count", "@{upstream}..HEAD"); ahead == "0" {
 		return nil
 	}
 
@@ -152,7 +152,7 @@ func (b *bootstrapper) pulls() (string, error) {
 func (b *bootstrapper) pushBranch() error {
 	ui.Info("git push origin %s", b.w.Branch())
 
-	if err := b.g.push(b.w.Branch()); err != nil {
+	if err := b.g.Push(b.w.Branch()); err != nil {
 		return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 	}
 
@@ -167,14 +167,14 @@ func (b *bootstrapper) pushBranch() error {
 func (b *bootstrapper) canPull(who string) (bool, error) {
 	branch := b.w.Branch()
 
-	if b.g.remoteURL() == "" {
+	if b.g.RemoteURL() == "" {
 		ui.Warn("We haven't started %s yet, since it needs a remote to pull this repository from.", who)
 		ui.Warn("Add origin, push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
 	}
 
-	if b.g.pushed(branch) {
+	if b.g.Pushed(branch) {
 		return true, nil
 	}
 
@@ -200,7 +200,7 @@ func (b *bootstrapper) canPull(who string) (bool, error) {
 // is typed: d shows the whole diff and asks again, and n makes no commit, which is an empty
 // message. With --yes, or not on a terminal, it only shows.
 func (b *bootstrapper) previewCommit(def string, files []string) (string, error) {
-	summary, err := b.g.stagedSummary(files...)
+	summary, err := b.g.StagedSummary(files...)
 	if err != nil {
 		return "", err
 	}
@@ -228,7 +228,7 @@ func (b *bootstrapper) previewCommit(def string, files []string) (string, error)
 		case "n", "no":
 			return "", nil
 		case "d", "diff":
-			if err := b.g.showStaged(files...); err != nil {
+			if err := b.g.ShowStaged(files...); err != nil {
 				return "", err
 			}
 		default:

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -74,9 +75,9 @@ func TestBackupAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	g := gitRepo{dir: repo}
+	g := git.Repo{Dir: repo}
 	for _, args := range [][]string{{"add", "-A"}, {"-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "a cluster"}, {"clone", "-q", repo, clone}} {
-		if _, err := g.run(args...); err != nil {
+		if _, err := g.Run(args...); err != nil {
 			t.Fatal(err)
 		}
 	}

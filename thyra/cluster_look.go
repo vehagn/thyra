@@ -12,6 +12,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -123,13 +124,13 @@ func (l *clusterLook) ask(ctx context.Context, o *checkout, bundle *secrets.Bund
 // warnings are what the plan itself doesn't show: what git has and the head of the branch
 // doesn't, and a history that was rewritten.
 func (o *checkout) warnings(p *plan.Plan) {
-	g := gitRepo{dir: o.w.Root}
+	g := git.Repo{Dir: o.w.Root}
 
-	if now := g.branch(); now != "" && now != o.w.Branch() {
+	if now := g.Branch(); now != "" && now != o.w.Branch() {
 		ui.Warn("You're on the branch %s, but we use what's on %s", now, o.w.Branch())
 	}
 
-	if files := g.uncommitted(o.w.Path()); len(files) > 0 {
+	if files := g.Uncommitted(o.w.Path()); len(files) > 0 {
 		ui.Warn("%s %s uncommitted changes, which we don't include", ui.List(files, "files"), ui.Plural(len(files), "has", "have"))
 	}
 

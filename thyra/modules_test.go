@@ -532,7 +532,7 @@ func TestPushIsAskedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		if got := b.g.pushed("main"); got == withFlux {
+		if got := b.g.Pushed("main"); got == withFlux {
 			t.Errorf("Flux %t: pushed after the last commit is %t", withFlux, got)
 		}
 
@@ -542,7 +542,7 @@ func TestPushIsAskedOnce(t *testing.T) {
 
 		b.p.In = bufio.NewReader(strings.NewReader("y\n"))
 
-		if ok, err := (moduleRun{b: b}).ready("20-flux.yaml"); !ok || err != nil || !b.g.pushed("main") {
+		if ok, err := (moduleRun{b: b}).ready("20-flux.yaml"); !ok || err != nil || !b.g.Pushed("main") {
 			t.Errorf("before Flux starts: %t, %v", ok, err)
 		}
 

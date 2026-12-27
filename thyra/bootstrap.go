@@ -23,6 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
@@ -249,7 +250,7 @@ func canCommit(folder string) error {
 		folder = "."
 	}
 
-	if _, err := (gitRepo{dir: folder}).run("var", "GIT_COMMITTER_IDENT"); err != nil {
+	if _, err := (git.Repo{Dir: folder}).Run("var", "GIT_COMMITTER_IDENT"); err != nil {
 		return errors.New(`we need to make commits, but git doesn't know who you are yet. You can fix that with git config --global user.name "<your name>" and git config --global user.email <your address>`)
 	}
 
@@ -264,7 +265,7 @@ type bootstrapper struct {
 	o *bootstrapOptions
 	p *ui.Prompter
 	w *workspace.Workspace
-	g gitRepo
+	g git.Repo
 	// cmd is the command that runs, for its commits, and args its arguments: with those it
 	// goes on where a run stopped.
 	cmd, args string
@@ -324,7 +325,7 @@ type bootstrapper struct {
 // newBootstrapper is a run of cmd in a workspace.
 func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
 	return &bootstrapper{
-		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
+		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts: &checkout{w: w}, store: NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
 		leaving: map[string]func(context.Context) error{},
 		serve: func(s *Server) (func(), error) {

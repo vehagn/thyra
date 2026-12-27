@@ -16,6 +16,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
@@ -71,11 +72,11 @@ func cmdReset(fs *flag.FlagSet) runIn {
 // keepOrRestart shows the settings of a cluster that is set up here already, and asks
 // whether to go on with them or to start over. With --yes, or not on a terminal, they stay.
 // Settings it can't read are an error, unless you start over.
-func keepOrRestart(p *ui.Prompter, g gitRepo, o *bootstrapOptions) error {
-	w, err := workspace.Open(g.dir)
+func keepOrRestart(p *ui.Prompter, g git.Repo, o *bootstrapOptions) error {
+	w, err := workspace.Open(g.Dir)
 	if errors.Is(err, os.ErrNotExist) { // a clone, say
-		w, err = &workspace.Workspace{Root: g.dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
-			Repository: v1alpha1.RepositorySpec{Branch: g.branch(), Path: o.path},
+		w, err = &workspace.Workspace{Root: g.Dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+			Repository: v1alpha1.RepositorySpec{Branch: g.Branch(), Path: o.path},
 		})}, nil
 	}
 

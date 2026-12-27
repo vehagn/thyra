@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,40 +9,11 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
-
-// GitHub's and GitLab's hints to open a pull (merge) request go; anything else the
-// remote says stays.
-func TestPushFilter(t *testing.T) {
-	t.Parallel()
-
-	in := "remote: \n" +
-		"remote: Create a pull request for 'feature/new-homelab' on GitHub by visiting:\n" +
-		"remote:      https://github.com/vehagn/homelab/pull/new/feature/new-homelab\n" +
-		"remote: \n" +
-		"remote: To create a merge request for x, visit:\n" +
-		"remote:   https://gitlab.com/a/b/-/merge_requests/new?merge_request%5Bsource_branch%5D=x\n" +
-		"remote: warning: File big.iso is 52.00 MB\n" +
-		"error: failed to push some refs"
-
-	var out bytes.Buffer
-
-	f := &pushFilter{w: &out}
-	// In pieces, as a pipe hands them over.
-	for _, piece := range []string{in[:7], in[7:90], in[90:]} {
-		f.Write([]byte(piece))
-	}
-
-	f.flush()
-
-	want := "remote: warning: File big.iso is 52.00 MB\nerror: failed to push some refs"
-	if out.String() != want {
-		t.Errorf("got %q, want %q", out.String(), want)
-	}
-}
 
 // commitAndPush with --yes shows what it commits, commits it, and pushes the branch to
 // origin. Whether the commit is signed is git's own setting.
@@ -101,7 +71,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	w := newTestWorkspace(t, dir, "feature/x")
-	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{noPush: true}, p: &ui.Prompter{Yes: true}, w: w, g: gitRepo{dir: dir}}
+	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{noPush: true}, p: &ui.Prompter{Yes: true}, w: w, g: git.Repo{Dir: dir}}
 
 	// --no-push: a commit here only, which is all Thyra on this machine reads.
 	if err := b.commitAndPush("cluster test"); err != nil {
@@ -120,7 +90,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Errorf("git signs commits here (commit.gpgsign), and this one isn't:\n%s", commit)
 	}
 
-	if b.g.pushed("feature/x") {
+	if b.g.Pushed("feature/x") {
 		t.Fatal("pushed with --no-push")
 	}
 
@@ -141,7 +111,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Errorf("remote feature/x is %s, want %s", got, head)
 	}
 
-	if !b.g.pushed("feature/x") {
+	if !b.g.Pushed("feature/x") {
 		t.Error("pushed() after the push")
 	}
 

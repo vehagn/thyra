@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/internal/gittest"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -223,5 +225,37 @@ func TestReadRegistryAuth(t *testing.T) {
 
 	if _, err := readRegistryAuth(w); err == nil {
 		t.Error("took a SysctlConfig")
+	}
+}
+
+// Neither thyra init nor thyra restore writes keys through a link that a clone came with.
+func TestKeysNotThroughLink(t *testing.T) {
+	captureUI(t)
+	t.Setenv("HOME", t.TempDir())
+
+	r := gittest.New(t, "sha256")
+	r.Commit("a trap", map[string]string{".gitignore": ".thyra\n", "shared/readme": "for all\n"})
+
+	if err := os.Symlink("shared", filepath.Join(r.Dir, workspace.DirName)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dispatch([]string{"init", r.Dir, "--yes", "--thyra-url", "https://192.0.2.5:8443"}); err == nil || !strings.Contains(err.Error(), "has to be a folder") {
+		t.Errorf("init: %v", err)
+	}
+
+	t.Chdir(r.Dir)
+
+	backup := filepath.Join(t.TempDir(), "backup.age")
+	if err := os.WriteFile(backup, []byte("age"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dispatch([]string{"restore", backup}); err == nil || !strings.Contains(err.Error(), "has to be a folder") {
+		t.Errorf("restore: %v", err)
+	}
+
+	if files := filesIn(t, filepath.Join(r.Dir, "shared")); len(files) != 1 {
+		t.Errorf("shared/ has %v", sortedKeys(files))
 	}
 }

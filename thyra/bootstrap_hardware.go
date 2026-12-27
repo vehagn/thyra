@@ -255,7 +255,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 
 		names[i] = w.name()
 
-		if !b.g.committed(b.machinePath(names[i])) {
+		if !b.g.Committed(b.machinePath(names[i])) {
 			kind, does = "feat", "add "
 		}
 	}

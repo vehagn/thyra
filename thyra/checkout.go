@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -142,7 +143,7 @@ func writeDoc(w *workspace.Workspace, name string, data []byte, about string) er
 // commit it: in a checkout, and nothing ignores it.
 func warnTracked(file, what string) {
 	abs, err := filepath.Abs(file)
-	if err == nil && (gitRepo{dir: filepath.Dir(abs)}).tracks(abs) {
+	if err == nil && (git.Repo{Dir: filepath.Dir(abs)}).Tracks(abs) {
 		ui.Warn("%s contains %s, and git doesn't ignore it, so make sure to keep it out of your commits", file, what)
 	}
 }

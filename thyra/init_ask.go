@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
@@ -562,8 +563,8 @@ func writeSettings(p *ui.Prompter, w *workspace.Workspace, o *bootstrapOptions, 
 
 // openWorkspace reads .thyra/context.yaml. Without one, it's what a new one will say, but for
 // Thyra's address, and known is false.
-func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, known bool, err error) {
-	w, err = workspace.Open(g.dir)
+func openWorkspace(g git.Repo, o *bootstrapOptions) (w *workspace.Workspace, known bool, err error) {
+	w, err = workspace.Open(g.Dir)
 
 	switch {
 	case err == nil:
@@ -572,16 +573,16 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 		return nil, false, err
 	}
 
-	return &workspace.Workspace{Root: g.dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+	return &workspace.Workspace{Root: g.Dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
 		Repository: v1alpha1.RepositorySpec{
-			URL: cmp.Or(o.repoURL, g.remoteURL()), Branch: cmp.Or(g.branch(), workspace.DefaultBranch), Path: o.path,
+			URL: cmp.Or(o.repoURL, g.RemoteURL()), Branch: cmp.Or(g.Branch(), workspace.DefaultBranch), Path: o.path,
 		},
 	})}, false, nil
 }
 
 // onBranch checks that the branch Thyra follows is checked out, since our commits go there.
-func onBranch(g gitRepo, w *workspace.Workspace) error {
-	if b := g.branch(); b != w.Branch() {
+func onBranch(g git.Repo, w *workspace.Workspace) error {
+	if b := g.Branch(); b != w.Branch() {
 		return fmt.Errorf("Thyra follows %s here (.thyra/context.yaml), but %s is checked out. Switch to %s with git switch, and try again", w.Branch(), cmp.Or(b, "no branch"), w.Branch())
 	}
 

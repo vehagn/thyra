@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -21,9 +22,9 @@ func TestSecretsStayOutOfGit(t *testing.T) {
 	}
 
 	w := clusterRepo(t, bundle, "https://192.0.2.10:6443")
-	g := gitRepo{dir: w.Root}
+	g := git.Repo{Dir: w.Root}
 
-	if _, err := g.run("init", "-q", "-b", "main"); err != nil {
+	if _, err := g.Run("init", "-q", "-b", "main"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -34,7 +35,7 @@ func TestSecretsStayOutOfGit(t *testing.T) {
 	untracked := func() string {
 		t.Helper()
 
-		out, err := g.run("status", "--porcelain", "--untracked-files=all")
+		out, err := g.Run("status", "--porcelain", "--untracked-files=all")
 		if err != nil {
 			t.Fatal(err)
 		}

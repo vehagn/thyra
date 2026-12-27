@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flux"
@@ -44,7 +45,7 @@ func setUp(t *testing.T, folder string) *workspace.Workspace {
 	t.Helper()
 
 	dir := t.TempDir()
-	if _, err := (gitRepo{dir: dir}).run("init", "-q", "-b", "main"); err != nil {
+	if _, err := (git.Repo{Dir: dir}).Run("init", "-q", "-b", "main"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -210,7 +211,7 @@ func TestKeepOrRestart(t *testing.T) {
 		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(c.answers)), Out: io.Discard, TTY: true}
 		o := &bootstrapOptions{path: workspace.DefaultPath, set: map[string]bool{}}
 
-		err := keepOrRestart(p, gitRepo{dir: w.Root}, o)
+		err := keepOrRestart(p, git.Repo{Dir: w.Root}, o)
 		if (err != nil) != (c.cluster == fails) {
 			t.Errorf("%q: %v", c.answers, err)
 		}
@@ -265,7 +266,7 @@ func TestInitStartsOver(t *testing.T) {
 	}
 
 	w, _ := run("", "--yes", "--distribution", "talos", "--name", "old", "--thyra-url", "https://192.0.2.5:8443", "--tuppr=false")
-	g := gitRepo{dir: dir}
+	g := git.Repo{Dir: dir}
 
 	secrets, err := os.ReadFile(w.File(workspace.SecretsBundle))
 	if err != nil {
@@ -273,7 +274,7 @@ func TestInitStartsOver(t *testing.T) {
 	}
 
 	for _, args := range [][]string{{"config", "user.name", "Dev"}, {"config", "user.email", "dev@example.com"}, {"add", "-A"}, {"commit", "-qm", "old"}} {
-		if _, err := g.run(args...); err != nil {
+		if _, err := g.Run(args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -306,11 +307,11 @@ func TestInitStartsOver(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if left, err := g.run("status", "--porcelain"); err != nil || left != "" {
+	if left, err := g.Run("status", "--porcelain"); err != nil || left != "" {
 		t.Errorf("not committed: %v\n%s", err, left)
 	}
 
-	if files, _ := g.run("ls-files", "bootstrap"); files != "" {
+	if files, _ := g.Run("ls-files", "bootstrap"); files != "" {
 		t.Errorf("Cilium's install is still in git: %s", files)
 	}
 }

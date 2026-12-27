@@ -16,6 +16,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -74,11 +75,11 @@ func onCluster(ctx context.Context, o *bootstrapOptions, cmd string, args []stri
 		return err
 	}
 
-	if err := onBranch(gitRepo{dir: w.Root}, w); err != nil {
+	if err := onBranch(git.Repo{Dir: w.Root}, w); err != nil {
 		return err
 	}
 
-	if err := (gitRepo{dir: w.Root}).ignoresKeys(); err != nil {
+	if err := (git.Repo{Dir: w.Root}).IgnoresKeys(); err != nil {
 		return err
 	}
 
@@ -170,7 +171,7 @@ func (b *bootstrapper) allCommitted(names []string) error {
 		ours = append(ours, b.w.Path(render.ClusterFile), b.w.Path(render.MachinesFolder)+"/", b.w.Path(render.ClassesFolder)+"/")
 	}
 
-	files := slices.DeleteFunc(b.g.uncommitted(b.w.Path()), func(f string) bool {
+	files := slices.DeleteFunc(b.g.Uncommitted(b.w.Path()), func(f string) bool {
 		return slices.ContainsFunc(ours, func(o string) bool { return f == o || strings.HasSuffix(o, "/") && strings.HasPrefix(f, o) })
 	})
 	if len(files) == 0 {

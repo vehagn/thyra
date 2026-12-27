@@ -22,6 +22,7 @@ import (
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -265,7 +266,7 @@ func backupFile(w *workspace.Workspace, arg, cluster string, at time.Time) (stri
 		return "", fmt.Errorf("%s is inside the cluster's repository, so you'd lose both at the same time. Pick a folder somewhere else", file)
 	}
 
-	if (gitRepo{dir: folder}).tracks(file) {
+	if (git.Repo{Dir: folder}).Tracks(file) {
 		return "", fmt.Errorf("%s is inside a git repository, so it could end up in a commit. Pick a folder somewhere else", file)
 	}
 
@@ -468,7 +469,7 @@ func cmdRestore(fs *flag.FlagSet) run {
 			return err
 		}
 
-		root, err := (gitRepo{dir: "."}).run("rev-parse", "--show-toplevel")
+		root, err := (git.Repo{Dir: "."}).Run("rev-parse", "--show-toplevel")
 		if err != nil {
 			return errors.New("this isn't a git repository. Clone the cluster's repository first, and run this inside it")
 		}
@@ -476,7 +477,7 @@ func cmdRestore(fs *flag.FlagSet) run {
 		root = strings.TrimSpace(root)
 		w := &workspace.Workspace{Root: root}
 
-		if err := (gitRepo{dir: root}).ignoresKeys(); err != nil {
+		if err := (git.Repo{Dir: root}).IgnoresKeys(); err != nil {
 			return err
 		}
 
@@ -523,7 +524,7 @@ func cmdRestore(fs *flag.FlagSet) run {
 			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
 		case len(there) > 0:
 			// From here, which may be a folder in the repository.
-			up, err := (gitRepo{dir: "."}).run("rev-parse", "--show-cdup")
+			up, err := (git.Repo{Dir: "."}).Run("rev-parse", "--show-cdup")
 			if err != nil {
 				return err
 			}

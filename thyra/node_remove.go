@@ -80,7 +80,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 	waiting := b.w.File(workspace.WaitingDir, name)
 
 	switch _, listed := b.inv.Machine(name); {
-	case !listed && b.g.committed(b.machinePath(name)): // an earlier run stopped at the commit
+	case !listed && b.g.Committed(b.machinePath(name)): // an earlier run stopped at the commit
 		if err := b.forgetMachine(ctx, name); err != nil {
 			return err
 		}
@@ -483,7 +483,7 @@ func (b *bootstrapper) machinePath(name string) string {
 // forgetMachine commits that a machine is gone, with nothing else in the commit, and has the
 // state folder know.
 func (b *bootstrapper) forgetMachine(ctx context.Context, name string) error {
-	if file := b.machinePath(name); b.g.committed(file) {
+	if file := b.machinePath(name); b.g.Committed(file) {
 		if err := b.commitAndPush(commitMessage(b.inv, "chore", "remove "+name), file); err != nil {
 			return err
 		}
