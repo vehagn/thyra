@@ -200,6 +200,12 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			return nil
 		}
 
+		if b.allAgreed(machines) {
+			okf("You've said yes to that already")
+
+			return nil
+		}
+
 		if !b.p.interactive() {
 			return errors.New("we need your OK before we wipe anything. Run it on a terminal, or pass --yes")
 		}

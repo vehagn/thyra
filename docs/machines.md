@@ -99,6 +99,18 @@ before anything is wiped. If the medium isn't in the machine, you're asked to wr
 then restarts by itself, and should start from the boot medium. Some machines insist on starting from the disk that was just wiped, and
 then you have to pick the boot medium in the firmware's boot menu.
 
+If the machine doesn't answer, or you've already started it from its boot medium, there's nothing Thyra can write to.
+It then keeps its token, and you start it from the boot medium it has. Thyra finds the old installation, and asks before
+it wipes it
+
+```
+node-2 has started from its boot medium, and Talos is already installed on nvme0n1 (Samsung SSD 980, 1.0 TB)
+Wipe it, and install node-2? [y/N]
+```
+
+If you say no, the machine starts from its disk again, and nothing has changed. A boot medium that
+[always comes first](enrolment.md#leaving-it-in) does the same.
+
 If it's another machine, the old one is turned off, and you can boot the new one from an ISO with the same name.
 Settings that belong to the old hardware, e.g. the MAC address of a network port, aren't carried over. Thyra
 lists what it left out.
@@ -126,8 +138,8 @@ If the address of the machine is also the address of the cluster, you have to
 
 ## Dead machines
 
-Hardware breaks, and a machine that doesn't answer can't clean up after itself. If you try to remove or replace
-it anyway, Thyra asks if you want to go ahead without it. If you say yes, one of the other control planes
+Hardware breaks, and a machine that doesn't answer can't clean up after itself. If you try to remove it, or put another
+one in its place, Thyra asks if you want to go ahead without it. If you say yes, one of the other control planes
 removes it from etcd, before it's removed from Kubernetes and git.
 
 Note that the disk of the old machine still has the keys to the cluster. If you manage to bring it back to life,

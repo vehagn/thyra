@@ -134,6 +134,14 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 		flash = append(flash, "thyra node flash "+iso)
 	}
 
+	if b.o.reboot && len(b.leaving) > 0 { // it's still installed
+		infof("Restart %s, and start it from its boot medium. We ask before we wipe anything", strings.Join(names, ", "))
+		hintf("If its screen says \"already installed to disk\" and nothing happens here, its ISO is an older one. Restart it,")
+		hintf("and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes its disk right away")
+
+		return
+	}
+
 	// The machine that node replace has just wiped, or those that come back.
 	if b.o.reboot || !slices.ContainsFunc(names, func(n string) bool { return b.back[n] == nil }) {
 		infof("Boot %s from the same boot medium as before. No disk is touched before you say yes", strings.Join(names, ", "))
@@ -175,7 +183,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	limit := ui.style(styleDim, "(up to "+shortly(b.o.timeout)+")")
 
 	waiting := begin("Waiting for %s to boot %s", strings.Join(missing, ", "), limit)
-	defer waiting.end()
+	defer func() { waiting.end() }()
 
 	// A machine goes by its own token where they share an ISO, too: thyra node flash
 	// --in-place may have given it one of its own since.
@@ -209,6 +217,28 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		back[m.Spec.UUID] = n
 	}
 
+	// nameOf is the name that a machine boots for, if it's one of those we wait for. One that has the shared
+	// token and isn't known yet has none before it's found.
+	nameOf := func(uuid, tokenSHA256 string) string {
+		if known[uuid] {
+			return ""
+		}
+
+		if shared != "" && tokenSHA256 == shared {
+			return back[uuid]
+		}
+
+		return hashes[tokenSHA256]
+	}
+
+	// A new machine with the shared token gets its name later on.
+	someNew := shared != "" && slices.ContainsFunc(missing, func(n string) bool { return b.back[n] == nil })
+
+	b.store.Expect(func(uuid, tokenSHA256 string) bool {
+		return nameOf(uuid, tokenSHA256) != "" || someNew && tokenSHA256 == shared && !known[uuid]
+	})
+	defer b.store.Expect(nil)
+
 	found := map[string]Machine{} // name → machine
 	seen := map[string]bool{}
 	start, explained := time.Now(), false
@@ -221,12 +251,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 				continue
 			}
 
-			n := hashes[m.TokenSHA256]
-			if shared != "" && m.TokenSHA256 == shared {
-				n = back[m.UUID]
-			}
-
-			switch {
+			switch n := nameOf(m.UUID, m.TokenSHA256); {
 			case n == "" && shared != "" && m.TokenSHA256 == shared:
 				sharedSeen = append(sharedSeen, m)
 			case n != "":
@@ -254,6 +279,16 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 			break
 		}
 
+		for _, a := range b.store.Asking() {
+			waiting.end()
+
+			if err := b.mayWipe(ctx, nameOf(a.uuid, a.tokenSHA256), a); err != nil {
+				return err
+			}
+
+			waiting, start, explained = begin("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit), time.Now(), true
+		}
+
 		waiting.update("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit)
 
 		if silent := time.Since(start); silent > b.o.timeout {
@@ -270,6 +305,10 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	}
 
 	for _, n := range missing {
+		if err := b.leaves(ctx, n); err != nil {
+			return err
+		}
+
 		if err := b.hold(n, b.roles[n], found[n]); err != nil {
 			return err
 		}
@@ -288,6 +327,9 @@ func (b *bootstrapper) explainSilence(names []string) {
 	hintf("\"failed to download config\", it can't reach %s. Check its cable, and the firewall on this machine", b.w.Context.Spec.Thyra.URL)
 }
 
+// stoppedFor is how long a machine that stopped may take to ask us what to do.
+const stoppedFor = 10 * time.Second
+
 // sayStopped says once of each machine that it stopped, why, and how to get it going.
 func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 	for _, addr := range sortedKeys(stopped) {
@@ -295,9 +337,17 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 			continue
 		}
 
+		// One with a newer ISO asks us what to do at about the same time.
+		if b.store.now().Sub(stopped[addr]) < stoppedFor || b.store.AsksBoot(addr) {
+			delete(stopped, addr)
+
+			continue
+		}
+
 		if name := b.installedAt(addr); name != "" {
 			warnf("%s started from its boot medium instead of the disk it's installed on, and stopped there", name)
-			hintf("Take the medium out, or put the disk first in the firmware's boot order, before you restart it")
+			hintf("Take the medium out, or put the disk first in the firmware's boot order, before you restart it. With a")
+			hintf("new ISO, it starts the disk by itself. You can write one with %s", code("thyra node flash "+name+" --in-place"))
 
 			continue
 		}
@@ -306,7 +356,8 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes the disk")
 		hintf("with the old install. If it stops again, another disk has one as well")
 
-		if len(b.inv.Machines) > 0 { // one of those may have another address on its boot medium
+		comesBack := slices.ContainsFunc(sortedKeys(b.back), func(n string) bool { return b.back[n].Spec.Address == addr })
+		if len(b.inv.Machines) > 0 && !comesBack { // one of those may have another address on its boot medium
 			hintf("If it's one of the cluster's machines, take the medium out instead, and restart it")
 		}
 	}

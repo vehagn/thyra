@@ -7,7 +7,8 @@
 # The networks for VMs follow (thyra bootstrap --advanced), with Multus and a pod in place of a
 # VM. Then come the upgrades: Talos to a newer version (thyra sync), from a second signed installer
 # that zot itself keeps, and Kubernetes (tuppr, or talosctl by hand). After that the last machine is
-# installed again (thyra node replace), and leaves for good (thyra node remove). In the end
+# installed again (thyra node replace), and once more from a boot medium that it always starts from. It
+# then leaves for good (thyra node remove). In the end
 # it comes back with an old install on another disk. Lastly, every machine is wiped, and the cluster
 # comes back from a backup (thyra backup and restore), in a new clone of its repository.
 #
@@ -154,7 +155,8 @@ reply() {
     "Keep these settings"* | "Commit message"* | "Which address should "* | "Which gateway?"* | "Which DNS servers?"*) ;;
     # What a snapshot is restored on has been wiped, so that is the default.
     *"Was it wiped?"*"[Y/n]"*) ;;
-    "Push "* | "Wipe it?"* | "Wipe them?"* | *" Wipe it as well, "*) answer=y ;;
+    "Which machine takes its place?"*) ;; # itself
+    "Push "* | "Wipe it?"* | "Wipe them?"* | "Wipe it, and install "* | *" Wipe it as well, "*) answer=y ;;
     # The runner's own CPU decides which microcode it offers, and QEMU pauses a VM whose
     # watchdog runs out.
     "Add "* | "Use the hardware watchdog?"*) answer=n ;;
@@ -274,6 +276,7 @@ exec {keyboard}<> "$WALK_DIR/keyboard"
 
 step "1. Install the thyra CLI (here: built from this checkout; a release binary works the same)"
 mkdir -p "$WALK_DIR/bin"
+go generate -C thyra ./bootmedium
 go build -C thyra -o "$WALK_DIR/bin/thyra" .
 export PATH="$WALK_DIR/bin:$PATH"
 note "$(thyra version)"
@@ -833,8 +836,7 @@ mmc=$(mmc_of "$at")
 [ -n "$mmc" ] || die "$last has no mmc disk"
 # A blank disk is only written when named.
 (cd "$repo" && thyra node flash "$last" --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
-# blank_mmc <address>: once a machine is installed, a VM's firmware would start an ISO there rather
-# than its disk.
+# blank_mmc <address>: has its firmware find nothing there.
 blank_mmc() { lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$1")-1.disk" bs=1M count=512 conv=notrunc status=none; }
 mv "$cd_iso" "$WALK_DIR/shared.iso"
 truncate -s 1M "$cd_iso"
@@ -859,10 +861,7 @@ until grep -q "Found $last at" "$WALK_DIR/replace.log" || is_over replace || [ "
   sleep 5
   vm "$at" poweron
 done
-until_it replace "$last has its config"
-blank_mmc "$at"
 finish replace
-mv -f "$WALK_DIR/shared.iso" "$cd_iso"
 settled replace "$last"
 served $((WALK_NODES + 1))
 [ "$(last_spec)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(last_spec))"
@@ -874,6 +873,50 @@ in_cluster "$WALK_NODES"
 booted "$spare"
 [ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
 note "$last is back, with a new token and the settings it had"
+
+step "A boot medium that comes first: it asks Thyra, which isn't running, and starts the disk"
+# console <what>: how often the machine's boot medium has said so.
+console() { lab_sudo grep -acF "[thyra] $1" "$vms/$(vm_name "$at").log" || true; }
+# Without powercycle, Talos may start itself again without the firmware.
+starts=$(console "Thyra doesn't answer, so we start the disk")
+# The firmware doesn't always find the mmc disk, and then starts the other one.
+for _ in 1 2 3 4; do
+  talosctl -n "$at" -e "$at" reboot --mode powercycle --wait --timeout 10m > "$WALK_DIR/reboot.log" 2>&1 || { tail -20 "$WALK_DIR/reboot.log"; die "$last didn't come back"; }
+  [ "$(console "Thyra doesn't answer, so we start the disk")" = "$starts" ] || break
+  note "$last's VM didn't start from its boot medium, so we restart it once more"
+done
+[ "$(console "Thyra doesn't answer, so we start the disk")" -gt "$starts" ] || die "$last never asked Thyra what to do: $(lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -5)"
+lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -4 | sed 's/^/   | /'
+in_cluster "$WALK_NODES"
+booted "$at"
+
+step "Install it again from there, though it's off: thyra node replace $last"
+before=$(last_spec) token=$(last_token) wipes=$(console "Wiping ")
+photos sh -c 'echo "from before that" > /photos/note'
+vm "$at" poweroff
+wait_for "$last doesn't answer" 60 bash -c "! talosctl -n $at -e $at version --timeout 3s"
+start medium node replace "$last" --timeout 40m
+until_it medium "== Boot 1 machine"
+for _ in 1 2 3 4; do
+  vm "$at" poweron
+  for _ in $(seq 48); do
+    ! grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" || break 2
+    is_over medium || sleep 5
+  done
+  note "$last's VM didn't start from its boot medium, so we turn it off and on again"
+  vm "$at" poweroff
+  sleep 5
+done
+finish medium
+[ "$(console "Wiping ")" = $((wipes + 1)) ] || die "$last was wiped $(($(console "Wiping ") - wipes)) times"
+[ "$(last_spec)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(last_spec))"
+[ "$(last_token)" = "$token" ] || die "$last has a new token, and its boot medium the old one"
+served $((WALK_NODES + 2))
+wait_for "a pod on $last still finds what was on its other disk" 120 photos grep "from before that" /photos/note
+in_cluster "$WALK_NODES"
+booted "$at"
+note "$last is back again, from the same boot medium"
+mv -f "$WALK_DIR/shared.iso" "$cd_iso"
 
 step "14. A machine leaves for good: thyra node remove $last"
 # DHCP may have given its address to another machine by then, which mustn't go in its place.
@@ -892,7 +935,7 @@ in_cluster "$first"
   || die "thyra node remove left something uncommitted, or not pushed"
 
 step "15. Rewrite a boot medium in place: thyra node flash --in-place"
-note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
+note "a blank mmc disk stands in for an eMMC"
 mmc=$(mmc_of "$a1")
 [ -n "$mmc" ] || die "node-1 has no mmc disk"
 # A blank disk is only written when named; the second run finds the ISO by itself.

@@ -1,0 +1,3 @@
+# Built by go generate (../bootmedium.go), and compiled into Thyra.
+*
+!.gitignore

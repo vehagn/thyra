@@ -19,6 +19,7 @@ require (
 	github.com/spf13/pflag v1.1.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.60.0
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261222204925-9fdfd382df7f
 	golang.org/x/sys v0.50.0
 	golang.org/x/term v0.48.0
 	google.golang.org/grpc v1.85.0

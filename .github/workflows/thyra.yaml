@@ -31,7 +31,7 @@ jobs:
       - name: Test
         working-directory: thyra
         # The race detector takes the main package past the 10 minutes that a test may run for.
-        run: go vet ./... && go test -race -timeout 30m ./...
+        run: go generate ./bootmedium && go vet ./... && go test -race -timeout 30m ./...
       # What thyra init writes for a new cluster, Flux included, must render and validate
       # with throwaway secrets. Same check as `just thyra check`.
       - name: thyra init check
@@ -83,6 +83,7 @@ jobs:
           # next binary as built "with local changes".
           dist=$RUNNER_TEMP/dist
           mkdir -p "$dist"
+          go generate -C thyra ./bootmedium # goes on the boot ISOs
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*} arch=${target#*/}
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -C thyra -trimpath \

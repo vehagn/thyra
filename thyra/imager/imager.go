@@ -117,6 +117,8 @@ type Build struct {
 	Out string
 	// SecureBootDir holds SecureBootFiles: the secureboot kinds need it.
 	SecureBootDir string
+	// Before is an archive (cpio) that goes before the initramfs of an ISO, for the kernel to unpack too.
+	Before []byte
 	// Args go to the imager after the kind and --arch.
 	Args []string
 	// Output gets the imager's output; nil: discarded.
@@ -181,6 +183,17 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 
+	if b.Before != nil {
+		initramfs, err := b.initramfs(ctx, command[0], out)
+		if err != nil {
+			return "", err
+		}
+		defer os.Remove(initramfs)
+
+		i := slices.Index(command, b.Image())
+		command = slices.Insert(command, i, "-v", initramfs+":"+b.initramfsPath()+":ro")
+	}
+
 	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
 	cmd.Stdout, cmd.Stderr = b.Output, b.Output
 
@@ -194,6 +207,61 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 	}
 
 	return file, nil
+}
+
+func (b *Build) initramfsPath() string { return "/usr/install/" + b.Arch + "/initramfs.xz" }
+
+// initramfs is the imager's own initramfs with Before in front of it, in the folder out.
+func (b *Build) initramfs(ctx context.Context, engine, out string) (string, error) {
+	run := func(args ...string) (string, error) {
+		var stderr bytes.Buffer
+
+		cmd := exec.CommandContext(ctx, engine, args...)
+		cmd.Stderr = &stderr
+
+		stdout, err := cmd.Output()
+		if err != nil {
+			err = fmt.Errorf("couldn't take the initramfs out of %s: %w: %s", b.Image(), err, bytes.TrimSpace(stderr.Bytes()))
+		}
+
+		return strings.TrimSpace(string(stdout)), err
+	}
+
+	id, err := run("create", b.Image())
+	if err != nil {
+		return "", err
+	}
+	defer func() { _, _ = run("rm", id) }()
+
+	talos := filepath.Join(out, "talos-initramfs.xz")
+	defer os.Remove(talos)
+
+	if _, err := run("cp", id+":"+b.initramfsPath(), talos); err != nil {
+		return "", err
+	}
+
+	in, err := os.Open(talos)
+	if err != nil {
+		return "", err
+	}
+	defer in.Close()
+
+	// It has a token in it, and the imager runs as root.
+	to, err := os.OpenFile(filepath.Join(out, "initramfs.xz"), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer to.Close()
+
+	if _, err := to.Write(b.Before); err != nil {
+		return "", err
+	}
+
+	if _, err := io.Copy(to, in); err != nil {
+		return "", err
+	}
+
+	return to.Name(), to.Close()
 }
 
 // command is what runs the imager: a container, or Binary. out and keys are the folders that it

@@ -65,7 +65,12 @@ type Store struct {
 	machines map[rowKey]*Machine
 	// stopped are the addresses of the machines that stopped before they asked, and when
 	// (reports.go).
-	stopped    map[string]time.Time
+	stopped map[string]time.Time
+	// asking are the installed machines that ask what to start and that wanted picks, and startsBy
+	// when the machine at an address last asked that (boot_choice.go).
+	asking     map[rowKey]*asking
+	wanted     func(uuid, tokenSHA256 string) bool
+	startsBy   map[string]time.Time
 	maxEntries int
 	now        func() time.Time
 }
@@ -76,6 +81,8 @@ func NewStore(maxEntries int) *Store {
 	return &Store{
 		machines:   map[rowKey]*Machine{},
 		stopped:    map[string]time.Time{},
+		asking:     map[rowKey]*asking{},
+		startsBy:   map[string]time.Time{},
 		maxEntries: maxEntries,
 		now:        time.Now,
 	}

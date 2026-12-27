@@ -98,6 +98,8 @@ type lab struct {
 	broken string
 	// kubernetes is the version that every machine runs, if not cluster.yaml's.
 	kubernetes string
+	// starts counts the machines that have started from their boot medium.
+	starts int
 }
 
 // h5Disks are the disks of an Odroid H5, as Talos names them.

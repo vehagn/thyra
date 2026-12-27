@@ -11,6 +11,7 @@ install:
     #!/usr/bin/env bash
     set -euo pipefail
     cd thyra
+    go generate ./bootmedium # goes on the boot ISOs
     go install -ldflags "-X main.version={{thyra_version}}" .
     bin=$(go env GOBIN)
     [ -n "$bin" ] || bin=$(go env GOPATH)/bin
@@ -22,6 +23,7 @@ install:
 
 # Run Thyra's tests
 test:
+    go -C thyra generate ./bootmedium
     go -C thyra vet ./...
     go -C thyra test ./...
 

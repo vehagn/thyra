@@ -78,6 +78,7 @@ trap explain EXIT
 private_dir "$dir"
 mkdir -p "$dir/bin" "$dir/image" "$dir/registry" "$dir/docker" "$dir/talosctl"
 export XDG_CONFIG_HOME="$dir/config" DOCKER_CONFIG="$dir/docker"
+go generate -C thyra ./bootmedium
 CGO_ENABLED=0 go build -C thyra -trimpath -o "$dir/bin/thyra" .
 export PATH="$dir/bin:$PATH"
 

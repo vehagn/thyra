@@ -29,6 +29,9 @@ It gets a new token, so the old boot ISO no longer works. If you install the sam
 we write the new ISO to its boot medium before we wipe it, or ask you to do it if we can't. With
 --shared-iso, it boots from the ISO that the machines share, and that keeps its token.
 
+If the machine doesn't answer, start it from the boot medium it has, which then keeps its token.
+We ask before we wipe its disk.
+
 The new machine takes over the role, the static address, and the classes, extensions, and
 patches from git. Patches that go by the hardware, e.g. a MAC address or a serial number, are
 only kept if it's the same machine. For another one, we go through the install disk and the
@@ -84,6 +87,10 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 		}
 	}
 
+	if b.back[name] != nil { // it starts from its boot medium, and keeps its Machine until it's settled
+		return b.join(ctx, []string{name})
+	}
+
 	if previous != nil && b.waits(name) == nil {
 		b.roles = map[string]string{name: previous.Spec.Role}
 		b.sayInherited(previous)
@@ -93,13 +100,27 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 }
 
 // whoComes settles whether the machine that leaves takes its own place, and so reboots into
-// its boot medium once it is wiped. One that doesn't answer has to be booted by you.
+// its boot medium once it is wiped. One that doesn't answer has to be booted by you, and is wiped from
+// there.
 func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
-	if !b.o.reboot && l.node != nil && b.p.interactive() {
-		pick, err := b.p.choose("Which machine takes its place?", []choice{
+	if l.silent != nil && b.p.interactive() {
+		warnf("%s doesn't answer%s: %s", l.m.Name, prefixed(" at ", l.m.Address), silence(l.silent))
+	}
+
+	if !b.o.reboot && b.p.interactive() {
+		options := []choice{
 			{"itself", "we install it again. It reboots into its boot medium once it's wiped"},
 			{"another", "this one turns itself off once it's wiped"},
-		}, "itself")
+		}
+
+		if l.silent != nil {
+			options = []choice{
+				{"itself", "you start it from its boot medium, and we install it again from there"},
+				{"another", "this one is broken, or gone"},
+			}
+		}
+
+		pick, err := b.p.choose("Which machine takes its place?", options, "itself")
 		if err != nil {
 			return err
 		}
@@ -107,8 +128,7 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 		b.o.reboot = pick == "itself"
 	}
 
-	b.o.reboot = b.o.reboot && l.node != nil
-	if !b.o.reboot {
+	if !b.o.reboot || l.silent != nil { // its boot medium is out of our reach, so it keeps its token
 		return nil
 	}
 
@@ -195,6 +215,33 @@ func (b *bootstrapper) renew(ctx context.Context, l *leaver) error {
 	}
 
 	return err
+}
+
+// fromMedium has a machine that doesn't answer come back from its boot medium. It's in the cluster until it's
+// there, and you've said that its disk may be wiped (mayWipe), or have wiped it yourself.
+func (b *bootstrapper) fromMedium(l *leaver) error {
+	if err := b.returns(l.m); err != nil {
+		return err
+	}
+
+	b.leaving[l.m.Name] = func(ctx context.Context) error {
+		bundle, err := b.w.Bundle()
+		if err != nil {
+			return err
+		}
+
+		runner, done, err := b.opts.syncTargets(ctx, bundle, l.rest)
+		if err != nil {
+			return err
+		}
+		defer done()
+
+		l.runner = runner
+
+		return b.goesFrom(ctx, l)
+	}
+
+	return b.reload()
 }
 
 // forgetToken throws away a machine's token, and the boot ISOs that have it. The next ISO gets a

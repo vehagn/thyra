@@ -137,9 +137,10 @@ Now that the cluster is up and running, make sure to create a [backup](backup.md
 
 If a machine doesn't show up after a few minutes, take a look at its screen.
 
-The most common reason is an old installation of Talos on one of its disks. Talos refuses to start from the boot
-medium in that case, and Thyra should tell you about it. To wipe the old installation, restart the machine and
-pick *Reset system disk* in the boot menu. Machines without UEFI call this *Reset Talos installation*.
+If there's an old installation of Talos on one of its disks, Thyra asks if you want to wipe it. Talos refuses to
+start from the boot medium until that's done. With `--yes`, or an ISO from an older version of Thyra, you have to do it
+yourself. Restart the machine and pick *Reset system disk* in the boot menu. Machines without UEFI call this
+*Reset Talos installation*.
 
 If the machine is waiting for its configuration, it might not be able to reach your computer. Check that nothing
 is blocking port 8443, and that the address in `.thyra/context.yaml` is the one your computer has on that

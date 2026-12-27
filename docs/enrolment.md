@@ -102,9 +102,35 @@ name of the disk before it does anything, and checks the result afterwards.
 If you know what you're doing, you can allow internal disks with `FLASH_ALLOW_INTERNAL=true`, or a larger size
 with e.g. `FLASH_MAX_GB=512`.
 
+### Leaving it in
+
+Once Talos is installed, you can take the boot medium out, or put the disk first in the firmware's boot order. The
+machine then starts straight from its disk.
+
+You can also leave the medium in, and put it first in the boot order. This is mostly useful with e.g. an eMMC, since you
+can then install the machine again without plugging anything in.
+
+When a machine that already has Talos starts from its boot medium, it asks Thyra what to do.
+
+- If Thyra doesn't answer, the machine starts from its disk. This is what usually happens, since Thyra only runs
+  while you use it.
+- If Thyra is running, but isn't waiting for this machine, it starts from its disk as well.
+- If you're [replacing the machine](machines.md#replacing-a-machine), it waits until you've said if its disk can be
+  wiped.
+
+The machine gives up on Thyra within 15 seconds of having a network, or after a minute without one. It then restarts
+once to get to the disk, so each start takes a bit longer than when the disk comes first in the boot order.
+
+This only works with UEFI. The machine asks the firmware to start from the disk the next time, though not every firmware
+listens. If it's back at the boot medium after five attempts in 15 minutes, it stops and says so on the screen. You
+then have to put the disk first in the boot order.
+
+ISOs from before Thyra could do this stop with a message that Talos is already installed. To replace the ISO inside a
+running machine, take a look at [Without taking it out](#without-taking-it-out).
+
 ### When to build a new one
 
-The boot medium isn't used once Talos is installed, so an old one is usually fine. You only need a new one if
+An old boot medium is usually fine, since it's only used to install Talos. You only need a new one if
 
 - you've upgraded to a new minor version of Talos.
 - the address of Thyra has changed.
@@ -140,8 +166,8 @@ point it out with e.g. `--disk mmcblk0`.
 The writing is done by a privileged *Pod* in the `kube-system` namespace, which is removed again afterwards. It
 refuses to touch a disk that Talos is using, or one that contains something else.
 
-The machine carries on as before, and only uses the new ISO the next time it can't start from its own disk, e.g.
-when you [replace it](machines.md#replacing-a-machine).
+The machine carries on as before, and only uses the new ISO the next time it starts from it, e.g. when you
+[replace the machine](machines.md#replacing-a-machine).
 
 ### Other images
 

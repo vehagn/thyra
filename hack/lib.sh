@@ -13,6 +13,7 @@ thyra_cli() {
   local bin=build/bin/thyra
   if [ ! -x "$bin" ] || [ -n "$(find thyra -newer "$bin" -print -quit)" ]; then
     echo "Building the Thyra CLI from thyra/ (the first build takes a minute or two)..." >&2
+    go generate -C thyra ./bootmedium
     go build -C thyra -o "$PWD/$bin" .
   fi
   "$bin" "$@"

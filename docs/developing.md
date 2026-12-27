@@ -15,6 +15,7 @@ thyra/                Thyra (Go)
   scaffold/           what thyra init writes into a cluster's repository
   workspace/          the .thyra folder
   keys/               secrets bundle, private CA, Secure Boot keys
+  bootmedium/         what an installed machine does when it starts from its boot ISO. go generate compiles it
   imager/             boot ISOs and installers with the Talos imager; thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/

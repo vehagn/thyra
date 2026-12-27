@@ -20,6 +20,7 @@ import (
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
@@ -283,6 +284,10 @@ type bootstrapper struct {
 	back map[string]*v1alpha1.Machine
 	// offers are the configs to hand to machines that ask, by UUID.
 	offers map[string]offer
+	// leaving take a machine that doesn't answer, and comes back, out of the cluster before it's
+	// installed again, by name. agreed are the disks that you've let us wipe.
+	leaving map[string]func(context.Context) error
+	agreed  []protocol.Disk
 	// written: this run has written its new machines to git, so no commit follows.
 	written bool
 	// adding: this is node add, so a new machine may differ from the ones that are there.
@@ -318,6 +323,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 	return &bootstrapper{
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts: &checkout{w: w}, store: NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		leaving: map[string]func(context.Context) error{},
 		serve: func(s *Server) (func(), error) {
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},

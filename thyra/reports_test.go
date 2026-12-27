@@ -18,6 +18,7 @@ import (
 
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
+	"github.com/vehagn/thyra/thyra/bootmedium"
 	"github.com/vehagn/thyra/thyra/keys"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -214,7 +215,18 @@ func TestISOReports(t *testing.T) {
 
 	// The imager, which puts what it is asked for in the ISO. We first ask the engine if it runs.
 	engine := filepath.Join(t.TempDir(), "engine")
-	writeScript(t, engine, `[ "$1" = info ] || printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"`)
+	writeScript(t, engine, `case $1 in
+info | rm) ;;
+create) echo 123 ;;
+cp) echo "$2" > "$3" ;;
+*)
+  printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"
+  for a; do case $a in *:/usr/install/*:ro) cp "${a%%:*}" "$INITRAMFS" ;; esac; done
+  ;;
+esac`)
+
+	initramfs := filepath.Join(t.TempDir(), "initramfs")
+	t.Setenv("INITRAMFS", initramfs)
 
 	t.Setenv("CONTAINER_CLI", engine)
 
@@ -227,6 +239,28 @@ func TestISOReports(t *testing.T) {
 
 	if data, _ := os.ReadFile(iso); !strings.Contains(string(data), "\n--extra-kernel-arg\ntalos.events.sink=192.0.2.5:8443\n") {
 		t.Errorf("the ISO doesn't have the machine report to Thyra:\n%s", data)
+	}
+
+	if bootmedium.Ready("amd64") == nil { // else we've only warned
+		data, _ := os.ReadFile(iso)
+		if !strings.Contains(string(data), "\n--extra-kernel-arg\n"+bootmedium.KernelArg+"\n") {
+			t.Errorf("the ISO doesn't have the machine ask what to do once it's installed:\n%s", data)
+		}
+
+		// Ours comes first, and has the token. Talos's own is after it.
+		token, err := b.w.NodeToken("node-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data, _ = os.ReadFile(initramfs)
+		if s := string(data); !strings.HasPrefix(s, "070701") || !strings.Contains(s, token) || !strings.HasSuffix(s, "\x00123:/usr/install/amd64/initramfs.xz\n") {
+			t.Errorf("the ISO has another initramfs, of %d bytes", len(data))
+		}
+
+		if left, _ := filepath.Glob(filepath.Join(filepath.Dir(iso), "*initramfs*")); len(left) > 0 {
+			t.Errorf("it left %s behind", left)
+		}
 	}
 
 	before, err := isoBuild(ctx, b.w, spec, dir, "node-1")
@@ -260,6 +294,14 @@ func TestSayStopped(t *testing.T) {
 	)
 
 	l.store.MarkStopped("192.0.2.109")
+	b.pending()
+
+	if out.Len() > 0 {
+		t.Errorf("it may still ask what to do, but we said\n%s", out)
+	}
+
+	later := func() { l.now = l.now.Add(stoppedFor) }
+	later()
 
 	for i, step := range []struct {
 		do         func()
@@ -267,8 +309,8 @@ func TestSayStopped(t *testing.T) {
 	}{
 		{func() {}, 1, 0},
 		{func() {}, 1, 0},
-		{func() { l.store.MarkStopped(l.machines[0].address) }, 1, 1},
-		{func() { l.now = l.now.Add(time.Minute); l.store.MarkStopped("192.0.2.109") }, 2, 1},
+		{func() { l.store.MarkStopped(l.machines[0].address); later() }, 1, 1},
+		{func() { l.now = l.now.Add(time.Minute); l.store.MarkStopped("192.0.2.109"); later() }, 2, 1},
 		{func() { l.store.UnmarkStopped("192.0.2.109") }, 2, 1},
 	} {
 		step.do()

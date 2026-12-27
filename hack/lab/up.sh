@@ -15,6 +15,7 @@ fi
 [ ! -d "$LAB_DIR" ] || die "the lab exists already: 'just lab status', or 'just lab destroy' first"
 
 private_dir "$LAB_DIR"
+go generate -C thyra ./bootmedium
 go build -C thyra -o "$LAB_DIR/thyra" .
 repo="$LAB_DIR/cluster" log="$LAB_DIR/bootstrap.log"
 

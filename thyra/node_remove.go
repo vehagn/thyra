@@ -124,6 +124,14 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 		}
 	}
 
+	if replace && b.o.reboot && l.silent != nil && b.p.interactive() {
+		if err := b.canLeave(ctx, l); err != nil {
+			return nil, err
+		}
+
+		return nil, b.fromMedium(l)
+	}
+
 	if err := b.confirmLeave(ctx, l); err != nil {
 		return nil, err
 	}
@@ -206,20 +214,32 @@ func silence(err error) string {
 	return strings.TrimPrefix(err.Error(), rollout.ErrNotReachable.Error()+": ")
 }
 
+// canLeave checks that etcd can do without a control plane.
+func (b *bootstrapper) canLeave(ctx context.Context, l *leaver) error {
+	if isControlPlane(l.m) {
+		if err := etcdHealthy(ctx, l.runner.Gates); err != nil {
+			return fmt.Errorf("etcd isn't healthy without %s, so %s has to stay: %w", l.m.Name, l.m.Name, err)
+		}
+	}
+
+	return nil
+}
+
 // confirmLeave says what is about to happen to a machine and asks. Where the cluster isn't
 // well, or the machine doesn't answer, only you can say that it may go: --yes doesn't.
 func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 	name, doubt := l.m.Name, ""
 
-	if isControlPlane(l.m) {
-		if err := etcdHealthy(ctx, l.runner.Gates); err != nil {
-			return fmt.Errorf("etcd isn't healthy without %s, so %s has to stay: %w", name, name, err)
-		}
+	if err := b.canLeave(ctx, l); err != nil {
+		return err
 	}
 
 	if l.silent != nil {
 		doubt = "it doesn't answer"
-		warnf("%s doesn't answer%s: %s", name, prefixed(" at ", l.m.Address), silence(l.silent))
+		if !l.replaced || !b.p.interactive() { // else whoComes has said so
+			warnf("%s doesn't answer%s: %s", name, prefixed(" at ", l.m.Address), silence(l.silent))
+		}
+
 		infof("It can't be drained or wiped like this. If it still works, turn it on, and run this again")
 		infof("If it has a new address, change spec.address in %s first, and commit it", b.machinePath(name))
 		infof("Once it's out, don't start it from its old system disk. To wipe that, boot its ISO, and pick Reset system disk")
@@ -285,23 +305,7 @@ func (b *bootstrapper) leave(ctx context.Context, l *leaver) error {
 		}
 	}
 
-	every := cmp.Or(l.runner.Interval, 5*time.Second)
-
-	if isControlPlane(l.m) {
-		if err := poll(ctx, l.m.Name+" is out of etcd", b.o.timeout, every, func(ctx context.Context) (bool, error) {
-			err := l.leaveEtcd(ctx)
-
-			return err == nil, err
-		}); err != nil {
-			return err
-		}
-	}
-
-	if err := poll(ctx, l.m.Name+" is out of Kubernetes", b.o.timeout, every, func(ctx context.Context) (bool, error) {
-		err := l.runner.Kube.CoreV1().Nodes().Delete(ctx, l.m.Name, metav1.DeleteOptions{})
-
-		return err == nil || apierrors.IsNotFound(err), err
-	}); err != nil {
+	if err := b.goesFrom(ctx, l); err != nil {
 		return err
 	}
 
@@ -316,6 +320,27 @@ func (b *bootstrapper) leave(ctx context.Context, l *leaver) error {
 	}
 
 	return b.forgetMachine(ctx, l.m.Name)
+}
+
+// goesFrom takes a machine out of etcd and Kubernetes, if it's still there.
+func (b *bootstrapper) goesFrom(ctx context.Context, l *leaver) error {
+	every := cmp.Or(l.runner.Interval, 5*time.Second)
+
+	if isControlPlane(l.m) {
+		if err := poll(ctx, l.m.Name+" is out of etcd", b.o.timeout, every, func(ctx context.Context) (bool, error) {
+			err := l.leaveEtcd(ctx)
+
+			return err == nil, err
+		}); err != nil {
+			return err
+		}
+	}
+
+	return poll(ctx, l.m.Name+" is out of Kubernetes", b.o.timeout, every, func(ctx context.Context) (bool, error) {
+		err := l.runner.Kube.CoreV1().Nodes().Delete(ctx, l.m.Name, metav1.DeleteOptions{})
+
+		return err == nil || apierrors.IsNotFound(err), err
+	})
 }
 
 // wipe drains a machine, and has Talos take it out of etcd, wipe its system disk and switch

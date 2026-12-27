@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 )
 
 var (
@@ -23,8 +25,8 @@ var (
 // often, about once an hour in the end.
 const approvalTTL = 2 * time.Hour
 
-// Server is what the machines talk to: GET /v1/config for their config, and what they report
-// (reports.go).
+// Server is what the machines talk to: GET /v1/config for their config, POST /v1/boot for what to
+// start (boot_choice.go), and what they report (reports.go).
 type Server struct {
 	store *Store
 	log   *slog.Logger
@@ -33,6 +35,7 @@ type Server struct {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/config", s.handleConfig)
+	mux.HandleFunc("POST "+protocol.Path, s.handleBoot)
 
 	return mux
 }

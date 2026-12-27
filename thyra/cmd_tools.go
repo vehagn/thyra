@@ -21,6 +21,8 @@ import (
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/bootmedium"
+	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
@@ -381,6 +383,37 @@ func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 	return err == nil && strings.TrimSpace(string(have)) == isoInputs(w, b), nil
 }
 
+// addChooser has an ISO ask Thyra what to do with a machine that Talos is installed on, and start its
+// disk if there's no answer (bootmedium). Like what it reports, that isn't one of its inputs.
+func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string, b *imager.Build) error {
+	if err := bootmedium.Ready(b.Arch); err != nil {
+		warnf("If the machine starts from this ISO once it's installed, it stops there, since %v", err)
+
+		return nil
+	}
+
+	token, err := w.NodeToken(name)
+	if err != nil {
+		return err
+	}
+
+	conf := &protocol.Config{URL: spec.Enrolment.URL, Token: token}
+
+	if ca := enrolCA(w, spec, dir); ca != "" {
+		pem, err := os.ReadFile(ca)
+		if err != nil {
+			return err
+		}
+
+		conf.CA = string(pem)
+	}
+
+	b.Args = append(b.Args, "--extra-kernel-arg", bootmedium.KernelArg)
+	b.Before, err = bootmedium.Initramfs(b.Arch, conf)
+
+	return err
+}
+
 // buildISO builds a machine's boot ISO into out (default .thyra/iso/<name>-<version>.iso),
 // with a fingerprint of its inputs beside it.
 func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
@@ -404,6 +437,10 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink)
+
+	if err := addChooser(w, spec, dir, name, b); err != nil {
+		return "", err
+	}
 
 	whose := name + "'s"
 	if name == sharedToken {
