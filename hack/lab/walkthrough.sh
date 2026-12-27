@@ -664,8 +664,11 @@ if [ "$WALK_ADVANCED" = later ]; then
     note "Cilium's new values, with the CLI and the version that installed it"
     job=$(yq 'select(.kind == "Job") | .spec.template.spec.containers[0]' "$repo/bootstrap/10-cilium.yaml")
     yq 'select(.kind == "ConfigMap") | .data["values.yaml"]' "$repo/bootstrap/10-cilium.yaml" > "$WALK_DIR/cilium-values.yaml"
+    image=$(yq .image <<< "$job")
+    # A download from the registry is cut short now and then.
+    for _ in 1 2 3; do "$CONTAINER_CLI" pull -q "$image" && break; sleep 10; done
     "$CONTAINER_CLI" run --rm --network host --entrypoint cilium -e KUBECONFIG=/kubeconfig \
-      -v "$KUBECONFIG:/kubeconfig:ro" -v "$WALK_DIR/cilium-values.yaml:/values.yaml:ro" "$(yq .image <<< "$job")" \
+      -v "$KUBECONFIG:/kubeconfig:ro" -v "$WALK_DIR/cilium-values.yaml:/values.yaml:ro" "$image" \
       upgrade "$(yq '.command[] | select(test("^--version="))' <<< "$job")" --values /values.yaml
     kubectl -n kube-system rollout restart daemonset/cilium
     kubectl -n kube-system rollout status daemonset/cilium --timeout=10m
