@@ -210,7 +210,7 @@ need them.
 | [Enrolment](docs/enrolment.md) | how a new machine finds Thyra, and boot media in general |
 | [Security](docs/security.md) | the keys, and what to look out for |
 | [Decision trees](docs/init-and-bootstrap.md) | every question that `thyra init` and `thyra bootstrap` ask |
-| [Working on Thyra](docs/developing.md) | adding a module, testing, and releasing |
+| [Working on Thyra](docs/developing.md) | finding your way in the code, adding a module, testing, and releasing |
 
 ## Caveats
 
@@ -224,6 +224,11 @@ Flux applies whatever is on your branch, unless you set it up to
 Since Thyra only runs when you ask it to, nobody will remind you about a commit that you forgot to sync, or a
 backup you forgot to make. Both `thyra plan --detailed-exitcode` and `thyra backup` work in scripts, so you can
 run them on a schedule instead.
+
+## Contributing
+
+Found a bug, or something that's hard to understand? [Create an issue](https://github.com/vehagn/thyra/issues) and
+tell us about it. If you'd like to fix it yourself, [Contributing](CONTRIBUTING.md) explains how to get started.
 
 ## Licence
 

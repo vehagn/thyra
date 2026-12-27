@@ -1,0 +1,16 @@
+name: An idea
+description: Something you'd like Thyra to do, or to do in another way
+labels: [enhancement]
+body:
+  - type: textarea
+    id: why
+    attributes:
+      label: What are you trying to do?
+      description: Tell us about the cluster, and what's difficult today
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: How could Thyra help?
+      description: If you have an idea of what the command or the question should look like, write it here

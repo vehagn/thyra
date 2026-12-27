@@ -1,0 +1,35 @@
+name: Something doesn't work
+description: Thyra did something wrong, or an error message left you stuck
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        The command you ran, and what it said. Remove anything secret, and never include files from the .thyra/ folder.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `thyra version`
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Your computer
+      placeholder: macOS on Apple silicon, with podman
+  - type: textarea
+    id: machines
+    attributes:
+      label: The machines
+      description: What kind of machines are they, and how many? Talos Linux or HeimdallOS? Do they use Secure Boot?

@@ -1,8 +1,11 @@
 # Working on Thyra
 
 Thyra is written in Go, and is a single program without any services to run. In this article we take a look at
-how to change it, starting with a new module as an example. Next, we'll go through how to test the changes on
-virtual machines, and lastly how to release a new version.
+how to change it. We start with where to find things and what happens when you run a command, before we add a new
+module as an example. Next, we'll go through how to test the changes, also on virtual machines, and lastly how to
+release a new version.
+
+If you'd like to contribute, take a look at [how to do that](../CONTRIBUTING.md) first.
 
 ## The repository
 
@@ -10,6 +13,7 @@ You'll find most of the code in the `thyra/` folder
 
 ```
 thyra/                Thyra (Go)
+  *.go                the commands, and the questions they ask
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
   modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
   scaffold/           what thyra init writes into a cluster's repository
@@ -41,7 +45,40 @@ just thyra test
 ```
 
 If you don't want to install all the tools yourself, there's also a
-[development container](https://containers.dev) with everything you need.
+[development container](https://containers.dev) with everything you need. Your editor may offer to open it for
+you, and in a terminal you can put `just in` in front of a recipe, e.g. `just in thyra test`.
+
+### The commands
+
+All the commands are in the `thyra/` folder itself. That's a lot of files, though the first part of the name
+tells you what they're about
+
+| Files | What they do |
+|---|---|
+| `cmd.go` | the list of all the commands, and their help |
+| `cmd_*.go` | `plan`, `sync`, `status`, `render`, `kubeconfig`, `talos`, and other small ones |
+| `init*.go`, `wizard.go` | `thyra init`, and the checks of what you answer |
+| `bootstrap*.go` | `thyra bootstrap`, with a file for each thing it settles, e.g. disks and roles |
+| `network*.go` | the questions about addresses, VLANs, and bridges |
+| `node_*.go` | `thyra node`, with a file for each of its commands |
+| `server.go`, `store.go`, `reports.go` | what new machines talk to while Thyra waits for them |
+| `installers.go`, `image_signing.go`, `cluster_builds.go` | building and signing the Talos images |
+| `zot*.go`, `registry_auth.go` | the registry cache, and logins for registries |
+| `modules.go` | which modules there are, and the questions about them |
+| `backup.go`, `reset.go` | `thyra backup`, `thyra restore`, and `thyra reset` |
+| `checkout.go`, `cluster_look.go`, `git.go` | the cluster's repository, and what the machines are running |
+| `ui.go`, `prompt.go` | everything you see on the screen, and the questions |
+
+As an example, we can follow `thyra sync` from start to finish
+
+1. `newRoot` in `cmd.go` finds the command, and the `.thyra/` folder it should use.
+2. `cmdSync` in `cmd_sync.go` reads the last commit, and asks the machines what they're running.
+3. The `render` package creates a configuration for each machine, and `plan` compares it with what's there.
+4. You get to see the plan, and are asked if you want to apply it.
+5. The `rollout` package updates one machine at a time, and uses `gates` to check the cluster in between.
+
+To add a command, write a function similar to `cmdSync` that adds the flags and returns what the command does.
+You then add it to `newRoot`, along with a line of help.
 
 ## Adding a module
 
@@ -130,11 +167,36 @@ A question and a few files are enough for most modules. If yours needs more, you
 If a sync has to wait for the module, you can add a health check for it with `gates.Always`. The tuppr module is
 a good example of this.
 
-### Testing
+### Testing a module
 
 Two of the tests check all the modules, so your new one is included automatically. `TestModules` checks that
 nothing is missing, and `TestModulesRender` checks that Talos accepts the configuration when all of them are
 turned on.
+
+## Tests
+
+We can run all the tests with
+
+```sh
+just thyra test
+```
+
+which should take a couple of minutes. While you're working on something, it's quicker to only run the ones you
+need, e.g. `go -C thyra test -run TestNodeAdd .`
+
+The tests need `git`, but no machines, no cluster, and no network. A test that needs a cluster can make one with
+`newCluster` in `thyra/lab_test.go`. This runs the real `thyra bootstrap` with answers from the test, and with
+made-up machines that behave the way Talos does. `TestNodeAdd` in `thyra/node_test.go` is a good example.
+
+Start the test with `t.Parallel()` if you can. One that reads what Thyra prints with `captureUI`, or changes an
+environment variable or the working directory, has to run by itself.
+
+Lastly, there's a linter, and a check that the files from `thyra init` are valid. CI runs these as well
+
+```sh
+just thyra lint
+just thyra check
+```
 
 ## Test lab
 
