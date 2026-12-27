@@ -614,7 +614,9 @@ func (n *labNode) BootID(context.Context) (string, error) {
 	return strconv.Itoa(m.boots), nil
 }
 
-func (n *labNode) Upgrade(_ context.Context, image string, _ bool) error {
+func (n *labNode) Pull(context.Context, string) error { return nil }
+
+func (n *labNode) Install(_ context.Context, image string) error {
 	m, err := n.machine()
 	if err != nil {
 		return err
@@ -623,7 +625,21 @@ func (n *labNode) Upgrade(_ context.Context, image string, _ bool) error {
 	n.l.mu.Lock()
 	defer n.l.mu.Unlock()
 
-	m.talos, m.boots = render.ImageTag(image), m.boots+1
+	m.talos = render.ImageTag(image)
+
+	return nil
+}
+
+func (n *labNode) Restart(context.Context, bool) error {
+	m, err := n.machine()
+	if err != nil {
+		return err
+	}
+
+	n.l.mu.Lock()
+	defer n.l.mu.Unlock()
+
+	m.boots++
 
 	return nil
 }

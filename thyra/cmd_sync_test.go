@@ -61,3 +61,20 @@ func TestSyncCommand(t *testing.T) {
 		t.Fatalf("state %+v %+v", st, st.Rollout)
 	}
 }
+
+// What Ctrl-C leaves behind depends on whether we've asked the machine to restart.
+func TestSyncInterrupted(t *testing.T) {
+	for step, want := range map[string]string{
+		state.StepPull:    "node-1 hasn't been changed",
+		state.StepDrain:   "node-1 hasn't been changed",
+		state.StepInstall: "node-1 hasn't restarted, so it still runs its old install",
+		state.StepReboot:  "node-1 restarts by itself",
+		state.StepSettle:  "node-1 has been changed",
+	} {
+		out := captureUI(t)
+
+		if leftBehind(&state.Rollout{Node: "node-1", Step: step}, true); !strings.Contains(out.String(), want) {
+			t.Errorf("%s: %q, want %q", step, out, want)
+		}
+	}
+}

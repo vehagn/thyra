@@ -8,10 +8,10 @@
 // machine that leaves them failing. A change to a machine's network is tried first
 // (ApplyNetwork), since a mistake there would cut the machine off for good.
 //
-// An upgrade (a new Talos version or schematic) reboots: the node is cordoned and
-// drained through the Eviction API, upgraded with the installer image, waited for until
-// it is back on the new version with a new boot id, and uncordoned. Its config is
-// applied after, since it is rendered for the new version.
+// An upgrade (a new Talos version or schematic) reboots: once the machine has pulled the
+// installer image, the node is cordoned and drained through the Eviction API, upgraded,
+// waited for until it is back on the new version with a new boot id, and uncordoned. Its
+// config is applied after, since it is rendered for the new version.
 //
 // A machine Thyra has no record of is adopted: if it answers on the Talos API with the
 // cluster's admin certificate it is installed, and the dry-run shows whether its live
@@ -20,6 +20,7 @@
 package rollout
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -104,9 +105,13 @@ type Node interface {
 	Try(ctx context.Context, config []byte, revert time.Duration) error
 	// BootID changes with every boot.
 	BootID(ctx context.Context) (string, error)
-	// Upgrade installs image and reboots into it, through the firmware if powercycle. It
-	// returns once the machine is about to restart.
-	Upgrade(ctx context.Context, image string, powercycle bool) error
+	// Pull has the machine fetch an installer, so that it's there for Install.
+	Pull(ctx context.Context, image string) error
+	// Install runs an installer, which the machine starts from once it restarts. Until then it
+	// runs on as before.
+	Install(ctx context.Context, image string) error
+	// Restart restarts the machine, through the firmware if powercycle.
+	Restart(ctx context.Context, powercycle bool) error
 	// Ready says why the machine isn't ready, or "" if it is: Talos's machine status (its
 	// services, static pods and Kubernetes node), and its static pods on their current
 	// manifests.
@@ -294,6 +299,20 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	var readyBefore bool
 
 	if upgrade {
+		// A machine that can't get the installer keeps its pods. It may take a while too, so the
+		// gates come after it.
+		ro.Step = state.StepPull
+		if err := r.save(ro); err != nil {
+			return err
+		}
+
+		image := installerOf(res, m)
+		log.Info("pulling the installer", "image", image)
+
+		if err := node.Pull(ctx, image); err != nil {
+			return fmt.Errorf("pull %s: %w", image, err)
+		}
+
 		if err := r.gate(ctx, res, ro, state.StepGateBefore); err != nil {
 			return err
 		}
@@ -459,13 +478,18 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 	return nil
 }
 
-// reinstall has Talos install the machine's installer and boot it, and waits for that. When
-// Talos never got the request, the pods may come back at once.
+// installerOf is the installer that a machine is upgraded or installed again with.
+func installerOf(res *plan.Result, m plan.Machine) string {
+	return cmp.Or(m.Installer, InstallerImage(res.Vars))
+}
+
+// reinstall has Talos install the machine's installer and boot it, and waits for that. If it
+// doesn't get as far as the restart, the pods may come back at once.
 func (r *Runner) reinstall(ctx context.Context, log *slog.Logger, res *plan.Result, ro *state.Rollout, m plan.Machine, node Node, target string) (err error) {
-	asked := false
+	restarts := false
 
 	defer func() {
-		if err == nil || asked || ro.Drained == "" {
+		if err == nil || restarts || ro.Drained == "" {
 			return
 		}
 
@@ -479,9 +503,21 @@ func (r *Runner) reinstall(ctx context.Context, log *slog.Logger, res *plan.Resu
 		return fmt.Errorf("boot id: %w", err)
 	}
 
-	image := m.Installer
-	if image == "" {
-		image = InstallerImage(res.Vars)
+	image, powercycle := installerOf(res, m), res.Rollout.RebootMode == gates.RebootPowercycle
+
+	ro.Step = state.StepInstall
+	if err := r.save(ro); err != nil {
+		return err
+	}
+
+	log.Info("installing", "image", image)
+
+	if err := node.Install(ctx, image); err != nil {
+		return fmt.Errorf("install %s: %w", image, err)
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	ro.Step = state.StepReboot
@@ -489,14 +525,13 @@ func (r *Runner) reinstall(ctx context.Context, log *slog.Logger, res *plan.Resu
 		return err
 	}
 
-	powercycle := res.Rollout.RebootMode == gates.RebootPowercycle
+	log.Info("restarting", "powercycle", powercycle)
 
-	log.Info("upgrading", "image", image, "powercycle", powercycle)
+	restarts = true
 
-	asked = true
-
-	if err := node.Upgrade(ctx, image, powercycle); err != nil {
-		return fmt.Errorf("upgrade to %s: %w", image, err)
+	// Ctrl-C doesn't take this one back: we'd no longer know whether the machine restarts.
+	if err := node.Restart(context.WithoutCancel(ctx), powercycle); err != nil {
+		return fmt.Errorf("restart: %w", err)
 	}
 
 	if err := r.waitForBoot(ctx, log, node, bootID, target); err != nil {

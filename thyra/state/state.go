@@ -36,7 +36,9 @@ const (
 // Steps of a rollout on one node.
 const (
 	StepGateBefore = "gate_before"
+	StepPull       = "pull"
 	StepDrain      = "drain"
+	StepInstall    = "install"
 	StepApply      = "apply"
 	StepReboot     = "reboot"
 	StepSettle     = "settle"

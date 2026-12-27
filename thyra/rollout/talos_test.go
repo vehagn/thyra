@@ -187,11 +187,11 @@ func TestTalosUpgrade(t *testing.T) {
 		did        []string
 		err        string
 	}{
-		"goes well":    {machine: &upgraded{}, did: []string{pull, install, "restart DEFAULT"}},
-		"powercycle":   {machine: &upgraded{}, powercycle: true, did: []string{pull, install, "restart POWERCYCLE"}},
+		"goes well":    {machine: &upgraded{}, did: []string{pull, pull, install, "restart DEFAULT"}},
+		"powercycle":   {machine: &upgraded{}, powercycle: true, did: []string{pull, pull, install, "restart POWERCYCLE"}},
 		"can't pull":   {machine: &upgraded{pullErr: status.Error(codes.NotFound, "no such image")}, did: []string{pull}, err: "no such image"},
-		"can't write":  {machine: &upgraded{exits: 1}, did: []string{pull, install}, err: "exit code 1: no space left"},
-		"doesn't tell": {machine: &upgraded{exits: -1}, did: []string{pull, install}, err: "didn't say how the installer went"},
+		"can't write":  {machine: &upgraded{exits: 1}, did: []string{pull, pull, install}, err: "exit code 1: no space left"},
+		"doesn't tell": {machine: &upgraded{exits: -1}, did: []string{pull, pull, install}, err: "didn't say how the installer went"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l, err := net.Listen("unix", filepath.Join(t.TempDir(), "talos.sock"))
@@ -212,7 +212,15 @@ func TestTalosUpgrade(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			err = (&talosNode{c: c, timeout: 10 * time.Second}).Upgrade(t.Context(), "asked:v1", tc.powercycle)
+			node := &talosNode{c: c, timeout: 10 * time.Second}
+
+			if err = node.Pull(t.Context(), "asked:v1"); err == nil {
+				err = node.Install(t.Context(), "asked:v1")
+			}
+
+			if err == nil {
+				err = node.Restart(t.Context(), tc.powercycle)
+			}
 
 			c.Close()
 			srv.GracefulStop()

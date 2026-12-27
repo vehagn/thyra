@@ -250,13 +250,14 @@ sequenceDiagram
   participant N as Machine
 
   rect rgb(251, 250, 245)
+    T->>N: pull the new installer
     T->>K: gates pass? (tuppr idle too)
     T->>K: cordon
     loop until its pods are gone, or drainTimeout
       T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
     end
     T->>N: read boot_id
-    T->>N: pull the new installer, and install it
+    T->>N: install it
     T->>N: restart
     loop until a new boot_id on the right version, or 30 min
       T->>N: boot_id, version?
@@ -277,8 +278,12 @@ sequenceDiagram
 In short, the pods are moved to other machines before Talos is installed again, and the machine is put back to
 work once it's ready.
 
-If the image isn't in the registry, Thyra tells you before it touches anything. After the restart, it checks
-that the machine has all the extensions it should, and stops if it doesn't.
+If the image isn't in the registry, Thyra tells you before it touches anything. The machine also pulls it before
+its pods are moved, so if it can't, they stay where they are. After the restart, Thyra checks that the machine
+has all the extensions it should, and stops if it doesn't.
+
+You can stop a sync with Ctrl-C. If the machine hasn't restarted yet, it continues to run what it had before, and
+you can run `thyra sync` again to start over with it.
 
 If you're about to upgrade Talos anyway, you can change the extensions in the same commit. The machines then only
 have to restart once. The exception is if tuppr upgrades Talos from installers that the

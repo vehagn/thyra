@@ -320,6 +320,79 @@ func TestBare(t *testing.T) {
 	}
 }
 
+// An upgrade that ends before the machine restarts leaves the machine as it was, and its node takes
+// pods again. After that, it's the next sync that sees to it.
+func TestUpgradeCutShort(t *testing.T) {
+	for name, tc := range map[string]struct {
+		step      string
+		interrupt bool
+		at        string // where the sync says it was
+		cordoned  bool
+		restarts  bool
+	}{
+		"can't pull":                 {step: "pull", at: state.StepPull},
+		"interrupted as it pulls":    {step: "pull", interrupt: true, at: state.StepPull},
+		"can't install":              {step: "install", at: state.StepInstall},
+		"interrupted as it installs": {step: "install", interrupt: true, at: state.StepInstall},
+		"can't tell if it restarts":  {step: "restart", at: state.StepReboot, cordoned: true},
+		"interrupted as it restarts": {step: "restart", interrupt: true, at: state.StepReboot, cordoned: true, restarts: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := synced(t)
+			f.runner.Kube = fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}})
+
+			f.repo.Commit("new version", map[string]string{
+				testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.8", "installer: registry.example.com/talos/installer"),
+			})
+
+			res, err := f.runner.Planner.Make(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer res.Cleanup()
+
+			configs, err := renderAll(res, f.bundle, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			f.machines.onStep = func(step string) error {
+				if step != tc.step {
+					return nil
+				}
+
+				if tc.interrupt {
+					cancel()
+
+					if step != "restart" { // Talos has the request by then
+						return ctx.Err()
+					}
+
+					return nil
+				}
+
+				return errors.New("no")
+			}
+
+			ro, err := f.runner.Run(ctx, res, configs)
+			if err == nil || errors.Is(err, context.Canceled) != tc.interrupt {
+				t.Errorf("error %v", err)
+			}
+
+			if ro.Step != tc.at || f.cordoned(t, "node-1") != tc.cordoned || (ro.Drained != "") != tc.cordoned {
+				t.Errorf("at %s, cordoned %v, drained %q", ro.Step, f.cordoned(t, "node-1"), ro.Drained)
+			}
+
+			if restarted := f.machines.boots["192.0.2.11"] > 0; restarted != tc.restarts {
+				t.Errorf("restarted %v", restarted)
+			}
+		})
+	}
+}
+
 // A run that ended while its machine installed leaves the node cordoned: the next one takes
 // care of that, also when it has nothing else to do.
 func TestDrainedBefore(t *testing.T) {

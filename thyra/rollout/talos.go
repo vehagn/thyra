@@ -270,53 +270,64 @@ func (n *talosNode) Extensions(ctx context.Context) ([]string, error) {
 	return out, nil
 }
 
-// upgradeTimeout bounds pulling the installer and running it.
+// upgradeTimeout bounds pulling the installer, and running it.
 const upgradeTimeout = 15 * time.Minute
 
-// Upgrade pulls the installer, runs it, and restarts the machine once it's done. Talos doesn't
-// check etcd before that any more, so that's up to the gates.
-func (n *talosNode) Upgrade(ctx context.Context, image string, powercycle bool) error {
-	installing, cancel := context.WithTimeout(ctx, upgradeTimeout)
-	defer cancel()
-
-	// Talos's own containerd: with SELinux enforced, the installer may not run in the pods' one.
-	containerd := &common.ContainerdInstance{
+// installerContainerd is Talos's own containerd: with SELinux enforced, the installer may not run
+// in the pods' one.
+func installerContainerd() *common.ContainerdInstance {
+	return &common.ContainerdInstance{
 		Driver:    common.ContainerDriver_CONTAINERD,
 		Namespace: common.ContainerdNamespace_NS_SYSTEM,
 	}
+}
 
-	pulled, err := n.pull(installing, containerd, image)
-	if errors.Is(installing.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("the machine didn't manage to pull %s within %s. Make sure that it can reach the registry, and that its login works (%w)", image, upgradeTimeout, err)
-	}
+func (n *talosNode) Pull(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
+	defer cancel()
 
+	_, err := n.pull(ctx, image)
+
+	return err
+}
+
+// Install pulls the installer again, which is quick when the machine still has it: a drain may
+// take long enough for Talos to have thrown it out.
+func (n *talosNode) Install(ctx context.Context, image string) error {
+	ctx, cancel := context.WithTimeout(ctx, upgradeTimeout)
+	defer cancel()
+
+	pulled, err := n.pull(ctx, image)
 	if err != nil {
 		return fmt.Errorf("pull: %w", err)
 	}
 
-	if err := n.install(installing, containerd, pulled); err != nil {
-		return fmt.Errorf("install: %w", err)
-	}
+	return n.install(ctx, pulled)
+}
 
+// Restart doesn't have Talos check etcd first, so that's up to the gates.
+func (n *talosNode) Restart(ctx context.Context, powercycle bool) error {
 	mode := machineapi.RebootRequest_DEFAULT
 	if powercycle {
 		mode = machineapi.RebootRequest_POWERCYCLE
 	}
 
-	ctx, cancel = context.WithTimeout(ctx, n.timeout)
+	ctx, cancel := context.WithTimeout(ctx, n.timeout)
 	defer cancel()
 
-	if err := n.c.Reboot(ctx, talosclient.WithRebootMode(mode)); err != nil {
-		return fmt.Errorf("restart: %w", err)
-	}
-
-	return nil
+	return n.c.Reboot(ctx, talosclient.WithRebootMode(mode))
 }
 
 // pull returns the name that the machine stores image under, which isn't always the one we
 // asked for (name:tag@digest becomes name@digest).
-func (n *talosNode) pull(ctx context.Context, containerd *common.ContainerdInstance, image string) (string, error) {
-	stream, err := n.c.ImageService().Pull(ctx, &machineapi.ImageServicePullRequest{Containerd: containerd, ImageRef: image})
+func (n *talosNode) pull(ctx context.Context, image string) (_ string, err error) {
+	defer func() {
+		if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			err = fmt.Errorf("the machine didn't manage to do that within %s. Make sure that it can reach the registry, and that its login works (%w)", upgradeTimeout, err)
+		}
+	}()
+
+	stream, err := n.c.ImageService().Pull(ctx, &machineapi.ImageServicePullRequest{Containerd: installerContainerd(), ImageRef: image})
 	if err != nil {
 		return "", err
 	}
@@ -342,9 +353,9 @@ func (n *talosNode) pull(ctx context.Context, containerd *common.ContainerdInsta
 }
 
 // install runs the installer, and fails with the last lines it wrote if that does.
-func (n *talosNode) install(ctx context.Context, containerd *common.ContainerdInstance, image string) error {
+func (n *talosNode) install(ctx context.Context, image string) error {
 	stream, err := n.c.LifecycleService().Upgrade(ctx, &machineapi.LifecycleServiceUpgradeRequest{
-		Containerd: containerd,
+		Containerd: installerContainerd(),
 		Source:     &machineapi.InstallArtifactsSource{ImageName: image},
 	})
 	if err != nil {

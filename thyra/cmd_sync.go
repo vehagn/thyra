@@ -115,7 +115,9 @@ func leftBehind(ro *state.Rollout, interrupted bool) {
 		switch ro.Step {
 		case "":
 		case state.StepReboot:
-			infof("%s continues by itself, and restarts once Talos is installed", ro.Node)
+			infof("%s restarts by itself, and then runs its new install", ro.Node)
+		case state.StepInstall:
+			infof("%s hasn't restarted, so it still runs its old install. Run %s to try again", ro.Node, code("thyra sync"))
 		case state.StepSettle, state.StepGateAfter:
 			infof("%s has been changed, though we didn't get to check that it stays healthy", ro.Node)
 		default:
@@ -391,8 +393,10 @@ type syncProgress struct {
 // without the latter leave no line.
 var syncSteps = map[string][2]string{
 	state.StepGateBefore: {"Checking the cluster before we change %s", ""},
+	state.StepPull:       {"Pulling the installer on %s", "%s has pulled its installer"},
 	state.StepDrain:      {"Moving the pods away from %s", "The pods have moved away from %s"},
-	state.StepReboot:     {"Installing Talos on %s and restarting it", "%s has restarted with its new install"},
+	state.StepInstall:    {"Installing Talos on %s", ""},
+	state.StepReboot:     {"Restarting %s", "%s has restarted with its new install"},
 	state.StepApply:      {"Applying the new config to %s", "%s has its new config"},
 	state.StepSettle:     {"Making sure that %s is healthy, and stays that way", "%s is healthy"},
 	state.StepGateAfter:  {"Checking the cluster after the change to %s", ""},

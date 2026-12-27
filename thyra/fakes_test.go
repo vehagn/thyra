@@ -43,9 +43,11 @@ func (fakeNode) Apply(context.Context, []byte) error { return nil }
 
 func (fakeNode) BootID(context.Context) (string, error) { return "boot", nil }
 
-func (fakeNode) Upgrade(context.Context, string, bool) error {
-	return errors.New("no upgrades here")
-}
+func (fakeNode) Pull(context.Context, string) error { return errors.New("no upgrades here") }
+
+func (fakeNode) Install(context.Context, string) error { return errors.New("no upgrades here") }
+
+func (fakeNode) Restart(context.Context, bool) error { return errors.New("no upgrades here") }
 
 func (fakeNode) Ready(context.Context) (string, error) { return "", nil }
 

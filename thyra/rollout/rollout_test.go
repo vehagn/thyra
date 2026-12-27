@@ -45,7 +45,9 @@ type fakeMachines struct {
 	boots   map[string]int
 	etcd    map[string]bool // address → runs etcd
 	images  []string
-	events  *[]string
+	// onStep is called for each step of an upgrade (pull, install, and restart), and may fail it.
+	onStep func(step string) error
+	events *[]string
 	// refuse is how many more Bootstrap calls are refused as by a machine that is
 	// rebooting.
 	refuse int
@@ -220,14 +222,46 @@ func (n *fakeNode) Ready(context.Context) (string, error) {
 	return "", nil
 }
 
-func (n *fakeNode) Upgrade(_ context.Context, image string, powercycle bool) error {
+func (n *fakeNode) Pull(context.Context, string) error { return n.upgrades("pull") }
+
+func (n *fakeNode) Install(_ context.Context, image string) error {
+	if err := n.upgrades("install"); err != nil {
+		return err
+	}
+
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	n.f.images = append(n.f.images, image)
+
+	return nil
+}
+
+// upgrades is a step of an upgrade, which goes wrong if the test says so.
+func (n *fakeNode) upgrades(step string) error {
+	n.f.mu.Lock()
+	defer n.f.mu.Unlock()
+
+	*n.f.events = append(*n.f.events, step+" "+n.addr)
+
+	if n.f.onStep != nil {
+		return n.f.onStep(step)
+	}
+
+	return nil
+}
+
+func (n *fakeNode) Restart(ctx context.Context, powercycle bool) error {
+	if err := errors.Join(n.upgrades("restart"), ctx.Err()); err != nil {
+		return err
+	}
+
 	n.f.mu.Lock()
 	defer n.f.mu.Unlock()
 
 	n.f.powercycles = append(n.f.powercycles, powercycle)
 
-	*n.f.events = append(*n.f.events, "upgrade "+n.addr)
-	n.f.images = append(n.f.images, image)
+	image := n.f.images[len(n.f.images)-1]
 	n.f.version[n.addr] = image[strings.LastIndex(image, ":")+1:]
 	n.f.boots[n.addr]++
 
@@ -528,9 +562,9 @@ func TestReinstall(t *testing.T) {
 	// The config names the installer with its version (common/install.yaml), so each
 	// upgrade is followed by an apply.
 	want := []string{
-		"gates", `patch node-1 {"spec":{"unschedulable":true}}`, "evict app", "upgrade 192.0.2.11",
+		"pull 192.0.2.11", "gates", `patch node-1 {"spec":{"unschedulable":true}}`, "evict app", "install 192.0.2.11", "restart 192.0.2.11",
 		`patch node-1 {"spec":{"unschedulable":false}}`, "apply 192.0.2.11", "gates",
-		"gates", `patch node-2 {"spec":{"unschedulable":true}}`, "evict other", "upgrade 192.0.2.12",
+		"pull 192.0.2.12", "gates", `patch node-2 {"spec":{"unschedulable":true}}`, "evict other", "install 192.0.2.12", "restart 192.0.2.12",
 		`patch node-2 {"spec":{"unschedulable":false}}`, "apply 192.0.2.12", "gates",
 	}
 	if !slices.Equal(f.events, want) {
@@ -564,8 +598,8 @@ func TestUpgrade(t *testing.T) {
 	}
 
 	want := []string{
-		"gates", "upgrade 192.0.2.11", "apply 192.0.2.11", "gates",
-		"gates", "upgrade 192.0.2.12", "apply 192.0.2.12", "gates",
+		"pull 192.0.2.11", "gates", "install 192.0.2.11", "restart 192.0.2.11", "apply 192.0.2.11", "gates",
+		"pull 192.0.2.12", "gates", "install 192.0.2.12", "restart 192.0.2.12", "apply 192.0.2.12", "gates",
 	}
 	if !slices.Equal(f.events, want) {
 		t.Fatalf("events %q, want %q", f.events, want)
