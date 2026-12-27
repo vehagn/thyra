@@ -100,7 +100,7 @@ func choose(conf *protocol.Config, say func(string, ...any)) error {
 }
 
 func restart() error {
-	time.Sleep(2 * time.Second) // to be read
+	time.Sleep(5 * time.Second) // so that a person can read why
 	unix.Sync()
 
 	return os.NewSyscallError("reboot", unix.Reboot(unix.LINUX_REBOOT_CMD_RESTART))
