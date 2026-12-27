@@ -120,6 +120,8 @@ reply() {
         if [ "$cable" = in ]; then cable=out; else cable=in; fi
         pull "$cable"
         answer=none
+      else
+        answer=n
       fi ;;
     "What should VLAN "*) answer=iot ;;
     # A machine that joins, and differs from the others.

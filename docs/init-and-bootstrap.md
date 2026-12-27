@@ -406,7 +406,8 @@ flowchart TD
   pull -- "a port changed" --> name("What should the port be called?"):::ask
   name -- "more ports" --> pull
   name --> static
-  pull -- Enter --> rest("What should each of the<br/>remaining ports be called?"):::ask --> static
+  pull -- "Enter: scan again" --> pull
+  pull -- n --> rest("What should each of the<br/>remaining ports be called?"):::ask --> static
   static{{Static addresses?}}
   static -- yes --> addr("Which address, gateway, and DNS servers?"):::ask --> adv
   static -- no --> adv{{"First machine of a new cluster,<br/>with --advanced?"}}
@@ -424,7 +425,8 @@ If you have more than one port, it can be hard to tell which one is which. The e
 pull out a cable and see which port Thyra says it was. Don't worry if it's the one Thyra needs to reach the
 machine, it just waits for you to plug it back in.
 
-If you're not in the same room as the machine, press Enter to pick from a list instead.
+Thyra looks for changes all the time, though you can press Enter to scan again and see how the ports look right now.
+If you're not in the same room as the machine, type `n` to name them from the list instead.
 
 The port that reached Thyra is called `lan` by default. Just like with the disks, you only have to do this once
 for machines with the same hardware.

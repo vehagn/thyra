@@ -905,8 +905,8 @@ const (
 	theKingston    = "3" // after mmcblk0 and nvme0n1
 	allForTalos    = ""  // the partitions, with --advanced
 	noVolume       = ""
-	fromTheList    = "" // no cable is pulled
-	nameLAN        = "" // the default for the link that reached Thyra, which comes first
+	fromTheList    = "n" // no cable is pulled
+	nameLAN        = ""  // the default for the link that reached Thyra, which comes first
 	nameCeph       = "ceph"
 	likeTheOthers  = "" // a machine that joins them
 	everyExtension = "y"

@@ -209,7 +209,7 @@ func TestHardwareStepAsks(t *testing.T) {
 	// The default selector picks both NVMe drives: 9 is no disk and Enter none, 3 the
 	// Kingston (after mmcblk0 and nvme0n1). Then the links from the list: enp2s0, which
 	// reached Thyra, the default (lan), enp1s0 "ceph".
-	b := testHome(t, "9\n\n3\n\n\nceph\n")
+	b := testHome(t, "9\n\n3\nn\n\nceph\n")
 
 	w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
 	if err := b.pickInstallDisk(w, false); err != nil {
