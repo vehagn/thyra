@@ -122,9 +122,9 @@ func withNetwork(base, own *v1alpha1.Config, network bool) *v1alpha1.Config {
 	base.MachineConfig.MachineNetwork = own.MachineConfig.MachineNetwork //nolint:staticcheck // still valid
 
 	if n := base.MachineConfig.MachineNetwork; n != nil { //nolint:staticcheck // still valid
-		n.NetworkKubeSpan = nil
+		n.NetworkKubeSpan = nil //nolint:staticcheck // still valid
 
-		for _, d := range n.NetworkInterfaces {
+		for _, d := range n.NetworkInterfaces { //nolint:staticcheck // still valid
 			d.DeviceVIPConfig = nil
 
 			for _, v := range d.DeviceVlans {

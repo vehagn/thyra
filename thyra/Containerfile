@@ -1,0 +1,15 @@
+# Thyra for the build in the cluster (infrastructure/talos-installer/job.yaml), which copies it from here
+# into the Talos imager's container. That's why it's busybox, and not an empty image: it has cp.
+#
+# The binaries are built first, see .github/workflows/thyra.yaml:
+#   docker build -f thyra/Containerfile <folder with thyra-linux-amd64>
+FROM docker.io/library/busybox:1.38.0-musl@sha256:d08c8fa1bd2ff48a2e28bab531d5076edf66eed42730a526557206210ebe529c
+
+ARG TARGETARCH
+
+LABEL org.opencontainers.image.source=https://github.com/vehagn/thyra
+LABEL org.opencontainers.image.licenses=Apache-2.0
+
+COPY --chmod=0755 thyra-linux-${TARGETARCH} /usr/local/bin/thyra
+
+ENTRYPOINT ["/usr/local/bin/thyra"]

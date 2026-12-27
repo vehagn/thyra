@@ -146,6 +146,30 @@ func drain(ctx context.Context, kube kubernetes.Interface, node string, timeout,
 	}
 }
 
+// Bare are the pods on a node that a drain evicts for good, since nothing recreates them elsewhere.
+func (r *Runner) Bare(ctx context.Context, node string) ([]string, error) {
+	if r.Kube == nil {
+		return nil, errors.New("we don't have access to Kubernetes")
+	}
+
+	pods, err := r.Kube.CoreV1().Pods("").List(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", node).String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var bare []string
+
+	for _, p := range pods.Items {
+		if p.Spec.NodeName == node && evictable(&p) && metav1.GetControllerOf(&p) == nil {
+			bare = append(bare, p.Namespace+"/"+p.Name)
+		}
+	}
+
+	return bare, nil
+}
+
 func evictable(p *corev1.Pod) bool {
 	if p.Status.Phase == corev1.PodSucceeded || p.Status.Phase == corev1.PodFailed {
 		return false

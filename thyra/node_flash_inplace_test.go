@@ -168,6 +168,10 @@ func TestFlashPodIsPinnedAndPrivileged(t *testing.T) {
 		t.Error("not privileged: it can't open the disk")
 	}
 
+	if c.Resources.Limits.Memory().IsZero() {
+		t.Error("without a memory limit, what it writes can fill up the machine")
+	}
+
 	if !strings.Contains(c.Image, "@sha256:") {
 		t.Errorf("image %s is not pinned by digest", c.Image)
 	}

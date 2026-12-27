@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -141,6 +142,40 @@ func TestReports(t *testing.T) {
 
 	if _, err := net.Dial("tcp", addr); err == nil {
 		t.Error("it still listens once it's stopped")
+	}
+}
+
+// A machine that restarts while its report waits doesn't leave the old one behind, and strangers
+// can't pile them up.
+func TestReportsHeld(t *testing.T) {
+	r := &reports{held: map[string]context.CancelCauseFunc{}}
+
+	first, doneFirst, err := r.hold(t.Context(), "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	second, doneSecond, err := r.hold(t.Context(), "192.0.2.1")
+	if err != nil || first.Err() == nil || second.Err() != nil {
+		t.Fatalf("the first: %v, the second: %v (%v)", first.Err(), second.Err(), err)
+	}
+
+	doneFirst()
+
+	for i := 1; i < maxHeld; i++ {
+		if _, _, err := r.hold(t.Context(), fmt.Sprint("another ", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if _, _, err := r.hold(t.Context(), "one more"); err == nil {
+		t.Errorf("%d reports wait", len(r.held))
+	}
+
+	doneSecond()
+
+	if _, _, err := r.hold(t.Context(), "one more"); err != nil {
+		t.Error(err)
 	}
 }
 

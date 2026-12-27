@@ -151,6 +151,8 @@ func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 			"the install disk, once we've seen the hardware of each machine.",
 		)
 
+		p.forgetTyped()
+
 		if ok, err := p.confirm("Start the bootstrap?"); err != nil || !ok {
 			if err == nil {
 				say("\nRun %s when you're ready.", code("thyra bootstrap"))
@@ -162,6 +164,12 @@ func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 
 	b := newBootstrapper(w, p, o, bootstrapCommand)
 	defer func() { b.stopThyra() }()
+
+	unlock, err := b.opts.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	stayAwake()
 
@@ -279,6 +287,9 @@ type bootstrapper struct {
 	written bool
 	// adding: this is node add, so a new machine may differ from the ones that are there.
 	adding bool
+	// kubernetes is the version that the running cluster has, if there is one: new machines get
+	// that rather than cluster.yaml's.
+	kubernetes string
 	// partitioned: this run has asked about the partitions.
 	partitioned bool
 
@@ -295,6 +306,11 @@ type bootstrapper struct {
 	// its volumes.
 	wipeDisk func(ctx context.Context, keys *secrets.Bundle, address, disk string) error
 	volumes  func(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error)
+	// buildISO builds a machine's boot ISO, medium finds the one disk of a running machine that
+	// holds one, and flash writes a new one there.
+	buildISO func(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error)
+	medium   func(ctx context.Context, keys *secrets.Bundle, m render.Machine, isoBytes int64) (medium, error)
+	flash    func(ctx context.Context, keys *secrets.Bundle, endpoint string, m render.Machine, iso string) error
 }
 
 // newBootstrapper is a run of cmd in a workspace.
@@ -306,6 +322,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
+		buildISO: buildISO, medium: bootMedium, flash: flashMachine,
 	}
 }
 
@@ -343,6 +360,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	if done, err := b.addNetworks(ctx); err != nil || done && len(names) == 0 {
+		return err
+	}
+
+	if err := b.askKubernetes(ctx, names); err != nil {
 		return err
 	}
 
@@ -593,7 +614,8 @@ func (b *bootstrapper) accessFiles() error {
 // applyBootstrap applies the repository's bootstrap folder once, as soon as
 // Kubernetes answers.
 func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error {
-	dir := filepath.Join(b.w.Root, scaffold.BootstrapPath)
+	folder := scaffold.BootstrapPath(b.w.Path())
+	dir := filepath.Join(b.w.Root, folder)
 	if _, err := os.Stat(dir); err != nil {
 		return nil
 	}
@@ -610,7 +632,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 	a.ready = run.ready
 
-	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", scaffold.BootstrapPath)
+	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", folder)
 
 	return a.applyFolder(ctx, dir)
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -130,7 +131,7 @@ func (a *asker) versions() (err error) {
 	o, p, d := a.o, a.p, distro.MustGet(a.o.distribution)
 
 	if a.more("talos-version") {
-		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkVersion); err != nil {
+		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkTalosVersion); err != nil {
 			return err
 		}
 
@@ -551,7 +552,17 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 		}
 	}
 
-	checkInstallerRepo(o.installer, hasRegistryLogin(w, host))
+	if clusterBuilds(w) {
+		if err := buildsOverTLS(w, o.installer); err != nil {
+			return written, err
+		}
+
+		if err := askPushLogin(p, w, o.installer); err != nil {
+			return written, err
+		}
+	}
+
+	checkInstallerRepo(w, o.installer, hasRegistryLogin(w, host))
 
 	return written, nil
 }
@@ -563,11 +574,7 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 
 	switch {
 	case err == nil:
-		if b := g.branch(); b != w.Branch() {
-			return nil, false, fmt.Errorf("Thyra follows %s here (.thyra/context.yaml), but %s is checked out", w.Branch(), b)
-		}
-
-		return w, true, nil
+		return w, true, onBranch(g, w)
 	case !errors.Is(err, os.ErrNotExist):
 		return nil, false, err
 	}
@@ -577,6 +584,15 @@ func openWorkspace(g gitRepo, o *bootstrapOptions) (w *workspace.Workspace, know
 			URL: orDefault(o.repoURL, g.remoteURL()), Branch: orDefault(g.branch(), workspace.DefaultBranch), Path: o.path,
 		},
 	})}, false, nil
+}
+
+// onBranch checks that the branch Thyra follows is checked out, since our commits go there.
+func onBranch(g gitRepo, w *workspace.Workspace) error {
+	if b := g.branch(); b != w.Branch() {
+		return fmt.Errorf("Thyra follows %s here (.thyra/context.yaml), but %s is checked out. Switch to %s with git switch, and try again", w.Branch(), cmp.Or(b, "no branch"), w.Branch())
+	}
+
+	return nil
 }
 
 // makeWorkspace writes .thyra/context.yaml.
@@ -634,17 +650,20 @@ func zotAddress(w *workspace.Workspace, o *bootstrapOptions) string {
 
 // checkInstallerRepo checks that the installer can be pushed, and reminds that machines
 // must be able to pull it.
-func checkInstallerRepo(repo string, login bool) {
+func checkInstallerRepo(w *workspace.Workspace, repo string, login bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	s := begin("Checking that you can push to %s", repo)
 
-	if err := imager.CanPush(ctx, repo); err != nil {
+	if err := imager.CanPush(ctx, repo, registryOptions(w, repo)...); err != nil {
 		host, _, _ := strings.Cut(repo, "/")
 		s.fail("You can't push to %s yet", repo)
-		hintf("%s", truncate(err.Error(), 160))
-		warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
+		hintf("%s", capitalise(truncate(err.Error(), 240)))
+
+		if errors.Is(err, imager.ErrNotAllowed) {
+			warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
+		}
 	} else {
 		s.succeed("You can push to %s", repo)
 	}

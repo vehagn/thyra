@@ -22,11 +22,13 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
+	"k8s.io/streaming/pkg/httpstream"
 	"k8s.io/utils/ptr"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -282,11 +284,6 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	sum, err := fileSHA256(iso)
-	if err != nil {
-		return err
-	}
-
 	media, err := machineMedia(ctx, bundle, m, st.Size())
 	if err != nil {
 		return fmt.Errorf("couldn't read %s's disks over the Talos API: %w", name, err)
@@ -297,17 +294,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	rc, err := rollout.AdminKubeConfigFor(bundle, inv.Cluster.Endpoint, time.Hour)
-	if err != nil {
-		return err
-	}
-
-	kube, err := kubernetes.NewForConfig(rc)
-	if err != nil {
-		return err
-	}
-
-	node, err := kubeNodeFor(ctx, kube, name, ip)
+	n, err := flashNodeOf(ctx, bundle, inv.Cluster.Endpoint, name, ip)
 	if err != nil {
 		return err
 	}
@@ -320,7 +307,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		say("     %s    %s", ui.style(styleDim, "id"), med.link)
 	}
 
-	say("     %s  %s, through a privileged pod in %s", ui.style(styleDim, "node"), node, flashPodNamespace)
+	say("     %s  %s, through a privileged pod in %s", ui.style(styleDim, "node"), n.name, flashPodNamespace)
 
 	switch {
 	case confirm != "" && strings.TrimPrefix(confirm, "/dev/") != med.id:
@@ -343,7 +330,65 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		}
 	}
 
-	return flashOnNode(ctx, rc, kube, node, med, iso, st.Size(), sum)
+	return n.flash(ctx, med, iso)
+}
+
+// flashNode is the Kubernetes node of a machine whose boot medium gets a new ISO.
+type flashNode struct {
+	rc   *rest.Config
+	kube kubernetes.Interface
+	name string
+}
+
+func flashNodeOf(ctx context.Context, bundle *secrets.Bundle, endpoint, machine string, ip netip.Addr) (*flashNode, error) {
+	rc, err := rollout.AdminKubeConfigFor(bundle, endpoint, time.Hour)
+	if err != nil {
+		return nil, err
+	}
+
+	kube, err := kubernetes.NewForConfig(rc)
+	if err != nil {
+		return nil, err
+	}
+
+	node, err := kubeNodeFor(ctx, kube, machine, ip)
+
+	return &flashNode{rc, kube, node}, err
+}
+
+// bootMedium is the one disk of a running machine that holds a boot ISO.
+func bootMedium(ctx context.Context, bundle *secrets.Bundle, m render.Machine, isoBytes int64) (medium, error) {
+	media, err := machineMedia(ctx, bundle, m, isoBytes)
+	if err != nil {
+		return medium{}, fmt.Errorf("couldn't read its disks: %w", err)
+	}
+
+	return pickMedium(media, "")
+}
+
+// flashMachine writes an ISO to the boot medium of a running machine.
+func flashMachine(ctx context.Context, bundle *secrets.Bundle, endpoint string, m render.Machine, iso string) error {
+	st, err := os.Stat(iso)
+	if err != nil {
+		return err
+	}
+
+	med, err := bootMedium(ctx, bundle, m, st.Size())
+	if err != nil {
+		return err
+	}
+
+	ip, err := netip.ParseAddr(m.Address)
+	if err != nil {
+		return err
+	}
+
+	n, err := flashNodeOf(ctx, bundle, endpoint, m.Name, ip)
+	if err != nil {
+		return err
+	}
+
+	return n.flash(ctx, med, iso)
 }
 
 // machineMedia reads a running machine's disks with the cluster's own certificates.
@@ -357,7 +402,7 @@ func machineMedia(ctx context.Context, bundle *secrets.Bundle, m render.Machine,
 	}
 	defer c.Close()
 
-	return readMedia(ctx, c.COSI, isoBytes)
+	return readMedia(ctx, c.State(), isoBytes)
 }
 
 // kubeNodeFor is the Kubernetes node of a machine: the one with its address, else the one
@@ -408,9 +453,23 @@ got=$(head -c "$iso_bytes" "$dev" | sha256sum | cut -d' ' -f1)
 echo "$got"
 `
 
-// flashOnNode writes the ISO through a privileged pod pinned to the node, and removes the
-// pod afterwards, whatever happened.
-func flashOnNode(ctx context.Context, rc *rest.Config, kube kubernetes.Interface, node string, med medium, iso string, isoBytes int64, sum string) error {
+// flash writes the ISO through a privileged pod pinned to the node, and removes the pod
+// afterwards, whatever happened.
+func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
+	rc, kube, node := n.rc, n.kube, n.name
+
+	st, err := os.Stat(iso)
+	if err != nil {
+		return err
+	}
+
+	isoBytes := st.Size()
+
+	sum, err := fileSHA256(iso)
+	if err != nil {
+		return err
+	}
+
 	suffix := make([]byte, 3)
 	_, _ = rand.Read(suffix)
 
@@ -515,7 +574,10 @@ func flashPod(node, name string) *corev1.Pod {
 				Image:           flashPodImage,
 				Command:         []string{"sleep", "3600"},
 				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
-				VolumeMounts:    []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
+				// What's written stays in memory until a slow medium has it. Without a limit, that can fill up
+				// a small machine, and Talos then kills the pod that uses the most.
+				Resources:    corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")}},
+				VolumeMounts: []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
 			}},
 			Volumes: []corev1.Volume{{
 				Name:         "dev",
@@ -578,7 +640,10 @@ func podExec(ctx context.Context, rc *rest.Config, pod string, stdin io.Reader, 
 		return "", err
 	}
 
-	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool { return true })
+	// Only if it can't start: one that breaks off has read some of stdin already.
+	exec, err := remotecommand.NewFallbackExecutor(ws, spdy, func(err error) bool {
+		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
+	})
 	if err != nil {
 		return "", err
 	}

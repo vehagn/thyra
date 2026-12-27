@@ -74,9 +74,19 @@ type Inventory struct {
 	Spec v1alpha1.ClusterSpec
 }
 
-// LoadInventory reads the Cluster in cluster.yaml and every Machine in machines/*.yaml
-// from the folder Thyra follows.
+// LoadInventory is LoadMachines, and checks that the folders of the machines' classes are there.
 func LoadInventory(dir string) (*Inventory, error) {
+	inv, err := LoadMachines(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	return inv, inv.checkClasses(dir)
+}
+
+// LoadMachines reads the Cluster in cluster.yaml and every Machine in machines/*.yaml
+// from the folder Thyra follows.
+func LoadMachines(dir string) (*Inventory, error) {
 	clusters, err := v1alpha1.DecodeFile(filepath.Join(dir, ClusterFile), v1alpha1.KindCluster,
 		func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if errors.Is(err, fs.ErrNotExist) {
@@ -122,7 +132,7 @@ func LoadInventory(dir string) (*Inventory, error) {
 		return nil, err
 	}
 
-	return inv, inv.checkClasses(dir)
+	return inv, nil
 }
 
 // Flatten is a Machine of a cluster as the renderer takes it; file is where it is, for

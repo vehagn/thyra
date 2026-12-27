@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/extensions"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -337,7 +338,11 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		return err
 	}
 
-	if !o.noBuild {
+	builds := clusterBuilds(w)
+
+	if builds {
+		infof("The cluster builds the installer once you've pushed the commit")
+	} else if !o.noBuild {
 		ok := o.yes
 		if !ok {
 			ok, err = newPrompter(false).yesNo("Build the installer now? (The machines install from it)", true)
@@ -365,10 +370,13 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		hintf("stays the same. If a machine comes back without its extensions, we stop there")
 	}
 
-	box("Next",
-		"Take a look at the changes, before you commit and sync them by running",
-		"  `git add "+w.Path()+" && git commit -m \""+message+"\"`",
-		"  `thyra sync`")
+	next := []string{"Take a look at the changes, before you commit and sync them by running",
+		"  `git add " + w.Path() + " && git commit -m \"" + message + "\"`"}
+	if builds {
+		next = append(next, "  `git push`", "  `kubectl -n "+installer.Namespace+" logs -f job/"+installer.Name+"` (wait for the build)")
+	}
+
+	box("Next", append(next, "  `thyra sync`")...)
 
 	return nil
 }

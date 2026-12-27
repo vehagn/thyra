@@ -69,7 +69,7 @@ func TestReadLease(t *testing.T) {
 	}
 
 	res := network.NewResolverStatus(network.NamespaceName, network.ResolverID)
-	res.TypedSpec().DNSServers = []netip.Addr{netip.MustParseAddr("192.168.1.1"), netip.MustParseAddr("fd00::1")}
+	res.TypedSpec().DNSServers = []netip.Addr{netip.MustParseAddr("192.168.1.1"), netip.MustParseAddr("fd00::1")} //nolint:staticcheck // what readLease reads
 	mk(t, st.Create(ctx, res))
 
 	l, err := readLease(ctx, st, netip.MustParseAddr("192.168.1.203"))

@@ -1,6 +1,7 @@
 package keys
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -71,9 +72,12 @@ func EnsureImageSigningKey(dir string) (key *ecdsa.PrivateKey, made bool, err er
 		return nil, false, err
 	}
 
-	// Written every time: it follows from the key, and may be missing from a backup.
-	if err := writeFile(filepath.Join(dir, ImageSigningPub), pub); err != nil {
-		return nil, false, err
+	// It follows from the key, and may be missing from a backup. In the cluster, the folder is
+	// read-only.
+	if old, err := os.ReadFile(filepath.Join(dir, ImageSigningPub)); err != nil || !bytes.Equal(old, pub) {
+		if err := writeFile(filepath.Join(dir, ImageSigningPub), pub); err != nil {
+			return nil, false, err
+		}
 	}
 
 	return key, made, nil

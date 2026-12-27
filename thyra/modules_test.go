@@ -38,8 +38,9 @@ func everyModule(t *testing.T, distribution string) (root string, written []stri
 	})}}
 	c.Values = scaffold.Values{
 		Name: "home", Distribution: distribution, TalosVersion: "v1.14.7", KubernetesVersion: "v1.35.2", Arch: "amd64",
-		EnrolmentURL: "https://192.0.2.5:8443", TalosPath: "machineconfig",
+		EnrolmentURL: "https://192.0.2.5:8443", TalosPath: "machineconfig", Installer: "ghcr.io/you/talos-installer",
 	}
+	c.OwnInstaller = true
 
 	for _, m := range o.modules {
 		if m.Setup != nil {
@@ -355,8 +356,8 @@ func moduleNames(l moduleList) []string {
 // A no to all of it asks again, with what you answered as the defaults, so that one mistake
 // doesn't cost you the rest.
 func TestAskAgain(t *testing.T) {
-	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nelsewhere\nnas.example.com\ny\nn\nn\n"
-	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 10))
+	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nelsewhere\nnas.example.com\ny\nn\nn\nn\n"
+	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 11))
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot ||
 		c.EnrolmentURL != "https://192.0.2.6:8443" || c.Installer != "nas.example.com:5443/talos/installer" || c.FluxPath != "clusters/home" {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,7 +73,7 @@ func bootstrapFlags(fs *flag.FlagSet, o *bootstrapOptions, full bool) {
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra uses (default: the checked-out one, or main)")
 	fs.BoolVar(&o.newBranch, "new-branch", false, "create --branch from what's checked out")
-	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents")
+	fs.StringVar(&o.path, "path", workspace.DefaultPath, "the folder in the repository for cluster.yaml and the Talos documents. bootstrap/ goes next to it")
 	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
 	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")
@@ -156,6 +157,38 @@ func (o *bootstrapOptions) settle(fs *flag.FlagSet, args []string) error {
 
 	if o.addresses != v1alpha1.AddressesDHCP && o.addresses != v1alpha1.AddressesStatic {
 		return fmt.Errorf("--addresses is %q, and has to be %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
+	}
+
+	if !slices.Contains([]string{"amd64", "arm64"}, o.arch) {
+		return fmt.Errorf("--arch is %q, and has to be amd64 or arm64", o.arch)
+	}
+
+	if err := checkPath(o.path); err != nil {
+		return fmt.Errorf("--path: %w", err)
+	}
+
+	if o.thyraURL != "" {
+		if err := checkThyraURL(o.thyraURL); err != nil {
+			return fmt.Errorf("--thyra-url: %w", err)
+		}
+	}
+
+	for _, v := range []struct {
+		flag    string
+		version *string
+		check   func(string) error
+	}{
+		{"talos-version", &o.talosVersion, checkTalosVersion}, {"extensions-version", &o.extensions, checkVersion}, {"kubernetes-version", &o.kubeVersion, checkVersion},
+	} {
+		if !o.set[v.flag] {
+			continue
+		}
+
+		if err := v.check(*v.version); err != nil {
+			return fmt.Errorf("--%s: %w", v.flag, err)
+		}
+
+		*v.version = withV(*v.version)
 	}
 
 	o.versionDefaults()

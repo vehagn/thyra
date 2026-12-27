@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,16 +10,20 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/vehagn/thyra/thyra/plan"
+	"github.com/vehagn/thyra/thyra/render"
 )
 
-// What was typed before a question that wipes something, while a machine booted say, isn't the
-// answer to it: not a whole line, nor a y that Enter would turn into a yes.
-func TestForgetTyped(t *testing.T) {
+// onTerminal makes standard input a terminal, and returns what types on its keyboard.
+func onTerminal(t *testing.T) (typeKeys func(string)) {
+	t.Helper()
+
 	keyboard, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
 	if err != nil {
 		t.Skip("no terminals here:", err)
 	}
-	defer keyboard.Close()
+	t.Cleanup(func() { keyboard.Close() })
 
 	n, err := unix.IoctlGetInt(int(keyboard.Fd()), unix.TIOCGPTN)
 	if err != nil {
@@ -32,24 +38,31 @@ func TestForgetTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer terminal.Close()
+	t.Cleanup(func() { terminal.Close() })
 
 	stdin := os.Stdin
 	os.Stdin = terminal
 
-	defer func() { os.Stdin = stdin }()
+	t.Cleanup(func() { os.Stdin = stdin })
 
-	// typeKeys waits for the echo: then the terminal has them.
-	typeKeys := func(keys string) {
+	// It waits for the echo: then the terminal has them. Ctrl-D has none.
+	return func(keys string) {
 		if _, err := keyboard.WriteString(keys); err != nil {
 			t.Fatal(err)
 		}
 
-		if _, err := io.ReadFull(keyboard, make([]byte, len(strings.ReplaceAll(keys, "\n", "\r\n")))); err != nil {
+		if _, err := io.ReadFull(keyboard, make([]byte, len(strings.NewReplacer("\n", "\r\n", ctrlD, "").Replace(keys)))); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
 
+const ctrlD = "\x04"
+
+// What was typed before a question that wipes something, while a machine booted say, isn't the
+// answer to it: not a whole line, nor a y that Enter would turn into a yes.
+func TestForgetTyped(t *testing.T) {
+	typeKeys := onTerminal(t)
 	p := newPrompter(false)
 	p.out = io.Discard
 
@@ -61,5 +74,38 @@ func TestForgetTyped(t *testing.T) {
 		if answer, err := p.letter("Wipe it?", "y/N/p"); err != nil || answer != "n" {
 			t.Errorf("%q before the question answers it with %q (%v)", early, answer, err)
 		}
+	}
+}
+
+// writerFunc is a function that gets what is written.
+type writerFunc func(string)
+
+func (f writerFunc) Write(data []byte) (int, error) {
+	f(string(data))
+
+	return len(data), nil
+}
+
+// Neither Enter from before the question nor Ctrl-D is a yes to a sync.
+func TestSyncNeedsAnAnswer(t *testing.T) {
+	captureUI(t)
+
+	typeKeys := onTerminal(t)
+	q := &syncQuestion{p: newPrompter(false), opts: &checkout{w: newTestWorkspace(t, t.TempDir(), "main")}, wait: begin("Asking")}
+
+	look := &clusterLook{res: &plan.Result{Inventory: &render.Inventory{Cluster: render.Cluster{Name: "home"}}}}
+	asked := 0
+	q.p.out = writerFunc(func(s string) {
+		if strings.Contains(s, "Apply these changes?") {
+			asked++
+
+			typeKeys(ctrlD)
+		}
+	})
+
+	typeKeys("\n")
+
+	if err := q.approve(context.Background(), look, &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionApply}}}); !errors.Is(err, errNoAnswer) || asked != 1 {
+		t.Errorf("asked %d times: %v", asked, err)
 	}
 }

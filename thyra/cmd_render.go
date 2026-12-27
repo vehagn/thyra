@@ -95,6 +95,8 @@ func cmdRender(fs *flag.FlagSet) runIn {
 			}
 		}
 
+		warnUnread(w)
+
 		if !*check && !*throwaway {
 			warnTracked(filepath.Join(*out, targets[0]+".yaml"), "the cluster's private keys")
 		}

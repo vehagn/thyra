@@ -79,6 +79,12 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 			return err
 		}
 
+		unlock, err := opts.lock()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+
 		l, err := opts.lookAway(ctx)
 		if err != nil {
 			return err
@@ -125,6 +131,8 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 			if !p.interactive() {
 				return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
 			}
+
+			p.forgetTyped()
 
 			ok, err := p.yesNo("Reset "+name+"?", false)
 			if err != nil {

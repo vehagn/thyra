@@ -323,7 +323,7 @@ func TestNetworksOfARunningClusterRefused(t *testing.T) {
 		before  func(l *lab)
 		want    string
 	}{
-		{"a machine is off", false, []string{""}, func(l *lab) { l.machines[1].off = true }, "We need every machine to answer"},
+		{"a machine is off", false, []string{"", ""}, func(l *lab) { l.machines[1].off = true }, "We need every machine to answer"},
 		{"another machine has its address", false, []string{""}, func(l *lab) {
 			l.machines[0].address, l.machines[1].address = l.machines[1].address, l.machines[0].address
 		}, rollout.ErrOtherMachine.Error()},

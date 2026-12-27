@@ -69,6 +69,7 @@ func TestBackupAndRestore(t *testing.T) {
 
 	home, repo, clone := t.TempDir(), filepath.Join(t.TempDir(), "cluster"), filepath.Join(t.TempDir(), "clone")
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	if err := dispatch([]string{"init", repo, "--yes", "--thyra-url", "https://192.0.2.5:8443"}); err != nil {
 		t.Fatal(err)
@@ -90,6 +91,20 @@ func TestBackupAndRestore(t *testing.T) {
 
 	if err := os.Chmod(filepath.Join(dir, workspace.CADir, keys.CAKey), 0o640); err != nil {
 		t.Fatal(err)
+	}
+
+	// The machines get the logins of both files, and the cluster's own wins.
+	login := func(host, user string) string {
+		return "---\napiVersion: v1alpha1\nkind: RegistryAuthConfig\nname: " + host + "\nusername: " + user + "\npassword: secret\n"
+	}
+
+	for file, data := range map[string]string{
+		filepath.Join(dir, workspace.RegistryAuth): login("ghcr.io", "ours"),
+		userRegistryAuth():                         login("ghcr.io", "mine") + login("docker.io", "mine"),
+	} {
+		if err := workspace.WritePrivate(file, []byte(data)); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	t.Chdir(repo)
@@ -126,6 +141,8 @@ func TestBackupAndRestore(t *testing.T) {
 			delete(want, name)
 		}
 	}
+
+	want[workspace.RegistryAuth] = login("ghcr.io", "ours") + login("docker.io", "mine")
 
 	if len(want) < 6 {
 		t.Fatalf("only %v", sortedKeys(want))

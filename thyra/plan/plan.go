@@ -218,6 +218,16 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 		return err
 	}
 
+	left, err := p.Source.LeftOut(ctx, plan.Commit, p.path(), res.Dir)
+	if err != nil {
+		return err
+	}
+
+	if i := slices.IndexFunc(left, render.Reads); i >= 0 {
+		return fmt.Errorf("%s is committed, but git leaves it out of what we read, so no machine would get it. "+
+			"It's either a link, or marked as export-ignore in .gitattributes", path.Join(p.path(), left[i]))
+	}
+
 	inv, err := render.LoadInventory(res.Dir)
 	if err != nil {
 		return err

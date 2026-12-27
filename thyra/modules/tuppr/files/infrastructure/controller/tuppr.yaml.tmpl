@@ -27,3 +27,22 @@ spec:
     crds: CreateReplace
   upgrade:
     crds: CreateReplace
+[[- if .Module.Talos ]]
+  values:
+    # tuppr checks that the installer is there before it upgrades Talos. The Secret has the login and
+    # the CA for the registry, if it needs any. Thyra makes it from .thyra/.
+    env:
+      - name: DOCKER_CONFIG
+        value: /var/run/secrets/installer-registry
+      - name: SSL_CERT_DIR
+        value: /etc/ssl/certs:/var/run/secrets/installer-registry
+    volumes:
+      - name: installer-registry
+        secret:
+          secretName: installer-registry
+          optional: true
+    volumeMounts:
+      - name: installer-registry
+        mountPath: /var/run/secrets/installer-registry
+        readOnly: true
+[[- end ]]

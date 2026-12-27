@@ -22,9 +22,10 @@ import (
 )
 
 // newModules are the modules, in the order that thyra init asks about them. One that needs what
-// another one settled comes after it: tuppr is installed by Flux.
+// another one settled comes after it: Flux installs tuppr, which upgrades Talos if the cluster
+// builds the installers.
 func newModules(o *bootstrapOptions) moduleList {
-	return moduleList{cilium.New(), flannel.New(), zotModule(o), flux.New(), tuppr.New(defaultTalosVersion())}
+	return moduleList{cilium.New(), flannel.New(), zotModule(o), flux.New(), installerModule(), tuppr.New(defaultTalosVersion())}
 }
 
 // moduleChoices are the lists that exactly one module is picked from, by their flag.
@@ -203,7 +204,7 @@ func installed(w *workspace.Workspace) moduleList {
 	l := newModules(&bootstrapOptions{})
 
 	for _, m := range l {
-		m.On = m.File(w.Root, w.Path()) != "" || m.Name == "zot" && w.Context.Spec.Zot != nil
+		m.On = m.File(w.Root, w.Path()) != "" || m.Here != nil && m.Here(w)
 	}
 
 	// One without files is what Talos does by itself.

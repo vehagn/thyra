@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -78,9 +79,7 @@ func (s *Source) Rewritten(ctx context.Context, head *Commit, after string) (str
 
 // Extract writes the files under dir in the commit to dest.
 func (s *Source) Extract(ctx context.Context, head *Commit, dir, dest string) error {
-	tree := path.Clean("/" + filepath.ToSlash(dir))[1:] // empty is the whole repository
-
-	out, err := s.git(ctx, "archive", "--format=tar", head.Hash+":"+tree)
+	out, err := s.git(ctx, "archive", "--format=tar", treeOf(head, dir))
 	if err != nil {
 		return fmt.Errorf("couldn't read %s from the last commit: %w", dir, err)
 	}
@@ -117,6 +116,26 @@ func (s *Source) Extract(ctx context.Context, head *Commit, dir, dest string) er
 			return err
 		}
 	}
+}
+
+// LeftOut are the files of the commit that Extract didn't put in dest, since git archive leaves out
+// links, and what .gitattributes marks as export-ignore.
+func (s *Source) LeftOut(ctx context.Context, head *Commit, dir, dest string) ([]string, error) {
+	out, err := s.git(ctx, "ls-tree", "-r", "--full-tree", "--name-only", "-z", treeOf(head, dir))
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00"), func(name string) bool {
+		_, err := os.Lstat(filepath.Join(dest, filepath.FromSlash(name)))
+
+		return err == nil
+	}), nil
+}
+
+// treeOf is a folder in a commit, as git names it.
+func treeOf(head *Commit, dir string) string {
+	return head.Hash + ":" + path.Clean("/" + filepath.ToSlash(dir))[1:] // empty is the whole repository
 }
 
 func (s *Source) ref() string { return "refs/heads/" + s.Branch }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
+	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/state"
@@ -73,6 +75,8 @@ type installerOptions struct {
 	rebuild bool
 	// only names a machine: only its installer.
 	only string
+	// imager is one to run as it is, instead of in a container of its own.
+	imager string
 	// unreachable goes on, with a warning, when the registry doesn't answer.
 	unreachable bool
 }
@@ -161,7 +165,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		}
 	}
 
-	return buildInstaller(ctx, w, spec, &t.schematic, o.pushTo)
+	return buildInstaller(ctx, w, spec, &t.schematic, o)
 }
 
 // registerTarget registers one schematic with the Image Factory, which then serves its
@@ -188,8 +192,8 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 
 // buildInstaller builds the installer for s and pushes it to <pushTo, default
 // spec.talos.installer>/<schematic id>, tagged with the Talos version, and signs it.
-func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, pushTo string) error {
-	base := pushTo
+func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, o installerOptions) error {
+	base := o.pushTo
 	if base == "" {
 		base = spec.Talos.Installer
 	}
@@ -212,7 +216,13 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	b := &imager.Build{
 		Distribution: d.Name, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
 		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
-		Args: append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
+		Binary: o.imager,
+		Args:   append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
+	}
+
+	// In a pod, .thyra/ is a Secret, which is read-only.
+	if o.imager != "" {
+		b.Out = filepath.Join(os.TempDir(), "thyra-installer")
 	}
 
 	what := "installer"
@@ -296,7 +306,12 @@ func checkPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 }
 
 // installerFix says how to make a missing installer.
-func installerFix(ref string) string {
+func installerFix(w *workspace.Workspace, ref string) string {
+	if clusterBuilds(w) {
+		return "The cluster builds it once you've pushed the commit, which you can follow with kubectl -n " + installer.Namespace +
+			" logs -f job/talos-installer. If it doesn't, build it here with thyra talos installer --missing"
+	}
+
 	if strings.HasPrefix(ref, "factory.talos.dev/") {
 		return "Register its schematic with thyra talos schematic --register"
 	}
@@ -317,7 +332,7 @@ func checkSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 			warnf("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.ref, c.err)
 		case !c.ok:
 			return fmt.Errorf("%s would install from %s, which doesn't exist. %s, and try again",
-				strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
+				strings.Join(c.machines, ", "), c.ref, installerFix(w, c.ref))
 		}
 	}
 

@@ -15,9 +15,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/blang/semver/v4"
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -112,7 +114,7 @@ func cmdFlash(fs *flag.FlagSet) run {
 		}
 
 		s := begin("Writing %s to %s", filepath.Base(image), d.name)
-		if _, err := flashStep("write", image, disk); err != nil {
+		if _, err := flashStep("write", image, disk, strings.TrimRight(out, "\n")); err != nil {
 			s.fail("Couldn't write to %s", d.name)
 
 			return err
@@ -144,8 +146,8 @@ func cmdFlash(fs *flag.FlagSet) run {
 	}
 }
 
-// flashImage is the image file: the argument when it is a file, else the newest ISO of
-// the machine of that name.
+// flashImage is the image file: the argument when it is a file, else the ISO of the machine of
+// that name for the cluster's version, or the newest one.
 func flashImage(arg string) (string, error) {
 	if _, err := os.Stat(arg); err == nil {
 		return arg, nil
@@ -161,9 +163,19 @@ func flashImage(arg string) (string, error) {
 		return "", fmt.Errorf("there's no ISO for %s in %s. Build one with thyra node iso %s", arg, w.File(workspace.ISODir), arg)
 	}
 
-	slices.Sort(matches)
+	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && slices.Contains(matches, isoPath(w, arg, inv.Spec.Talos.Version)) {
+		return isoPath(w, arg, inv.Spec.Talos.Version), nil
+	}
 
-	return matches[len(matches)-1], nil
+	return slices.MaxFunc(matches, func(a, b string) int {
+		version := func(file string) semver.Version {
+			v, _ := semver.ParseTolerant(strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), arg+"-"), ".iso"))
+
+			return v
+		}
+
+		return version(a).Compare(version(b))
+	}), nil
 }
 
 // flashDisk is a disk flash.sh lists or checks.

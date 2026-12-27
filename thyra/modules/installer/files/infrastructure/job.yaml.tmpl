@@ -1,0 +1,129 @@
+# Builds the installers that the registry doesn't have yet, signs them and pushes them, as
+# thyra talos installer --missing does on your computer. If they're all there, it's done in seconds.
+#
+# The keys and the login for the registry are in the Secret thyra, which thyra bootstrap and
+# thyra talos cluster-builds make from .thyra/. The pod waits for it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: talos-installer
+  annotations:
+    # A Job can't be changed, so Flux makes a new one.
+    kustomize.toolkit.fluxcd.io/force: enabled
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+[[- if .Module.NodeArch ]]
+      # [[ .DistributionTitle ]] only has an imager for [[ .Module.NodeArch ]].
+      nodeSelector:
+        kubernetes.io/arch: [[ .Module.NodeArch ]]
+[[- end ]]
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        # The imager's image has nothing but the imager, so Thyra is copied into it.
+        - name: thyra
+          # renovate: datasource=docker depName=[[ .Module.Image ]]
+          image: [[ .Module.Image ]]:[[ .Module.Version ]]
+          command: [cp, /usr/local/bin/thyra, /thyra/]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: thyra
+              mountPath: /thyra
+      containers:
+        - name: build
+          # kustomization.yaml puts the version from cluster.yaml here.
+          image: [[ .Module.Imager ]]:from-cluster-yaml
+          command: [/thyra/thyra, talos, installer, --missing, --imager, /bin/imager]
+          workingDir: /cluster
+          env:
+            - name: HOME
+              value: /tmp
+            - name: DOCKER_CONFIG
+              value: /docker
+            # The CA in .thyra/ may have signed the registry's certificate. The usual ones are in the first folder.
+            - name: SSL_CERT_DIR
+              value: /etc/ssl/certs:/cluster/.thyra/ca
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              memory: 3Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: thyra
+              mountPath: /thyra
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            # A repository, as Thyra expects it, with only what it needs to build an installer.
+            - name: repository
+              mountPath: /cluster
+            - name: cluster
+              mountPath: /cluster/[[ .TalosPath ]]/cluster.yaml
+              subPath: cluster.yaml
+            - name: machines
+              mountPath: /cluster/[[ .TalosPath ]]/machines
+            - name: keys
+              mountPath: /cluster/.thyra
+              readOnly: true
+            - name: secureboot
+              mountPath: /secureboot
+              readOnly: true
+            - name: docker
+              mountPath: /docker
+              readOnly: true
+      volumes:
+        - name: thyra
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
+        - name: repository
+          emptyDir: {}
+        - name: cluster
+          configMap:
+            name: cluster
+        - name: machines
+          configMap:
+            name: machines
+        - name: keys
+          secret:
+            secretName: thyra
+            defaultMode: 0400
+            items:
+[[- range .Module.Keys ]]
+              - key: [[ .Key ]]
+                path: [[ .Path ]]
+[[- end ]]
+        - name: secureboot
+          secret:
+            secretName: thyra
+            defaultMode: 0400
+            items:
+[[- range .Module.SecureBoot ]]
+              - key: [[ .Key ]]
+                path: [[ .Path ]]
+[[- end ]]
+        - name: docker
+          secret:
+            secretName: thyra
+            defaultMode: 0400
+            items:
+              - key: [[ .Module.DockerConfig ]]
+                path: config.json

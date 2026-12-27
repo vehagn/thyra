@@ -18,6 +18,7 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/utils/ptr"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -302,6 +303,23 @@ func TestDrainComesBack(t *testing.T) {
 	}
 }
 
+// Only a pod that nothing recreates is gone for good after a drain.
+func TestBare(t *testing.T) {
+	owned, bare, daemon, done, elsewhere := pod("owned", "node-1", "ReplicaSet"), pod("bare", "node-1", ""), pod("daemon", "node-1", "DaemonSet"),
+		pod("done", "node-1", ""), pod("elsewhere", "node-2", "")
+	owned.OwnerReferences[0].Controller = ptr.To(true)
+	done.Status.Phase = corev1.PodSucceeded
+
+	for _, p := range []*corev1.Pod{bare, done, elsewhere} {
+		p.OwnerReferences = nil
+	}
+
+	r := &Runner{Kube: fake.NewClientset(owned, bare, daemon, done, elsewhere)}
+	if got, err := r.Bare(t.Context(), "node-1"); err != nil || !slices.Equal(got, []string{"default/bare"}) {
+		t.Errorf("bare pods %q, %v", got, err)
+	}
+}
+
 // A run that ended while its machine installed leaves the node cordoned: the next one takes
 // care of that, also when it has nothing else to do.
 func TestDrainedBefore(t *testing.T) {
@@ -352,6 +370,35 @@ func TestDrainedBeforeAndAgain(t *testing.T) {
 	})
 
 	if ro, _, err := f.sync(t); err != nil || ro.Drained != "" || f.cordoned(t, "node-1") {
+		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
+	}
+}
+
+// There's room for one drained node on record, so the next machine waits until that one is back.
+func TestDrainedAnother(t *testing.T) {
+	f := synced(t)
+	kube := fake.NewClientset(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-1"}},
+		&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node-2"}, Spec: corev1.NodeSpec{Unschedulable: true}})
+
+	kube.PrependReactor("patch", "nodes", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		return a.(k8stesting.PatchAction).GetName() == "node-2", nil, errors.New("denied by a webhook")
+	})
+
+	f.runner.Kube = kube
+
+	st := f.stored(t)
+	st.Rollout.Drained = "node-2"
+
+	if err := f.runner.Planner.State.Save(st); err != nil {
+		t.Fatal(err)
+	}
+
+	f.repo.Commit("our own installer", map[string]string{
+		testdocs.ClusterPath: testdocs.Cluster("https://192.0.2.10:6443", "v1.14.7", "installer: registry.example.com/talos/installer"),
+	})
+
+	ro, _, err := f.sync(t)
+	if err == nil || !strings.Contains(err.Error(), "node-2 is still cordoned") || f.stored(t).Rollout.Drained != "node-2" || f.cordoned(t, "node-1") {
 		t.Fatalf("%+v: %v, cordoned %v", ro, err, f.cordoned(t, "node-1"))
 	}
 }

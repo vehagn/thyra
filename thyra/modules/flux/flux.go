@@ -50,7 +50,7 @@ func New() *modules.Module {
 		Flag:  "flux-operator",
 		Usage: "add the Flux Operator and a FluxInstance that syncs --flux-path",
 		Flags: func(fs *flag.FlagSet) {
-			fs.StringVar(&folder, "flux-path", folder, "the folder Flux syncs (default: clusters/<name>)")
+			fs.StringVar(&folder, "flux-path", folder, "the folder Flux syncs, with infrastructure/ next to its clusters/ (default: clusters/<name>)")
 		},
 		Question: func(c *modules.Cluster) (string, bool) {
 			return "Add the Flux Operator? (Flux then syncs " + path(folder, c) + "/)", false
@@ -110,8 +110,8 @@ func (d *data) setURL(ui modules.UI, c *modules.Cluster) error {
 
 // SyncPath is the folder that Flux syncs in a repository, by the FluxInstance that bootstrap/ starts
 // it with. Empty without one.
-func SyncPath(root string) string {
-	data, err := os.ReadFile(filepath.Join(root, scaffold.BootstrapPath, "20-flux.yaml"))
+func SyncPath(w *workspace.Workspace) string {
+	data, err := os.ReadFile(filepath.Join(w.Root, scaffold.BootstrapPath(w.Path()), "20-flux.yaml"))
 	if err != nil {
 		return ""
 	}

@@ -3,17 +3,15 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
 
 	flag "github.com/spf13/pflag"
-	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -25,7 +23,7 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 	address := fs.String("address", "", "the LoadBalancer address the machines will reach zot at, IP or IP:port (port "+zot.DefaultPort+")")
 	storageClass := fs.String("storage-class", "", "a storage class for keeping the cache on a volume (default: none, so a new pod starts with an empty cache)")
 	size := fs.String("size", "20Gi", "the volume's size, with --storage-class")
-	out := fs.String("out", "", "folder for the manifests (default: clusters/<name>/zot when Flux syncs clusters/<name>, else deploy/zot)")
+	out := fs.String("out", "", "folder for the manifests (default: zot/ in the folder that Flux syncs, or deploy/zot without Flux)")
 
 	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
 		if *address == "" {
@@ -50,19 +48,21 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 		if dir == "" {
 			dir = filepath.Join("deploy", "zot")
 
-			if st, err := os.Stat(filepath.Join(w.Root, "clusters", inv.Cluster.Name)); err == nil && st.IsDir() {
+			if synced := flux.SyncPath(w); synced != "" {
+				dir = filepath.Join(filepath.FromSlash(synced), "zot")
+			} else if st, err := os.Stat(filepath.Join(w.Root, "clusters", inv.Cluster.Name)); err == nil && st.IsDir() {
 				dir = filepath.Join("clusters", inv.Cluster.Name, "zot")
 			}
 		}
 
-		flux := installed(w).has("flux") ||
+		forFlux := installed(w).has("flux") ||
 			filepath.Base(filepath.Dir(dir)) == inv.Cluster.Name
 
 		var file string
 
 		var data []byte
 
-		if flux {
+		if forFlux {
 			file = filepath.Join(dir, "zot.yaml")
 			if data, err = c.FluxManifests(); err != nil {
 				return err
@@ -82,7 +82,11 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		if flux {
+		if forFlux {
+			if _, err := scaffold.AddResources(w.Root, flux.SyncPath(w), filepath.ToSlash(file)); err != nil {
+				return err
+			}
+
 			item(file, "zot's chart and a HelmRelease, for Flux")
 		} else {
 			item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
@@ -133,28 +137,5 @@ func applyZotSecret(w *workspace.Workspace, inv *render.Inventory) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 
-	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: zot.Namespace}}
-	if _, err := kube.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
-		return err
-	}
-
-	secret := &corev1.Secret{
-		ObjectMeta: metav1.ObjectMeta{Name: zot.SecretName, Namespace: zot.Namespace,
-			Labels: map[string]string{"app.kubernetes.io/managed-by": "thyra"}},
-		Data: data,
-	}
-
-	api := kube.CoreV1().Secrets(zot.Namespace)
-
-	if _, err := api.Create(ctx, secret, metav1.CreateOptions{}); err != nil {
-		if !apierrors.IsAlreadyExists(err) {
-			return err
-		}
-
-		if _, err := api.Update(ctx, secret, metav1.UpdateOptions{}); err != nil {
-			return fmt.Errorf("update: %w", err)
-		}
-	}
-
-	return nil
+	return applySecret(ctx, kube, zot.Namespace, zot.SecretName, data)
 }

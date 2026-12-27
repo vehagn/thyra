@@ -71,6 +71,20 @@ func TestWizardChecks(t *testing.T) {
 		{checkVersion, "1.35.0", true},
 		{checkVersion, "v1.15.0-heimdall.3", true},
 		{checkVersion, "latest", false},
+		{checkTalosVersion, "v1.14.0", true},
+		{checkTalosVersion, "1.15.0-heimdall.3", true},
+		{checkTalosVersion, "v1.13.5", false},
+		{checkTalosVersion, "v1.15", false},
+		{checkPath, "machineconfig", true},
+		{checkPath, "clusters/home/talos", true},
+		{checkPath, ".", true},
+		{checkPath, "../elsewhere", false},
+		{checkPath, "/etc", false},
+		{checkPath, ".thyra", false},
+		{checkPath, "./.git/hooks", false},
+		{checkThyraURL, "https://192.0.2.5:8443", true},
+		{checkThyraURL, "https://192.0.2.5:8443?a=b", false},
+		{checkThyraURL, "http://192.0.2.5:8443", false},
 	} {
 		if err := c.check(c.in); (err == nil) != c.ok {
 			t.Errorf("%q: %v", c.in, err)

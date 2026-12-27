@@ -21,7 +21,7 @@ spec:
     distribution: [[ .Distribution ]]
 [[- end ]]
     # The Talos the machines run. A new version upgrades them, one at a time, the next time
-    # you run thyra sync.
+    # you run thyra sync, or once you've pushed it if the cluster does that (--build-in-cluster).
     # renovate: datasource=github-releases depName=[[ .Releases ]]
     version: [[ .TalosVersion ]]
 [[- if .ExtensionsVersion ]]
@@ -52,7 +52,8 @@ spec:
     # them, as a new schematic does).[[ if .HasFactory ]] Empty: the Image Factory's installer for
     # the schematic.[[ end ]] Secure Boot needs your own signed one[[ if not .HasFactory ]], and
     # [[ .DistributionTitle ]] one of your own in any case[[ end ]] (thyra talos installer
-    # builds and pushes it, which you need to do again for each new version of Talos).
+    # builds and pushes it, which you need to do again for each new version of Talos, unless
+    # the cluster builds it).
     installer: "[[ .Installer ]]"
     # Secure Boot with your own keys (thyra talos keys): signed boot media and installer.
     secureBoot: [[ .SecureBoot ]]

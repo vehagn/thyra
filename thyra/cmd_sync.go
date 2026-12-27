@@ -135,12 +135,7 @@ func syncHead(ctx context.Context, opts *checkout, o syncOptions) (*state.Rollou
 		return nil, err
 	}
 
-	dir, err := opts.state()
-	if err != nil {
-		return nil, err
-	}
-
-	unlock, err := dir.Lock()
+	unlock, err := opts.lock()
 	if err != nil {
 		return nil, err
 	}
@@ -270,6 +265,11 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *
 	}
 
 	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
+		if tupprUpgradesTalos(w) {
+			return errors.New("the cluster upgrades Talos by itself: once you've pushed the commit, it builds the installer, and tuppr upgrades the machines one at a time. " +
+				"You can follow it with kubectl get talosupgrade. Once it's done, run thyra sync if there's anything else to apply")
+		}
+
 		if err := checkTuppr(ctx, l.runner.Gates); err != nil {
 			return err
 		}
@@ -298,6 +298,17 @@ func checkTuppr(ctx context.Context, g rollout.Gates) error {
 	return nil
 }
 
+// warnBare warns about the pods that are gone for good once we've drained a machine.
+func warnBare(ctx context.Context, r *rollout.Runner, machine string) {
+	switch bare, err := r.Bare(ctx, machine); {
+	case err != nil:
+		warnf("We couldn't check if there are pods on %s that nothing recreates: %v", machine, err)
+	case len(bare) > 0:
+		warnf("Nothing recreates %s on %s, so %s gone once we've drained it: %s",
+			plural(len(bare), "this pod", "these pods"), machine, plural(len(bare), "it's", "they're"), strings.Join(bare, ", "))
+	}
+}
+
 // syncQuestion shows what a sync does, and asks.
 type syncQuestion struct {
 	p         *prompter
@@ -309,7 +320,7 @@ type syncQuestion struct {
 	wait *spinner
 }
 
-func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Plan) error {
+func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.Plan) error {
 	q.wait.end()
 	section("Sync %s with %s %s", l.res.Inventory.Cluster.Name, shortHash(part.Hash), ui.style(styleDim, part.Subject))
 	indented(func(w io.Writer) { writeChanges(w, ui, part.Machines) })
@@ -324,6 +335,12 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 
 	if slices.ContainsFunc(part.Machines, plan.Machine.Installs) {
 		infof("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
+	}
+
+	for _, m := range part.Machines {
+		if m.Installs() && (l.res.Rollout.Drain == nil || *l.res.Rollout.Drain) {
+			warnBare(ctx, l.runner, m.Name)
+		}
 	}
 
 	switch {
@@ -341,6 +358,8 @@ func (q *syncQuestion) approve(_ context.Context, l *clusterLook, part *plan.Pla
 	}
 
 	for {
+		q.p.forgetTyped()
+
 		answer, err := q.p.letter("Apply these changes? (d: show the diff)", letters)
 		if err != nil {
 			return err

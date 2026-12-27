@@ -265,13 +265,13 @@ func initDocuments(w *workspace.Workspace) (own, applied []string) {
 
 	synced := "clusters/" + workspaceClusterName(w)
 
-	if folder := flux.SyncPath(w.Root); folder != "" {
+	if folder := flux.SyncPath(w); folder != "" {
 		synced = folder
 	}
 
 	gone := func(p string) bool { return !fileExists(filepath.Join(w.Root, p)) }
 
-	return slices.DeleteFunc(append(own, scaffold.BootstrapPath), gone), slices.DeleteFunc(fluxFiles(w.Path(), synced), gone)
+	return slices.DeleteFunc(append(own, scaffold.BootstrapPath(w.Path())), gone), slices.DeleteFunc(fluxFiles(w.Path(), synced), gone)
 }
 
 // moveAside moves those of paths that are there from root to the same places in its folder

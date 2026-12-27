@@ -53,7 +53,7 @@ type statement struct {
 // signature beside it. Signatures others made of the same image stay. A ref with a digest is
 // that image, whatever its tag has become.
 func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane.Option) error {
-	opts := signOptions(ctx, ref, extra)
+	opts := registryOptions(ctx, extra)
 
 	image, err := digestOf(ref, opts)
 	if err != nil {
@@ -106,7 +106,7 @@ func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane
 
 // Signed reports whether the image ref names has a signature by pub in its registry.
 func Signed(ctx context.Context, ref string, pub *ecdsa.PublicKey, extra ...crane.Option) (bool, error) {
-	opts := signOptions(ctx, ref, extra)
+	opts := registryOptions(ctx, extra)
 
 	image, err := digestOf(ref, opts)
 	if err != nil {
@@ -116,15 +116,6 @@ func Signed(ctx context.Context, ref string, pub *ecdsa.PublicKey, extra ...cran
 	sigs, err := signatures(image, opts)
 
 	return slices.ContainsFunc(sigs, func(l signature) bool { return l.by(pub, image) }), err
-}
-
-func signOptions(ctx context.Context, ref string, extra []crane.Option) []crane.Option {
-	opts := append([]crane.Option{crane.WithContext(ctx)}, extra...)
-	if Insecure(ref) {
-		opts = append(opts, crane.Insecure)
-	}
-
-	return opts
 }
 
 // digestOf is ref by its digest: the one it has, or the one its registry gives its tag.

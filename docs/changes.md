@@ -58,7 +58,8 @@ is healthy before touching a machine, and again before moving on to the next one
 
 These checks are called gates. By default there are three of them
 
-- `etcd` — all the members of etcd are up and running, and have a vote.
+- `etcd` — all the members of etcd are up and running, and have a vote. There aren't any others than the control
+  planes in git either, since a member that's long gone still counts towards the majority.
 - `nodes` — all the nodes are `Ready` in Kubernetes.
 - `tuppr` — there isn't an [upgrade of Kubernetes](#kubernetes) going on.
 
@@ -107,6 +108,9 @@ The *RolloutPolicy* has a few other settings you might want to change
 | `readyFor` | `30s` | how long a machine has to be ready before moving on |
 | `rebootMode` | `default` | use `powercycle` if your hardware doesn't like to restart without going through the firmware |
 
+Pods without e.g. a *Deployment* behind them aren't recreated on another machine once they've been moved. If there
+are any, `thyra sync` lists them before it asks if you want to go ahead.
+
 ### Skipping a check
 
 Sometimes the cluster is unhealthy because of the very thing you're trying to fix. You can then leave out a gate
@@ -144,6 +148,9 @@ build it again for the new version by running
 ```sh
 thyra talos installer
 ```
+
+You can also have the [cluster build it](images.md#building-in-the-cluster). In that case all you have to do is
+to commit and push the change, and the machines are upgraded for you.
 
 Next, we commit the change and run `thyra sync`
 
@@ -185,8 +192,9 @@ again.
 
 ### Kubernetes
 
-Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it for new
-machines, so changing it doesn't upgrade anything by itself.
+Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it to start a new
+cluster, so changing it doesn't upgrade anything by itself. A machine you add later on gets the version that the
+control planes are running.
 
 Upgrading the machines you already have is instead a job for [tuppr](https://github.com/home-operations/tuppr),
 which is a small controller that runs in the cluster.
@@ -210,7 +218,8 @@ same time. It doesn't read them by default though, so you have to add a
 
 Thyra and tuppr stay out of each other's way. A sync waits for an ongoing upgrade to finish, and never changes
 which version of Kubernetes a machine is running. tuppr can upgrade Talos too, but the two of them might then
-disagree on the version. A sync therefore doesn't upgrade Talos if there's a *TalosUpgrade* in the cluster.
+disagree on the version. A sync therefore doesn't upgrade Talos if there's a *TalosUpgrade* in the cluster. You
+have one if tuppr upgrades to installers that the [cluster builds](images.md#building-in-the-cluster).
 
 Note that tuppr has full access to the Talos API, and so does everyone who can create a pod in the
 `system-upgrade` namespace. Make sure to not use that namespace for anything else.
@@ -247,9 +256,8 @@ sequenceDiagram
       T->>K: evict (Eviction API, so PodDisruptionBudgets hold)
     end
     T->>N: read boot_id
-    T->>N: upgrade to the new installer
-    Note over N: Talos takes the etcd upgrade lock<br/>and checks etcd health first
-    N->>N: install, reboot
+    T->>N: pull the new installer, and install it
+    T->>N: restart
     loop until a new boot_id on the right version, or 30 min
       T->>N: boot_id, version?
     end
@@ -273,7 +281,8 @@ If the image isn't in the registry, Thyra tells you before it touches anything. 
 that the machine has all the extensions it should, and stops if it doesn't.
 
 If you're about to upgrade Talos anyway, you can change the extensions in the same commit. The machines then only
-have to restart once.
+have to restart once. The exception is if tuppr upgrades Talos from installers that the
+[cluster builds](images.md#building-in-the-cluster), since it can't do both at the same time.
 
 ## Rendering
 

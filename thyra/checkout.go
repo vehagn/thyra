@@ -27,6 +27,8 @@ type checkout struct {
 	w *workspace.Workspace
 	// reach takes the place of the cluster's own APIs in tests.
 	reach func(*render.Inventory) *rollout.Runner
+	// locked: this command has the lock already.
+	locked bool
 }
 
 // planner plans the head of the branch.
@@ -40,6 +42,32 @@ func (o *checkout) planner() (*plan.Planner, error) {
 }
 
 func (o *checkout) state() (state.Dir, error) { return state.Open(o.w.File(workspace.StateDir)) }
+
+// lock keeps other commands from changing the cluster until unlock: two of them at once could take
+// down one control plane too many.
+func (o *checkout) lock() (unlock func(), err error) {
+	if o.locked {
+		return func() {}, nil
+	}
+
+	dir, err := o.state()
+	if err != nil {
+		return nil, err
+	}
+
+	release, err := dir.Lock()
+	if err != nil {
+		return nil, err
+	}
+
+	o.locked = true
+
+	return func() {
+		o.locked = false
+
+		release()
+	}, nil
+}
 
 // bundle is the cluster's keys. We mint our access to the cluster from them when we need it, and
 // for no longer. We never use the KUBECONFIG or TALOSCONFIG of your shell.

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
@@ -40,13 +41,28 @@ func (b *bootstrapper) commitCluster() error {
 // it. It shows what the commit holds first and, on a terminal without --yes, asks for its
 // message: Enter takes the one given here.
 func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
+	list, err := listMachines(b.w)
+	if err != nil {
+		return err
+	}
+
+	if len(paths) > 0 && list != "" {
+		paths = append(paths, list)
+	}
+
 	if len(paths) == 0 {
 		paths = []string{b.w.Path(), ".gitignore"}
 
 		// One that is gone, too: thyra init may have started over without it.
-		added := []string{scaffold.BootstrapPath, "clusters"}
+		added := []string{scaffold.BootstrapPath(b.w.Path()), "clusters"}
+
+		synced := flux.SyncPath(b.w)
+		if synced != "" && !strings.HasPrefix(synced, "clusters/") {
+			added = append(added, synced)
+		}
+
 		for _, m := range newModules(b.o) {
-			added = append(added, scaffold.InfrastructurePath(m.Name))
+			added = append(added, scaffold.InfrastructurePath(synced, m.Name))
 		}
 
 		for _, f := range added {
@@ -54,6 +70,10 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 				paths = append(paths, f)
 			}
 		}
+	}
+
+	if err := b.g.ignoresKeys(); err != nil {
+		return err
 	}
 
 	files, err := b.g.stage(paths...)

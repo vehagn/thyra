@@ -6,7 +6,9 @@
 #   list                  the disks it would write to, one per line:
 #                         name <tab> bytes <tab> label
 #   check <image> <disk>  the checks below; prints name <tab> bytes <tab> label
-#   write <image> <disk>  unmount, write, flush (sudo, which thyra has asked already)
+#   write <image> <disk> <checked>
+#                         the checks again, which have to print the same as before; then
+#                         unmount, write, flush (sudo, which thyra has asked already)
 #   verify <image> <disk> read back the image's length and compare byte for byte
 #   finish <disk>         eject (macOS), or say it can be removed
 #
@@ -78,6 +80,32 @@ unmount() {
   esac
 }
 
+# check dies unless <image> can go on <disk>, and prints the disk.
+check() {
+  local image=$1 image_bytes mounted gb
+  [ -f "$image" ] || die "there's no file $image"
+  image_bytes=$(wc -c < "$image" | tr -d ' ')
+  disk_info "$2"
+  if [ "$allow_internal" != true ] && [ "$internal" = true ]; then
+    die "$name isn't an external or removable disk. To write to it anyway, set FLASH_ALLOW_INTERNAL=true"
+  fi
+  if [ "$(uname -s)" = Linux ]; then
+    # Nothing on it may be mounted or in use (swap, LVM, RAID, the root filesystem).
+    mounted=$(lsblk -nro MOUNTPOINTS "$write_dev" 2>/dev/null | tr -d '[:space:]') || true
+    if [ -n "$mounted" ]; then
+      die "unmount $write_dev first. It has $(lsblk -nro NAME,MOUNTPOINTS "$write_dev" | awk 'NF>1' | tr '\n' ' ')"
+    fi
+    for h in /sys/class/block/"$name"/holders/* /sys/class/block/"$name"/"$name"*/holders/*; do
+      [ -e "$h" ] && die "$write_dev is in use by $(basename "$h"), so we won't write to it"
+    done
+  fi
+  [[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "couldn't read the size of $2"
+  [ "$disk_bytes" -ge "$image_bytes" ] || die "$name is too small. It has $disk_bytes bytes, and the image has $image_bytes"
+  gb=$(((disk_bytes + 999999999) / 1000 / 1000 / 1000))
+  [ "$gb" -le "$max_gb" ] || die "$name has $gb GB, which is a lot for a boot medium. If it's the right one, set FLASH_MAX_GB=$gb"
+  printf '%s\t%s\t%s\n' "$name" "$disk_bytes" "$label"
+}
+
 case "$step" in
   list)
     case "$(uname -s)" in
@@ -91,30 +119,13 @@ case "$step" in
     ;;
   check)
     [ $# -eq 2 ] || die "usage: $0 check <image> <disk>"
-    image=$1
-    [ -f "$image" ] || die "there's no file $image"
-    image_bytes=$(wc -c < "$image" | tr -d ' ')
-    disk_info "$2"
-    if [ "$allow_internal" != true ] && [ "$internal" = true ]; then
-      die "$name isn't an external or removable disk. To write to it anyway, set FLASH_ALLOW_INTERNAL=true"
-    fi
-    if [ "$(uname -s)" = Linux ]; then
-      # Nothing on it may be mounted or in use (swap, LVM, RAID, the root filesystem).
-      if lsblk -nro MOUNTPOINTS "$write_dev" 2>/dev/null | grep -q .; then
-        die "unmount $write_dev first. It has $(lsblk -nro NAME,MOUNTPOINTS "$write_dev" | awk 'NF>1' | tr '\n' ' ')"
-      fi
-      for h in /sys/class/block/"$name"/holders/* /sys/class/block/"$name"/"$name"*/holders/*; do
-        [ -e "$h" ] && die "$write_dev is in use by $(basename "$h"), so we won't write to it"
-      done
-    fi
-    [[ "$disk_bytes" =~ ^[0-9]+$ ]] || die "couldn't read the size of $2"
-    [ "$disk_bytes" -ge "$image_bytes" ] || die "$name is too small. It has $disk_bytes bytes, and the image has $image_bytes"
-    gb=$(((disk_bytes + 999999999) / 1000 / 1000 / 1000))
-    [ "$gb" -le "$max_gb" ] || die "$name has $gb GB, which is a lot for a boot medium. If it's the right one, set FLASH_MAX_GB=$gb"
-    printf '%s\t%s\t%s\n' "$name" "$disk_bytes" "$label"
+    check "$1" "$2"
     ;;
   write)
-    [ $# -eq 2 ] || die "usage: $0 write <image> <disk>"
+    [ $# -eq 3 ] || die "usage: $0 write <image> <disk> <what check printed>"
+    # Another disk may have got the name since: that takes unplugging one and plugging in another.
+    now=$(check "$1" "$2")
+    [ "$now" = "$3" ] || die "$2 isn't the disk it was a moment ago. It's now $(tr '\t' ' ' <<<"$now"), so we didn't write to it"
     disk_info "$2"
     unmount
     flush=()
@@ -136,5 +147,5 @@ case "$step" in
       Darwin) diskutil eject "$name" >/dev/null ;;
     esac
     ;;
-  *) die "usage: $0 list | check <image> <disk> | write <image> <disk> | verify <image> <disk> | finish <disk>" ;;
+  *) die "usage: $0 list | check <image> <disk> | write <image> <disk> <checked> | verify <image> <disk> | finish <disk>" ;;
 esac

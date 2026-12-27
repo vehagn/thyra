@@ -154,8 +154,11 @@ flowchart TD
   zot --> own{{"Do we need our own installer,<br/>but have no registry cache?"}}
   own -- yes --> repo("Which repository should the installer go to?<br/>Is that repository private?"):::ask --> flux
   own -- no --> flux("Add the Flux Operator?"):::ask
-  flux -- "yes, but there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> tuppr
-  flux --> tuppr("Let tuppr upgrade Kubernetes?"):::ask
+  flux -- "yes, but there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> built
+  flux -- yes --> built{{"Do we need our own installer?"}}
+  built -- yes --> build("Build new installers in the cluster?"):::ask --> tuppr
+  built -- no --> tuppr
+  flux -- no --> tuppr("Let tuppr upgrade Kubernetes?"):::ask
   tuppr --> all("Use these settings?"):::ask
   all -- yes --> files(["4. Files and keys"]):::go
   all -- "no, keep my answers<br/>as defaults" --> again(["3. Settings"]):::go
@@ -193,11 +196,15 @@ You can add `--advanced` to get even more questions, which are marked in the sec
 | **Add-ons** | | |
 | [Flux Operator](https://fluxcd.control-plane.io/operator/) | | no |
 | URL that Flux can pull from, if the repository has no remote | | |
+| [Building new installers](images.md#building-in-the-cluster) in the cluster, if we need our own and you've added Flux | | no |
 | tuppr for upgrading Kubernetes | | yes with Flux, otherwise no |
 
 Some of the questions depend on each other. If you've picked HeimdallOS or Secure Boot we have to
 [build our own installer](images.md#your-own-installer), and it has to be kept somewhere. The registry cache is
 a convenient place for it, though if you don't want one, you're asked for a repository in another registry.
+
+Building new installers in the cluster is convenient, though the cluster then gets a copy of the keys they're
+signed with. Thyra lists [the dangers](security.md#keys-in-the-cluster) before you answer.
 
 [tuppr](https://github.com/home-operations/tuppr) needs full access to the Talos API to do its job, and it's
 installed by Flux. It's therefore only suggested if you've also added Flux.
@@ -233,7 +240,8 @@ Cilium and Flux, goes in `bootstrap/`.
 Everything secret goes in `.thyra/`, which git ignores. Keys that are already there are left alone.
 
 If the installer is in a private registry, the machines need a login for it. Make sure to use one that can only
-read, since it ends up on every machine.
+read, since it ends up on every machine. If the cluster builds the installers, you're also asked for a login
+that can push.
 
 You might notice that the questions about networks and partitions are a bit vague here. That's because we don't
 know anything about the hardware yet, so the rest of them have to wait until the machines are up.
@@ -398,7 +406,8 @@ flowchart TD
   pull -- "a port changed" --> name("What should the port be called?"):::ask
   name -- "more ports" --> pull
   name --> static
-  pull -- Enter --> rest("What should each of the<br/>remaining ports be called?"):::ask --> static
+  pull -- "Enter: scan again" --> pull
+  pull -- n --> rest("What should each of the<br/>remaining ports be called?"):::ask --> static
   static{{Static addresses?}}
   static -- yes --> addr("Which address, gateway, and DNS servers?"):::ask --> adv
   static -- no --> adv{{"First machine of a new cluster,<br/>with --advanced?"}}
@@ -416,7 +425,8 @@ If you have more than one port, it can be hard to tell which one is which. The e
 pull out a cable and see which port Thyra says it was. Don't worry if it's the one Thyra needs to reach the
 machine, it just waits for you to plug it back in.
 
-If you're not in the same room as the machine, press Enter to pick from a list instead.
+Thyra looks for changes all the time, though you can press Enter to scan again and see how the ports look right now.
+If you're not in the same room as the machine, type `n` to name them from the list instead.
 
 The port that reached Thyra is called `lan` by default. Just like with the disks, you only have to do this once
 for machines with the same hardware.

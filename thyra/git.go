@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // gitRepo runs the git command line in a checkout, so that commits are made the way
@@ -79,13 +81,51 @@ func (g gitRepo) branchExists(name string) bool {
 	return err == nil
 }
 
-// tracks reports whether git would commit a file: it is in the checkout, and nothing
-// ignores it.
+// tracks reports whether git could commit a file: it's in a checkout, and git doesn't say that
+// it's ignored. Git can't tell for one behind a link, and that counts as well.
 func (g gitRepo) tracks(file string) bool {
-	err := exec.Command("git", "-C", g.dir, "check-ignore", "-q", "--", file).Run()
-	exit, ok := errors.AsType[*exec.ExitError](err)
+	if in, err := g.run("rev-parse", "--is-inside-work-tree"); err != nil || in != "true" {
+		return false
+	}
 
-	return ok && exit.ExitCode() == 1 // 0: ignored; 128: no checkout
+	_, err := g.run("check-ignore", "-q", "--", file)
+
+	return err != nil
+}
+
+// keepsOut checks that git has nothing in .thyra/, and that it's a folder of its own: what we
+// write there would otherwise end up in a commit, e.g. through a link to a folder that git has.
+func (g gitRepo) keepsOut() error {
+	if err := workspace.CheckDir(g.dir); err != nil {
+		return err
+	}
+
+	files, err := g.run("ls-files", "--", workspace.DirName)
+	if err != nil {
+		return err
+	}
+
+	if files == "" {
+		return nil
+	}
+
+	first, _, _ := strings.Cut(files, "\n")
+
+	return fmt.Errorf("git has files in %s/, e.g. %s, and that's where we keep the cluster's keys. "+
+		"Take a look at them, remove them with git rm -r --cached %s, commit that, and try again", workspace.DirName, first, workspace.DirName)
+}
+
+// ignoresKeys checks that a commit can't take the keys in .thyra/ along.
+func (g gitRepo) ignoresKeys() error {
+	if err := g.keepsOut(); err != nil {
+		return err
+	}
+
+	if g.tracks(filepath.Join(g.dir, workspace.DirName, workspace.SecretsBundle)) {
+		return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
+	}
+
+	return nil
 }
 
 func (g gitRepo) remoteURL() string {

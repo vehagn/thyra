@@ -46,6 +46,10 @@ func ApplyNetwork(ctx context.Context, machines Machines, m render.Machine, node
 		next.Close()
 	}
 
+	if err == nil {
+		err = errors.New("it answered, but not often enough")
+	}
+
 	if err := Sleep(ctx, time.Until(reverts)); err != nil {
 		return nil, err
 	}

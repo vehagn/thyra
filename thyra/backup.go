@@ -92,13 +92,28 @@ func cmdBackup(fs *flag.FlagSet) runIn {
 
 		extra := map[string]string{} // the file's name in .thyra/ → where it is now
 
-		if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
-			tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
-			if err != nil {
+		tmp, err := os.MkdirTemp(w.Dir(), ".backup-*")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(tmp)
+
+		// The machines get the logins of ~/.config/thyra too, and would lose those at the first sync
+		// from another computer.
+		logins, err := registryAuthDocs(w.File(workspace.RegistryAuth))
+		if err != nil {
+			return err
+		}
+		defer clear(logins)
+
+		if len(logins) > 0 {
+			extra[workspace.RegistryAuth] = filepath.Join(tmp, workspace.RegistryAuth)
+			if err := workspace.WritePrivate(extra[workspace.RegistryAuth], logins); err != nil {
 				return err
 			}
-			defer os.RemoveAll(tmp)
+		}
 
+		if !*keysOnly && len(inv.ControlPlaneAddresses()) > 0 {
 			name := snapshotName(inv.Cluster.Name, now)
 
 			from, err := backupEtcd(ctx, bundle, inv, filepath.Join(tmp, name))
@@ -351,6 +366,8 @@ func writeBackup(file, dir string, extra map[string]string, pass string) (err er
 			}
 
 			return nil
+		case extra[name] != "": // that one instead
+			return nil
 		case d.Type().IsRegular():
 			return add(name, p)
 		case d.IsDir():
@@ -458,8 +475,8 @@ func cmdRestore(fs *flag.FlagSet) run {
 		root = strings.TrimSpace(root)
 		w := &workspace.Workspace{Root: root}
 
-		if (gitRepo{dir: root}).tracks(w.File(workspace.SecretsBundle)) {
-			return fmt.Errorf("git doesn't ignore %s/ here, so the keys could end up in a commit. Add %s/ to .gitignore and try again", workspace.DirName, workspace.DirName)
+		if err := (gitRepo{dir: root}).ignoresKeys(); err != nil {
+			return err
 		}
 
 		pass, err := newPrompter(false).secret("What's the passphrase for the backup?")

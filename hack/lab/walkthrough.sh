@@ -120,6 +120,8 @@ reply() {
         if [ "$cable" = in ]; then cable=out; else cable=in; fi
         pull "$cable"
         answer=none
+      else
+        answer=n
       fi ;;
     "What should VLAN "*) answer=iot ;;
     # A machine that joins, and differs from the others.
@@ -359,13 +361,14 @@ note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ]
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
 mkdir -p "$WALK_DIR/talosctl"
+cd_iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso" # an upgrade changes the version later on
 # --with-iommu comes with a second NIC, net1, and --with-lldp has a switch announce itself on net0.
 # The main disk has some 1.5 GB more than Talos needs, for a volume.
 (cd "$WALK_DIR/talosctl" && lab_sudo talosctl cluster create dev --name "$WALK_NAME" --state "$WALK_STATE" \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$WALK_NODES" --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" \
-  --iso-path "$repo/.thyra/iso/shared-$WALK_VERSION.iso" --skip-injecting-config --wait=false "${tpm[@]}" \
+  --iso-path "$cd_iso" --skip-injecting-config --wait=false "${tpm[@]}" \
   --with-iommu --with-lldp \
   --disk-driver virtio --disk 13312 \
   --extra-disks 2 --extra-disks-on-controlplanes --extra-disks-size 2048 --extra-disks-drivers mmc,scsi)
@@ -426,7 +429,8 @@ served "$first"
 said() { grep -q "$2" "$WALK_DIR/$1.log" || die "$1.log doesn't say '$2'"; }
 said bootstrap "Install on which disk?"
 said bootstrap "at switch.example.com (Ethernet test port)"
-said bootstrap "node-1 has one (i6300ESB timer)" # the watchdog that talosctl gives its VMs
+# talosctl gives its VMs an i6300ESB, and the chipset has an iTCO. The first one that Linux finds is watchdog0.
+said bootstrap 'node-1 has one (\(i6300ESB timer\|iTCO_wdt\))'
 if [ "$WALK_CABLE" = net0 ]; then said bootstrap "node-1 answers again. It reaches Thyra through"; else said bootstrap "has lost its cable"; fi
 [ "$WALK_ADDRESSES" != static ] || said bootstrap "node-1 didn't answer at 10.6.0.2 with its new network, so it went back to the old one"
 if [ "$WALK_ADVANCED" = start ]; then
@@ -518,12 +522,6 @@ if [ "$own_installer" = true ]; then
   step "Check: the machines pulled the installer through zot"
   run zot status 2>&1 | sed 's/^/   | /'
   zot_holds "${LAB_GATEWAY}-$registry_port/talos/installer" || die "zot doesn't hold the installer: the machines went around it"
-fi
-
-if [ -n "${WALK_TUPPR_TALOS:-}" ]; then
-  # shellcheck source=hack/lab/tuppr-talos.sh
-  source hack/lab/tuppr-talos.sh
-  exit
 fi
 
 step "A second thyra bootstrap finds everything done and changes nothing"
@@ -708,7 +706,7 @@ nodes=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select
 
 # Multus as it comes, at its latest release, though with more memory than the 50 MB that its
 # daemon would be stopped at.
-curl -fsSL "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$MULTUS_VERSION/deployments/multus-daemonset-thick.yml" \
+curl -fsSL --retry 5 "https://raw.githubusercontent.com/k8snetworkplumbingwg/multus-cni/$MULTUS_VERSION/deployments/multus-daemonset-thick.yml" \
   | TAG=$MULTUS_VERSION-thick yq '(select(.kind == "DaemonSet") | .spec.template.spec) |=
       ((.containers[0], .initContainers[0]).image |= sub("snapshot-thick$", strenv(TAG)) | .containers[0].resources.limits.memory = "300Mi")' \
   | kubectl apply -f -
@@ -822,23 +820,57 @@ if [ "$WALK_UPGRADE" = true ]; then
 fi
 
 step "13. Install a machine again: thyra node replace $last --reboot"
+# The machine gets a new token, and Thyra writes the ISO with it to its boot medium first. The VMs boot
+# their ISO from a CD, which nobody can write to, so this one gets a boot medium of its own: an mmc disk.
+vm_name() { machine "$1" | yq .name; }
+at=$(address "$last")
+# mmc_of <address>: its mmc disk.
+mmc_of() { talosctl -n "$1" -e "$1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id'; }
+mmc=$(mmc_of "$at")
+[ -n "$mmc" ] || die "$last has no mmc disk"
+# A blank disk is only written when named.
+(cd "$repo" && thyra node flash "$last" --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
+# blank_mmc <address>: once a machine is installed, a VM's firmware would start an ISO there rather
+# than its disk.
+blank_mmc() { lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$1")-1.disk" bs=1M count=512 conv=notrunc status=none; }
+mv "$cd_iso" "$WALK_DIR/shared.iso"
+truncate -s 1M "$cd_iso"
 # Real firmware goes on to the boot medium when the disk has nothing to start. A VM's sticks
 # to its entry for that disk, so it gets back what it knew when it was new. QEMU reads the
 # file as the VM starts again.
 lab_sudo cp "$firmware.new" "$firmware"
-last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S .; }
-before=$(last_spec)
+last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S 'del(.tokenSha256)'; }
+last_token() { yq '.spec.tokenSha256' "$machines/$last.yaml"; }
+before=$(last_spec) token=$(last_token) flashed=$(cat "$repo/.thyra/nodes/$last.token")
+# A VM's firmware doesn't find the mmc disk every time it starts, and then has nothing to boot.
+lost() { lab_sudo grep -ac "No bootable option or device was found" "$vms/$(vm_name "$at").log" || true; }
+restarts=0 seen=$(lost)
 start replace node replace "$last" --reboot --yes --timeout 40m
+until_it replace "== Boot 1 machine"
+until grep -q "Found $last at" "$WALK_DIR/replace.log" || is_over replace || [ "$restarts" = 3 ]; do
+  sleep 5
+  [ "$(lost)" -gt "$seen" ] || continue
+  restarts=$((restarts + 1)) seen=$(lost)
+  note "the firmware of $last's VM didn't find its mmc disk, so we turn it off and on again"
+  vm "$at" poweroff
+  sleep 5
+  vm "$at" poweron
+done
+until_it replace "$last has its config"
+blank_mmc "$at"
 finish replace
+mv -f "$WALK_DIR/shared.iso" "$cd_iso"
 settled replace "$last"
 served $((WALK_NODES + 1))
 [ "$(last_spec)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(last_spec))"
+[ "$(last_token)" != "$token" ] || die "$last still has its old token"
+[ "$(cat "$repo/.thyra/nodes/$last.token")" != "$flashed" ] || die "$last still has the token that was on its boot medium"
 said replace "photos is already on sda, and keeps what's on it"
 wait_for "a pod on $last still finds what was on its other disk" 120 photos grep "from before" /photos/note
 in_cluster "$WALK_NODES"
 booted "$spare"
 [ "$(talosctl -n "$spare" -e "$spare" read /proc/sys/net/ipv4/tcp_keepalive_time)" = 601 ] || die "$last runs without the later change"
-note "$last is back, with the settings it had"
+note "$last is back, with a new token and the settings it had"
 
 step "14. A machine leaves for good: thyra node remove $last"
 # DHCP may have given its address to another machine by then, which mustn't go in its place.
@@ -858,7 +890,7 @@ in_cluster "$first"
 
 step "15. Rewrite a boot medium in place: thyra node flash --in-place"
 note "the VMs boot their ISO from a CD; a blank mmc disk stands in for an eMMC"
-mmc=$(talosctl -n "$a1" -e "$a1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id')
+mmc=$(mmc_of "$a1")
 [ -n "$mmc" ] || die "node-1 has no mmc disk"
 # A blank disk is only written when named; the second run finds the ISO by itself.
 (cd "$repo" && thyra node flash node-1 --in-place --disk "$mmc" --confirm "$mmc" 2>&1 | sed 's/^/   | /')
@@ -879,7 +911,6 @@ note "node-1's $mmc holds its ISO; the system disk $sys was refused"
 step "16. A machine has an old install on another disk: Thyra says that it stopped"
 # The machine that left, new again but for its SD card. That gets the partition table of node-1's
 # disk, which is what Talos knows an install by, and has to be larger than that disk.
-vm_name() { machine "$1" | yq .name; }
 lab_sudo truncate -s 16G "$vms/$(vm_name "$spare")-1.disk"
 lab_sudo dd if="$vms/$(vm_name "$a1")-0.disk" of="$vms/$(vm_name "$spare")-1.disk" bs=1M count=1 conv=notrunc status=none
 lab_sudo cp "$firmware.new" "$firmware"
@@ -896,9 +927,7 @@ backup="$WALK_DIR/backup.age" passphrase="only for the walkthrough"
 kubectl create configmap before-the-backup
 run backup "$backup" <<< "$passphrase"
 kubectl create configmap after-the-backup
-# The ISO from step 15 goes: once node-1 is installed again, a VM's firmware would start that rather
-# than its disk.
-lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$a1")-1.disk" bs=1M count=512 conv=notrunc status=none
+blank_mmc "$a1" # the ISO from step 15
 for n in $(seq -f 'node-%g' "$first" -1 1); do
   lab_sudo cp "$firmware.new" "$vms/$(vm_name "$(address "$n")")-flash1.img" # see step 13
   run node reset "$n" --graceful=false --reboot --yes

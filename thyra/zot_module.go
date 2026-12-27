@@ -101,6 +101,7 @@ func zotModule(o *bootstrapOptions) *modules.Module {
 
 			return s
 		},
+		Here:    func(w *workspace.Workspace) bool { return w.Context.Spec.Zot != nil },
 		Written: func(c *modules.Cluster) ([]string, error) { return writeZot(c.Workspace, o) },
 	}
 }

@@ -135,7 +135,7 @@ func cmdSign(fs *flag.FlagSet) runIn {
 			if !ok {
 				missing++
 
-				warnf("%s doesn't exist. %s", ref, installerFix(ref))
+				warnf("%s doesn't exist. %s", ref, installerFix(w, ref))
 
 				continue
 			}

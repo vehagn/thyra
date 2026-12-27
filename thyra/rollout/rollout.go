@@ -105,7 +105,7 @@ type Node interface {
 	// BootID changes with every boot.
 	BootID(ctx context.Context) (string, error)
 	// Upgrade installs image and reboots into it, through the firmware if powercycle. It
-	// returns once Talos has taken the request.
+	// returns once the machine is about to restart.
 	Upgrade(ctx context.Context, image string, powercycle bool) error
 	// Ready says why the machine isn't ready, or "" if it is: Talos's machine status (its
 	// services, static pods and Kubernetes node), and its static pods on their current
@@ -417,6 +417,11 @@ func (r *Runner) upgrade(ctx context.Context, res *plan.Result, ro *state.Rollou
 		// Kubernetes may only answer by now. A node that we left cordoned isn't somebody else's.
 		r.release(ctx, ro)
 
+		// The note holds one machine, so this one would replace it, and nothing would uncordon that one.
+		if ro.Drained != "" && ro.Drained != m.Name {
+			return fmt.Errorf("%s is still cordoned after an earlier sync, and Kubernetes won't let us uncordon it. We don't drain another machine before that", ro.Drained)
+		}
+
 		// On record before it's true: a run that is killed leaves the node cordoned.
 		ro.Step, ro.Drained = state.StepDrain, m.Name
 		if err := r.save(ro); err != nil {
@@ -647,8 +652,8 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			}
 		}
 
-		// Say what it waits for now and then: an upgrade that pulls a large installer,
-		// or a machine that doesn't come back, is otherwise silent for half an hour.
+		// Say what it waits for now and then: a machine that doesn't come back is otherwise
+		// silent for half an hour.
 		if time.Since(said) >= 2*time.Minute {
 			said = time.Now()
 
@@ -656,7 +661,7 @@ func (r *Runner) waitForBoot(ctx context.Context, log *slog.Logger, node Node, o
 			case err != nil:
 				log.Info("waiting for the machine to come back", "after", time.Since(start).Round(time.Second), "err", err)
 			default:
-				log.Info("waiting for the machine to restart. It might still be pulling the installer",
+				log.Info("waiting for the machine to restart",
 					"after", time.Since(start).Round(time.Second))
 			}
 		}

@@ -32,3 +32,9 @@ destroy:
 # Set up a whole cluster as a new user does (thyra init, thyra bootstrap), Secure Boot on, against VMs
 walkthrough *args:
     hack/lab/walkthrough.sh {{args}}
+
+# Needs the same as the walkthrough; `destroy` removes it again.
+#
+# A cluster that builds its own installers, and upgrades itself when the version changes in git
+cluster-builds *args:
+    hack/lab/cluster-builds.sh {{args}}

@@ -27,7 +27,7 @@ clone the repository you give with --clone.
 
   .thyra/               the settings for this machine and the cluster's secrets. Git ignores it
   <path>/cluster.yaml   the cluster, with Talos documents in common/, controlplane/, and worker/
-  bootstrap/            what we install once Kubernetes answers, e.g. Cilium
+  bootstrap/            what we install once Kubernetes answers, e.g. Cilium (next to <path>/)
   clusters/<name>/      the folder Flux syncs, and infrastructure/ with what it installs from
                         there (with --flux-operator)
 
@@ -101,6 +101,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		return nil, nil, err
 	}
 
+	if err := g.keepsOut(); err != nil {
+		return nil, nil, err
+	}
+
 	if err := keepOrRestart(p, g, o); err != nil {
 		return nil, nil, err
 	}
@@ -169,6 +173,10 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	inv, err := render.LoadInventory(w.ClusterDir())
 	if err != nil {
+		return nil, nil, err
+	}
+
+	if err := g.ignoresKeys(); err != nil {
 		return nil, nil, err
 	}
 

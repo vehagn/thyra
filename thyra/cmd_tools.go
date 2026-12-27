@@ -149,29 +149,38 @@ func cmdInstaller(fs *flag.FlagSet) runIn {
 	pushTo := fs.String("push-to", env("TALOS_REGISTRY", ""), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
 	missing := fs.Bool("missing", false, "only build the installers that aren't in the registry yet")
 	machine := fs.String("machine", "", "only build the installer for this machine (default: the ones for all machines)")
+	binary := fs.String("imager", "", "run this Talos imager instead of the one in a container. It's for when we're already in the imager's own container, as in the builds in the cluster (thyra talos cluster-builds)")
 
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
-		inv, err := render.LoadInventory(w.ClusterDir())
+		// The machines' own extensions matter here, but not the documents in their classes.
+		inv, err := render.LoadMachines(w.ClusterDir())
 		if err != nil {
 			return err
 		}
 
-		return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine})
+		return ensureInstallers(ctx, w, inv, installerOptions{pushTo: *pushTo, rebuild: !*missing, only: *machine, imager: *binary})
 	}
 }
 
 // cmdNodeISO builds a machine's boot ISO, with its token.
 func cmdNodeISO(fs *flag.FlagSet) runIn {
 	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
+	fresh := fs.Bool("new-token", false, "give the machine a new token first, so that older ISOs of it stop working")
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) != 1 {
-			return missing("the name of a machine", "thyra node iso <name> [--out <file>]")
+			return missing("the name of a machine", "thyra node iso <name> [--out <file>] [--new-token]")
 		}
 
 		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
 			return err
+		}
+
+		if *fresh {
+			if err := newToken(w, inv, pos[0]); err != nil {
+				return err
+			}
 		}
 
 		if _, err := buildISO(ctx, w, &inv.Spec, w.ClusterDir(), pos[0], *out); err != nil {
@@ -186,6 +195,65 @@ func cmdNodeISO(fs *flag.FlagSet) runIn {
 
 		return err
 	}
+}
+
+// newToken gives an ISO a new token, and puts its hash in the Machines that had the old one.
+func newToken(w *workspace.Workspace, inv *render.Inventory, name string) error {
+	was := ""
+
+	file := filepath.Join(workspace.NodesDir, name+".token")
+	if t, err := w.ReadSecret(file); err == nil {
+		was = workspace.SHA256(t)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	// What git has is what counts, also when the token itself is lost.
+	if m, ok := inv.Machine(name); ok && m.TokenSHA256 != "" && m.TokenSHA256 != was {
+		if t, err := w.ReadSecret(filepath.Join(workspace.NodesDir, sharedToken+".token")); err == nil && workspace.SHA256(t) == m.TokenSHA256 {
+			return fmt.Errorf("%s has the token of the ISO that the machines share. To replace that one, use thyra node iso %s --new-token", name, sharedToken)
+		}
+
+		was = m.TokenSHA256
+	}
+
+	token, err := workspace.NewToken()
+	if err != nil {
+		return err
+	}
+
+	if err := workspace.WritePrivate(w.File(file), []byte(token+"\n")); err != nil {
+		return err
+	}
+
+	if was == "" {
+		return nil
+	}
+
+	files, err := filepath.Glob(filepath.Join(w.ClusterDir(), render.MachinesFolder, "*.yaml"))
+	if err != nil {
+		return err
+	}
+
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return err
+		}
+
+		if !bytes.Contains(data, []byte(was)) {
+			continue
+		}
+
+		// Replaced in place: the file may have comments.
+		if err := os.WriteFile(f, bytes.ReplaceAll(data, []byte(was), []byte(workspace.SHA256(token))), 0o644); err != nil {
+			return err
+		}
+
+		okf("Put the new token's hash in %s. Commit it, since older ISOs work until then", relPath(w, f))
+	}
+
+	return nil
 }
 
 // isoPath is where a machine's ISO goes by default.
@@ -579,8 +647,10 @@ func describeAddresses() string {
 // runImager builds what with the Talos imager, under a spinner. On a terminal its output goes
 // to a log in .thyra/build, shown in part if it fails; elsewhere to standard error.
 func runImager(ctx context.Context, b *imager.Build, what string) (string, error) {
-	if err := imager.Ready(ctx); err != nil {
-		return "", err
+	if b.Binary == "" {
+		if err := imager.Ready(ctx); err != nil {
+			return "", err
+		}
 	}
 
 	var logFile string

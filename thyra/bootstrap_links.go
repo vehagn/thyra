@@ -233,7 +233,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 	}
 
 	if len(hw.report.Links) > 1 {
-		hintf("To find out which port is which, pull a cable out or plug one in. Leave the one that reached Thyra alone")
+		hintf("To find out which port is which, pull a cable out or plug one in, and wait a few seconds. Leave the one that reached Thyra alone")
 	}
 
 	for len(hw.report.Links)-len(asked) > 1 {
@@ -265,10 +265,20 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 }
 
 // nextCable waits until a cable is pulled out of a link that wasn't asked about yet, or
-// plugged in there, and returns that link. It is nil once you press Enter instead.
+// plugged in there, and returns that link. It looks all the time, and Enter shows what it sees.
+// It is nil once you'd rather go through the list.
 func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked map[string]bool) (*hardware.Link, error) {
-	question := promptLine("Pull a cable out, or plug one in", "Enter: go through the list")
-	links, silent := w.hw.report.Links, 0
+	question := promptLine("Pull a cable out, or plug one in (n: name them from the list)", "Enter: scan again")
+	links, silent, scan := w.hw.report.Links, 0, false // scan: you pressed Enter
+
+	// interrupt ends the question's line, unless your Enter did.
+	interrupt := func() {
+		if !scan {
+			fmt.Fprintln(b.p.out)
+		}
+
+		scan = false
+	}
 
 	fmt.Fprint(b.p.out, question)
 
@@ -281,8 +291,8 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 		case err != nil:
 			silent++
 
-			if silent == 2 { // a single look may fail for another reason
-				fmt.Fprintln(b.p.out)
+			if silent == 2 || scan && silent > 2 { // a single look may fail for another reason
+				interrupt()
 				warnf("%s doesn't answer. If you pulled out the cable it reaches Thyra through, plug it back in", w.name())
 				fmt.Fprint(b.p.out, question)
 			}
@@ -293,7 +303,7 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 		case silent > 1:
 			silent = 0
 
-			fmt.Fprintln(b.p.out)
+			interrupt()
 
 			if i := slices.IndexFunc(links, func(l hardware.Link) bool { return l.Name == w.hw.lease.link }); i >= 0 && !asked[links[i].Name] {
 				okf("%s answers again. It reaches Thyra through %s", w.name(), links[i].Name)
@@ -321,19 +331,43 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 					continue
 				}
 
-				fmt.Fprintln(b.p.out)
+				interrupt()
 				okf(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable. You can plug it back in"}[l.LinkState], l.Name)
 
 				return l, nil
 			}
+
+			if scan {
+				interrupt()
+				hintf("The ports as they are now")
+
+				for _, l := range w.hw.ports() {
+					say("     %s", describeLink(l, w.hw.reached(l)))
+				}
+
+				fmt.Fprint(b.p.out, question)
+			}
 		}
 
-		if _, answered, err := b.p.lineWithin(time.After(500 * time.Millisecond)); answered || err != nil {
-			if errors.Is(err, io.EOF) {
-				err = nil
-			}
+		line, answered, err := b.p.lineWithin(time.After(500 * time.Millisecond))
 
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil, nil
+		case err != nil:
 			return nil, err
+		case !answered:
+			continue
+		}
+
+		switch strings.ToLower(strings.TrimSpace(line)) {
+		case "":
+			scan = true
+		case "n", "name":
+			return nil, nil
+		default:
+			warnf("Press Enter to scan again, or type n to name them from the list")
+			fmt.Fprint(b.p.out, question)
 		}
 	}
 }

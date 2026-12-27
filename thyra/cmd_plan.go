@@ -406,9 +406,9 @@ func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) 
 		case c.err != nil:
 			warnf("Couldn't check if the installer %s exists: %v", c.ref, c.err)
 		case !c.ok && c.reinstall:
-			warnf("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(c.ref))
+			warnf("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(w, c.ref))
 		case !c.ok:
-			warnf("The installer %s (%s) doesn't exist, and new machines need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(c.ref))
+			warnf("The installer %s (%s) doesn't exist, and new machines need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(w, c.ref))
 		}
 	}
 }

@@ -25,6 +25,14 @@ test:
     go -C thyra vet ./...
     go -C thyra test ./...
 
+# Look for bugs and deprecated calls (thyra/.golangci.yml)
+lint:
+    go -C thyra run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
+
+# Look for known vulnerabilities in the code that Thyra uses
+vulnerabilities:
+    go -C thyra run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
 # thyra init in a scratch folder, then render and validate what it wrote (Flux included), as CI does
 check:
     #!/usr/bin/env bash

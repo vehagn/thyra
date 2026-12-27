@@ -14,7 +14,7 @@ import (
 // Thyra doesn't reach it on is taken back, and the sync says so.
 func TestNetworkChange(t *testing.T) {
 	f := newFixture(t, nil)
-	f.runner.Interval = 10 * time.Millisecond // a try takes 60 of these
+	f.runner.Interval = 40 * time.Millisecond // a try takes 60 of these
 	f.machines.live["192.0.2.11"] = nil
 	f.machines.live["192.0.2.12"] = nil
 

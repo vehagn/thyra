@@ -304,7 +304,7 @@ func TestInitStartsOver(t *testing.T) {
 		t.Errorf("not committed: %v\n%s", err, left)
 	}
 
-	if files, _ := g.run("ls-files", scaffold.BootstrapPath); files != "" {
+	if files, _ := g.run("ls-files", "bootstrap"); files != "" {
 		t.Errorf("Cilium's install is still in git: %s", files)
 	}
 }

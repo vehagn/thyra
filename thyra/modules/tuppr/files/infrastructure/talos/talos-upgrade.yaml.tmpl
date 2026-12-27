@@ -1,0 +1,24 @@
+[[- if .Module.Talos -]]
+# tuppr upgrades the machines to this version of Talos, one at a time.
+# https://tuppr.home-operations.com/talos-upgrades/
+#
+# tuppr checks that the nodes and etcd are healthy before each machine, but it doesn't read the gates
+# in [[ .TalosPath ]]/rollout.yaml. If you have some of your own, e.g. for Ceph, add them here too, under
+# spec.healthChecks.
+apiVersion: tuppr.home-operations.com/v1alpha1
+kind: TalosUpgrade
+metadata:
+  name: talos
+spec:
+  talos:
+    # kustomization.yaml puts the version from cluster.yaml here.
+    version: from-cluster-yaml
+[[- with .Module.Talosctl ]]
+  talosctl:
+    image:
+      # There's no talosctl image for [[ $.DistributionTitle ]], so we use the one for Talos. It has to
+      # be the same minor version as the one that the machines run.
+      # renovate: datasource=docker depName=ghcr.io/siderolabs/talosctl
+      tag: [[ . ]]
+[[- end ]]
+[[ end -]]

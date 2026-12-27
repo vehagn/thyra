@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"maps"
 	"slices"
@@ -34,8 +33,7 @@ type Machine struct {
 
 	firstSeen, lastSeen, approvedUntil, enrolledAt time.Time
 
-	config        []byte
-	expectedToken string // hex sha256 the presented token must match
+	config []byte
 }
 
 // Request is what a booting machine tells us about itself.
@@ -61,8 +59,10 @@ const (
 // Store keeps the machine table in memory only. A restart forgets everything, which is fine:
 // machines keep asking, so they come back.
 type Store struct {
-	mu       sync.Mutex
-	machines map[string]*Machine
+	mu sync.Mutex
+	// machines go by UUID and token. The UUID alone isn't a secret, so anybody could take the
+	// place of a machine that way.
+	machines map[rowKey]*Machine
 	// stopped are the addresses of the machines that stopped before they asked, and when
 	// (reports.go).
 	stopped    map[string]time.Time
@@ -70,9 +70,11 @@ type Store struct {
 	now        func() time.Time
 }
 
+type rowKey struct{ uuid, tokenSHA256 string }
+
 func NewStore(maxEntries int) *Store {
 	return &Store{
-		machines:   map[string]*Machine{},
+		machines:   map[rowKey]*Machine{},
 		stopped:    map[string]time.Time{},
 		maxEntries: maxEntries,
 		now:        time.Now,
@@ -90,14 +92,6 @@ func HashToken(token string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func equalHash(a, b string) bool {
-	if a == "" || b == "" {
-		return false
-	}
-
-	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
-}
-
 // Fetch records a config request and returns the config if the machine is approved and
 // presented the right token. A returned config is removed from memory.
 func (s *Store) Fetch(req Request) ([]byte, Outcome) {
@@ -107,12 +101,12 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 	now := s.now()
 	tokenHash := HashToken(req.Token)
 
-	m := s.getOrAddLocked(req.UUID)
+	m := s.getOrAddLocked(req.UUID, tokenHash)
 	if m.firstSeen.IsZero() {
 		m.firstSeen = now
 	}
 
-	m.Serial, m.MAC, m.RemoteAddr, m.TokenSHA256 = req.Serial, req.MAC, req.RemoteAddr, tokenHash
+	m.Serial, m.MAC, m.RemoteAddr = req.Serial, req.MAC, req.RemoteAddr
 	m.lastSeen = now
 
 	switch m.State {
@@ -121,13 +115,12 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 			return nil, OutcomeExpired
 		}
 
-		if !equalHash(tokenHash, m.expectedToken) {
+		if tokenHash == "" {
 			return nil, OutcomeTokenMismatch
 		}
 
 		cfg := m.config
 		m.config = nil
-		m.expectedToken = ""
 		m.State = StateEnrolled
 		m.enrolledAt = now
 		m.approvedUntil = time.Time{}
@@ -138,20 +131,25 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 
 		return nil, OutcomeReenrol
 	default:
+		for k, other := range s.machines {
+			if k.uuid == req.UUID && other.State == StateApproved {
+				return nil, OutcomeTokenMismatch
+			}
+		}
+
 		return nil, OutcomePending
 	}
 }
 
 // Approve stores a rendered config for one machine until it is fetched or ttl passes.
 // The machine does not have to have been seen yet.
-func (s *Store) Approve(uuid string, config []byte, expectedTokenSHA256 string, ttl time.Duration) {
+func (s *Store) Approve(uuid string, config []byte, tokenSHA256 string, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	m := s.getOrAddLocked(uuid)
+	m := s.getOrAddLocked(uuid, tokenSHA256)
 	m.wipe()
 	m.config = config
-	m.expectedToken = expectedTokenSHA256
 	m.State = StateApproved
 	m.approvedUntil = s.now().Add(ttl)
 }
@@ -216,17 +214,18 @@ func (s *Store) ServedSince(addr string, t time.Time) bool {
 	return false
 }
 
-// getOrAddLocked returns the machine with this uuid, adding a pending one (and making
+// getOrAddLocked returns the machine with this uuid and token, adding a pending one (and making
 // room for it) if it isn't known yet. Called with s.mu held.
-func (s *Store) getOrAddLocked(uuid string) *Machine {
-	if m, ok := s.machines[uuid]; ok {
+func (s *Store) getOrAddLocked(uuid, tokenSHA256 string) *Machine {
+	key := rowKey{uuid, tokenSHA256}
+	if m, ok := s.machines[key]; ok {
 		return m
 	}
 
 	s.evictLocked()
 
-	m := &Machine{UUID: uuid, State: StatePending}
-	s.machines[uuid] = m
+	m := &Machine{UUID: uuid, TokenSHA256: tokenSHA256, State: StatePending}
+	s.machines[key] = m
 
 	return m
 }
@@ -251,7 +250,7 @@ func (s *Store) evictLocked() {
 	}
 
 	if oldest != nil {
-		delete(s.machines, oldest.UUID)
+		delete(s.machines, rowKey{oldest.UUID, oldest.TokenSHA256})
 	}
 }
 
@@ -270,14 +269,12 @@ func (m *Machine) expireIfDue(now time.Time) bool {
 func (m *Machine) wipe() {
 	clear(m.config)
 	m.config = nil
-	m.expectedToken = ""
 	m.approvedUntil = time.Time{}
 }
 
 func (m *Machine) public() Machine {
 	c := *m
 	c.config = nil
-	c.expectedToken = ""
 
 	return c
 }

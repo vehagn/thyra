@@ -40,14 +40,25 @@ func TestNameLinksByCable(t *testing.T) {
 			want:  map[string]string{"enp1s0": "ceph", "enp2s0": "lan", "enp3s0": "backup"},
 		},
 		"the one that Thyra talks over, then the list": {
-			looks: []look{{}, {}, {silent: true}, {silent: true}, {typed: "\n"}, {typed: "\nceph\n\n"}},
+			looks: []look{{}, {}, {silent: true}, {silent: true}, {typed: "\n"}, {typed: "\n"}, {typed: "n\nceph\n\n"}},
 			want:  map[string]string{"enp1s0": "ceph", "enp2s0": "lan"},
 			says:  "hilbert answers again. It reaches Thyra through enp2s0",
 		},
 		"a look that fails, and a link that took its time": {
-			looks: []look{{cables: map[string]bool{"enp3s0": true}}, {silent: true}, {typed: "\n\n\n\n"}},
+			looks: []look{{cables: map[string]bool{"enp3s0": true}}, {silent: true}, {typed: "n\n\n\n\n"}},
 			want:  map[string]string{"enp2s0": "lan"},
 			not:   "enp3s0 has a cable now",
+		},
+		"Enter scans again, and so does it after a typo": {
+			looks: []look{{}, {typed: "\n"}, {typed: "lan\n"}, {typed: "\n"},
+				{cables: map[string]bool{"enp3s0": true}, typed: "backup\n"}, {typed: "n\n\nceph\n"}},
+			want: map[string]string{"enp1s0": "ceph", "enp2s0": "lan", "enp3s0": "backup"},
+			says: "The ports as they are now\n     enp2s0  ",
+		},
+		"Enter while the machine doesn't answer": {
+			looks: []look{{}, {silent: true}, {silent: true, typed: "\n"}, {silent: true}, {typed: "\n"}, {typed: "n\n\n\n"}},
+			want:  map[string]string{"enp2s0": "lan"},
+			says:  "plug it back in\n   ! hilbert doesn't answer",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
