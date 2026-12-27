@@ -251,10 +251,11 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
-	if err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
+	if signed, err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
 		warnf("Couldn't sign it (%v). Try again with %s", err, code("thyra talos sign"))
 	} else {
 		okf("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
+		hintf("%s", signed)
 	}
 
 	if spec.Talos.Installer != base {

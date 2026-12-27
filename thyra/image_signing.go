@@ -22,10 +22,10 @@ import (
 
 // signImage signs the image ref names with the workspace's image signing key, made when
 // there is none, and has the workspace's zot check it when ref lives there.
-func signImage(ctx context.Context, w *workspace.Workspace, ref string) error {
+func signImage(ctx context.Context, w *workspace.Workspace, ref string) (string, error) {
 	key, made, err := keys.EnsureImageSigningKey(w.File(workspace.ImageSigningDir))
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if made {
@@ -122,7 +122,7 @@ func cmdSign(fs *flag.FlagSet) runIn {
 
 		section("Signatures")
 
-		missing := 0
+		missing, signed := 0, 0
 
 		for _, t := range targets {
 			ref := render.InstallerRepository(base, t.id) + ":" + inv.Spec.Talos.Version
@@ -140,11 +140,19 @@ func cmdSign(fs *flag.FlagSet) runIn {
 				continue
 			}
 
-			if err := signImage(ctx, w, ref); err != nil {
+			digest, err := signImage(ctx, w, ref)
+			if err != nil {
 				return fmt.Errorf("couldn't sign %s: %w", ref, err)
 			}
 
 			okf("Signed %s", ui.style(styleBold, ref))
+			hintf("%s", digest)
+
+			signed++
+		}
+
+		if signed > 0 {
+			infof("We signed what the registry has now, but can't tell if that's what you built")
 		}
 
 		if missing > 0 {

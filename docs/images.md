@@ -161,6 +161,8 @@ rules:
 Talos should then refuse to install anything from that repository unless it's signed with your key.
 
 If you have installers from before Thyra started signing them, you can sign those by running `thyra talos sign`.
+It signs whatever the registry has at that moment, and shows you the digest. Building the installer again is the only
+way to be sure that it's yours.
 Note that this isn't the same as Secure Boot, where it's the firmware that checks the content of the image.
 
 ## Building in the cluster

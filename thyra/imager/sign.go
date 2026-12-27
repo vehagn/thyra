@@ -51,13 +51,13 @@ type statement struct {
 
 // Sign signs the image ref names, as its registry has it now, with key, and pushes the
 // signature beside it. Signatures others made of the same image stay. A ref with a digest is
-// that image, whatever its tag has become.
-func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane.Option) error {
+// that image, whatever its tag has become. It returns the digest that it signed.
+func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane.Option) (string, error) {
 	opts := registryOptions(ctx, extra)
 
 	image, err := digestOf(ref, opts)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	var st statement
@@ -68,14 +68,14 @@ func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane
 
 	payload, err := json.Marshal(st)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	sum := sha256.Sum256(payload)
 
 	sig, err := ecdsa.SignASN1(rand.Reader, key, sum[:])
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	// The others' first, then this one. An earlier signature by the same key makes way for
@@ -83,7 +83,7 @@ func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane
 	// have learnt the key since.
 	layers, err := signatures(image, opts)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	layers = slices.DeleteFunc(layers, func(l signature) bool { return l.by(&key.PublicKey, image) })
@@ -97,11 +97,11 @@ func Sign(ctx context.Context, ref string, key *ecdsa.PrivateKey, extra ...crane
 		if sigs, err = mutate.Append(sigs, mutate.Addendum{
 			Layer: static.NewLayer(l.payload, signatureMediaType), Annotations: l.annotations,
 		}); err != nil {
-			return err
+			return "", err
 		}
 	}
 
-	return crane.Push(sigs, signatureTag(image), opts...)
+	return image.DigestStr(), crane.Push(sigs, signatureTag(image), opts...)
 }
 
 // Signed reports whether the image ref names has a signature by pub in its registry.

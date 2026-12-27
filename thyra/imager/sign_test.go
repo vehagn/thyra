@@ -75,7 +75,7 @@ func TestSign(t *testing.T) {
 
 	// Two keys, and one of them twice: both signatures are there, each once.
 	for _, k := range []*ecdsa.PrivateKey{theirs, mine, mine} {
-		if err := Sign(ctx, ref, k); err != nil {
+		if _, err := Sign(ctx, ref, k); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,7 +116,7 @@ func TestSign(t *testing.T) {
 
 	// By digest, the image is the one named, wherever the tag is now.
 	third := pushRandom(t, ref)
-	if err := Sign(ctx, repo+"@"+digest, mine); err != nil {
+	if signed, err := Sign(ctx, repo+"@"+digest, mine); err != nil || signed != digest {
 		t.Fatal(err)
 	}
 
