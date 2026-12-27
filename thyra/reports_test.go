@@ -27,8 +27,8 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/bootmedium"
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/render"
 )
 
 // Talos sends what it does to Thyra's own port, in clear text. Thyra hears from it that a

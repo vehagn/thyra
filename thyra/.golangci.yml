@@ -1,4 +1,4 @@
-# What `just thyra lint` and CI look for. Style is left out: gofmt and review take care of that.
+# What `just thyra lint` and CI look for. The only style they check is gofmt's.
 version: "2"
 
 linters:
@@ -7,6 +7,9 @@ linters:
   settings:
     staticcheck:
       checks: ["all", "-ST*", "-QF*"]
+
+formatters:
+  enable: [gofmt]
 
 issues:
   max-issues-per-linter: 0
