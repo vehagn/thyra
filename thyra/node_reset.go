@@ -103,6 +103,12 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 		section("Reset %s (%s, %s)", name, roleWords(m.Role), m.Address)
 		infof("This wipes %s", describeWipe(o))
 
+		if o.WipeMode != "user-disks" {
+			if id, words := systemDisk(ctx, bundle, m); id != "" {
+				infof("Its system disk is %s (%s)", id, words)
+			}
+		}
+
 		switch {
 		case o.Graceful && m.Role == "controlplane":
 			infof("It's drained and leaves etcd first")

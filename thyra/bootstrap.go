@@ -315,6 +315,7 @@ type bootstrapper struct {
 	// holds one, and flash writes a new one there.
 	buildISO func(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error)
 	medium   func(ctx context.Context, keys *secrets.Bundle, m render.Machine, isoBytes int64) (medium, error)
+	system   func(ctx context.Context, keys *secrets.Bundle, m render.Machine) (id, words string)
 	flash    func(ctx context.Context, keys *secrets.Bundle, endpoint string, m render.Machine, iso string) error
 }
 
@@ -328,7 +329,7 @@ func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, c
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
-		buildISO: buildISO, medium: bootMedium, flash: flashMachine,
+		buildISO: buildISO, medium: bootMedium, system: systemDisk, flash: flashMachine,
 	}
 }
 

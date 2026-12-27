@@ -71,6 +71,8 @@ type leaver struct {
 	// ISO, on medium if we can write to it.
 	replaced bool
 	medium   *medium
+	// disk is what we wipe, and what people know it by.
+	disk, diskWords string
 }
 
 func (b *bootstrapper) remove(ctx context.Context, name string) error {
@@ -187,7 +189,9 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 	}
 
 	l.runner = runner
-	l.silent = l.dial(ctx)
+	if l.silent = l.dial(ctx); l.silent == nil {
+		l.disk, l.diskWords = b.system(ctx, bundle, m)
+	}
 
 	return l, func() {
 		if l.node != nil {
@@ -251,7 +255,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 			warnf("The cluster isn't healthy, since these gates fail: %s", gates.Failing(results))
 		}
 
-		infof("We'll drain it and wipe its system disk, before it %s", map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
+		infof("We'll drain it and wipe its system disk%s, before it %s", inWords(l.disk, l.diskWords), map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
 		infof("Data on its other disks is kept")
 		warnBare(ctx, l.runner, name)
 	}
@@ -281,7 +285,12 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		return fmt.Errorf("we need your OK to take %s out of the cluster. Run it on a terminal, or pass --yes", name)
 	}
 
-	question := "Take " + name + " out of the cluster? (Its system disk will be wiped)"
+	which := ""
+	if l.disk != "" {
+		which = ", " + l.disk + ","
+	}
+
+	question := "Take " + name + " out of the cluster? (Its system disk" + which + " will be wiped)"
 	if l.silent != nil {
 		question = "Take " + name + " out of the cluster anyway?"
 	}
@@ -294,6 +303,15 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 	}
 
 	return err
+}
+
+// inWords is a system disk's name in the middle of a sentence, or nothing if we don't know it.
+func inWords(id, words string) string {
+	if id == "" {
+		return ""
+	}
+
+	return ", " + id + " (" + words + ")"
 }
 
 // leave takes a machine out of the cluster. Its Machine goes last, so the same command goes

@@ -352,7 +352,12 @@ func TestNodeRemove(t *testing.T) {
 	l.wantInstalled()
 
 	// node-3, which runs. The commit waits for the next run.
+	out := captureUI(t)
 	refused("node-3", "nothing is committed", "y", "n")
+
+	if s := "wipe its system disk, nvme1n1 (nvme, KINGSTON SEDC2000BYM8240G, 240 GB), before it turns itself off"; !strings.Contains(out.String(), s) {
+		t.Errorf("it doesn't say %q:\n%s", s, out)
+	}
 
 	if want := (&rollout.ResetOptions{WipeMode: "all", Graceful: true}); !reflect.DeepEqual(node3.reset, want) {
 		t.Errorf("node-3 was reset with %+v, want %+v", node3.reset, want)

@@ -62,15 +62,7 @@ type medium struct {
 }
 
 func (m medium) describe() string {
-	parts := []string{}
-
-	for _, s := range []string{m.transport, m.model} {
-		if s != "" {
-			parts = append(parts, s)
-		}
-	}
-
-	parts = append(parts, humanSize(int64(m.bytes))) //nolint:gosec // disk sizes fit
+	parts := diskWords(m.transport, m.model, m.bytes)
 
 	if len(m.holds) > 0 {
 		parts = append(parts, "holds "+strings.Join(m.holds, ", "))
@@ -79,6 +71,42 @@ func (m medium) describe() string {
 	}
 
 	return strings.Join(parts, ", ")
+}
+
+// diskWords are what people know a disk by.
+func diskWords(transport, model string, bytes uint64) []string {
+	return slices.DeleteFunc([]string{transport, model, humanSize(int64(bytes))}, func(s string) bool { return s == "" }) //nolint:gosec // disk sizes fit
+}
+
+// systemDisk is the disk that a running machine has Talos on: its name, and what people know it by. Both are
+// empty if it doesn't say.
+func systemDisk(ctx context.Context, bundle *secrets.Bundle, m render.Machine) (id, words string) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	c, ctx, err := talosOf(ctx, bundle, m)
+	if err != nil {
+		return "", ""
+	}
+	defer c.Close()
+
+	return readSystemDisk(ctx, c.State())
+}
+
+func readSystemDisk(ctx context.Context, st state.State) (id, words string) {
+	system, err := block.GetSystemDisk(ctx, st)
+	if err != nil || system == nil {
+		return "", ""
+	}
+
+	d, err := safe.StateGetByID[*block.Disk](ctx, st, system.DiskID)
+	if err != nil {
+		return "", ""
+	}
+
+	s := d.TypedSpec()
+
+	return system.DiskID, strings.Join(diskWords(s.Transport, s.Model, s.Size), ", ")
 }
 
 // readMedia lists a running machine's disks, each with why it can't take the ISO if it

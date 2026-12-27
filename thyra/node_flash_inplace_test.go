@@ -64,6 +64,16 @@ func installedMachine(t *testing.T) state.State {
 	return st
 }
 
+func TestSystemDisk(t *testing.T) {
+	if id, words := readSystemDisk(t.Context(), installedMachine(t)); id != "nvme1n1" || words != "nvme, OS drive, 258 GB" {
+		t.Errorf("%s (%s)", id, words)
+	}
+
+	if id, _ := readSystemDisk(t.Context(), state.WrapCore(inmem.NewState())); id != "" {
+		t.Errorf("a machine without one has %s", id)
+	}
+}
+
 func TestPickMediumFindsTheISO(t *testing.T) {
 	media, err := readMedia(context.Background(), installedMachine(t), 300<<20)
 	if err != nil {

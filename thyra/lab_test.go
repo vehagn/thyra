@@ -806,6 +806,9 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	b.store, b.serve = l.store, func(*Server) (func(), error) { return func() {}, nil }
 	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
 	b.buildISO, b.medium, b.flash = l.buildISO, l.medium, l.flash
+	b.system = func(context.Context, *secrets.Bundle, render.Machine) (string, string) {
+		return "nvme1n1", "nvme, KINGSTON SEDC2000BYM8240G, 240 GB"
+	}
 	b.try = func(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
 		return tryOn(ctx, labMachines{l, keys}, address, m, config, 40*time.Millisecond)
 	}
