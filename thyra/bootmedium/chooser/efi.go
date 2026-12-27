@@ -32,14 +32,29 @@ const (
 // startNext has the firmware start a disk the next time, and only then. It returns the boot
 // entry's name.
 func startNext(d disk) (string, error) {
+	// The kernel makes this folder when it was started with UEFI.
+	if _, err := os.Stat(filepath.Dir(efivars)); errors.Is(err, fs.ErrNotExist) {
+		return "", errors.New("the machine wasn't started with UEFI")
+	}
+
+	if err := unix.Mount("efivarfs", efivars, "efivarfs", unix.MS_NOSUID, ""); err != nil {
+		return "", fmt.Errorf("can't get at the firmware's variables: %w", err)
+	}
+
+	// Talos has them mounted as well, and only to be read.
+	if err := unix.Mount("efivarfs", efivars, "efivarfs", unix.MS_REMOUNT|unix.MS_NOSUID, ""); err != nil {
+		return "", fmt.Errorf("can't change the firmware's variables: %w", err)
+	}
+
 	return firmware{efivars}.startNext(d, time.Now())
 }
 
 type firmware struct{ dir string }
 
 func (f firmware) startNext(d disk, now time.Time) (string, error) {
-	if _, err := os.Stat(filepath.Join(f.dir, "BootCurrent-"+global)); err != nil {
-		return "", errors.New("the machine wasn't started with UEFI")
+	// Don't rely on BootCurrent, since not every firmware has it.
+	if some, _ := filepath.Glob(filepath.Join(f.dir, "*-"+global)); len(some) == 0 {
+		return "", errors.New("the firmware shows none of its variables")
 	}
 
 	i := slices.IndexFunc(d.parts, func(p part) bool { return p.label == "EFI" && p.uuid != "" })
@@ -56,7 +71,11 @@ func (f firmware) startNext(d disk, now time.Time) (string, error) {
 		return "", err
 	}
 
-	return name, f.write("BootNext", global, binary.LittleEndian.AppendUint16(nil, n))
+	if err := f.write("BootNext", global, binary.LittleEndian.AppendUint16(nil, n)); err != nil {
+		return "", fmt.Errorf("BootNext: %w", err)
+	}
+
+	return name, nil
 }
 
 const (
@@ -97,6 +116,13 @@ func (f firmware) entry(esp part) (uint16, string, error) {
 	}
 
 	taken := map[uint16]bool{}
+
+	// Linux stops listing variables if the firmware repeats one, so there may be more entries than we see.
+	if order, err := f.read("BootOrder", global); err == nil {
+		for ; len(order) >= 2; order = order[2:] {
+			taken[binary.LittleEndian.Uint16(order)] = true
+		}
+	}
 
 	for _, file := range files {
 		id := filepath.Base(file)[4:8]

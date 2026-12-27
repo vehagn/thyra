@@ -98,8 +98,8 @@ func (f firmware) variable(t *testing.T, name string) []byte {
 func TestStartNext(t *testing.T) {
 	f, now := firmware{t.TempDir()}, time.Unix(1_800_000_000, 0)
 
-	if _, err := f.startNext(installedDisk(), now); err == nil || !strings.Contains(err.Error(), "UEFI") {
-		t.Errorf("without UEFI: %v", err)
+	if _, err := f.startNext(installedDisk(), now); err == nil || !strings.Contains(err.Error(), "none of its variables") {
+		t.Errorf("without variables: %v", err)
 	}
 
 	other, err := newEntry(part{uuid: meta, number: 1})
@@ -110,31 +110,31 @@ func TestStartNext(t *testing.T) {
 	set := func(name string, data []byte) {
 		put(t, filepath.Join(f.dir, name+"-"+global), "\x07\x00\x00\x00"+string(data))
 	}
-	set("BootCurrent", []byte{0, 0})
-	set("Boot0000", other)       // another disk's
-	set("Boot0001", []byte("x")) // nothing we can read
-	set("BootOrder", []byte{0, 0, 1, 0})
+	// There's no BootCurrent: not every firmware has it.
+	set("Boot0000", other)                     // another disk's
+	set("Boot0001", []byte("x"))               // nothing we can read
+	set("BootOrder", []byte{0, 0, 1, 0, 2, 0}) // and one that Linux doesn't show
 
 	name, err := f.startNext(installedDisk(), now)
-	if err != nil || name != "Boot0002, Talos (Thyra)" {
+	if err != nil || name != "Boot0003, Talos (Thyra)" {
 		t.Fatalf("%q, %v", name, err)
 	}
 
-	if next := f.variable(t, "BootNext-"+global); !slices.Equal(next, []byte{2, 0}) {
+	if next := f.variable(t, "BootNext-"+global); !slices.Equal(next, []byte{3, 0}) {
 		t.Errorf("BootNext is %v", next)
 	}
 
-	if name, on := parseEntry(f.variable(t, "Boot0002-"+global)); name != entryName || on != esp {
+	if name, on := parseEntry(f.variable(t, "Boot0003-"+global)); name != entryName || on != esp {
 		t.Errorf("the new entry is %q, on %s", name, on)
 	}
 
-	if order := f.variable(t, "BootOrder-"+global); !slices.Equal(order, []byte{0, 0, 1, 0}) {
+	if order := f.variable(t, "BootOrder-"+global); !slices.Equal(order, []byte{0, 0, 1, 0, 2, 0}) {
 		t.Errorf("the boot order has changed: %v", order)
 	}
 
 	// An entry that's there already is used, so that they don't pile up.
 	for i := 1; i < circle; i++ {
-		if name, err := f.startNext(installedDisk(), now.Add(time.Duration(i)*time.Minute)); err != nil || name != "Boot0002, Talos (Thyra)" {
+		if name, err := f.startNext(installedDisk(), now.Add(time.Duration(i)*time.Minute)); err != nil || name != "Boot0003, Talos (Thyra)" {
 			t.Fatalf("start %d: %q, %v", i+1, name, err)
 		}
 	}

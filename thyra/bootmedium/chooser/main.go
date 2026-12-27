@@ -123,9 +123,6 @@ func settleIn() error {
 		}
 	}
 
-	// Not there without UEFI, and then we can't pick what the firmware starts.
-	_ = unix.Mount("efivarfs", root+efivars, "efivarfs", unix.MS_NOSUID, "")
-
 	// Talos answers DNS queries here.
 	if err := os.MkdirAll(root+"/etc", 0o755); err != nil {
 		return err
