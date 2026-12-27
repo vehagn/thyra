@@ -71,7 +71,7 @@ tells you what they're about
 
 As an example, we can follow `thyra sync` from start to finish
 
-1. `newRoot` in `cmd.go` finds the command, and the `.thyra/` folder it should use.
+1. `newRoot` in `cmd.go` has the command, and `leaf` finds the `.thyra/` folder that it should use.
 2. `cmdSync` in `cmd_sync.go` reads the last commit, and asks the machines what they're running.
 3. The `render` package creates a configuration for each machine, and `plan` compares it with what's there.
 4. You get to see the plan, and are asked if you want to apply it.
