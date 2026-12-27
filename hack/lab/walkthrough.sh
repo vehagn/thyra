@@ -847,21 +847,24 @@ lab_sudo cp "$firmware.new" "$firmware"
 last_spec() { yq -o json '.spec' "$machines/$last.yaml" | jq -S 'del(.tokenSha256)'; }
 last_token() { yq '.spec.tokenSha256' "$machines/$last.yaml"; }
 before=$(last_spec) token=$(last_token) flashed=$(cat "$repo/.thyra/nodes/$last.token")
-# A VM's firmware doesn't find the mmc disk every time it starts. It tries every disk before the network,
-# which takes it 8 minutes to give up on.
+# On some hosts, a VM's firmware doesn't find the mmc disk, however often it starts. The machine then gets
+# the same ISO as a CD. The firmware tries every disk before the network, which takes it 8 minutes.
 lost() { lab_sudo grep -ac ">>Start PXE over IPv4" "$vms/$(vm_name "$at").log" || true; }
-restarts=0 seen=$(lost)
-start replace node replace "$last" --reboot --yes --timeout 40m
-until_it replace "== Boot 1 machine"
-until grep -q "Found $last at" "$WALK_DIR/replace.log" || is_over replace || [ "$restarts" = 10 ]; do
-  sleep 5
-  [ "$(lost)" -gt "$seen" ] || continue
-  restarts=$((restarts + 1))
-  note "the firmware of $last's VM didn't find its mmc disk, so we turn it off and on again"
+as_cd() {
+  note "the firmware of $last's VM doesn't find its mmc disk, so we give it the same ISO as a CD"
   vm "$at" poweroff
   sleep 5
-  seen=$(lost)
+  cp "$repo/.thyra/iso/$last-$WALK_VERSION.iso" "$cd_iso"
   vm "$at" poweron
+}
+seen=$(lost)
+start replace node replace "$last" --reboot --yes --timeout 40m
+until_it replace "== Boot 1 machine"
+until grep -q "Found $last at" "$WALK_DIR/replace.log" || is_over replace; do
+  sleep 5
+  [ "$(lost)" -gt "$seen" ] || continue
+  as_cd
+  break
 done
 finish replace
 settled replace "$last"
@@ -879,15 +882,18 @@ note "$last is back, with a new token and the settings it had"
 step "A boot medium that comes first: it asks Thyra, which isn't running, and starts the disk"
 # console <what>: how often the machine's boot medium has said so.
 console() { lab_sudo grep -acF "[thyra] $1" "$vms/$(vm_name "$at").log" || true; }
-# Without powercycle, Talos may start itself again without the firmware.
+asked() { [ "$(console "Thyra doesn't answer, so we start the disk")" -gt "$starts" ]; }
+back() {
+  (cd "$repo" && thyra node list --output json) | jq -e --arg v "$WALK_VERSION" 'all(.[]; .state == "Ready" and .plan == "none" and .talos == $v)' > /dev/null
+}
 starts=$(console "Thyra doesn't answer, so we start the disk")
-# The firmware doesn't always find the mmc disk, and then starts the other one.
-for _ in 1 2 3 4; do
-  talosctl -n "$at" -e "$at" reboot --mode powercycle --wait --timeout 10m > "$WALK_DIR/reboot.log" 2>&1 || { tail -20 "$WALK_DIR/reboot.log"; die "$last didn't come back"; }
-  [ "$(console "Thyra doesn't answer, so we start the disk")" = "$starts" ] || break
-  note "$last's VM didn't start from its boot medium, so we restart it once more"
-done
-[ "$(console "Thyra doesn't answer, so we start the disk")" -gt "$starts" ] || die "$last never asked Thyra what to do: $(lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -5)"
+# Without powercycle, Talos may start itself again without the firmware.
+talosctl -n "$at" -e "$at" reboot --mode powercycle --wait --timeout 5m > "$WALK_DIR/reboot.log" 2>&1 || tail -5 "$WALK_DIR/reboot.log"
+if ! asked; then
+  as_cd
+  wait_for "$last asks Thyra what to do" 300 asked
+  wait_for "$last is back from its disk" 300 back
+fi
 lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -4 | sed 's/^/   | /'
 in_cluster "$WALK_NODES"
 booted "$at"
@@ -900,16 +906,12 @@ vm "$at" poweroff
 wait_for "$last doesn't answer" 60 bash -c "! talosctl -n $at -e $at version --timeout 3s"
 start medium node replace "$last" --timeout 40m
 until_it medium "== Boot 1 machine"
-for _ in 1 2 3 4; do
-  vm "$at" poweron
-  for _ in $(seq 48); do
-    ! grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" || break 2
-    is_over medium || sleep 5
-  done
-  note "$last's VM didn't start from its boot medium, so we turn it off and on again"
-  vm "$at" poweroff
-  sleep 5
+vm "$at" poweron
+for _ in $(seq 48); do
+  ! grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" || break
+  is_over medium || sleep 5
 done
+grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" || is_over medium || as_cd
 finish medium
 [ "$(console "Wiping ")" = $((wipes + 1)) ] || die "$last was wiped $(($(console "Wiping ") - wipes)) times"
 [ "$(last_spec)" = "$before" ] || die "$last's Machine changed: $(diff <(echo "$before") <(last_spec))"
