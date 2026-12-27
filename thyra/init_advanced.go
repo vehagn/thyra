@@ -4,6 +4,7 @@ import (
 	"os"
 
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -22,8 +23,8 @@ func settled(w *workspace.Workspace, file string) bool {
 }
 
 // askForLater asks whether you want those, with the default no.
-func askForLater(p *prompter, w *workspace.Workspace, o *bootstrapOptions) error {
-	titled := !p.interactive() // nothing is asked then
+func askForLater(p *ui.Prompter, w *workspace.Workspace, o *bootstrapOptions) error {
+	titled := !p.Interactive() // nothing is asked then
 
 	for _, x := range afterBoot {
 		if !o.advanced || settled(w, x.file) {
@@ -31,12 +32,12 @@ func askForLater(p *prompter, w *workspace.Workspace, o *bootstrapOptions) error
 		}
 
 		if !titled {
-			section("Networks and partitions")
+			ui.Section("Networks and partitions")
 
 			titled = true
 		}
 
-		want, err := p.yesNo(x.question+" (We go through the details during the bootstrap)", false)
+		want, err := p.YesNo(x.question+" (We go through the details during the bootstrap)", false)
 		if err != nil {
 			return err
 		}

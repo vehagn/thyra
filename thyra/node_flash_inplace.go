@@ -33,6 +33,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -327,32 +328,32 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	section("Flash %s's boot medium in place", name)
-	say("     %s %s %s", ui.style(styleDim, "image"), iso, ui.style(styleDim, "("+humanSize(st.Size())+")"))
-	say("     %s  %s, %s", ui.style(styleDim, "disk"), med.devPath, med.describe())
+	ui.Section("Flash %s's boot medium in place", name)
+	ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), iso, ui.Style(ui.Dim, "("+humanSize(st.Size())+")"))
+	ui.Say("     %s  %s, %s", ui.Style(ui.Dim, "disk"), med.devPath, med.describe())
 
 	if med.link != "" {
-		say("     %s    %s", ui.style(styleDim, "id"), med.link)
+		ui.Say("     %s    %s", ui.Style(ui.Dim, "id"), med.link)
 	}
 
-	say("     %s  %s, through a privileged pod in %s", ui.style(styleDim, "node"), n.name, flashPodNamespace)
+	ui.Say("     %s  %s, through a privileged pod in %s", ui.Style(ui.Dim, "node"), n.name, flashPodNamespace)
 
 	switch {
 	case confirm != "" && strings.TrimPrefix(confirm, "/dev/") != med.id:
 		return fmt.Errorf("--confirm says %s, though we'd write to %s. Nothing was written", confirm, med.id)
 	case confirm == "":
-		p := newPrompter(false)
-		if !p.interactive() {
+		p := ui.NewPrompter(false)
+		if !p.Interactive() {
 			return fmt.Errorf("we need your OK to erase %s. Run it on a terminal, or pass --confirm %s", med.id, med.id)
 		}
 
-		answer, err := p.ask("Write the image to "+med.id+" on "+name+"? (Disk will be erased. Type its name to confirm)", "")
+		answer, err := p.Ask("Write the image to "+med.id+" on "+name+"? (Disk will be erased. Type its name to confirm)", "")
 		if err != nil {
 			return err
 		}
 
 		if strings.TrimPrefix(strings.TrimSpace(answer), "/dev/") != med.id {
-			infof("Stopped, and nothing was written")
+			ui.Info("Stopped, and nothing was written")
 
 			return nil
 		}
@@ -504,10 +505,10 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 	pod := flashPod(node, "thyra-flash-"+hex.EncodeToString(suffix))
 	pods := kube.CoreV1().Pods(flashPodNamespace)
 
-	s := begin("Starting a pod on %s", node)
+	s := ui.Begin("Starting a pod on %s", node)
 
 	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		s.fail("Couldn't start a pod on %s", node)
+		s.Fail("Couldn't start a pod on %s", node)
 
 		return fmt.Errorf("couldn't create the pod %s/%s: %w", flashPodNamespace, pod.Name, err)
 	}
@@ -517,17 +518,17 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 		defer cancel()
 
 		if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}); err != nil && !apierrors.IsNotFound(err) {
-			warnf("The pod %s/%s is still there. Remove it with kubectl -n %s delete pod %s", flashPodNamespace, pod.Name, flashPodNamespace, pod.Name)
+			ui.Warn("The pod %s/%s is still there. Remove it with kubectl -n %s delete pod %s", flashPodNamespace, pod.Name, flashPodNamespace, pod.Name)
 		}
 	}()
 
 	if err := waitPodRunning(ctx, kube, pod.Name, 3*time.Minute); err != nil {
-		s.fail("The pod on %s didn't start", node)
+		s.Fail("The pod on %s didn't start", node)
 
 		return err
 	}
 
-	s.succeed("The pod %s is running on %s", pod.Name, node)
+	s.Succeed("The pod %s is running on %s", pod.Name, node)
 
 	f, err := os.Open(iso)
 	if err != nil {
@@ -535,7 +536,7 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 	}
 	defer f.Close()
 
-	s = begin("Writing %s to %s on %s", humanSize(isoBytes), med.id, node)
+	s = ui.Begin("Writing %s to %s on %s", humanSize(isoBytes), med.id, node)
 
 	var sent atomic.Int64
 
@@ -553,9 +554,9 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 			case <-t.C:
 				n := sent.Load()
 				if n < isoBytes {
-					s.update("Writing %s to %s on %s, %d%% done", humanSize(isoBytes), med.id, node, n*100/isoBytes)
+					s.Update("Writing %s to %s on %s, %d%% done", humanSize(isoBytes), med.id, node, n*100/isoBytes)
 				} else {
-					s.update("Reading it back from %s on %s", med.id, node)
+					s.Update("Reading it back from %s on %s", med.id, node)
 				}
 			}
 		}
@@ -564,19 +565,19 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 	out, err := podExec(ctx, rc, pod.Name, &countingReader{r: f, n: &sent},
 		"sh", "-c", flashScript, "thyra-flash", med.id, strconv.FormatUint(med.bytes, 10), strconv.FormatInt(isoBytes, 10), sum)
 	if err != nil {
-		s.fail("Couldn't write to %s on %s", med.id, node)
+		s.Fail("Couldn't write to %s on %s", med.id, node)
 
 		return err
 	}
 
 	if strings.TrimSpace(out) != sum {
-		s.fail("What we read back from %s on %s isn't what we wrote", med.id, node)
+		s.Fail("What we read back from %s on %s isn't what we wrote", med.id, node)
 
 		return fmt.Errorf("the pod read back %q, and the ISO has the sha256 %s", strings.TrimSpace(out), sum)
 	}
 
-	s.succeed("%s on %s holds the image, sha256 %s", med.id, node, sum)
-	hintf("The machine boots this ISO the next time it can't boot from its system disk, e.g. after thyra node reset")
+	s.Succeed("%s on %s holds the image, sha256 %s", med.id, node, sum)
+	ui.Hint("The machine boots this ISO the next time it can't boot from its system disk, e.g. after thyra node reset")
 
 	return nil
 }

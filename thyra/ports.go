@@ -3,6 +3,8 @@ package main
 import (
 	"net"
 	"strconv"
+
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // portTaken reports whether another program listens on port here.
@@ -39,7 +41,7 @@ func freePort(port string) string {
 func freePortSaid(port, what string) string {
 	free := freePort(port)
 	if free != port {
-		infof("Another program on this machine uses port %s, so %s gets %s instead", port, what, free)
+		ui.Info("Another program on this machine uses port %s, so %s gets %s instead", port, what, free)
 	}
 
 	return free

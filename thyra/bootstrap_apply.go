@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vehagn/thyra/thyra/ui"
+
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -100,9 +102,9 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 
 		if prev, ok := record[name]; ok {
 			if prev != hash {
-				infof("%s has changed since it was applied. Each file is applied once, so apply the change yourself if you want it", name)
+				ui.Info("%s has changed since it was applied. Each file is applied once, so apply the change yourself if you want it", name)
 			} else {
-				infof("%s is already applied", name)
+				ui.Info("%s is already applied", name)
 			}
 
 			continue
@@ -130,7 +132,7 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 			}
 		}
 
-		okf("Applied %s (%d objects)", name, len(objs))
+		ui.OK("Applied %s (%d objects)", name, len(objs))
 
 		for _, obj := range objs {
 			if obj.GetKind() == "Job" && obj.GroupVersionKind().Group == "batch" {
@@ -250,9 +252,9 @@ func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
 	defer cancel()
 
 	if tail := a.jobLog(logCtx, ns, name, 15); tail != "" {
-		hintf("Its last lines (kubectl -n %s logs job/%s):", ns, name)
+		ui.Hint("Its last lines (kubectl -n %s logs job/%s):", ns, name)
 		for _, l := range strings.Split(tail, "\n") {
-			ui.line("       " + ui.style(styleDim, l))
+			ui.Line("       " + ui.Style(ui.Dim, l))
 		}
 	}
 
@@ -278,7 +280,7 @@ func (a *manifestApplier) jobLog(ctx context.Context, ns, name string, lines int
 		return ""
 	}
 
-	return strings.TrimRight(ansi.ReplaceAllString(string(data), ""), "\n")
+	return strings.TrimRight(ui.Plain(string(data)), "\n")
 }
 
 // lastLine is the last non-empty line of s, without the step markers some tools print.

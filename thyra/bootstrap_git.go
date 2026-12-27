@@ -7,24 +7,13 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // commitMessage is a message for a commit in conventional commits style, with the cluster as
 // its scope.
 func commitMessage(inv *render.Inventory, kind, what string) string {
 	return fmt.Sprintf("%s(%s): %s", kind, inv.Cluster.Name, what)
-}
-
-// listed is names in a commit message: "a, b and c", or how many of what where that gets long.
-func listed(names []string, what string) string {
-	switch last := len(names) - 1; {
-	case last == 0:
-		return names[0]
-	case last > 4:
-		return fmt.Sprintf("%d %s", len(names), what)
-	default:
-		return strings.Join(names[:last], ", ") + " and " + names[last]
-	}
 }
 
 // commitCluster commits what init wrote and you changed: everything but new machines.
@@ -97,7 +86,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 			return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 		}
 
-		okf("Committed: %s", ui.style(styleBold, message))
+		ui.OK("Committed: %s", ui.Style(ui.Bold, message))
 	}
 
 	if !push {
@@ -110,7 +99,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 
 	// Thyra here reads this checkout, so the machines need no push. So we only ask once: after the
 	// last commit, or when something pulls from origin.
-	if b.p.interactive() {
+	if b.p.Interactive() {
 		if b.moreCommits() {
 			return nil
 		}
@@ -118,14 +107,14 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		if who, err := b.pulls(); err != nil {
 			return err
 		} else if who != "" {
-			hintf("%s pulls from origin, so we'll ask you to push before we start it", who)
+			ui.Hint("%s pulls from origin, so we'll ask you to push before we start it", who)
 
 			return nil
 		}
 
-		hintf("Thyra reads the local repository, so you don't have to push for the machines' sake")
+		ui.Hint("Thyra reads the local repository, so you don't have to push for the machines' sake")
 
-		ok, err := b.p.yesNo("Push "+b.w.Branch()+" to origin?", false)
+		ok, err := b.p.YesNo("Push "+b.w.Branch()+" to origin?", false)
 		if err != nil || !ok {
 			return err
 		}
@@ -161,13 +150,13 @@ func (b *bootstrapper) pulls() (string, error) {
 
 // pushBranch pushes the branch Thyra follows to origin.
 func (b *bootstrapper) pushBranch() error {
-	infof("git push origin %s", b.w.Branch())
+	ui.Info("git push origin %s", b.w.Branch())
 
 	if err := b.g.push(b.w.Branch()); err != nil {
 		return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
 	}
 
-	okf("Pushed %s", ui.style(styleBold, b.w.Branch()))
+	ui.OK("Pushed %s", ui.Style(ui.Bold, b.w.Branch()))
 
 	return nil
 }
@@ -179,8 +168,8 @@ func (b *bootstrapper) canPull(who string) (bool, error) {
 	branch := b.w.Branch()
 
 	if b.g.remoteURL() == "" {
-		warnf("We haven't started %s yet, since it needs a remote to pull this repository from.", who)
-		warnf("Add origin, push %s, and run thyra bootstrap again", branch)
+		ui.Warn("We haven't started %s yet, since it needs a remote to pull this repository from.", who)
+		ui.Warn("Add origin, push %s, and run thyra bootstrap again", branch)
 
 		return false, nil
 	}
@@ -191,15 +180,15 @@ func (b *bootstrapper) canPull(who string) (bool, error) {
 
 	push := !b.o.noPush
 
-	if push && b.p.interactive() {
+	if push && b.p.Interactive() {
 		var err error
-		if push, err = b.p.yesNo("Push "+branch+" to origin now? ("+who+" needs the commit there)", true); err != nil {
+		if push, err = b.p.YesNo("Push "+branch+" to origin now? ("+who+" needs the commit there)", true); err != nil {
 			return false, err
 		}
 	}
 
 	if !push {
-		warnf("We haven't started %s yet. Push %s, and run thyra bootstrap again", who, branch)
+		ui.Warn("We haven't started %s yet. Push %s, and run thyra bootstrap again", who, branch)
 
 		return false, nil
 	}
@@ -216,19 +205,19 @@ func (b *bootstrapper) previewCommit(def string, files []string) (string, error)
 		return "", err
 	}
 
-	section("Commit on branch %s", b.w.Branch())
+	ui.Section("Commit on branch %s", b.w.Branch())
 
 	// git indents each line by one space; run trims the first one's.
 	for _, l := range strings.Split(summary, "\n") {
-		say("     %s", strings.TrimPrefix(l, " "))
+		ui.Say("     %s", strings.TrimPrefix(l, " "))
 	}
 
-	if b.p.interactive() {
-		hintf("Press Enter to use the message in brackets, or type your own")
+	if b.p.Interactive() {
+		ui.Hint("Press Enter to use the message in brackets, or type your own")
 	}
 
 	for {
-		answer, err := b.p.ask("Commit message (d: show the diff, n: stop)", def)
+		answer, err := b.p.Ask("Commit message (d: show the diff, n: stop)", def)
 		if err != nil {
 			return "", err
 		}

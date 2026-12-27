@@ -8,14 +8,13 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 	flag "github.com/spf13/pflag"
 
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -118,8 +117,8 @@ thyra sync
 thyra node add node-4`,
 		Args: knownCommand,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if ui.styled {
-				ui.print(banner(true))
+			if ui.Stderr.Styled {
+				ui.Print(banner(true))
 			}
 
 			return c.Help()
@@ -263,7 +262,7 @@ func quieten(c *cobra.Command, quiet *error) {
 
 // isInterrupt is a run ended by Ctrl-C, at a question or while it worked.
 func isInterrupt(err error) bool {
-	return errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled)
+	return errors.Is(err, ui.ErrInterrupted) || errors.Is(err, context.Canceled)
 }
 
 // errorHandler is fang's, quiet about a Ctrl-C: the person knows they pressed it.
@@ -278,41 +277,8 @@ func errorHandler(w io.Writer, styles fang.Styles, err error) {
 		return // the code says it all
 	}
 
-	styles.ErrorText = styles.ErrorText.Transform(capitalise)
+	styles.ErrorText = styles.ErrorText.Transform(ui.Capitalise)
 	fang.DefaultErrorHandler(w, styles, err)
-}
-
-// capitalise starts a message with a capital letter when its first word is a plain
-// lower-case word. fang title-cases the whole first word, which mangles a path
-// (/Home/Runner/...) or a name such as RSA (Rsa). It also drops the full stop fang
-// adds after a message that already ends in one, or in a question mark.
-func capitalise(s string) string {
-	for _, end := range []string{"?.", "!.", ".."} {
-		if strings.HasSuffix(s, end) {
-			s = s[:len(s)-1]
-
-			break
-		}
-	}
-
-	trimmed := strings.TrimLeftFunc(s, unicode.IsSpace)
-	lead := s[:len(s)-len(trimmed)]
-	end := strings.IndexFunc(trimmed, unicode.IsSpace)
-	if end < 0 {
-		end = len(trimmed)
-	}
-	word := trimmed[:end]
-	if word == "" {
-		return s
-	}
-	for _, r := range strings.TrimSuffix(word, ".") {
-		if !unicode.IsLower(r) && !strings.ContainsRune("-:,'", r) {
-			return s
-		}
-	}
-	r, size := utf8.DecodeRuneInString(word)
-
-	return lead + string(unicode.ToUpper(r)) + trimmed[size:]
 }
 
 // colourScheme is fang's, with the colours of the rest of thyra's output: the door's

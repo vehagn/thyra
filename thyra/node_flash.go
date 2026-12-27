@@ -20,6 +20,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -66,7 +67,7 @@ func cmdFlash(fs *flag.FlagSet) run {
 			return err
 		}
 
-		p := newPrompter(false)
+		p := ui.NewPrompter(false)
 
 		disk := ""
 		if len(args) == 2 {
@@ -90,21 +91,21 @@ func cmdFlash(fs *flag.FlagSet) run {
 			return err
 		}
 
-		section("Flash %s", d.name)
-		say("     %s %s %s", ui.style(styleDim, "image"), image, ui.style(styleDim, "("+humanSize(st.Size())+")"))
-		say("     %s  %s, %s", ui.style(styleDim, "disk"), d.name, d.label+", "+humanSize(d.bytes))
+		ui.Section("Flash %s", d.name)
+		ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), image, ui.Style(ui.Dim, "("+humanSize(st.Size())+")"))
+		ui.Say("     %s  %s, %s", ui.Style(ui.Dim, "disk"), d.name, d.label+", "+humanSize(d.bytes))
 
-		if !p.interactive() {
+		if !p.Interactive() {
 			return fmt.Errorf("we need your OK to erase %s. Run it on a terminal", d.name)
 		}
 
-		answer, err := p.ask("Write the image to "+d.name+"? (Disk will be erased. Type its name to confirm)", "")
+		answer, err := p.Ask("Write the image to "+d.name+"? (Disk will be erased. Type its name to confirm)", "")
 		if err != nil {
 			return err
 		}
 
 		if strings.TrimPrefix(strings.TrimSpace(answer), "/dev/") != d.name {
-			infof("Stopped, and nothing was written")
+			ui.Info("Stopped, and nothing was written")
 
 			return nil
 		}
@@ -113,18 +114,18 @@ func cmdFlash(fs *flag.FlagSet) run {
 			return err
 		}
 
-		s := begin("Writing %s to %s", filepath.Base(image), d.name)
+		s := ui.Begin("Writing %s to %s", filepath.Base(image), d.name)
 		if _, err := flashStep("write", image, disk, strings.TrimRight(out, "\n")); err != nil {
-			s.fail("Couldn't write to %s", d.name)
+			s.Fail("Couldn't write to %s", d.name)
 
 			return err
 		}
 
-		s.succeed("Wrote %s to %s", filepath.Base(image), d.name)
+		s.Succeed("Wrote %s to %s", filepath.Base(image), d.name)
 
-		s = begin("Reading it back")
+		s = ui.Begin("Reading it back")
 		if _, err := flashStep("verify", image, disk); err != nil {
-			s.fail("What we read back from %s isn't what we wrote", d.name)
+			s.Fail("What we read back from %s isn't what we wrote", d.name)
 
 			return err
 		}
@@ -134,13 +135,13 @@ func cmdFlash(fs *flag.FlagSet) run {
 			return err
 		}
 
-		s.succeed("%s holds the image, sha256 %s", d.name, sum)
+		s.Succeed("%s holds the image, sha256 %s", d.name, sum)
 
 		if _, err := flashStep("finish", disk); err != nil {
-			warnf("%s", capitalise(err.Error()))
+			ui.Warn("%s", ui.Capitalise(err.Error()))
 		}
 
-		okf("You can unplug %s now", d.name)
+		ui.OK("You can unplug %s now", d.name)
 
 		return nil
 	}
@@ -199,17 +200,17 @@ func parseDisk(line string) (flashDisk, bool) {
 }
 
 // pickDisk lists the external disks and asks which one, by number or name.
-func pickDisk(p *prompter) (string, error) {
+func pickDisk(p *ui.Prompter) (string, error) {
 	out, err := flashStep("list")
 	if err != nil {
 		return "", err
 	}
 
-	var options []choice
+	var options []ui.Choice
 
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if d, ok := parseDisk(line); ok {
-			options = append(options, choice{d.name, d.label + ", " + humanSize(d.bytes)})
+			options = append(options, ui.Choice{Name: d.name, About: d.label + ", " + humanSize(d.bytes)})
 		}
 	}
 
@@ -217,11 +218,11 @@ func pickDisk(p *prompter) (string, error) {
 		return "", errors.New("found no external disk. Plug in the USB stick, SD card, or eMMC adapter, and run it again")
 	}
 
-	if !p.interactive() {
+	if !p.Interactive() {
 		return "", errors.New("name the disk to write to, as in thyra node flash <name or image file> <disk>")
 	}
 
-	return p.choose("Write to which disk? (Disk will be erased)", options, options[0].name)
+	return p.Choose("Write to which disk? (Disk will be erased)", options, options[0].Name)
 }
 
 // sudoFirst asks for sudo's password before the spinners start, saying what it is for.
@@ -234,9 +235,9 @@ func sudoFirst() error {
 		return nil // sudo remembers you
 	}
 
-	hintf("Writing to a disk needs root, so sudo asks for your password on this machine")
+	ui.Hint("Writing to a disk needs root, so sudo asks for your password on this machine")
 
-	cmd := exec.Command("sudo", "-v", "-p", "   "+ui.style(styleBold, "Password for sudo")+": ")
+	cmd := exec.Command("sudo", "-v", "-p", "   "+ui.Style(ui.Bold, "Password for sudo")+": ")
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
 
 	if err := cmd.Run(); err != nil {

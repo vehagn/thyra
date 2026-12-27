@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -29,12 +30,12 @@ func signImage(ctx context.Context, w *workspace.Workspace, ref string) (string,
 	}
 
 	if made {
-		item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key for signing your installers, and "+keys.ImageSigningPub+", which verifies them. Make sure to back it up")
+		ui.Item(workspace.DirName+"/"+workspace.ImageSigningDir+"/", "the key for signing your installers, and "+keys.ImageSigningPub+", which verifies them. Make sure to back it up")
 	}
 
 	if inZot(w, ref) {
 		if err := trustInZot(ctx, w, &key.PublicKey); err != nil {
-			warnf("zot's web UI can't verify the signatures yet: %v", err)
+			ui.Warn("zot's web UI can't verify the signatures yet: %v", err)
 		}
 	}
 
@@ -89,7 +90,7 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 		return nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		// A zot from before thyra had it check signatures.
-		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", code("thyra zot up"), code("thyra talos sign"))
+		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", ui.Code("thyra zot up"), ui.Code("thyra talos sign"))
 	default:
 		return fmt.Errorf("zot answered %s", resp.Status)
 	}
@@ -120,7 +121,7 @@ func cmdSign(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		section("Signatures")
+		ui.Section("Signatures")
 
 		missing, signed := 0, 0
 
@@ -135,7 +136,7 @@ func cmdSign(fs *flag.FlagSet) runIn {
 			if !ok {
 				missing++
 
-				warnf("%s doesn't exist. %s", ref, installerFix(w, ref))
+				ui.Warn("%s doesn't exist. %s", ref, installerFix(w, ref))
 
 				continue
 			}
@@ -145,18 +146,18 @@ func cmdSign(fs *flag.FlagSet) runIn {
 				return fmt.Errorf("couldn't sign %s: %w", ref, err)
 			}
 
-			okf("Signed %s", ui.style(styleBold, ref))
-			hintf("%s", digest)
+			ui.OK("Signed %s", ui.Style(ui.Bold, ref))
+			ui.Hint("%s", digest)
 
 			signed++
 		}
 
 		if signed > 0 {
-			infof("We signed what the registry has now, but can't tell if that's what you built")
+			ui.Info("We signed what the registry has now, but can't tell if that's what you built")
 		}
 
 		if missing > 0 {
-			return fmt.Errorf("%d %s not signed", missing, plural(missing, "installer", "installers"))
+			return fmt.Errorf("%d %s not signed", missing, ui.Plural(missing, "installer", "installers"))
 		}
 
 		return nil

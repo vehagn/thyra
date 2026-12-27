@@ -10,6 +10,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // nodeNames are the machines to wait for: --nodes, else the answer to a question. With
@@ -43,7 +44,7 @@ func (b *bootstrapper) nodeNames() ([]string, error) {
 		return parseNodes(s, have)
 	}
 
-	spec, err := b.p.askValid(question, def, func(s string) error {
+	spec, err := b.p.AskValid(question, def, func(s string) error {
 		_, err := read(s)
 
 		return err
@@ -118,16 +119,16 @@ func (b *bootstrapper) settleRoles(names []string) error {
 		}
 	}
 
-	section("Roles")
+	ui.Section("Roles")
 
 	// A lone machine is a control plane, and three are enough: between those is a choice.
 	if b.o.controlPlanes == 0 && have < 3 && machines+len(added) > 1 {
-		hintf("Control planes run etcd, which needs most of them to be up. With 3 you can lose one, whereas with 1")
-		hintf("you can't lose any. The other machines become workers. A machine keeps its role until it's reinstalled")
+		ui.Hint("Control planes run etcd, which needs most of them to be up. With 3 you can lose one, whereas with 1")
+		ui.Hint("you can't lose any. The other machines become workers. A machine keeps its role until it's reinstalled")
 
 		def := have + newControlPlanes(have, machines, len(added), 0)
 
-		answer, err := b.p.askValid("How many control planes in total? (Count the machines you'll add later as well)", strconv.Itoa(def), func(s string) error {
+		answer, err := b.p.AskValid("How many control planes in total? (Count the machines you'll add later as well)", strconv.Itoa(def), func(s string) error {
 			return checkControlPlanes(s, have)
 		})
 		if err != nil {
@@ -152,9 +153,9 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	switch total := have + add; {
 	case total == 2:
-		warnf("With 2 control planes, the cluster stops when one of them does. That's worse than having 1, so add a third soon")
+		ui.Warn("With 2 control planes, the cluster stops when one of them does. That's worse than having 1, so add a third soon")
 	case total%2 == 0:
-		warnf("With %d control planes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
+		ui.Warn("With %d control planes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
 	}
 
 	return nil
@@ -164,9 +165,9 @@ func sayRole(names []string, one, many string) {
 	switch len(names) {
 	case 0:
 	case 1:
-		okf("%s will be %s", ui.style(styleBold, names[0]), one)
+		ui.OK("%s will be %s", ui.Style(ui.Bold, names[0]), one)
 	default:
-		okf("%s will be %s", ui.style(styleBold, strings.Join(names, ", ")), many)
+		ui.OK("%s will be %s", ui.Style(ui.Bold, strings.Join(names, ", ")), many)
 	}
 }
 

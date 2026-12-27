@@ -21,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // readLease finds the link that holds the address Thyra saw, and that link's gateway
@@ -95,14 +96,14 @@ func TestAskStatic(t *testing.T) {
 		gateway: netip.MustParseAddr("192.168.1.1"), dns: []netip.Addr{netip.MustParseAddr("192.168.1.1")}}
 
 	// Defaults: what DHCP gave it.
-	s, err := askStatic(&prompter{yes: true}, "hilbert", l, nil)
+	s, err := askStatic(&ui.Prompter{Yes: true}, "hilbert", l, nil)
 	if err != nil || s.address != l.address || s.gateway != l.gateway || s.mac != l.mac || len(s.dns) != 1 {
 		t.Fatalf("defaults: %+v, %v", s, err)
 	}
 
 	// A typo is asked again; a new subnet moves the default gateway with it.
 	in := "192.168.1.300/24\n10.0.0.11/24\n\n1.1.1.1, 9.9.9.9\n"
-	p := &prompter{in: bufio.NewReader(strings.NewReader(in)), out: io.Discard, tty: true}
+	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(in)), Out: io.Discard, TTY: true}
 
 	s, err = askStatic(p, "hilbert", l, nil)
 	if err != nil {

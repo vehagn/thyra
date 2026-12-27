@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // askSync is thyra sync with answers to its question, and returns what it says.
@@ -23,8 +24,8 @@ func (l *lab) askSync(yes, rewritten bool, answers string, machines ...string) (
 
 	out := captureUI(l.t)
 	opts := l.bootstrapper("thyra sync").opts
-	q := &syncQuestion{p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true, yes: yes},
-		opts: opts, rewritten: rewritten, wait: begin("Asking")}
+	q := &syncQuestion{p: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true, Yes: yes},
+		opts: opts, rewritten: rewritten, wait: ui.Begin("Asking")}
 
 	ro, err := syncHead(context.Background(), opts, syncOptions{machines: machines, approve: q.approve, log: slog.New(slog.DiscardHandler)})
 

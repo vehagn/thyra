@@ -19,6 +19,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // staticLink is the alias Thyra gives the link a machine's static address is on.
@@ -133,7 +134,7 @@ func macString(a nethelpers.HardwareAddr) string {
 
 // askStatic asks a machine's static address, gateway and DNS servers: the defaults are
 // what DHCP gave it, else the answers for the machine before (prev).
-func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, error) {
+func askStatic(p *ui.Prompter, name string, l lease, prev *staticNet) (staticNet, error) {
 	s := staticNet{alias: l.alias, kind: l.kind, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns}
 
 	if prev != nil {
@@ -151,7 +152,7 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 		where = fmt.Sprintf(" (On %s, with prefix length)", cmp.Or(l.alias, l.link))
 	}
 
-	answer, err := p.askValid(fmt.Sprintf("Which address should %s have?%s", name, where), prefixString(s.address), checkHostPrefix)
+	answer, err := p.AskValid(fmt.Sprintf("Which address should %s have?%s", name, where), prefixString(s.address), checkHostPrefix)
 	if err != nil {
 		return s, err
 	}
@@ -162,12 +163,12 @@ func askStatic(p *prompter, name string, l lease, prev *staticNet) (staticNet, e
 }
 
 // askGateway asks the gateway and DNS servers that go with the address.
-func (s *staticNet) askGateway(p *prompter) error {
+func (s *staticNet) askGateway(p *ui.Prompter) error {
 	if !s.gateway.IsValid() || !s.address.Masked().Contains(s.gateway) {
 		s.gateway = firstHost(s.address)
 	}
 
-	answer, err := p.askValid("Which gateway?", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) })
+	answer, err := p.AskValid("Which gateway?", s.gateway.String(), func(v string) error { return checkGateway(v, s.address) })
 	if err != nil {
 		return err
 	}
@@ -183,7 +184,7 @@ func (s *staticNet) askGateway(p *prompter) error {
 		dns[i] = a.String()
 	}
 
-	if answer, err = p.askValid("Which DNS servers? (Comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
+	if answer, err = p.AskValid("Which DNS servers? (Comma-separated)", strings.Join(dns, ", "), checkAddrList); err != nil {
 		return err
 	}
 

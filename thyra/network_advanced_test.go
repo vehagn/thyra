@@ -19,6 +19,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // theNetworks are answers that use most of what there is: VMs on lan too, the machines on ceph,
@@ -95,7 +96,7 @@ func TestNetworks(t *testing.T) {
 
 	w := newTestWorkspace(t, l.dir, "main")
 
-	if err := askForLater(&prompter{in: bufio.NewReader(strings.NewReader("y\nn\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, networksFile) {
+	if err := askForLater(&ui.Prompter{In: bufio.NewReader(strings.NewReader("y\nn\n")), Out: io.Discard, TTY: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, networksFile) {
 		t.Fatalf("settled: %v, %v", settled(w, networksFile), err)
 	}
 

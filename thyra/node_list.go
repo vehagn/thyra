@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -52,9 +53,9 @@ func cmdNodeList(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		s := begin("Asking the machines, and Kubernetes")
+		s := ui.Begin("Asking the machines, and Kubernetes")
 		nodes, err := listNodes(ctx, &checkout{w: w})
-		s.end()
+		s.End()
 
 		if err != nil {
 			return err
@@ -71,26 +72,26 @@ func cmdNodeList(fs *flag.FlagSet) runIn {
 }
 
 func writeNodes(w io.Writer, nodes []listedNode) {
-	rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"ADDRESS", styleDim}, {"TALOS", styleDim}, {"KUBERNETES", styleDim}, {"NODE", styleDim}, {"SYNC", styleDim}}}
+	rows := [][]ui.Cell{{{Text: "MACHINE", Style: ui.Dim}, {Text: "ROLE", Style: ui.Dim}, {Text: "ADDRESS", Style: ui.Dim}, {Text: "TALOS", Style: ui.Dim}, {Text: "KUBERNETES", Style: ui.Dim}, {Text: "NODE", Style: ui.Dim}, {Text: "SYNC", Style: ui.Dim}}}
 
 	for _, n := range nodes {
-		talos, node, sync := cell{n.Talos, ""}, cell{n.State, styleOK}, cell{actionWords[n.Plan], actionStyle(n.Plan)}
+		talos, node, sync := ui.Cell{Text: n.Talos, Style: ""}, ui.Cell{Text: n.State, Style: ui.Green}, ui.Cell{Text: actionWords[n.Plan], Style: actionStyle(n.Plan)}
 		if n.Talos == "" {
-			talos = cell{"no answer", styleWarn}
+			talos = ui.Cell{Text: "no answer", Style: ui.Yellow}
 		}
 
 		if n.State != "Ready" {
-			node = cell{cmp.Or(n.State, "none"), styleWarn}
+			node = ui.Cell{Text: cmp.Or(n.State, "none"), Style: ui.Yellow}
 		}
 
 		if n.Plan == "" {
-			sync = cell{"not in git", styleWarn}
+			sync = ui.Cell{Text: "not in git", Style: ui.Yellow}
 		}
 
-		rows = append(rows, []cell{{n.Name, styleBold}, {dash(roleWords(n.Role)), ""}, {dash(n.Address), ""}, talos, {dash(n.Kubernetes), ""}, node, sync})
+		rows = append(rows, []ui.Cell{{Text: n.Name, Style: ui.Bold}, {Text: ui.Dash(roleWords(n.Role)), Style: ""}, {Text: ui.Dash(n.Address), Style: ""}, talos, {Text: ui.Dash(n.Kubernetes), Style: ""}, node, sync})
 	}
 
-	writeTable(w, stdoutStyle(w), rows)
+	ui.Table(w, ui.For(w), rows)
 }
 
 // listNodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
@@ -120,7 +121,7 @@ func (l *clusterLook) nodes(ctx context.Context) []listedNode {
 			nodes[i].Talos = m.Live.Talos
 
 			if m.Live.Other {
-				warnf("%s: %s", m.Name, m.Live.Silent)
+				ui.Warn("%s: %s", m.Name, m.Live.Silent)
 			}
 		}
 	}
@@ -136,7 +137,7 @@ func (l *clusterLook) nodes(ctx context.Context) []listedNode {
 func askKubernetes(ctx context.Context, kube kubernetes.Interface, nodes []listedNode) []listedNode {
 	list, err := kube.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
 	if err != nil {
-		warnf("Kubernetes doesn't answer: %v", err)
+		ui.Warn("Kubernetes doesn't answer: %v", err)
 
 		return nodes
 	}

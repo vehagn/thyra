@@ -16,6 +16,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // linkDocs are the documents for links that every machine gets, from common/: bridges, VLANs,
@@ -264,7 +265,7 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 
 		if subnet != nil && len(has.Addresses) == 0 {
 			if mac(link) == "" {
-				warnf("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.under(link), subnet.subnet)
+				ui.Warn("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.under(link), subnet.subnet)
 
 				continue
 			}
@@ -351,7 +352,7 @@ func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) 
 		def = ""
 	}
 
-	v, err := b.p.askValid(fmt.Sprintf("Which address should %s have on %s?", w.name(), strings.TrimPrefix(link, bridgePrefix)), def, check)
+	v, err := b.p.AskValid(fmt.Sprintf("Which address should %s have on %s?", w.name(), strings.TrimPrefix(link, bridgePrefix)), def, check)
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -399,7 +400,7 @@ func (b *bootstrapper) askLostSubnets(docs linkDocs, main string, subnets map[st
 			continue
 		}
 
-		v, err := b.p.askValid("Which subnet do the machines use on "+d.Name+"? (If they have addresses there)", none, func(v string) error {
+		v, err := b.p.AskValid("Which subnet do the machines use on "+d.Name+"? (If they have addresses there)", none, func(v string) error {
 			if v == none {
 				return nil
 			}

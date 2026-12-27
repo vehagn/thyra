@@ -9,6 +9,7 @@ import (
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -73,8 +74,8 @@ func cmdNodeAddress(fs *flag.FlagSet) runIn {
 			}
 		}
 
-		section("Static address for %s", name)
-		hintf("It has %s on %s (%s) now, with gateway %s", prefixString(l.address), l.link, l.mac, l.gateway)
+		ui.Section("Static address for %s", name)
+		ui.Hint("It has %s on %s (%s) now, with gateway %s", prefixString(l.address), l.link, l.mac, l.gateway)
 
 		docs, err := readLinkDocs(w.ClusterDir(), nil)
 		if err != nil {
@@ -82,7 +83,7 @@ func cmdNodeAddress(fs *flag.FlagSet) runIn {
 		}
 
 		s := staticNet{alias: l.alias, kind: l.kind, mac: l.mac, address: l.address, gateway: l.gateway, dns: l.dns, noDHCP: docs.dhcp(l.alias)}
-		if err := s.askGateway(newPrompter(*yes)); err != nil {
+		if err := s.askGateway(ui.NewPrompter(*yes)); err != nil {
 			return err
 		}
 
@@ -91,9 +92,9 @@ func cmdNodeAddress(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		item(w.Path(render.MachinesFolder, name+".yaml"), fmt.Sprintf("%s on the link with MAC %s, gateway %s", s.address, s.mac, s.gateway))
+		ui.Item(w.Path(render.MachinesFolder, name+".yaml"), fmt.Sprintf("%s on the link with MAC %s, gateway %s", s.address, s.mac, s.gateway))
 
-		box("Next",
+		ui.Box("Next",
 			"Take a look at it, then commit and apply it with",
 			"  `git commit -am \""+commitMessage(inv, "chore", "give "+name+" a static address")+"\"`",
 			"  `thyra sync`",

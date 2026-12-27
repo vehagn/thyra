@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"time"
 
 	flag "github.com/spf13/pflag"
 )
@@ -27,33 +26,6 @@ func dialError(err error) string {
 	}
 
 	return err.Error()
-}
-
-func dash(s string) string {
-	if s == "" {
-		return "-"
-	}
-
-	return s
-}
-
-func ago(now, t time.Time) string {
-	if t.IsZero() {
-		return "-"
-	}
-
-	d := now.Sub(t)
-
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds ago", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm ago", int(d.Minutes()))
-	case d < 48*time.Hour:
-		return fmt.Sprintf("%dh ago", int(d.Hours()))
-	default:
-		return t.Format("2006-01-02")
-	}
 }
 
 // version is Thyra's release, set at build time: -ldflags "-X main.version=v0.1.0". A

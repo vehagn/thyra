@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // Answers about the partitions, in the order they're asked. The Kingston comes first among the
@@ -59,7 +60,7 @@ func TestVolumes(t *testing.T) {
 	l := newLab(t, false, 2)
 	w := newTestWorkspace(t, l.dir, "main")
 
-	if err := askForLater(&prompter{in: bufio.NewReader(strings.NewReader("n\ny\n")), out: io.Discard, tty: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, volumesFile) {
+	if err := askForLater(&ui.Prompter{In: bufio.NewReader(strings.NewReader("n\ny\n")), Out: io.Discard, TTY: true}, w, &bootstrapOptions{advanced: true}); err != nil || settled(w, volumesFile) {
 		t.Fatalf("settled: %v, %v", settled(w, volumesFile), err)
 	}
 
@@ -271,7 +272,7 @@ func TestVolumesWithYes(t *testing.T) {
 	t.Parallel()
 
 	b := testHome(t, "")
-	b.p.yes = true
+	b.p.Yes = true
 
 	for file, data := range map[string]string{
 		installFile: "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: disk.model.startsWith(\"KINGSTON\")\n",

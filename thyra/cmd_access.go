@@ -17,6 +17,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -82,11 +83,11 @@ func (a *access) write(data []byte, tool, name string) error {
 		return err
 	}
 
-	item(a.out, "for "+tool+", valid until "+time.Now().Add(a.ttl).Local().Format("2006-01-02 15:04"))
+	ui.Item(a.out, "for "+tool+", valid until "+time.Now().Add(a.ttl).Local().Format("2006-01-02 15:04"))
 	warnTracked(a.out, "admin access to the cluster")
 
 	if variable != "" {
-		hintf("To use it in this terminal, run %s", code("export "+variable+"="+a.out))
+		ui.Hint("To use it in this terminal, run %s", ui.Code("export "+variable+"="+a.out))
 	}
 
 	return nil

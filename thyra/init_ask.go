@@ -20,6 +20,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -28,7 +29,7 @@ import (
 // flag was given, and its default is what we write without it. With --advanced, each part asks for
 // more. Nothing is written before you've said yes to all of it.
 type asker struct {
-	p *prompter
+	p *ui.Prompter
 	w *workspace.Workspace
 	o *bootstrapOptions
 	c *modules.Cluster
@@ -39,7 +40,7 @@ type asker struct {
 }
 
 // askSettings settles what the new cluster should be.
-func askSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, known bool) (*modules.Cluster, error) {
+func askSettings(p *ui.Prompter, w *workspace.Workspace, o *bootstrapOptions, known bool) (*modules.Cluster, error) {
 	a := &asker{p: p, w: w, o: o, known: known}
 
 	for ; ; a.again = true {
@@ -51,14 +52,14 @@ func askSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, known
 			}
 		}
 
-		if !p.interactive() {
+		if !p.Interactive() {
 			return a.c, nil
 		}
 
-		section("Settings")
+		ui.Section("Settings")
 		a.show()
 
-		ok, err := p.yesNo("Use these settings? (Nothing is written yet, and n takes you through the questions again)", true)
+		ok, err := p.YesNo("Use these settings? (Nothing is written yet, and n takes you through the questions again)", true)
 		if err != nil || ok {
 			return a.c, err
 		}
@@ -67,16 +68,16 @@ func askSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, known
 
 // part starts a part of the questions, unless flags answer all of them.
 func (a *asker) part(title string, flags ...string) {
-	if a.p.interactive() && slices.ContainsFunc(flags, func(f string) bool { return !a.o.set[f] }) {
-		section("%s", title)
+	if a.p.Interactive() && slices.ContainsFunc(flags, func(f string) bool { return !a.o.set[f] }) {
+		ui.Section("%s", title)
 	}
 }
 
 // more reports whether to ask about a flag that only --advanced asks for.
 func (a *asker) more(flag string) bool { return a.o.more(a.p, flag) }
 
-func (o *bootstrapOptions) more(p *prompter, flag string) bool {
-	return o.advanced && p.interactive() && !o.set[flag]
+func (o *bootstrapOptions) more(p *ui.Prompter, flag string) bool {
+	return o.advanced && p.Interactive() && !o.set[flag]
 }
 
 func (a *asker) cluster() (err error) {
@@ -90,7 +91,7 @@ func (a *asker) cluster() (err error) {
 			def = strings.Trim(clusterName.ReplaceAllString(strings.ToLower(filepath.Base(a.w.Root)), "-"), "-")
 		}
 
-		if o.name, err = p.askValid("What should the cluster be called?", cmp.Or(def, "cluster"), checkClusterName); err != nil {
+		if o.name, err = p.AskValid("What should the cluster be called?", cmp.Or(def, "cluster"), checkClusterName); err != nil {
 			return err
 		}
 	}
@@ -99,14 +100,14 @@ func (a *asker) cluster() (err error) {
 		return fmt.Errorf("--name: %w", err)
 	}
 
-	if !o.set["distribution"] && p.interactive() {
-		var options []choice
+	if !o.set["distribution"] && p.Interactive() {
+		var options []ui.Choice
 		for _, d := range distro.All() {
-			options = append(options, choice{d.Name, d.About})
+			options = append(options, ui.Choice{Name: d.Name, About: d.About})
 		}
 
 		before := o.distribution
-		if o.distribution, err = p.choose("Which distribution?", options, before); err != nil {
+		if o.distribution, err = p.Choose("Which distribution?", options, before); err != nil {
 			return err
 		}
 
@@ -131,7 +132,7 @@ func (a *asker) versions() (err error) {
 	o, p, d := a.o, a.p, distro.MustGet(a.o.distribution)
 
 	if a.more("talos-version") {
-		if o.talosVersion, err = p.askValid("Which "+d.Title+" version?", o.talosVersion, checkTalosVersion); err != nil {
+		if o.talosVersion, err = p.AskValid("Which "+d.Title+" version?", o.talosVersion, checkTalosVersion); err != nil {
 			return err
 		}
 
@@ -139,9 +140,9 @@ func (a *asker) versions() (err error) {
 	}
 
 	if d.Extensions != "" && a.more("extensions-version") {
-		hintf("The system extensions come from siderolabs/extensions, and the release has to fit the kernel")
+		ui.Hint("The system extensions come from siderolabs/extensions, and the release has to fit the kernel")
 
-		if o.extensions, err = p.askValid("Which siderolabs/extensions release?", o.extensions, checkVersion); err != nil {
+		if o.extensions, err = p.AskValid("Which siderolabs/extensions release?", o.extensions, checkVersion); err != nil {
 			return err
 		}
 
@@ -149,7 +150,7 @@ func (a *asker) versions() (err error) {
 	}
 
 	if a.more("kubernetes-version") {
-		if o.kubeVersion, err = p.askValid("Which Kubernetes version? (For new machines)", withV(o.kubeVersion), checkVersion); err != nil {
+		if o.kubeVersion, err = p.AskValid("Which Kubernetes version? (For new machines)", withV(o.kubeVersion), checkVersion); err != nil {
 			return err
 		}
 	}
@@ -157,18 +158,18 @@ func (a *asker) versions() (err error) {
 	if len(d.Architectures) > 1 && a.more("arch") {
 		about := map[string]string{"amd64": "x86-64 machines", "arm64": "arm64 machines"}
 
-		var options []choice
+		var options []ui.Choice
 		for _, arch := range d.Architectures {
-			options = append(options, choice{arch, about[arch]})
+			options = append(options, ui.Choice{Name: arch, About: about[arch]})
 		}
 
-		if o.arch, err = p.choose("Which architecture?", options, o.arch); err != nil {
+		if o.arch, err = p.Choose("Which architecture?", options, o.arch); err != nil {
 			return err
 		}
 	}
 
 	if !slices.Contains(d.Architectures, o.arch) {
-		warnf("%s only has images for %s so far", d.Title, strings.Join(d.Architectures, " and "))
+		ui.Warn("%s only has images for %s so far", d.Title, strings.Join(d.Architectures, " and "))
 	}
 
 	return nil
@@ -184,10 +185,10 @@ func (a *asker) network() (err error) {
 
 	o, p := a.o, a.p
 
-	if !o.set["addresses"] && p.interactive() {
-		if o.addresses, err = p.choose("How should the machines get their addresses?", []choice{
-			{v1alpha1.AddressesDHCP, "from your DHCP server, where you reserve one for each machine"},
-			{v1alpha1.AddressesStatic, "you give each machine its address during the bootstrap, before it installs"},
+	if !o.set["addresses"] && p.Interactive() {
+		if o.addresses, err = p.Choose("How should the machines get their addresses?", []ui.Choice{
+			{Name: v1alpha1.AddressesDHCP, About: "from your DHCP server, where you reserve one for each machine"},
+			{Name: v1alpha1.AddressesStatic, About: "you give each machine its address during the bootstrap, before it installs"},
 		}, o.addresses); err != nil {
 			return err
 		}
@@ -204,7 +205,7 @@ func (a *asker) network() (err error) {
 	a.c.EnrolmentURL = a.w.Context.Spec.Thyra.URL
 
 	if a.more("ntp") {
-		if o.ntp, err = p.askValid("Which NTP servers? (Comma-separated. One on your own network is best)", o.ntp, checkNTP); err != nil {
+		if o.ntp, err = p.AskValid("Which NTP servers? (Comma-separated. One on your own network is best)", o.ntp, checkNTP); err != nil {
 			return err
 		}
 	}
@@ -219,9 +220,9 @@ func (a *asker) thyraURL() (string, error) {
 	answer := a.o.thyraURL
 
 	if !a.o.set["thyra-url"] {
-		if a.p.interactive() {
-			hintf("Thyra runs on this machine while the others install. This address goes in their boot media, so it")
-			hintf("should stay the same. We have %s here", cmp.Or(describeAddresses(), "none that we can see"))
+		if a.p.Interactive() {
+			ui.Hint("Thyra runs on this machine while the others install. This address goes in their boot media, so it")
+			ui.Hint("should stay the same. We have %s here", cmp.Or(describeAddresses(), "none that we can see"))
 		}
 
 		if answer == "" {
@@ -229,7 +230,7 @@ func (a *asker) thyraURL() (string, error) {
 		}
 
 		var err error
-		if answer, err = a.p.askValid("Which address can the machines reach Thyra at?", answer, checkThyraURL); err != nil {
+		if answer, err = a.p.AskValid("Which address can the machines reach Thyra at?", answer, checkThyraURL); err != nil {
 			return "", err
 		}
 
@@ -263,7 +264,7 @@ func (a *asker) security() (err error) {
 	o, p := a.o, a.p
 
 	if !o.set["secure-boot"] {
-		if o.secureBoot, err = p.yesNo("Use Secure Boot with your own keys? (The machines then only boot what you've signed)", o.secureBoot); err != nil {
+		if o.secureBoot, err = p.YesNo("Use Secure Boot with your own keys? (The machines then only boot what you've signed)", o.secureBoot); err != nil {
 			return err
 		}
 	}
@@ -275,9 +276,9 @@ func (a *asker) security() (err error) {
 		o.pqc = o.pqc || !a.again
 
 		if a.more("pqc") {
-			hintf("Post-quantum certificates (ML-DSA-65) need talosctl 1.15 or later (etcd and Kubernetes stay on ECDSA)")
+			ui.Hint("Post-quantum certificates (ML-DSA-65) need talosctl 1.15 or later (etcd and Kubernetes stay on ECDSA)")
 
-			if o.pqc, err = p.yesNo("Use post-quantum certificates for the Talos API?", o.pqc); err != nil {
+			if o.pqc, err = p.YesNo("Use post-quantum certificates for the Talos API?", o.pqc); err != nil {
 				return err
 			}
 		}
@@ -286,9 +287,9 @@ func (a *asker) security() (err error) {
 	}
 
 	if !a.w.Has(workspace.CADir) && a.more("key-type") {
-		if o.keyType, err = p.choose("Which key type for the private CA? (It signs Thyra's and zot's certificates)", []choice{
-			{string(keys.ECDSAP384), "ECDSA P-384, as Talos uses"},
-			{string(keys.ECDSAP256), "ECDSA P-256, for clients that don't support P-384"},
+		if o.keyType, err = p.Choose("Which key type for the private CA? (It signs Thyra's and zot's certificates)", []ui.Choice{
+			{Name: string(keys.ECDSAP384), About: "ECDSA P-384, as Talos uses"},
+			{Name: string(keys.ECDSAP256), About: "ECDSA P-256, for clients that don't support P-384"},
 		}, cmp.Or(o.keyType, string(keys.DefaultKeyType))); err != nil {
 			return err
 		}
@@ -335,11 +336,11 @@ func (a *asker) images() error {
 				with += ", signed with your keys"
 			}
 
-			hintf("The installer is the image that machines install and upgrade Talos from. We build it")
-			hintf("%s, and push it to a registry of yours", with)
+			ui.Hint("The installer is the image that machines install and upgrade Talos from. We build it")
+			ui.Hint("%s, and push it to a registry of yours", with)
 
 			var err error
-			if o.installer, err = p.askValid("Which repository should the installer go to? (e.g. ghcr.io/<you>/talos-installer)", before, checkRepository); err != nil {
+			if o.installer, err = p.AskValid("Which repository should the installer go to? (e.g. ghcr.io/<you>/talos-installer)", before, checkRepository); err != nil {
 				return err
 			}
 		}
@@ -358,12 +359,12 @@ func (a *asker) images() error {
 	host := registryHost(o.installer)
 
 	o.installerLogin = false
-	if host == cache || !p.interactive() || hasRegistryLogin(a.w, host) {
+	if host == cache || !p.Interactive() || hasRegistryLogin(a.w, host) {
 		return nil
 	}
 
 	var err error
-	o.installerLogin, err = p.yesNo("Is that repository private? (The machines then need a login, which we ask for later)", host == "ghcr.io")
+	o.installerLogin, err = p.YesNo("Is that repository private? (The machines then need a login, which we ask for later)", host == "ghcr.io")
 
 	return err
 }
@@ -382,19 +383,19 @@ func (a *asker) machines() (err error) {
 			def = "selector"
 		}
 
-		how, err := p.choose("How should the install disk be chosen?", []choice{
-			{"pick", "you pick it from each machine's own list during the bootstrap. If there's only one NVMe disk, we use that without asking"},
-			{"selector", "by a Talos disk selector that you write now"},
+		how, err := p.Choose("How should the install disk be chosen?", []ui.Choice{
+			{Name: "pick", About: "you pick it from each machine's own list during the bootstrap. If there's only one NVMe disk, we use that without asking"},
+			{Name: "selector", About: "by a Talos disk selector that you write now"},
 		}, def)
 		if err != nil {
 			return err
 		}
 
 		if how == "selector" {
-			hintf("The disk it matches will be wiped, so make sure it doesn't match the boot medium or a data disk")
-			hintf(`E.g. disk.transport == "nvme" && disk.size < 300u * GB`)
+			ui.Hint("The disk it matches will be wiped, so make sure it doesn't match the boot medium or a data disk")
+			ui.Hint(`E.g. disk.transport == "nvme" && disk.size < 300u * GB`)
 
-			if o.installDisk, err = p.askValid("Which disk selector?", o.installDisk, checkDiskSelector); err != nil {
+			if o.installDisk, err = p.AskValid("Which disk selector?", o.installDisk, checkDiskSelector); err != nil {
 				return err
 			}
 		} else {
@@ -403,7 +404,7 @@ func (a *asker) machines() (err error) {
 	}
 
 	if a.more("control-plane-workloads") {
-		if o.cpWorkloads, err = p.yesNo("Let control planes run ordinary pods too? (Good for a small cluster)", o.cpWorkloads); err != nil {
+		if o.cpWorkloads, err = p.YesNo("Let control planes run ordinary pods too? (Good for a small cluster)", o.cpWorkloads); err != nil {
 			return err
 		}
 	}
@@ -448,7 +449,7 @@ func (a *asker) show() {
 		{"addresses", addresses},
 		{"Thyra", a.c.EnrolmentURL},
 		{"NTP", strings.Join(a.c.NTPServers, ", ")},
-		{"Secure Boot", yesOrNo(o.secureBoot)},
+		{"Secure Boot", ui.YesOrNo(o.secureBoot)},
 		{"installer", cmp.Or(o.installer, "the Image Factory")},
 	}
 
@@ -477,14 +478,6 @@ func (a *asker) show() {
 	})...))
 }
 
-func yesOrNo(yes bool) string {
-	if yes {
-		return "yes"
-	}
-
-	return "no"
-}
-
 // rows say for each module, or list of them to pick from, what the cluster has.
 func (l moduleList) rows(about func(*modules.Module) string) [][2]string {
 	var rows [][2]string
@@ -507,12 +500,12 @@ func (l moduleList) rows(about func(*modules.Module) string) [][2]string {
 
 func showRows(rows [][2]string) {
 	for _, row := range rows {
-		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-12s", row[0])), row[1])
+		ui.Say("     %s %s", ui.Style(ui.Dim, fmt.Sprintf("%-12s", row[0])), row[1])
 	}
 }
 
 // writeSettings writes the new cluster's files. It returns those it wrote.
-func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *modules.Cluster) ([]string, error) {
+func writeSettings(p *ui.Prompter, w *workspace.Workspace, o *bootstrapOptions, c *modules.Cluster) ([]string, error) {
 	on := o.modules.on()
 
 	written, err := scaffold.Write(w.Root, c.Values, on.parts()...)
@@ -533,7 +526,7 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 		written = append(written, more...)
 	}
 
-	fileTree(written)
+	ui.FileTree(written)
 
 	if o.installer == "" {
 		return written, nil
@@ -541,7 +534,7 @@ func writeSettings(p *prompter, w *workspace.Workspace, o *bootstrapOptions, c *
 
 	host := registryHost(o.installer)
 	if inZot(w, o.installer) {
-		okf("We keep the installer in zot, and the machines pull it from there")
+		ui.OK("We keep the installer in zot, and the machines pull it from there")
 
 		return written, nil
 	}
@@ -604,11 +597,11 @@ func makeWorkspace(w *workspace.Workspace) error {
 
 	*w = *made
 
-	item(".thyra/", "created. Git ignores it")
-	infof("Thyra uses branch %s of this checkout, and its folder %s", ui.style(styleBold, w.Branch()), ui.style(styleBold, w.Path()+"/"))
+	ui.Item(".thyra/", "created. Git ignores it")
+	ui.Info("Thyra uses branch %s of this checkout, and its folder %s", ui.Style(ui.Bold, w.Branch()), ui.Style(ui.Bold, w.Path()+"/"))
 
 	if w.Context.Spec.Repository.URL == "" {
-		warnf("This repository has no remote yet. Add one as a backup, and for Flux to pull from, with git remote add origin <url>")
+		ui.Warn("This repository has no remote yet. Add one as a backup, and for Flux to pull from, with git remote add origin <url>")
 	}
 
 	return nil
@@ -654,25 +647,25 @@ func checkInstallerRepo(w *workspace.Workspace, repo string, login bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	s := begin("Checking that you can push to %s", repo)
+	s := ui.Begin("Checking that you can push to %s", repo)
 
 	if err := imager.CanPush(ctx, repo, registryOptions(w, repo)...); err != nil {
 		host, _, _ := strings.Cut(repo, "/")
-		s.fail("You can't push to %s yet", repo)
-		hintf("%s", capitalise(truncate(err.Error(), 240)))
+		s.Fail("You can't push to %s yet", repo)
+		ui.Hint("%s", ui.Capitalise(ui.Truncate(err.Error(), 240)))
 
 		if errors.Is(err, imager.ErrNotAllowed) {
-			warnf("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
+			ui.Warn("Log in with docker login %s (or podman login %s) before you run thyra bootstrap, which pushes the installer there", host, host)
 		}
 	} else {
-		s.succeed("You can push to %s", repo)
+		s.Succeed("You can push to %s", repo)
 	}
 
 	switch {
 	case login:
-		okf("The machines pull it with the login in .thyra/%s", workspace.RegistryAuth)
+		ui.OK("The machines pull it with the login in .thyra/%s", workspace.RegistryAuth)
 	case strings.HasPrefix(repo, "ghcr.io/"):
-		warnf("New packages on ghcr.io are private. Make this one public in its settings once we've pushed it,")
-		warnf("or give the machines a login with thyra talos registry-login ghcr.io")
+		ui.Warn("New packages on ghcr.io are private. Make this one public in its settings once we've pushed it,")
+		ui.Warn("or give the machines a login with thyra talos registry-login ghcr.io")
 	}
 }

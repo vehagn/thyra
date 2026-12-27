@@ -11,6 +11,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -100,7 +101,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	w := newTestWorkspace(t, dir, "feature/x")
-	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{noPush: true}, p: &prompter{yes: true}, w: w, g: gitRepo{dir: dir}}
+	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{noPush: true}, p: &ui.Prompter{Yes: true}, w: w, g: gitRepo{dir: dir}}
 
 	// --no-push: a commit here only, which is all Thyra on this machine reads.
 	if err := b.commitAndPush("cluster test"); err != nil {

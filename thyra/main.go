@@ -15,6 +15,8 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 func main() {
@@ -22,7 +24,7 @@ func main() {
 	defer stop()
 
 	if err := execute(ctx); err != nil {
-		if errors.Is(err, errInterrupted) || errors.Is(err, context.Canceled) {
+		if errors.Is(err, ui.ErrInterrupted) || errors.Is(err, context.Canceled) {
 			os.Exit(130) // as a shell reports a Ctrl-C
 		}
 

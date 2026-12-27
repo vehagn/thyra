@@ -19,6 +19,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -99,7 +100,7 @@ func (n *clusterNetwork) about() string {
 // wantsNetworks reports whether to ask about the networks: with --advanced, unless common/ sets
 // up links already, or because thyra init --advanced left the file for them.
 func (b *bootstrapper) wantsNetworks() (bool, error) {
-	if !b.p.interactive() || settled(b.w, networksFile) {
+	if !b.p.Interactive() || settled(b.w, networksFile) {
 		return false, nil
 	}
 
@@ -116,21 +117,21 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 	lan := &clusterNetwork{name: hw.aliases[hw.lease.link], subnet: machines[0].main().Masked()}
 	lan.dhcp = !b.inv.Spec.Network.Static() || slices.ContainsFunc(machines, func(w *waitingMachine) bool { return w.static() == nil })
 
-	section("Networks")
+	ui.Section("Networks")
 
 	if lan.name == "" {
-		warnf("The port that reached Thyra doesn't have a name yet. Give it one in %s, and run %s again to set up the networks",
-			linksFile, code(b.cmd+" --advanced"))
+		ui.Warn("The port that reached Thyra doesn't have a name yet. Give it one in %s, and run %s again to set up the networks",
+			linksFile, ui.Code(b.cmd+" --advanced"))
 
 		return nil, nil
 	}
 
-	hintf("So far there's one network, %s (%s, with %s)", lan.name, lan.subnet, map[bool]string{true: "addresses from DHCP", false: "static addresses"}[lan.dhcp])
-	hintf("Every machine gets the same networks, so that VMs can move between them")
+	ui.Hint("So far there's one network, %s (%s, with %s)", lan.name, lan.subnet, map[bool]string{true: "addresses from DHCP", false: "static addresses"}[lan.dhcp])
+	ui.Hint("Every machine gets the same networks, so that VMs can move between them")
 
 	n := &networks{list: []*clusterNetwork{lan}, kube: lan, running: len(b.inv.Machines) > 0}
 	if n.running {
-		hintf("Nothing changes on the machines until you run %s", code("thyra sync"))
+		ui.Hint("Nothing changes on the machines until you run %s", ui.Code("thyra sync"))
 	}
 
 	shared, err := n.now(b, machines[0])
@@ -138,19 +139,19 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 		return nil, err
 	}
 
-	if lan.vms, err = p.yesNo("Should VMs be able to join "+lan.name+"? (They then get addresses of their own there)", false); err != nil {
+	if lan.vms, err = p.YesNo("Should VMs be able to join "+lan.name+"? (They then get addresses of their own there)", false); err != nil {
 		return nil, err
 	}
 
 	if lan.vms {
-		hintf("The machines keep their addresses, though they move to a bridge, %s", lan.link())
+		ui.Hint("The machines keep their addresses, though they move to a bridge, %s", lan.link())
 
 		if shared != "" {
-			warnf("The control planes share %s on %s. Make sure to change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
+			ui.Warn("The control planes share %s on %s. Make sure to change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
 		}
 	}
 
-	var links []choice // that can carry a VLAN, lan first
+	var links []ui.Choice // that can carry a VLAN, lan first
 
 	for _, l := range hw.ports() {
 		name := hw.aliases[l.Name]
@@ -158,7 +159,7 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 			continue
 		}
 
-		links = append(links, choice{name, "network port " + l.Name})
+		links = append(links, ui.Choice{Name: name, About: "network port " + l.Name})
 
 		if name == lan.name {
 			continue
@@ -238,17 +239,17 @@ func firstIPv4(subnets []netip.Prefix) netip.Prefix {
 }
 
 // add asks who uses a network, and adds it.
-func (n *networks) add(p *prompter, x *clusterNetwork, def string) error {
-	options := []choice{
-		{"machines", "each machine gets an address there, e.g. for storage"},
-		{"vms", "VMs join through a bridge, " + bridgePrefix + x.name},
-		{"both", "the machines as well as VMs"},
+func (n *networks) add(p *ui.Prompter, x *clusterNetwork, def string) error {
+	options := []ui.Choice{
+		{Name: "machines", About: "each machine gets an address there, e.g. for storage"},
+		{Name: "vms", About: "VMs join through a bridge, " + bridgePrefix + x.name},
+		{Name: "both", About: "the machines as well as VMs"},
 	}
 	if x.vlan == 0 {
-		options = append(options, choice{"nobody", "it's not in use for now"})
+		options = append(options, ui.Choice{Name: "nobody", About: "it's not in use for now"})
 	}
 
-	who, err := p.choose("Who should use "+x.name+"?", options, def)
+	who, err := p.Choose("Who should use "+x.name+"?", options, def)
 	if err != nil {
 		return err
 	}
@@ -256,7 +257,7 @@ func (n *networks) add(p *prompter, x *clusterNetwork, def string) error {
 	x.vms = who == "vms" || who == "both"
 
 	if who == "machines" || who == "both" {
-		answer, err := p.askValid("Which subnet should the machines have on "+x.name+"? (e.g. 10.10.10.0/24, or dhcp)", "", func(v string) error {
+		answer, err := p.AskValid("Which subnet should the machines have on "+x.name+"? (e.g. 10.10.10.0/24, or dhcp)", "", func(v string) error {
 			if v == "dhcp" {
 				return nil
 			}
@@ -278,11 +279,11 @@ func (n *networks) add(p *prompter, x *clusterNetwork, def string) error {
 }
 
 // askVLANs asks for VLANs, one after the other. links are the ones that can carry them.
-func (n *networks) askVLANs(p *prompter, links []choice) error {
+func (n *networks) askVLANs(p *ui.Prompter, links []ui.Choice) error {
 	const none = "Enter: no more"
 
 	for {
-		id, err := p.askValid("Add a VLAN? (Type its ID)", none, func(v string) error {
+		id, err := p.AskValid("Add a VLAN? (Type its ID)", none, func(v string) error {
 			id, err := strconv.Atoi(v)
 			if v != none && (err != nil || id < 1 || id > 4094) {
 				return errors.New("Type a VLAN ID from 1 to 4094")
@@ -304,13 +305,13 @@ func (n *networks) askVLANs(p *prompter, links []choice) error {
 		x.vlan, _ = strconv.Atoi(id)
 
 		question := "What should VLAN " + id + " be called? (e.g. iot)"
-		if x.name, err = p.askValid(question, "", func(v string) error { return checkAlias(v, n.names(links)) }); err != nil {
+		if x.name, err = p.AskValid(question, "", func(v string) error { return checkAlias(v, n.names(links)) }); err != nil {
 			return err
 		}
 
 		x.parent = n.list[0].name
 		if len(links) > 1 {
-			if x.parent, err = p.choose("Which port should carry "+x.name+"?", links, x.parent); err != nil {
+			if x.parent, err = p.Choose("Which port should carry "+x.name+"?", links, x.parent); err != nil {
 				return err
 			}
 		}
@@ -322,9 +323,9 @@ func (n *networks) askVLANs(p *prompter, links []choice) error {
 }
 
 // names are those that are taken, by links and networks.
-func (n *networks) names(links []choice) (names []string) {
+func (n *networks) names(links []ui.Choice) (names []string) {
 	for _, l := range links {
-		names = append(names, l.name)
+		names = append(names, l.Name)
 	}
 
 	for _, x := range n.list {
@@ -335,12 +336,12 @@ func (n *networks) names(links []choice) (names []string) {
 }
 
 // askKubernetes asks which network Kubernetes and etcd use, if there are several.
-func (n *networks) askKubernetes(p *prompter) error {
-	var known []choice
+func (n *networks) askKubernetes(p *ui.Prompter) error {
+	var known []ui.Choice
 
 	for _, x := range n.list {
 		if x.subnet.IsValid() {
-			known = append(known, choice{x.name, x.subnet.String()})
+			known = append(known, ui.Choice{Name: x.name, About: x.subnet.String()})
 		}
 	}
 
@@ -348,9 +349,9 @@ func (n *networks) askKubernetes(p *prompter) error {
 		return nil
 	}
 
-	known[0].about += ", where Thyra reaches the machines"
+	known[0].About += ", where Thyra reaches the machines"
 
-	name, err := p.choose("Which network should Kubernetes and etcd use?", known, n.list[0].name)
+	name, err := p.Choose("Which network should Kubernetes and etcd use?", known, n.list[0].name)
 	if err != nil {
 		return err
 	}
@@ -361,7 +362,7 @@ func (n *networks) askKubernetes(p *prompter) error {
 }
 
 // askShared asks for an address for the Kubernetes API that the control planes share.
-func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint string) error {
+func (n *networks) askShared(p *ui.Prompter, machines []*waitingMachine, endpoint string) error {
 	lan := n.list[0]
 
 	own := "Enter: " + machines[0].name() + "'s own"
@@ -369,8 +370,8 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 		own = "Enter: keep " + endpoint
 	}
 
-	hintf("The control planes can share an address for the Kubernetes API, so that it stays reachable when one")
-	hintf("of them is down. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
+	ui.Hint("The control planes can share an address for the Kubernetes API, so that it stays reachable when one")
+	ui.Hint("of them is down. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
 
 	taken := map[netip.Addr]string{}
 
@@ -381,7 +382,7 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 		}
 	}
 
-	vip, err := p.askValid("Which address should the Kubernetes API have?", own, func(v string) error {
+	vip, err := p.AskValid("Which address should the Kubernetes API have?", own, func(v string) error {
 		if v == own {
 			return nil
 		}
@@ -408,8 +409,8 @@ func (n *networks) askShared(p *prompter, machines []*waitingMachine, endpoint s
 }
 
 // askSubnets asks for the pods' and the services' subnets.
-func (n *networks) askSubnets(p *prompter) (err error) {
-	hintf("Pods and services each need a subnet that nothing else uses. They're hard to change later")
+func (n *networks) askSubnets(p *ui.Prompter) (err error) {
+	ui.Hint("Pods and services each need a subnet that nothing else uses. They're hard to change later")
 
 	if n.pods, err = n.askSubnet(p, "Which subnet should the pods use?", 8, 22, constants.DefaultIPv4PodCIDR, "10.42.0.0/16", "172.30.0.0/16"); err != nil {
 		return err
@@ -432,7 +433,7 @@ func inUse(address string) bool {
 }
 
 // askSubnet asks for a subnet with the first free one of defs as the default.
-func (n *networks) askSubnet(p *prompter, question string, shortest, longest int, defs ...string) (netip.Prefix, error) {
+func (n *networks) askSubnet(p *ui.Prompter, question string, shortest, longest int, defs ...string) (netip.Prefix, error) {
 	check := func(v string) error { return n.checkSubnet(v, shortest, longest) }
 
 	def := ""
@@ -440,7 +441,7 @@ func (n *networks) askSubnet(p *prompter, question string, shortest, longest int
 		def = defs[i]
 	}
 
-	answer, err := p.askValid(question, def, check)
+	answer, err := p.AskValid(question, def, check)
 	if err != nil {
 		return netip.Prefix{}, err
 	}
@@ -570,12 +571,12 @@ func (n *networks) keep(b *bootstrapper) error {
 		names[i] = x.link()
 	}
 
-	item(b.w.Path(networksFile), strings.Join(names, ", "))
+	ui.Item(b.w.Path(networksFile), strings.Join(names, ", "))
 
 	write := func(file, doc, what string) error {
 		if fileExists(b.w.ClusterDir(file)) {
-			warnf("%s is already there, and is left as it is. For these networks it needs to say:", b.w.Path(file))
-			say("%s", indent(doc))
+			ui.Warn("%s is already there, and is left as it is. For these networks it needs to say:", b.w.Path(file))
+			ui.Say("%s", indent(doc))
 
 			return nil
 		}
@@ -612,7 +613,7 @@ func (n *networks) keep(b *bootstrapper) error {
 				return err
 			}
 
-			item(b.w.Path(render.ClusterFile), "endpoint "+n.endpoint())
+			ui.Item(b.w.Path(render.ClusterFile), "endpoint "+n.endpoint())
 		}
 	}
 
@@ -682,14 +683,14 @@ func (n *networks) setValues(b *bootstrapper) error {
 			return strings.Contains(string(data), "\n    "+key[1]+":")
 		}) {
 			if !n.running {
-				warnf("%s needs these values for the networks. Add them where you keep its other values:", x.of.Title)
-				say("%s", indent(x.Values))
+				ui.Warn("%s needs these values for the networks. Add them where you keep its other values:", x.of.Title)
+				ui.Say("%s", indent(x.Values))
 			}
 
 			continue
 		}
 
-		item(file, x.of.Title+"'s values for the networks")
+		ui.Item(file, x.of.Title+"'s values for the networks")
 
 		if err := os.WriteFile(filepath.Join(b.w.Root, file), []byte(strings.Replace(string(data), at, at+indent(x.Values)+"\n", 1)), 0o644); err != nil {
 			return err

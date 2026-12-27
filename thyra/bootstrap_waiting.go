@@ -29,6 +29,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -200,9 +201,9 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 		}
 
 		if slices.Contains(known, m.Name) {
-			b.p.forgetTyped()
+			b.p.ForgetTyped()
 
-			wiped, err := b.p.yesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), b.o.restoreEtcd != "")
+			wiped, err := b.p.YesNo(fmt.Sprintf("%s doesn't answer at %s. Was it wiped? (We then install it again, like a new machine)", m.Name, m.Address), b.o.restoreEtcd != "")
 			if err != nil {
 				return nil, err
 			}
@@ -216,7 +217,7 @@ func (b *bootstrapper) comeBack(ctx context.Context, names []string, all bool) (
 			return nil, err
 		}
 
-		infof("%s is in %s, but isn't installed. We set it up like a new machine, with the settings it has there", m.Name, b.machinePath(m.Name))
+		ui.Info("%s is in %s, but isn't installed. We set it up like a new machine, with the settings it has there", m.Name, b.machinePath(m.Name))
 
 		if !named {
 			names = append(names, m.Name)
@@ -373,12 +374,12 @@ func (b *bootstrapper) resume() error {
 		names[i] = w.name()
 	}
 
-	ok, err := b.p.yesNo(fmt.Sprintf("Continue with %s from the last run? (Booted, but not installed yet)", strings.Join(names, ", ")), true)
+	ok, err := b.p.YesNo(fmt.Sprintf("Continue with %s from the last run? (Booted, but not installed yet)", strings.Join(names, ", ")), true)
 	if err != nil || ok {
 		return err
 	}
 
-	hintf("Turn them off and on, and Thyra finds them again")
+	ui.Hint("Turn them off and on, and Thyra finds them again")
 
 	for _, w := range open {
 		if err := b.turnAway(w); err != nil {
@@ -578,7 +579,7 @@ func (b *bootstrapper) answers(ctx context.Context, w *waitingMachine) (hw *mach
 		return err == nil, err
 	})
 	if err != nil {
-		err = fmt.Errorf("%w. Run %s again to continue with %s, and turn it off and on if that doesn't help", err, code(b.again()), w.name())
+		err = fmt.Errorf("%w. Run %s again to continue with %s, and turn it off and on if that doesn't help", err, ui.Code(b.again()), w.name())
 	}
 
 	return hw, err
@@ -630,8 +631,8 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 
 			if st.Phase == runtimeres.UnattendedInstallPhaseFailed && st.Error != failure {
 				failure = st.Error
-				warnf("%s couldn't install: %s", m.Name, failure)
-				hintf("Talos tries again by itself if it hasn't touched the disk yet. If not, turn the machine off and on")
+				ui.Warn("%s couldn't install: %s", m.Name, failure)
+				ui.Hint("Talos tries again by itself if it hasn't touched the disk yet. If not, turn the machine off and on")
 			}
 
 			return st.Phase == runtimeres.UnattendedInstallPhaseInstalled, errors.New(st.Phase.String() + prefixed(": ", st.Error))
@@ -702,7 +703,7 @@ func (b *bootstrapper) handOver(ctx context.Context) {
 			if w.notGiven = b.apply(ctx, w.keys, w.doc.Spec.Address, config); w.notGiven == nil {
 				w.given = true
 
-				okf("%s has its config and is installing", w.name())
+				ui.OK("%s has its config and is installing", w.name())
 			}
 		})
 	}

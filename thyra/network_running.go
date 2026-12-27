@@ -14,6 +14,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // addNetworks asks about the networks of a cluster that runs already, with --advanced, and
@@ -26,13 +27,13 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 	}
 
 	if len(b.waiting)+len(b.back) > 0 {
-		infof("We can set up the networks once every machine is installed. Run %s again then", code(b.cmd+" --advanced"))
+		ui.Info("We can set up the networks once every machine is installed. Run %s again then", ui.Code(b.cmd+" --advanced"))
 
 		return false, nil
 	}
 
 	if !fileExists(b.w.ClusterDir(networksFile)) { // else thyra init has asked
-		if want, err = b.p.yesNo("Set up VLANs, bridges for VMs, or a storage network?", true); err != nil || !want {
+		if want, err = b.p.YesNo("Set up VLANs, bridges for VMs, or a storage network?", true); err != nil || !want {
 			return false, err
 		}
 	}
@@ -53,7 +54,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 		}
 	}
 
-	section("Config")
+	ui.Section("Config")
 
 	if err := os.WriteFile(b.w.ClusterDir(networksFile), nets.common(), 0o644); err != nil {
 		return false, err
@@ -122,7 +123,7 @@ func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 
 	for _, w := range machines {
 		if fileExists(b.w.ClusterDir(linksFile)) { // else it asks, under a title of its own
-			section("%s's network ports", w.name())
+			ui.Section("%s's network ports", w.name())
 		}
 
 		if err := b.nameLinks(ctx, w); err != nil {
@@ -153,7 +154,7 @@ func (b *bootstrapper) writePatches(w *waitingMachine) error {
 		return nil
 	}
 
-	item(b.machinePath(w.name()), strings.Join(patchNames(added), ", "))
+	ui.Item(b.machinePath(w.name()), strings.Join(patchNames(added), ", "))
 
 	return editMachine(machineFile(b.w.ClusterDir(), w.name()), func(_, list *yaml.Node) {
 		list.Content = nil
@@ -165,34 +166,34 @@ func (b *bootstrapper) writePatches(w *waitingMachine) error {
 
 // next says what is left to do for the networks of a cluster that runs already.
 func (n *networks) next(b *bootstrapper) {
-	section("Next")
+	ui.Section("Next")
 
 	steps := 0
 	step := func(format string, a ...any) {
 		steps++
-		say("     %d. %s", steps, fmt.Sprintf(format, a...))
+		ui.Say("     %d. %s", steps, fmt.Sprintf(format, a...))
 	}
 
 	changes := n.changes(b.w)
 
 	for _, x := range changes {
 		if x.Values != "" {
-			step("Give %s these values, either in its HelmRelease or with\n          %s", x.of.Title, code(x.Upgrade))
-			say("\n%s\n", indent(indent(x.Values)))
-			say("        Then restart it with %s", code(x.Restart))
+			step("Give %s these values, either in its HelmRelease or with\n          %s", x.of.Title, ui.Code(x.Upgrade))
+			ui.Say("\n%s\n", indent(indent(x.Values)))
+			ui.Say("        Then restart it with %s", ui.Code(x.Restart))
 		}
 	}
 
-	step("Run %s. The machines don't reboot. Each one tries its new networks first,\n        and goes back if Thyra can't reach it there", code("thyra sync"))
+	step("Run %s. The machines don't reboot. Each one tries its new networks first,\n        and goes back if Thyra can't reach it there", ui.Code("thyra sync"))
 
 	for _, x := range changes {
 		if x.Values == "" {
-			step("Restart %s with %s.\n        Until then, %s", capitalise(x.of.Name), code(x.Restart), x.Until)
+			step("Restart %s with %s.\n        Until then, %s", ui.Capitalise(x.of.Name), ui.Code(x.Restart), x.Until)
 		}
 	}
 
 	if n.vip.IsValid() {
 		step("Set %s in %s/%s, commit it, and run %s again.\n        By then, one of the control planes has the address",
-			code("endpoint: "+n.endpoint()), b.w.Path(), render.ClusterFile, code("thyra sync"))
+			ui.Code("endpoint: "+n.endpoint()), b.w.Path(), render.ClusterFile, ui.Code("thyra sync"))
 	}
 }

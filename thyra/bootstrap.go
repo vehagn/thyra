@@ -31,6 +31,7 @@ import (
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -92,15 +93,15 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 		files += " and .thyra/" + workspace.ContextFile
 	}
 
-	section("Settings")
-	hintf("Detected existing %s with config:", files)
+	ui.Section("Settings")
+	ui.Hint("Detected existing %s with config:", files)
 
 	rows := [][2]string{
 		{"cluster", inv.Cluster.Name},
 		{"endpoint", cmp.Or(spec.Endpoint, "the first control plane, once it has booted")},
 		{"OS", runs},
 		{"installer", installer},
-		{"Secure Boot", yesOrNo(t.SecureBoot)},
+		{"Secure Boot", ui.YesOrNo(t.SecureBoot)},
 		{"addresses", addresses},
 		{"machines", machines},
 		{"Thyra", cmp.Or(spec.Enrolment.URL, cmp.Or(w.Context.Spec.Thyra.URL, "not set"))},
@@ -130,7 +131,7 @@ func cmdBootstrap(fs *flag.FlagSet) run {
 }
 
 func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
-	p := newPrompter(o.yes)
+	p := ui.NewPrompter(o.yes)
 
 	if err := canBootstrap(o); err != nil {
 		return err
@@ -145,19 +146,19 @@ func runBootstrap(ctx context.Context, o *bootstrapOptions) error {
 		return err
 	}
 
-	if len(written) > 0 && p.interactive() {
-		box("Before the bootstrap",
+	if len(written) > 0 && p.Interactive() {
+		ui.Box("Before the bootstrap",
 			"You can edit "+w.Path()+"/ before we start. If your machines need an",
 			"extension to be able to boot, e.g. firmware for a network card, add",
 			"it to cluster.yaml now. We suggest the other extensions, and ask for",
 			"the install disk, once we've seen the hardware of each machine.",
 		)
 
-		p.forgetTyped()
+		p.ForgetTyped()
 
-		if ok, err := p.confirm("Start the bootstrap?"); err != nil || !ok {
+		if ok, err := p.Confirm("Start the bootstrap?"); err != nil || !ok {
 			if err == nil {
-				say("\nRun %s when you're ready.", code("thyra bootstrap"))
+				ui.Say("\nRun %s when you're ready.", ui.Code("thyra bootstrap"))
 			}
 
 			return err
@@ -238,7 +239,7 @@ func (b *bootstrapper) etcdStarter() (*rollout.Bootstrapper, error) {
 	}
 
 	return &rollout.Bootstrapper{
-		Machines: machines, Snapshot: b.o.restoreEtcd, Wait: 10 * time.Minute, Log: slog.New(logHandler()),
+		Machines: machines, Snapshot: b.o.restoreEtcd, Wait: 10 * time.Minute, Log: slog.New(ui.LogHandler()),
 	}, nil
 }
 
@@ -261,7 +262,7 @@ const bootstrapCommand = "thyra bootstrap"
 // replace, which are made of the same steps.
 type bootstrapper struct {
 	o *bootstrapOptions
-	p *prompter
+	p *ui.Prompter
 	w *workspace.Workspace
 	g gitRepo
 	// cmd is the command that runs, for its commits, and args its arguments: with those it
@@ -321,7 +322,7 @@ type bootstrapper struct {
 }
 
 // newBootstrapper is a run of cmd in a workspace.
-func newBootstrapper(w *workspace.Workspace, p *prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
+func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
 	return &bootstrapper{
 		o: o, p: p, w: w, g: gitRepo{dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		opts: &checkout{w: w}, store: NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
@@ -417,7 +418,7 @@ func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 		return err
 	}
 
-	section("Thyra")
+	ui.Section("Thyra")
 
 	if err := b.startThyra(); err != nil {
 		return err
@@ -436,8 +437,8 @@ func (b *bootstrapper) enlist(ctx context.Context, names []string) error {
 		return err
 	}
 
-	section("Install")
-	hintf("%s machine gets its config, installs Talos, and reboots", plural(len(b.waiting), "The", "Each"))
+	ui.Section("Install")
+	ui.Hint("%s machine gets its config, installs Talos, and reboots", ui.Plural(len(b.waiting), "The", "Each"))
 
 	return nil
 }
@@ -455,8 +456,8 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 		return nil
 	}
 
-	section("Registry cache")
-	hintf("The machines pull their images through zot, or straight from the registries if zot is down")
+	ui.Section("Registry cache")
+	ui.Hint("The machines pull their images through zot, or straight from the registries if zot is down")
 
 	host, _, err := zot.SplitAddress(spec.Address)
 	if err != nil {
@@ -473,13 +474,13 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 	}
 
 	if status, err := zotGet(ctx, b.w, spec.Address, "/v2/", zot.MachineUser, pw, nil); err != nil || status != http.StatusOK {
-		warnf("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
-		hintf("To run it there, make a folder with all it needs with %s", code("thyra zot bundle <folder>"))
+		ui.Warn("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
+		ui.Hint("To run it there, make a folder with all it needs with %s", ui.Code("thyra zot bundle <folder>"))
 
 		return nil
 	}
 
-	okf("zot answers at %s", spec.Address)
+	ui.OK("zot answers at %s", spec.Address)
 
 	return nil
 }
@@ -501,8 +502,8 @@ func (b *bootstrapper) reload() error {
 func (b *bootstrapper) installer(ctx context.Context) error {
 	spec := &b.inv.Spec
 	if spec.Talos.Installer == "" {
-		section("Image Factory")
-		hintf("We tell it which extensions the machines need, so that it can build their installers")
+		ui.Section("Image Factory")
+		ui.Hint("We tell it which extensions the machines need, so that it can build their installers")
 
 		targets, err := installerTargets(b.inv)
 		if err != nil {
@@ -511,8 +512,8 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 
 		for _, t := range targets {
 			if err := registerTarget(ctx, env("TALOS_FACTORY_URL", defaultFactory), b.inv, t); err != nil {
-				warnf("%s", capitalise(err.Error()))
-				hintf("Make sure to run %s before the machines install", code("thyra talos schematic --register"))
+				ui.Warn("%s", ui.Capitalise(err.Error()))
+				ui.Hint("Make sure to run %s before the machines install", ui.Code("thyra talos schematic --register"))
 			}
 		}
 
@@ -524,7 +525,7 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 
 // etcd starts etcd, waits for Kubernetes, and writes your own access.
 func (b *bootstrapper) etcd(ctx context.Context) error {
-	section("etcd and Kubernetes")
+	ui.Section("etcd and Kubernetes")
 
 	starter, err := b.etcdStarter()
 	if err != nil {
@@ -535,17 +536,17 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 
 	switch {
 	case errors.Is(err, rollout.ErrAlreadyBootstrapped) && b.o.restoreEtcd == "":
-		okf("%s", capitalise(err.Error()))
+		ui.OK("%s", ui.Capitalise(err.Error()))
 	case err != nil:
 		return err
 	case b.o.restoreEtcd != "":
-		okf("etcd is running on %s, and Kubernetes is back to how it was when the snapshot was created", name)
+		ui.OK("etcd is running on %s, and Kubernetes is back to how it was when the snapshot was created", name)
 	default:
-		okf("etcd is running on %s", name)
+		ui.OK("etcd is running on %s", name)
 	}
 
 	if len(b.withRole(render.RoleControlPlane)) > 1 && err == nil {
-		hintf("The other control planes join it by themselves")
+		ui.Hint("The other control planes join it by themselves")
 	}
 
 	// Workers answer once a control plane has signed their certificates, and they ask one
@@ -640,7 +641,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 	a.ready = run.ready
 
-	hintf("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", folder)
+	ui.Hint("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", folder)
 
 	return a.applyFolder(ctx, dir)
 }
@@ -690,27 +691,27 @@ func (b *bootstrapper) record(ctx context.Context, names []string) error {
 
 	if len(mine) > 0 {
 		list := strings.Join(mine, ", ")
-		s := begin("Syncing %s", list)
+		s := ui.Begin("Syncing %s", list)
 
 		err := b.syncOnly(ctx, mine)
 
 		switch {
 		case ctx.Err() != nil:
-			s.end()
+			s.End()
 
 			return ctx.Err()
 		case err != nil:
-			s.fail("Couldn't sync %s: %v", list, err)
-			hintf("Try again with %s", code("thyra sync "+strings.Join(mine, " ")))
+			s.Fail("Couldn't sync %s: %v", list, err)
+			ui.Hint("Try again with %s", ui.Code("thyra sync "+strings.Join(mine, " ")))
 		case !slices.ContainsFunc(mine, func(n string) bool { _, ok := b.inv.Machine(n); return ok }):
-			s.succeed("Thyra no longer keeps track of %s", list)
+			s.Succeed("Thyra no longer keeps track of %s", list)
 		default:
-			s.succeed("%s %s in sync", list, plural(len(mine), "is", "are"))
+			s.Succeed("%s %s in sync", list, ui.Plural(len(mine), "is", "are"))
 		}
 	}
 
 	if len(others) > 0 {
-		infof("Git also has changes for %s. Take a look at them with %s, and apply them with %s", strings.Join(others, ", "), code("thyra plan"), code("thyra sync"))
+		ui.Info("Git also has changes for %s. Take a look at them with %s, and apply them with %s", strings.Join(others, ", "), ui.Code("thyra plan"), ui.Code("thyra sync"))
 	}
 
 	return nil
@@ -762,10 +763,10 @@ func (b *bootstrapper) syncOnly(ctx context.Context, machines []string) error {
 }
 
 func (b *bootstrapper) done() {
-	section("Done")
-	okf("Cluster %s is up", ui.style(styleBold, b.inv.Cluster.Name))
+	ui.Section("Done")
+	ui.OK("Cluster %s is up", ui.Style(ui.Bold, b.inv.Cluster.Name))
 
-	box("Next",
+	ui.Box("Next",
 		"You can use talosctl and kubectl for the next 12 hours by running",
 		"  `export TALOSCONFIG="+b.w.File(workspace.TalosConfig)+" KUBECONFIG="+b.w.File(workspace.KubeConfig)+"`",
 		"After that, you can create new files with `thyra talosconfig` and `thyra kubeconfig`.",
@@ -780,7 +781,7 @@ func (b *bootstrapper) done() {
 	)
 
 	if !b.inv.Spec.Network.Static() {
-		box("Addresses",
+		ui.Box("Addresses",
 			"The machines got their addresses from DHCP, and need to keep them. Make",
 			"sure to reserve each one in your DHCP server, or make it static with",
 			"`thyra node address <name>`.",
@@ -811,6 +812,6 @@ func (b *bootstrapper) done() {
 			"`thyra sync`.",
 		)
 
-		box("Registry cache (zot)", lines...)
+		ui.Box("Registry cache (zot)", lines...)
 	}
 }

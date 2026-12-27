@@ -19,6 +19,7 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -81,7 +82,7 @@ func onCluster(ctx context.Context, o *bootstrapOptions, cmd string, args []stri
 		return err
 	}
 
-	b := newBootstrapper(w, newPrompter(o.yes), o, cmd, args...)
+	b := newBootstrapper(w, ui.NewPrompter(o.yes), o, cmd, args...)
 	defer func() { b.stopThyra() }()
 
 	unlock, err := b.opts.lock()
@@ -130,7 +131,7 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 
 		switch {
 		case listed && b.waits(n) == nil && slices.Contains(known, n):
-			okf("%s is already in the cluster. To install it again, run %s", n, code("thyra node replace "+n))
+			ui.OK("%s is already in the cluster. To install it again, run %s", n, ui.Code("thyra node replace "+n))
 		case b.waits(n) == nil && fileExists(b.w.File(workspace.WaitingDir, n, previousFile)):
 			return fmt.Errorf("%s is being replaced. Run thyra node replace %s to continue, or thyra node remove %s to take it out for good", n, n, n)
 		default:
@@ -177,7 +178,7 @@ func (b *bootstrapper) allCommitted(names []string) error {
 	}
 
 	return fmt.Errorf("%s %s uncommitted changes, which a new machine would get, but not the others. Commit or undo them, and try again",
-		listed(files, "files"), plural(len(files), "has", "have"))
+		ui.List(files, "files"), ui.Plural(len(files), "has", "have"))
 }
 
 // saySettings lists what new machines get like every other one, or by their class.
@@ -234,12 +235,12 @@ func (b *bootstrapper) saySettings(names []string) error {
 		watchdog = "yes"
 	}
 
-	section("Settings")
+	ui.Section("Settings")
 	if len(b.o.classes) > 0 {
-		hintf("New machines of this type get these settings:")
+		ui.Hint("New machines of this type get these settings:")
 		row("type", strings.Join(b.o.classes, ", "))
 	} else {
-		hintf("Every machine gets these settings, unless you pick others for it:")
+		ui.Hint("Every machine gets these settings, unless you pick others for it:")
 	}
 
 	row("disk", "the one that matches "+disk)
@@ -249,18 +250,18 @@ func (b *bootstrapper) saySettings(names []string) error {
 	row("extensions", cmp.Or(strings.Join(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
 	row("watchdog", watchdog)
 
-	if !b.p.interactive() {
+	if !b.p.Interactive() {
 		return nil
 	}
 
 	if len(b.o.classes) == 0 {
-		hintf("Once we've seen the hardware of a new machine, you can give it another disk, partitions, and")
-		hintf("port names. To change what every machine gets, edit %s/ and commit it first", b.w.Path())
+		ui.Hint("Once we've seen the hardware of a new machine, you can give it another disk, partitions, and")
+		ui.Hint("port names. To change what every machine gets, edit %s/ and commit it first", b.w.Path())
 	} else {
-		hintf("To change them, edit %s/ and commit it first. We still ask before the disk is wiped", b.w.Path())
+		ui.Hint("To change them, edit %s/ and commit it first. We still ask before the disk is wiped", b.w.Path())
 	}
 
-	hintf("Once every machine is installed, you can set up VLANs and bridges with %s", code("thyra bootstrap --advanced"))
+	ui.Hint("Once every machine is installed, you can set up VLANs and bridges with %s", ui.Code("thyra bootstrap --advanced"))
 
 	return nil
 }
@@ -296,7 +297,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 		return err
 	}
 
-	section("Joining the cluster")
+	ui.Section("Joining the cluster")
 
 	runner, done, err := b.opts.syncTargets(ctx, bundle, b.inv)
 	if err != nil {
@@ -322,10 +323,10 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 		return err
 	}
 
-	section("Done")
+	ui.Section("Done")
 
 	for _, m := range added {
-		okf("%s is in the cluster (%s at %s)", ui.style(styleBold, m.Name), roleWords(m.Role), m.Address)
+		ui.OK("%s is in the cluster (%s at %s)", ui.Style(ui.Bold, m.Name), roleWords(m.Role), m.Address)
 	}
 
 	return nil
@@ -384,7 +385,7 @@ func (b *bootstrapper) askKubernetes(ctx context.Context, names []string) error 
 	defer done()
 
 	if b.kubernetes, err = b.runningKubernetes(ctx, runner, names); err != nil {
-		warnf("%s. We go by cluster.yaml, which says %s", capitalise(err.Error()), b.inv.Cluster.EffectiveKubernetesVersion())
+		ui.Warn("%s. We go by cluster.yaml, which says %s", ui.Capitalise(err.Error()), b.inv.Cluster.EffectiveKubernetesVersion())
 	}
 
 	return nil
@@ -414,7 +415,7 @@ func (b *bootstrapper) runningKubernetes(ctx context.Context, runner *rollout.Ru
 	}
 
 	if want := b.inv.Cluster.EffectiveKubernetesVersion(); oldest != want {
-		infof("The cluster runs Kubernetes %s, though cluster.yaml says %s. New machines get %s as well", oldest, want, oldest)
+		ui.Info("The cluster runs Kubernetes %s, though cluster.yaml says %s. New machines get %s as well", oldest, want, oldest)
 	}
 
 	return oldest, nil

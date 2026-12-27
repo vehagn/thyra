@@ -9,6 +9,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -130,7 +131,7 @@ func TestAskInstallDisk(t *testing.T) {
 	} {
 		o := bootstrapOptions{advanced: true, installDisk: scaffold.DefaultInstallDisk,
 			set: map[string]bool{"control-plane-workloads": true}}
-		p := &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}
+		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true}
 
 		a := &asker{p: p, w: &workspace.Workspace{Root: t.TempDir()}, o: &o, c: &modules.Cluster{}}
 

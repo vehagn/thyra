@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // settleNetwork asks for what a machine's network depends on: a static address, if the cluster
@@ -24,7 +25,7 @@ import (
 // machines before it.
 func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, settled []*waitingMachine) error {
 	for again := false; ; again = true {
-		answers := b.p.answers
+		answers := b.p.Answers
 
 		if err := b.staticAddress(w, settled, again); err != nil {
 			return err
@@ -48,11 +49,11 @@ func (b *bootstrapper) settleNetwork(ctx context.Context, w *waitingMachine, set
 		}
 
 		err := b.tryNetworks(ctx, w, nets)
-		if err == nil || b.p.answers == answers || ctx.Err() != nil {
+		if err == nil || b.p.Answers == answers || ctx.Err() != nil {
 			return err
 		}
 
-		warnf("%v", err)
+		ui.Warn("%v", err)
 
 		if _, err := b.answers(ctx, w); err != nil {
 			return err
@@ -110,11 +111,11 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, settled []*waitingMachin
 	case old == nil && !b.inv.Spec.Network.Static():
 		return nil
 	case l.link == "":
-		warnf("Couldn't read %s's network. You can give it a static address later with %s", w.name(), code("thyra node address "+w.name()))
+		ui.Warn("Couldn't read %s's network. You can give it a static address later with %s", w.name(), ui.Code("thyra node address "+w.name()))
 
 		return nil
 	case l.mac == "":
-		warnf("%s's network port has no MAC address to go by, so write its address into its file by hand (see machines/README.md)", w.name())
+		ui.Warn("%s's network port has no MAC address to go by, so write its address into its file by hand (see machines/README.md)", w.name())
 
 		return nil
 	}
@@ -124,9 +125,9 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, settled []*waitingMachin
 	}
 
 	if old != nil && !again {
-		p = newPrompter(true)
-	} else if prev == nil && !again && p.interactive() {
-		hintf("Pick an address that your DHCP server doesn't hand out, or reserve it there")
+		p = ui.NewPrompter(true)
+	} else if prev == nil && !again && p.Interactive() {
+		ui.Hint("Pick an address that your DHCP server doesn't hand out, or reserve it there")
 	}
 
 	// The link's own name (common/links.yaml), else one the patches name by MAC.
@@ -148,7 +149,7 @@ func (b *bootstrapper) staticAddress(w *waitingMachine, settled []*waitingMachin
 	}
 
 	if old != nil && !again {
-		okf("%s takes over %s on %s", w.name(), s.address, l.link)
+		ui.OK("%s takes over %s on %s", w.name(), s.address, l.link)
 	}
 
 	w.hw.static, w.hw.address = &s, s.address.Addr().String()
@@ -175,15 +176,15 @@ func (b *bootstrapper) tryNetwork(ctx context.Context, w *waitingMachine) error 
 	}
 
 	what := w.name() + " answers at " + doc.Spec.Address + " on its own network"
-	s := begin("%s %s %s", ui.style(styleDim, "Waiting:"), what, ui.style(styleDim, "(if not, it goes back after a minute)"))
+	s := ui.Begin("%s %s %s", ui.Style(ui.Dim, "Waiting:"), what, ui.Style(ui.Dim, "(if not, it goes back after a minute)"))
 
 	if err := b.try(ctx, w.keys, w.doc.Spec.Address, render.Machine{Name: w.name(), UUID: doc.Spec.UUID, Address: doc.Spec.Address}, config); err != nil {
-		s.end()
+		s.End()
 
 		return err
 	}
 
-	s.succeed("%s", what)
+	s.Succeed("%s", what)
 
 	w.doc.Spec.Address = doc.Spec.Address
 	w.tried, w.hw.links = append([]yaml.Node{}, slices.Concat(w.tried, w.hw.links)...), nil

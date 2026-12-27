@@ -13,6 +13,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // onTerminal makes standard input a terminal, and returns what types on its keyboard.
@@ -63,15 +64,15 @@ const ctrlD = "\x04"
 // answer to it: not a whole line, nor a y that Enter would turn into a yes.
 func TestForgetTyped(t *testing.T) {
 	typeKeys := onTerminal(t)
-	p := newPrompter(false)
-	p.out = io.Discard
+	p := ui.NewPrompter(false)
+	p.Out = io.Discard
 
 	for _, early := range []string{"y\n", "y", "y\ny"} {
 		typeKeys(early)
-		p.forgetTyped()
+		p.ForgetTyped()
 		typeKeys("\n")
 
-		if answer, err := p.letter("Wipe it?", "y/N/p"); err != nil || answer != "n" {
+		if answer, err := p.Letter("Wipe it?", "y/N/p"); err != nil || answer != "n" {
 			t.Errorf("%q before the question answers it with %q (%v)", early, answer, err)
 		}
 	}
@@ -91,11 +92,11 @@ func TestSyncNeedsAnAnswer(t *testing.T) {
 	captureUI(t)
 
 	typeKeys := onTerminal(t)
-	q := &syncQuestion{p: newPrompter(false), opts: &checkout{w: newTestWorkspace(t, t.TempDir(), "main")}, wait: begin("Asking")}
+	q := &syncQuestion{p: ui.NewPrompter(false), opts: &checkout{w: newTestWorkspace(t, t.TempDir(), "main")}, wait: ui.Begin("Asking")}
 
 	look := &clusterLook{res: &plan.Result{Inventory: &render.Inventory{Cluster: render.Cluster{Name: "home"}}}}
 	asked := 0
-	q.p.out = writerFunc(func(s string) {
+	q.p.Out = writerFunc(func(s string) {
 		if strings.Contains(s, "Apply these changes?") {
 			asked++
 
@@ -105,7 +106,7 @@ func TestSyncNeedsAnAnswer(t *testing.T) {
 
 	typeKeys("\n")
 
-	if err := q.approve(context.Background(), look, &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionApply}}}); !errors.Is(err, errNoAnswer) || asked != 1 {
+	if err := q.approve(context.Background(), look, &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionApply}}}); !errors.Is(err, ui.ErrNoAnswer) || asked != 1 {
 		t.Errorf("asked %d times: %v", asked, err)
 	}
 }

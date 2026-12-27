@@ -10,13 +10,14 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // bootstrapperWith is a bootstrapper for a cluster with these machines (name → role), whose
 // questions get answers.
 func bootstrapperWith(machines map[string]string, answers string) *bootstrapper {
 	b := &bootstrapper{o: &bootstrapOptions{}, inv: &render.Inventory{},
-		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}}
+		p: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true}}
 
 	for _, n := range slices.Sorted(maps.Keys(machines)) {
 		b.inv.Machines = append(b.inv.Machines, render.Machine{Name: n, Role: machines[n]})
@@ -59,7 +60,7 @@ func TestNodeNames(t *testing.T) {
 	}
 
 	b := bootstrapperWith(map[string]string{"hilbert": cp}, "")
-	b.p = &prompter{yes: true}
+	b.p = &ui.Prompter{Yes: true}
 
 	if got, err := b.nodeNames(); err != nil || len(got) != 0 {
 		t.Errorf("--yes with a machine in git: %v, %v", got, err)
@@ -119,7 +120,7 @@ func TestSettleRoles(t *testing.T) {
 
 			var asked strings.Builder
 
-			b.p.out = &asked
+			b.p.Out = &asked
 
 			if err := b.settleRoles(strings.Split(c.add, ",")); err != nil {
 				t.Fatal(err)
@@ -142,7 +143,7 @@ func TestSettleRoles(t *testing.T) {
 	// Nobody to ask: the defaults, said.
 	out := captureUI(t)
 	b := bootstrapperWith(nil, "")
-	b.p = &prompter{yes: true}
+	b.p = &ui.Prompter{Yes: true}
 
 	if err := b.settleRoles([]string{"a", "b"}); err != nil || b.roles["a"] != cp || b.roles["b"] != worker {
 		t.Errorf("--yes: %v, %v\n%s", b.roles, err, out)

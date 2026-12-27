@@ -320,7 +320,7 @@ func TestNodeRemove(t *testing.T) {
 	// Without a question, for a cluster that isn't well and one machine that is off.
 	byItself := func(name string) error {
 		return l.node("remove", nil, func(ctx context.Context, b *bootstrapper) error {
-			b.p.yes, b.o.yes = true, true
+			b.p.Yes, b.o.yes = true, true
 
 			return b.remove(ctx, name)
 		})
@@ -527,7 +527,7 @@ func TestNodeReplace(t *testing.T) {
 	before := node2.token
 
 	err := l.node("replace", nil, func(ctx context.Context, b *bootstrapper) error {
-		b.p.yes, b.o.yes, b.o.reboot = true, true, true
+		b.p.Yes, b.o.yes, b.o.reboot = true, true, true
 
 		return b.replace(ctx, "node-2")
 	})

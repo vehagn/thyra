@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/source"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -132,7 +133,7 @@ func writeDoc(w *workspace.Workspace, name string, data []byte, about string) er
 		return err
 	}
 
-	item(w.Path(name), about)
+	ui.Item(w.Path(name), about)
 
 	return nil
 }
@@ -142,6 +143,6 @@ func writeDoc(w *workspace.Workspace, name string, data []byte, about string) er
 func warnTracked(file, what string) {
 	abs, err := filepath.Abs(file)
 	if err == nil && (gitRepo{dir: filepath.Dir(abs)}).tracks(abs) {
-		warnf("%s contains %s, and git doesn't ignore it, so make sure to keep it out of your commits", file, what)
+		ui.Warn("%s contains %s, and git doesn't ignore it, so make sure to keep it out of your commits", file, what)
 	}
 }

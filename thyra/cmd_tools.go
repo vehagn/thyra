@@ -29,6 +29,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -49,8 +50,8 @@ func cmdTalosKeys(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
-		warnf("Make sure to back these up. A machine with these keys in its firmware won't boot anything else, and you need them to unlock disks that are sealed with its TPM")
+		ui.Item(*out+"/", "uki-signing-key.pem, uki-signing-cert.pem, pcr-signing-key.pem")
+		ui.Warn("Make sure to back these up. A machine with these keys in its firmware won't boot anything else, and you need them to unlock disks that are sealed with its TPM")
 
 		return nil
 	}
@@ -192,8 +193,8 @@ func cmdNodeISO(fs *flag.FlagSet) runIn {
 
 		token, err := w.NodeToken(pos[0])
 		if err == nil {
-			hintf("If you write the Machine for %s yourself, it needs the token below. thyra bootstrap and thyra node add do this for you", pos[0])
-			hintf("tokenSha256: %s", workspace.SHA256(token))
+			ui.Hint("If you write the Machine for %s yourself, it needs the token below. thyra bootstrap and thyra node add do this for you", pos[0])
+			ui.Hint("tokenSha256: %s", workspace.SHA256(token))
 		}
 
 		return err
@@ -253,7 +254,7 @@ func newToken(w *workspace.Workspace, inv *render.Inventory, name string) error 
 			return err
 		}
 
-		okf("Put the new token's hash in %s. Commit it, since older ISOs work until then", relPath(w, f))
+		ui.OK("Put the new token's hash in %s. Commit it, since older ISOs work until then", relPath(w, f))
 	}
 
 	return nil
@@ -375,8 +376,8 @@ func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 	have, err := os.ReadFile(path + ".inputs")
 	if errors.Is(err, os.ErrNotExist) {
 		// Built before thyra noted its inputs: kept, as it may well be on a boot medium.
-		hintf("%s was built by an older version of Thyra, so we can't tell if it's", filepath.Base(path))
-		hintf("up to date. If you've changed Thyra's URL, the CA, the token, or the keys, delete it and try again")
+		ui.Hint("%s was built by an older version of Thyra, so we can't tell if it's", filepath.Base(path))
+		ui.Hint("up to date. If you've changed Thyra's URL, the CA, the token, or the keys, delete it and try again")
 
 		return true, nil
 	}
@@ -388,7 +389,7 @@ func isoCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 // disk if there's no answer (bootmedium). Like what it reports, that isn't one of its inputs.
 func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string, b *imager.Build) error {
 	if err := bootmedium.Ready(b.Arch); err != nil {
-		warnf("If the machine starts from this ISO once it's installed, it stops there, since %v", err)
+		ui.Warn("If the machine starts from this ISO once it's installed, it stops there, since %v", err)
 
 		return nil
 	}
@@ -510,16 +511,16 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	os.RemoveAll(b.Out)
-	item(out, "gets its config from "+enrolURL)
-	hintf("It contains %s token, so make sure to keep it to yourself", whose)
+	ui.Item(out, "gets its config from "+enrolURL)
+	ui.Hint("It contains %s token, so make sure to keep it to yourself", whose)
 
 	if wait, _ := waitForThyra(w, spec, dir, name); wait != nil && *wait <= 0 {
-		hintf("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
+		ui.Hint("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
 	}
 
 	if spec.Talos.SecureBoot {
 		sid, _ := spec.Talos.SchematicID()
-		hintf("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
+		ui.Hint("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
 			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.Talos.Version}))
 	}
 
@@ -607,15 +608,15 @@ func cmdCA(fs *flag.FlagSet) run {
 		}
 
 		if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && *keyType != "" && have != kt {
-			warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
+			ui.Warn("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
 		}
 
 		if err := keys.PrivateCA(w.File(workspace.CADir), kt, names...); err != nil {
 			return err
 		}
 
-		item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (valid for 397 days, run thyra ca again to renew it)")
-		warnf("Make sure to back up ca.key, since the boot media only trust certificates signed by it")
+		ui.Item(w.File(workspace.CADir)+"/", "ca.crt, and server.crt for "+strings.Join(names, ", ")+" (valid for 397 days, run thyra ca again to renew it)")
+		ui.Warn("Make sure to back up ca.key, since the boot media only trust certificates signed by it")
 
 		return nil
 	}
@@ -741,7 +742,7 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 
 	var logFile string
 
-	if ui.live {
+	if ui.Stderr.Live {
 		logFile = b.Out + ".log"
 		if err := os.MkdirAll(filepath.Dir(logFile), 0o700); err != nil {
 			return "", err
@@ -758,17 +759,17 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 		b.Output = os.Stderr
 	}
 
-	s := begin("Building %s %s", what, ui.style(styleDim, "(the first time it also pulls "+b.Image()+")"))
+	s := ui.Begin("Building %s %s", what, ui.Style(ui.Dim, "(the first time it also pulls "+b.Image()+")"))
 
 	file, err := b.Run(ctx)
 	if err != nil {
-		s.fail("Couldn't build %s", what)
+		s.Fail("Couldn't build %s", what)
 
 		if logFile != "" {
 			if data, rerr := os.ReadFile(logFile); rerr == nil {
 				lines := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 				for _, l := range lines[max(0, len(lines)-15):] {
-					hintf("%s", l)
+					ui.Hint("%s", l)
 				}
 			}
 
@@ -778,7 +779,7 @@ func runImager(ctx context.Context, b *imager.Build, what string) (string, error
 		return "", err
 	}
 
-	s.succeed("Built %s", what)
+	s.Succeed("Built %s", what)
 
 	if logFile != "" {
 		os.Remove(logFile)

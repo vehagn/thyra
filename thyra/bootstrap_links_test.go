@@ -75,7 +75,7 @@ func TestNameLinksByCable(t *testing.T) {
 				}
 			}()
 
-			b.p.in = bufio.NewReader(keyboard)
+			b.p.In = bufio.NewReader(keyboard)
 			b.store = NewStore(1) // no machine asks for a config
 
 			w := b.waitingH5(t, "hilbert", render.RoleControlPlane)

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -22,7 +23,7 @@ func whichMachine(usage string) error {
 	err := missing("the name of a machine", usage)
 
 	if names := machineNames(); len(names) > 0 {
-		return fmt.Errorf("%w. The cluster has %s", err, listed(names, "machines"))
+		return fmt.Errorf("%w. The cluster has %s", err, ui.List(names, "machines"))
 	}
 
 	return err
@@ -55,5 +56,5 @@ func unknownMachine(name, where string, names []string) error {
 		return fmt.Errorf("there's no machine %s in %s, and no other machines either", name, where)
 	}
 
-	return fmt.Errorf("there's no machine %s in %s, only %s", name, where, listed(names, "others"))
+	return fmt.Errorf("there's no machine %s in %s, only %s", name, where, ui.List(names, "others"))
 }

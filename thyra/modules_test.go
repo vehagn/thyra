@@ -22,6 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -43,7 +44,7 @@ func everyModule(t *testing.T, distribution string) (root string, written []stri
 
 	for _, m := range o.modules {
 		if m.Setup != nil {
-			if err := m.Setup(moduleUI{&prompter{yes: true}, o}, c); err != nil {
+			if err := m.Setup(moduleUI{&ui.Prompter{Yes: true}, o}, c); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -310,7 +311,7 @@ func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOpt
 
 	var out strings.Builder
 
-	p := &prompter{yes: o.yes, in: bufio.NewReader(strings.NewReader(answers)), out: &out, tty: true}
+	p := &ui.Prompter{Yes: o.yes, In: bufio.NewReader(strings.NewReader(answers)), Out: &out, TTY: true}
 	w := &workspace.Workspace{Root: o.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
 		Repository: v1alpha1.RepositorySpec{URL: remote, Branch: "main"},
 	})}
@@ -320,7 +321,7 @@ func settle(t *testing.T, remote, answers string, args ...string) (*bootstrapOpt
 		t.Fatalf("%v\n%s", err, out.String())
 	}
 
-	if left, _ := io.ReadAll(p.in); len(left) > 0 {
+	if left, _ := io.ReadAll(p.In); len(left) > 0 {
 		t.Errorf("not asked for %q:\n%s", left, out.String())
 	}
 
@@ -485,7 +486,7 @@ func TestPodEncryption(t *testing.T) {
 	}
 
 	w := &workspace.Workspace{Root: bad.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
-	if _, err := askSettings(&prompter{yes: true}, w, bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
+	if _, err := askSettings(&ui.Prompter{Yes: true}, w, bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
 		t.Errorf("with Flannel: %v", err)
 	}
 }
@@ -539,7 +540,7 @@ func TestPushIsAskedOnce(t *testing.T) {
 			continue
 		}
 
-		b.p.in = bufio.NewReader(strings.NewReader("y\n"))
+		b.p.In = bufio.NewReader(strings.NewReader("y\n"))
 
 		if ok, err := (moduleRun{b: b}).ready("20-flux.yaml"); !ok || err != nil || !b.g.pushed("main") {
 			t.Errorf("before Flux starts: %t, %v", ok, err)

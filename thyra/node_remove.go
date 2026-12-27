@@ -19,6 +19,7 @@ import (
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -84,7 +85,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 			return err
 		}
 	case !listed && fileExists(waiting):
-		okf("%s hadn't joined the cluster yet, and we no longer wait for it", name)
+		ui.OK("%s hadn't joined the cluster yet, and we no longer wait for it", name)
 
 		return errors.Join(os.RemoveAll(waiting), b.forgetToken(name))
 	default:
@@ -94,7 +95,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 		}
 
 		if b.hasSharedToken(doc) {
-			hintf("%s booted from the ISO that the machines share. To give that a new token as well, run %s", name, code("thyra node iso "+sharedToken+" --new-token"))
+			ui.Hint("%s booted from the ISO that the machines share. To give that a new token as well, run %s", name, ui.Code("thyra node iso "+sharedToken+" --new-token"))
 		}
 	}
 
@@ -103,8 +104,8 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 		return err
 	}
 
-	okf("%s is out of the cluster", ui.style(styleBold, name))
-	hintf("Its boot medium doesn't work any more. To add it back, run %s, which builds a new ISO", code("thyra node add "+name))
+	ui.OK("%s is out of the cluster", ui.Style(ui.Bold, name))
+	ui.Hint("Its boot medium doesn't work any more. To add it back, run %s, which builds a new ISO", ui.Code("thyra node add "+name))
 
 	return nil
 }
@@ -112,7 +113,7 @@ func (b *bootstrapper) remove(ctx context.Context, name string) error {
 // takeOut takes a machine out of the cluster once you say so, and returns the Machine it
 // had. That is kept for another one, or for the machine itself, to take its place.
 func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (*v1alpha1.Machine, error) {
-	section("Take %s out of the cluster", name)
+	ui.Section("Take %s out of the cluster", name)
 
 	l, done, err := b.leaver(ctx, name)
 	if err != nil {
@@ -126,7 +127,7 @@ func (b *bootstrapper) takeOut(ctx context.Context, name string, replace bool) (
 		}
 	}
 
-	if replace && b.o.reboot && l.silent != nil && b.p.interactive() {
+	if replace && b.o.reboot && l.silent != nil && b.p.Interactive() {
 		if err := b.canLeave(ctx, l); err != nil {
 			return nil, err
 		}
@@ -240,40 +241,40 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 
 	if l.silent != nil {
 		doubt = "it doesn't answer"
-		if !l.replaced || !b.p.interactive() { // else whoComes has said so
-			warnf("%s doesn't answer%s: %s", name, prefixed(" at ", l.m.Address), silence(l.silent))
+		if !l.replaced || !b.p.Interactive() { // else whoComes has said so
+			ui.Warn("%s doesn't answer%s: %s", name, prefixed(" at ", l.m.Address), silence(l.silent))
 		}
 
-		infof("It can't be drained or wiped like this. If it still works, turn it on, and run this again")
-		infof("If it has a new address, change spec.address in %s first, and commit it", b.machinePath(name))
-		infof("Once it's out, don't start it from its old system disk. To wipe that, boot its ISO, and pick Reset system disk")
+		ui.Info("It can't be drained or wiped like this. If it still works, turn it on, and run this again")
+		ui.Info("If it has a new address, change spec.address in %s first, and commit it", b.machinePath(name))
+		ui.Info("Once it's out, don't start it from its old system disk. To wipe that, boot its ISO, and pick Reset system disk")
 	} else {
-		okf("%s answers, and runs Talos %s", name, l.version)
+		ui.OK("%s answers, and runs Talos %s", name, l.version)
 
 		if results := l.runner.Gates.Check(ctx, l.policy.Gates); !gates.AllOK(results) {
 			doubt = "the cluster isn't healthy"
-			warnf("The cluster isn't healthy, since these gates fail: %s", gates.Failing(results))
+			ui.Warn("The cluster isn't healthy, since these gates fail: %s", gates.Failing(results))
 		}
 
-		infof("We'll drain it and wipe its system disk%s, before it %s", inWords(l.disk, l.diskWords), map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
-		infof("Data on its other disks is kept")
+		ui.Info("We'll drain it and wipe its system disk%s, before it %s", inWords(l.disk, l.diskWords), map[bool]string{true: "reboots", false: "turns itself off"}[b.o.reboot])
+		ui.Info("Data on its other disks is kept")
 		warnBare(ctx, l.runner, name)
 	}
 
 	if n := len(l.rest.ControlPlaneAddresses()); isControlPlane(l.m) {
-		infof("It leaves etcd, which continues with %d %s%s", n, plural(n, "member", "members"), map[bool]string{true: " (and stops if either of them does)"}[n == 2])
+		ui.Info("It leaves etcd, which continues with %d %s%s", n, ui.Plural(n, "member", "members"), map[bool]string{true: " (and stops if either of them does)"}[n == 2])
 	}
 
-	infof("Its Kubernetes node and its file in git will be removed")
+	ui.Info("Its Kubernetes node and its file in git will be removed")
 
 	switch {
 	case !l.replaced || b.o.sharedISO:
 	case l.medium != nil:
-		infof("It gets a new token, so we first write a new ISO to its boot medium, %s (%s)", l.medium.id, l.medium.describe())
+		ui.Info("It gets a new token, so we first write a new ISO to its boot medium, %s (%s)", l.medium.id, l.medium.describe())
 	case b.o.reboot:
-		infof("It gets a new token, so its boot medium needs a new ISO. We build that first, and wait until you've written it")
+		ui.Info("It gets a new token, so its boot medium needs a new ISO. We build that first, and wait until you've written it")
 	default:
-		infof("The one that takes its place gets a new token, so it has to boot from a new ISO")
+		ui.Info("The one that takes its place gets a new token, so it has to boot from a new ISO")
 	}
 
 	switch {
@@ -281,7 +282,7 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		return nil
 	case b.o.yes:
 		return fmt.Errorf("%s is left as it is, since %s. Run it without --yes to take it out anyway", name, doubt)
-	case !b.p.interactive():
+	case !b.p.Interactive():
 		return fmt.Errorf("we need your OK to take %s out of the cluster. Run it on a terminal, or pass --yes", name)
 	}
 
@@ -295,9 +296,9 @@ func (b *bootstrapper) confirmLeave(ctx context.Context, l *leaver) error {
 		question = "Take " + name + " out of the cluster anyway?"
 	}
 
-	b.p.forgetTyped()
+	b.p.ForgetTyped()
 
-	ok, err := b.p.yesNo(question, false)
+	ok, err := b.p.YesNo(question, false)
 	if err == nil && !ok {
 		err = fmt.Errorf("stopped. %s is left as it is", name)
 	}
@@ -369,24 +370,24 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	drained := false
 
 	if limit := time.Duration(l.policy.DrainTimeout); *l.policy.Drain {
-		s := begin("Draining %s. Its pods move to other machines %s", name, ui.style(styleDim, "(up to "+shortly(limit)+")"))
+		s := ui.Begin("Draining %s. Its pods move to other machines %s", name, ui.Style(ui.Dim, "(up to "+ui.Duration(limit)+")"))
 
 		var err error
 		drained, err = l.runner.Drain(ctx, name, limit)
 
 		switch {
 		case ctx.Err() != nil:
-			s.end()
+			s.End()
 
 			return ctx.Err()
 		case err == nil:
-			s.succeed("%s is drained", name)
+			s.Succeed("%s is drained", name)
 		default:
-			s.fail("%s", capitalise(err.Error()))
+			s.Fail("%s", ui.Capitalise(err.Error()))
 
-			b.p.forgetTyped()
+			b.p.ForgetTyped()
 
-			ok, askErr := b.p.yesNo("Wipe "+name+" anyway? (The pods still running there stop at once)", false)
+			ok, askErr := b.p.YesNo("Wipe "+name+" anyway? (The pods still running there stop at once)", false)
 			if askErr != nil || !ok {
 				return errors.Join(askErr, fmt.Errorf("%s isn't drained, so it stays in the cluster", name))
 			}
@@ -401,7 +402,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 	if err := r.Reset(ctx, rollout.ResetOptions{WipeMode: "all", Graceful: true, Reboot: b.o.reboot}); err != nil {
 		if drained { // it stays, so its pods may too
 			if still := l.runner.Uncordon(ctx, name); still != nil {
-				hintf("%s is still drained, so it doesn't get any new pods until you run %s", name, code("kubectl uncordon "+name))
+				ui.Hint("%s is still drained, so it doesn't get any new pods until you run %s", name, ui.Code("kubectl uncordon "+name))
 			}
 		}
 

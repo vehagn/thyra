@@ -17,6 +17,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -104,24 +105,24 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 // its boot medium once it is wiped. One that doesn't answer has to be booted by you, and is wiped from
 // there.
 func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
-	if l.silent != nil && b.p.interactive() {
-		warnf("%s doesn't answer%s: %s", l.m.Name, prefixed(" at ", l.m.Address), silence(l.silent))
+	if l.silent != nil && b.p.Interactive() {
+		ui.Warn("%s doesn't answer%s: %s", l.m.Name, prefixed(" at ", l.m.Address), silence(l.silent))
 	}
 
-	if !b.o.reboot && b.p.interactive() {
-		options := []choice{
-			{"itself", "we install it again. It reboots into its boot medium once it's wiped"},
-			{"another", "this one turns itself off once it's wiped"},
+	if !b.o.reboot && b.p.Interactive() {
+		options := []ui.Choice{
+			{Name: "itself", About: "we install it again. It reboots into its boot medium once it's wiped"},
+			{Name: "another", About: "this one turns itself off once it's wiped"},
 		}
 
 		if l.silent != nil {
-			options = []choice{
-				{"itself", "you start it from its boot medium, and we install it again from there"},
-				{"another", "this one is broken, or gone"},
+			options = []ui.Choice{
+				{Name: "itself", About: "you start it from its boot medium, and we install it again from there"},
+				{Name: "another", About: "this one is broken, or gone"},
 			}
 		}
 
-		pick, err := b.p.choose("Which machine takes its place?", options, "itself")
+		pick, err := b.p.Choose("Which machine takes its place?", options, "itself")
 		if err != nil {
 			return err
 		}
@@ -136,8 +137,8 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 	if b.o.sharedISO {
 		current, err := isoCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), sharedToken, isoPath(b.w, sharedToken, b.inv.Spec.Talos.Version))
 		if err == nil && !current {
-			warnf("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
-			hintf("To write a new one first, while %s still runs, use %s", l.m.Name, code("thyra node flash "+sharedToken))
+			ui.Warn("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
+			ui.Hint("To write a new one first, while %s still runs, use %s", l.m.Name, ui.Code("thyra node flash "+sharedToken))
 		}
 
 		return err
@@ -181,7 +182,7 @@ func (b *bootstrapper) renew(ctx context.Context, l *leaver) error {
 		return nil
 	}
 
-	section("Boot medium")
+	ui.Section("Boot medium")
 
 	iso, err := b.iso(ctx, name)
 	if err != nil {
@@ -198,19 +199,19 @@ func (b *bootstrapper) renew(ctx context.Context, l *leaver) error {
 			return err
 		}
 
-		if !b.p.interactive() {
+		if !b.p.Interactive() {
 			return fmt.Errorf("couldn't write the new ISO to %s's boot medium, so it stays in the cluster: %w", name, err)
 		}
 
-		warnf("We couldn't write to its boot medium: %v", err)
+		ui.Warn("We couldn't write to its boot medium: %v", err)
 	}
 
-	box("Your turn", "In another terminal, write the new ISO to "+name+"'s boot medium by running", "  `thyra node flash "+name+"`",
+	ui.Box("Your turn", "In another terminal, write the new ISO to "+name+"'s boot medium by running", "  `thyra node flash "+name+"`",
 		"and put it back in the machine. If it can't come out, you can also write to it",
 		"from the inside by adding --in-place --disk <disk>.")
-	b.p.forgetTyped()
+	b.p.ForgetTyped()
 
-	ok, err := b.p.yesNo("Does "+name+" have the new ISO in it?", false)
+	ok, err := b.p.YesNo("Does "+name+" have the new ISO in it?", false)
 	if err == nil && !ok {
 		err = fmt.Errorf("stopped, and %s is still in the cluster. Run %s again once it has the new ISO", name, b.again())
 	}
@@ -380,32 +381,32 @@ func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 
 	left := inherit(m, previous)
 
-	section("What %s keeps", m.Metadata.Name)
-	okf("Role: %s", roleWords(previous.Spec.Role))
+	ui.Section("What %s keeps", m.Metadata.Name)
+	ui.OK("Role: %s", roleWords(previous.Spec.Role))
 
 	for _, kept := range []struct {
 		what string
 		list []string
 	}{{"Classes", m.Spec.Classes}, {"Extensions", m.Spec.Extensions}} {
 		if len(kept.list) > 0 {
-			okf("%s: %s", kept.what, strings.Join(kept.list, ", "))
+			ui.OK("%s: %s", kept.what, strings.Join(kept.list, ", "))
 		}
 	}
 
 	if a := staticOf(previous); a != nil {
-		okf("Address: %s", a.address)
+		ui.OK("Address: %s", a.address)
 	}
 
 	if d := m.Spec.WaitForThyra; d != nil {
-		okf("Waits for Thyra: %s", waitWords(*d))
+		ui.OK("Waits for Thyra: %s", waitWords(*d))
 	}
 
 	if len(m.Spec.Patches) > 0 {
-		okf("Patches: %s", strings.Join(patchNames(m.Spec.Patches), ", "))
+		ui.OK("Patches: %s", strings.Join(patchNames(m.Spec.Patches), ", "))
 	}
 
 	if len(left) > 0 {
-		warnf("These go by the old hardware, so only the same machine keeps them: %s", strings.Join(patchNames(left), ", "))
-		hintf("If another one needs them, you can find them with %s", code("git log -p -- "+b.machinePath(m.Metadata.Name)))
+		ui.Warn("These go by the old hardware, so only the same machine keeps them: %s", strings.Join(patchNames(left), ", "))
+		ui.Hint("If another one needs them, you can find them with %s", ui.Code("git log -p -- "+b.machinePath(m.Metadata.Name)))
 	}
 }

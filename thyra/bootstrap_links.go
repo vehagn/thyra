@@ -15,6 +15,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // ports are the machine's network ports, first the one that it reached Thyra by.
@@ -52,7 +53,7 @@ func describeLink(l hardware.Link, reached bool) string {
 
 	s := l.Name + "  " + strings.Join(slices.DeleteFunc(facts, func(f string) bool { return f == "" }), ", ")
 	if reached {
-		s += ui.style(styleDim, "  (reached Thyra)")
+		s += ui.Style(ui.Dim, "  (reached Thyra)")
 	}
 
 	return s
@@ -92,7 +93,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return err
 	}
 
-	ask := (len(known) == 0 || hw.differs) && len(hw.report.Links) > 0 && b.p.interactive()
+	ask := (len(known) == 0 || hw.differs) && len(hw.report.Links) > 0 && b.p.Interactive()
 	if !ask { // else it lists them there
 		showPorts(hw)
 	}
@@ -103,7 +104,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 			i := slices.IndexFunc(hw.report.Links, func(l hardware.Link) bool { return l.BusPath == bus })
 			if i < 0 {
-				warnf("%s has no network port at bus %s, so nothing is called %s there", name, bus, alias)
+				ui.Warn("%s has no network port at bus %s, so nothing is called %s there", name, bus, alias)
 
 				continue
 			}
@@ -113,7 +114,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 
 		for _, l := range hw.ports() {
 			if alias := hw.aliases[l.Name]; alias != "" {
-				okf("%s is called %s", l.Name, alias)
+				ui.OK("%s is called %s", l.Name, alias)
 			}
 		}
 
@@ -144,7 +145,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		}
 
 		hw.patches = append(hw.patches, node)
-		warnf("%s has no bus path, so %s goes by its MAC address, on %s only", l.Name, alias, name)
+		ui.Warn("%s has no bus path, so %s goes by its MAC address, on %s only", l.Name, alias, name)
 	}
 
 	if hw.differs {
@@ -170,7 +171,7 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		buf.WriteString(busAliasDoc(hw.aliases[l.Name], l.BusPath))
 	}
 
-	return writeDoc(b.w, linksFile, []byte(buf.String()), fmt.Sprintf("%d %s", len(common), plural(len(common), "port name", "port names")))
+	return writeDoc(b.w, linksFile, []byte(buf.String()), fmt.Sprintf("%d %s", len(common), ui.Plural(len(common), "port name", "port names")))
 }
 
 // askLinkNames asks what to call each link. The ports on a machine don't say which link they
@@ -184,7 +185,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 
 		if l.Name == hw.lease.link && hw.lease.alias != "" && known[hw.lease.alias] == "" { // its own Machine names it
 			hw.aliases[l.Name] = hw.lease.alias
-			okf("%s is called %s", l.Name, hw.lease.alias)
+			ui.OK("%s is called %s", l.Name, hw.lease.alias)
 
 			return nil
 		}
@@ -200,7 +201,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 			}
 		}
 
-		name, err := b.p.askValid("What should "+l.Name+" be called? (e.g. lan or ceph)", def, func(v string) error {
+		name, err := b.p.AskValid("What should "+l.Name+" be called? (e.g. lan or ceph)", def, func(v string) error {
 			if v == l.Name {
 				return nil
 			}
@@ -214,7 +215,7 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 		return err
 	}
 
-	section("%s's network ports", w.name())
+	ui.Section("%s's network ports", w.name())
 
 	// As they are by now: a link takes a few seconds to come up.
 	if now, err := b.lookAgain(ctx, w); err == nil {
@@ -222,18 +223,18 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 	}
 
 	for _, l := range hw.ports() {
-		say("     %s", describeLink(l, hw.reached(l)))
+		ui.Say("     %s", describeLink(l, hw.reached(l)))
 	}
 
-	hintf("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
-	hintf("same hardware get the same names. Press Enter to use the name in brackets")
+	ui.Hint("Give each port a name, so that your configs can say lan instead of %s. Machines with the", cmp.Or(hw.lease.link, "enp1s0"))
+	ui.Hint("same hardware get the same names. Press Enter to use the name in brackets")
 
 	if len(known) > 0 {
-		hintf("The other machines have %s", strings.Join(sortedKeys(known), ", "))
+		ui.Hint("The other machines have %s", strings.Join(sortedKeys(known), ", "))
 	}
 
 	if len(hw.report.Links) > 1 {
-		hintf("To find out which port is which, pull a cable out or plug one in, and wait a few seconds. Leave the one that reached Thyra alone")
+		ui.Hint("To find out which port is which, pull a cable out or plug one in, and wait a few seconds. Leave the one that reached Thyra alone")
 	}
 
 	for len(hw.report.Links)-len(asked) > 1 {
@@ -268,19 +269,19 @@ func (b *bootstrapper) askLinkNames(ctx context.Context, w *waitingMachine, know
 // plugged in there, and returns that link. It looks all the time, and Enter shows what it sees.
 // It is nil once you'd rather go through the list.
 func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked map[string]bool) (*hardware.Link, error) {
-	question := promptLine("Pull a cable out, or plug one in (n: name them from the list)", "Enter: scan again")
+	question := ui.Question("Pull a cable out, or plug one in (n: name them from the list)", "Enter: scan again")
 	links, silent, scan := w.hw.report.Links, 0, false // scan: you pressed Enter
 
 	// interrupt ends the question's line, unless your Enter did.
 	interrupt := func() {
 		if !scan {
-			fmt.Fprintln(b.p.out)
+			fmt.Fprintln(b.p.Out)
 		}
 
 		scan = false
 	}
 
-	fmt.Fprint(b.p.out, question)
+	fmt.Fprint(b.p.Out, question)
 
 	for {
 		now, err := b.lookAgain(ctx, w)
@@ -293,8 +294,8 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 
 			if silent == 2 || scan && silent > 2 { // a single look may fail for another reason
 				interrupt()
-				warnf("%s doesn't answer. If you pulled out the cable it reaches Thyra through, plug it back in", w.name())
-				fmt.Fprint(b.p.out, question)
+				ui.Warn("%s doesn't answer. If you pulled out the cable it reaches Thyra through, plug it back in", w.name())
+				fmt.Fprint(b.p.Out, question)
 			}
 
 			if silent > 1 { // it asks for a config again if it was switched off
@@ -306,13 +307,13 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 			interrupt()
 
 			if i := slices.IndexFunc(links, func(l hardware.Link) bool { return l.Name == w.hw.lease.link }); i >= 0 && !asked[links[i].Name] {
-				okf("%s answers again. It reaches Thyra through %s", w.name(), links[i].Name)
+				ui.OK("%s answers again. It reaches Thyra through %s", w.name(), links[i].Name)
 
 				return &links[i], nil
 			}
 
-			okf("%s answers again", w.name())
-			fmt.Fprint(b.p.out, question)
+			ui.OK("%s answers again", w.name())
+			fmt.Fprint(b.p.Out, question)
 		default:
 			silent = 0
 
@@ -332,24 +333,24 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 				}
 
 				interrupt()
-				okf(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable. You can plug it back in"}[l.LinkState], l.Name)
+				ui.OK(map[bool]string{true: "%s has a cable now", false: "%s has lost its cable. You can plug it back in"}[l.LinkState], l.Name)
 
 				return l, nil
 			}
 
 			if scan {
 				interrupt()
-				hintf("The ports as they are now")
+				ui.Hint("The ports as they are now")
 
 				for _, l := range w.hw.ports() {
-					say("     %s", describeLink(l, w.hw.reached(l)))
+					ui.Say("     %s", describeLink(l, w.hw.reached(l)))
 				}
 
-				fmt.Fprint(b.p.out, question)
+				fmt.Fprint(b.p.Out, question)
 			}
 		}
 
-		line, answered, err := b.p.lineWithin(time.After(500 * time.Millisecond))
+		line, answered, err := b.p.LineWithin(time.After(500 * time.Millisecond))
 
 		switch {
 		case errors.Is(err, io.EOF):
@@ -366,8 +367,8 @@ func (b *bootstrapper) nextCable(ctx context.Context, w *waitingMachine, asked m
 		case "n", "name":
 			return nil, nil
 		default:
-			warnf("Press Enter to scan again, or type n to name them from the list")
-			fmt.Fprint(b.p.out, question)
+			ui.Warn("Press Enter to scan again, or type n to name them from the list")
+			fmt.Fprint(b.p.Out, question)
 		}
 	}
 }

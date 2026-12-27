@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -56,7 +57,7 @@ func cmdInit(fs *flag.FlagSet) run {
 }
 
 func runInit(o *bootstrapOptions) error {
-	p := newPrompter(o.yes)
+	p := ui.NewPrompter(o.yes)
 
 	w, written, err := initWorkspace(p, o)
 	if err != nil {
@@ -68,7 +69,7 @@ func runInit(o *bootstrapOptions) error {
 	}
 
 	if len(written) > 0 {
-		box("Next",
+		ui.Box("Next",
 			"Take a look at "+w.Path()+"/. If your machines need an extension to be able",
 			"to boot, e.g. firmware for a network card, add it to cluster.yaml now.",
 			"",
@@ -76,7 +77,7 @@ func runInit(o *bootstrapOptions) error {
 			"go through each machine once it has booted.",
 		)
 	} else {
-		box("Next", "Run `thyra bootstrap`")
+		ui.Box("Next", "Run `thyra bootstrap`")
 	}
 
 	return nil
@@ -84,7 +85,7 @@ func runInit(o *bootstrapOptions) error {
 
 // initWorkspace makes or completes the checkout, the .thyra folder, the scaffold and the
 // secrets. It returns the files of the scaffold it wrote.
-func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []string, error) {
+func initWorkspace(p *ui.Prompter, o *bootstrapOptions) (*workspace.Workspace, []string, error) {
 	root, err := filepath.Abs(o.folder)
 	if err != nil {
 		return nil, nil, err
@@ -92,11 +93,11 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	g := gitRepo{dir: root}
 
-	if ui.styled {
-		ui.print(strings.TrimSuffix(banner(true), "\n"))
+	if ui.Stderr.Styled {
+		ui.Print(strings.TrimSuffix(banner(true), "\n"))
 	}
 
-	section("Repository %s", root)
+	ui.Section("Repository %s", root)
 
 	if err := ensureCheckout(g, o); err != nil {
 		return nil, nil, err
@@ -143,7 +144,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 		}
 	} else {
 		if known {
-			infof("Using the existing .thyra/context.yaml (edit it to change its settings)")
+			ui.Info("Using the existing .thyra/context.yaml (edit it to change its settings)")
 		}
 
 		c, err := askSettings(p, w, o, known)
@@ -151,8 +152,8 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 			return nil, nil, err
 		}
 
-		if p.interactive() {
-			section("Files")
+		if p.Interactive() {
+			ui.Section("Files")
 		}
 
 		if !known {
@@ -168,7 +169,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 	for _, x := range afterBoot {
 		if o.explicit["advanced"] && settled(w, x.file) {
-			infof("We don't ask about %s, since %s/%s is already there. Edit that instead", x.about, w.Path(), x.file)
+			ui.Info("We don't ask about %s, since %s/%s is already there. Edit that instead", x.about, w.Path(), x.file)
 		}
 	}
 
@@ -190,7 +191,7 @@ func initWorkspace(p *prompter, o *bootstrapOptions) (*workspace.Workspace, []st
 
 // keysElsewhere stops before it makes new keys for machines that have others: in a clone, git has
 // the machines, and .thyra/ with their keys is still on the computer that they were set up from.
-func keysElsewhere(p *prompter, g gitRepo, o *bootstrapOptions) error {
+func keysElsewhere(p *ui.Prompter, g gitRepo, o *bootstrapOptions) error {
 	folder := o.path
 
 	if w, err := workspace.Open(g.dir); err == nil {
@@ -217,15 +218,15 @@ func keysElsewhere(p *prompter, g gitRepo, o *bootstrapOptions) error {
 	keys := path.Join(workspace.DirName, workspace.SecretsBundle)
 	copyIt := fmt.Sprintf("copy the whole %s/ folder from the computer that you set the cluster up on, or restore it from a backup with thyra restore, and run this again", workspace.DirName)
 
-	if !p.interactive() {
-		return fmt.Errorf("the repository has %s, but the keys aren't here (%s), since git ignores them. To use them, %s", listed(names, "machines"), keys, copyIt)
+	if !p.Interactive() {
+		return fmt.Errorf("the repository has %s, but the keys aren't here (%s), since git ignores them. To use them, %s", ui.List(names, "machines"), keys, copyIt)
 	}
 
-	warnf("The repository has %s, but the keys aren't here (%s), since git ignores them", listed(names, "machines"), keys)
-	hintf("To use them, %s", copyIt)
-	hintf("If you create new keys, we can't reach those machines any more, and you have to wipe each one from its boot medium")
+	ui.Warn("The repository has %s, but the keys aren't here (%s), since git ignores them", ui.List(names, "machines"), keys)
+	ui.Hint("To use them, %s", copyIt)
+	ui.Hint("If you create new keys, we can't reach those machines any more, and you have to wipe each one from its boot medium")
 
-	ok, err := p.yesNo("Create new keys?", false)
+	ok, err := p.YesNo("Create new keys?", false)
 	if err == nil && !ok {
 		err = errNoOK
 	}
@@ -244,7 +245,7 @@ func ignoredFlags(o *bootstrapOptions, how string, flags ...string) {
 	}
 
 	if len(given) > 0 {
-		warnf("Ignored %s, since %s", strings.Join(given, ", "), how)
+		ui.Warn("Ignored %s, since %s", strings.Join(given, ", "), how)
 	}
 }
 
@@ -261,14 +262,14 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 		}
 
 		if o.clone != "" {
-			okf("git clone %s", o.clone)
+			ui.OK("git clone %s", o.clone)
 
 			if err := (gitRepo{dir: filepath.Dir(g.dir)}).interactive("clone", "-q", o.clone, g.dir); err != nil {
 				return err
 			}
 		} else {
 			branch := cmp.Or(o.branch, workspace.DefaultBranch)
-			okf("git init (branch %s)", branch)
+			ui.OK("git init (branch %s)", branch)
 
 			if _, err := g.run("init", "-q", "-b", branch); err != nil {
 				return err
@@ -287,13 +288,13 @@ func ensureCheckout(g gitRepo, o *bootstrapOptions) error {
 	switch {
 	case o.branch == "" || o.branch == g.branch():
 	case o.newBranch && !g.branchExists(o.branch):
-		okf("git switch -c %s", o.branch)
+		ui.OK("git switch -c %s", o.branch)
 
 		if _, err := g.run("switch", "-q", "-c", o.branch); err != nil {
 			return err
 		}
 	case g.branchExists(o.branch):
-		okf("git switch %s", o.branch)
+		ui.OK("git switch %s", o.branch)
 
 		if _, err := g.run("switch", "-q", o.branch); err != nil {
 			return err
@@ -311,17 +312,17 @@ var clusterName = regexp.MustCompile(`[^a-z0-9-]+`)
 // private CA's certificate, the Secure Boot keys, the repository token.
 // kt is the key type a new private CA gets; empty is the default.
 // pqc makes a new bundle's Talos API CA post-quantum.
-func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType, pqc bool) error {
+func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType, pqc bool) error {
 	said := false
 	made := func(file, what string) {
 		if !said {
 			said = true
 
-			section("Secrets in .thyra/")
-			hintf("Make sure to back these up with thyra backup, since git ignores them")
+			ui.Section("Secrets in .thyra/")
+			ui.Hint("Make sure to back these up with thyra backup, since git ignores them")
 		}
 
-		item(file, what)
+		ui.Item(file, what)
 	}
 
 	if !w.Has(workspace.SecretsBundle) {
@@ -341,7 +342,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 
 		made("cluster-secrets.yaml", what)
 	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
-		warnf("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
+		ui.Warn("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
 	} else if has && !keys.PQCSupported(spec.Talos.Version) {
 		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys=false",
 			spec.Talos.Version, w.Path())
@@ -357,7 +358,7 @@ func ensureSecrets(p *prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSp
 	}
 
 	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
-		warnf("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
+		ui.Warn("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
 	}
 
 	thyraURL := w.Context.Spec.Thyra.URL

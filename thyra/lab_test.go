@@ -43,6 +43,7 @@ import (
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -793,7 +794,7 @@ func (n *labNode) RemoveEtcdMember(_ context.Context, name, _ string) (bool, err
 // machines.
 func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	w := newTestWorkspace(l.t, l.dir, "main")
-	p := &prompter{in: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), out: io.Discard, tty: true}
+	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), Out: io.Discard, TTY: true}
 
 	b := newBootstrapper(w, p, &bootstrapOptions{timeout: time.Minute, controlPlanes: 1}, cmd)
 	b.opts.reach = func(*render.Inventory) *rollout.Runner {
@@ -890,7 +891,7 @@ func (l *lab) steps(b *bootstrapper, names []string) error {
 func (l *lab) wantAnswered(b *bootstrapper) {
 	l.t.Helper()
 
-	if left, err := io.ReadAll(b.p.in); err != nil || strings.TrimSpace(string(left)) != "" {
+	if left, err := io.ReadAll(b.p.In); err != nil || strings.TrimSpace(string(left)) != "" {
 		l.t.Errorf("answers left over: %q, %v", left, err)
 	}
 }

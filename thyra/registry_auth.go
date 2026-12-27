@@ -15,6 +15,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -162,7 +163,7 @@ func saveRegistryLogin(file, host, user, password string) error {
 type login struct{ who, about, scope string }
 
 // askRegistryLogin asks for a read-only login for host and keeps it.
-func askRegistryLogin(p *prompter, file, host string) error {
+func askRegistryLogin(p *ui.Prompter, file, host string) error {
 	return askLogin(p, file, host, pullLogin(host))
 }
 
@@ -174,17 +175,17 @@ func pushLogin(host string) login {
 	return login{who: "the cluster", about: "the cluster's login for pushing to " + host, scope: "write:packages"}
 }
 
-func askLogin(p *prompter, file, host string, l login) error {
+func askLogin(p *ui.Prompter, file, host string, l login) error {
 	if host == "ghcr.io" {
-		hintf("For ghcr.io, use your GitHub user name, and a classic token with only %s", l.scope)
+		ui.Hint("For ghcr.io, use your GitHub user name, and a classic token with only %s", l.scope)
 	}
 
-	user, err := p.ask("Which user name should "+l.who+" use for "+host+"?", "")
+	user, err := p.Ask("Which user name should "+l.who+" use for "+host+"?", "")
 	if err != nil {
 		return err
 	}
 
-	token, err := p.secret("Which password? (Or a token)")
+	token, err := p.Secret("Which password? (Or a token)")
 	if err != nil {
 		return err
 	}
@@ -192,7 +193,7 @@ func askLogin(p *prompter, file, host string, l login) error {
 	defer func() { token = "" }()
 
 	if user == "" || token == "" {
-		infof("No login saved for %s", host)
+		ui.Info("No login saved for %s", host)
 
 		return nil
 	}
@@ -201,7 +202,7 @@ func askLogin(p *prompter, file, host string, l login) error {
 		return err
 	}
 
-	item(file, l.about+". Git ignores it")
+	ui.Item(file, l.about+". Git ignores it")
 
 	return nil
 }
@@ -240,7 +241,7 @@ func cmdRegistryLogin(fs *flag.FlagSet) run {
 		}
 
 		if *username == "" || !*passwordStdin {
-			return askLogin(newPrompter(false), file, host, l)
+			return askLogin(ui.NewPrompter(false), file, host, l)
 		}
 
 		data, err := io.ReadAll(io.LimitReader(os.Stdin, 64<<10))
@@ -254,7 +255,7 @@ func cmdRegistryLogin(fs *flag.FlagSet) run {
 			return err
 		}
 
-		item(file, l.about+". It's saved with the secrets bundle, and isn't in git")
+		ui.Item(file, l.about+". It's saved with the secrets bundle, and isn't in git")
 
 		return nil
 	}

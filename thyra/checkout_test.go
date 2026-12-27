@@ -21,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -157,13 +158,9 @@ func workspaceIn(t *testing.T, dir string, bundle *secrets.Bundle) *workspace.Wo
 func captureUI(t *testing.T) *bytes.Buffer {
 	t.Helper()
 
-	saved := ui
-
-	t.Cleanup(func() { ui = saved })
-
 	var out bytes.Buffer
 
-	ui = &terminal{out: &out, fd: -1}
+	t.Cleanup(ui.Capture(&out))
 
 	return &out
 }

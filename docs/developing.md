@@ -14,6 +14,7 @@ You'll find most of the code in the `thyra/` folder
 ```
 thyra/                Thyra (Go)
   *.go                the commands, and the questions they ask
+  ui/                 what you see on the screen, and how Thyra asks
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
   modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
   scaffold/           what thyra init writes into a cluster's repository
@@ -61,13 +62,12 @@ tells you what they're about
 | `bootstrap*.go` | `thyra bootstrap`, with a file for each thing it settles, e.g. disks and roles |
 | `network*.go` | the questions about addresses, VLANs, and bridges |
 | `node_*.go` | `thyra node`, with a file for each of its commands |
-| `server.go`, `store.go`, `reports.go` | what new machines talk to while Thyra waits for them |
+| `server.go`, `boot_choice.go`, `store.go`, `reports.go` | what new machines talk to while Thyra waits for them |
 | `installers.go`, `image_signing.go`, `cluster_builds.go` | building and signing the Talos images |
 | `zot*.go`, `registry_auth.go` | the registry cache, and logins for registries |
 | `modules.go` | which modules there are, and the questions about them |
 | `backup.go`, `reset.go` | `thyra backup`, `thyra restore`, and `thyra reset` |
 | `checkout.go`, `cluster_look.go`, `git.go` | the cluster's repository, and what the machines are running |
-| `ui.go`, `prompt.go` | everything you see on the screen, and the questions |
 
 As an example, we can follow `thyra sync` from start to finish
 

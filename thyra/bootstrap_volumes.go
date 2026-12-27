@@ -25,6 +25,7 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -114,7 +115,7 @@ func (b *bootstrapper) settleDisks(w *waitingMachine, first, again bool) error {
 // some already, or because thyra init --advanced left the file for them. Once this run has asked,
 // it does so again when you pick another install disk.
 func (b *bootstrapper) wantsVolumes(w *waitingMachine) (bool, error) {
-	if b.partitioned || !b.p.interactive() {
+	if b.partitioned || !b.p.Interactive() {
 		return b.partitioned, nil
 	}
 
@@ -156,15 +157,15 @@ func (b *bootstrapper) askVolumes(w *waitingMachine) (*partitions, error) {
 		return nil, err
 	}
 
-	section("Partitions")
+	ui.Section("Partitions")
 
 	if split {
-		hintf("Talos keeps container images, logs, and etcd's data on %s. How much it gets is settled at the", x.disk.ID)
-		hintf("install, so to change it later you have to reinstall the machine")
+		ui.Hint("Talos keeps container images, logs, and etcd's data on %s. How much it gets is settled at the", x.disk.ID)
+		ui.Hint("install, so to change it later you have to reinstall the machine")
 	}
 
 	if !w.hw.differs {
-		hintf("Every machine gets the same partitions")
+		ui.Hint("Every machine gets the same partitions")
 	}
 
 	x.shares = []string{"all of " + x.disk.ID + " for Talos"}
@@ -208,7 +209,7 @@ func (b *bootstrapper) encryption(w *waitingMachine) (string, error) {
 }
 
 // askTalos asks how much of its disk Talos gets, of at most this.
-func (x *partitions) askTalos(p *prompter, most uint64) error {
+func (x *partitions) askTalos(p *ui.Prompter, most uint64) error {
 	size, n, err := askSize(p, "How much of "+x.disk.ID+" should Talos use? (e.g. 100GB)", "Enter: all of it", leastForTalos, most, x.disk.ID)
 	if err != nil || size == "" {
 		return err
@@ -223,8 +224,8 @@ func (x *partitions) askTalos(p *prompter, most uint64) error {
 }
 
 // options are the disks with room for a volume, first the one that Talos is on.
-func (x *partitions) options(disks []hardware.Disk) []choice {
-	var options []choice
+func (x *partitions) options(disks []hardware.Disk) []ui.Choice {
+	var options []ui.Choice
 
 	for _, d := range disks {
 		left := x.left[d.ID]
@@ -233,11 +234,11 @@ func (x *partitions) options(disks []hardware.Disk) []choice {
 		switch {
 		case left < leastForVolume:
 		case d.ID == x.disk.ID:
-			options = slices.Insert(options, 0, choice{d.ID, "the disk Talos is on, " + with})
+			options = slices.Insert(options, 0, ui.Choice{Name: d.ID, About: "the disk Talos is on, " + with})
 		case left < d.Size:
-			options = append(options, choice{d.ID, strings.TrimSpace(d.Model + " " + with)})
+			options = append(options, ui.Choice{Name: d.ID, About: strings.TrimSpace(d.Model + " " + with)})
 		default:
-			options = append(options, choice{d.ID, strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")})
+			options = append(options, ui.Choice{Name: d.ID, About: strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")})
 		}
 	}
 
@@ -246,10 +247,10 @@ func (x *partitions) options(disks []hardware.Disk) []choice {
 
 // askVolume asks for one more volume, on one of these disks. It reports whether to ask for
 // another.
-func (x *partitions) askVolume(b *bootstrapper, w *waitingMachine, options []choice) (bool, error) {
+func (x *partitions) askVolume(b *bootstrapper, w *waitingMachine, options []ui.Choice) (bool, error) {
 	const none, filesystem, raw = "Enter: no more", "filesystem", "raw"
 
-	name, err := b.p.askValid("Add a volume? (Type a name for it, e.g. data)", none, func(v string) error {
+	name, err := b.p.AskValid("Add a volume? (Type a name for it, e.g. data)", none, func(v string) error {
 		if v == none {
 			return nil
 		}
@@ -260,10 +261,10 @@ func (x *partitions) askVolume(b *bootstrapper, w *waitingMachine, options []cho
 		return false, err
 	}
 
-	id := options[0].name
+	id := options[0].Name
 	if len(options) == 1 {
-		hintf("It goes on %s, %s", id, options[0].about)
-	} else if id, err = b.p.choose("Which disk should "+name+" be on?", options, id); err != nil {
+		ui.Hint("It goes on %s, %s", id, options[0].About)
+	} else if id, err = b.p.Choose("Which disk should "+name+" be on?", options, id); err != nil {
 		return false, err
 	}
 
@@ -291,18 +292,18 @@ func (x *partitions) askVolume(b *bootstrapper, w *waitingMachine, options []cho
 		return false, err
 	}
 
-	what, err := b.p.choose("What should "+name+" be?", []choice{
-		{filesystem, "pods find it in " + filepath.Join(constants.UserVolumeMountPoint, name)},
-		{raw, "a partition without a filesystem, e.g. for Ceph"},
+	what, err := b.p.Choose("What should "+name+" be?", []ui.Choice{
+		{Name: filesystem, About: "pods find it in " + filepath.Join(constants.UserVolumeMountPoint, name)},
+		{Name: raw, About: "a partition without a filesystem, e.g. for Ceph"},
 	}, filesystem)
 	if err != nil {
 		return false, err
 	}
 
 	if what == raw && forCeph(name) != nil {
-		warnf("%s", forCeph(name))
+		ui.Warn("%s", forCeph(name))
 
-		if name, err = b.p.askValid("What should it be called instead?", "osd", func(v string) error {
+		if name, err = b.p.AskValid("What should it be called instead?", "osd", func(v string) error {
 			return cmp.Or(x.checkName(v), forCeph(v))
 		}); err != nil {
 			return false, err
@@ -379,8 +380,8 @@ func (x *partitions) checkName(v string) error {
 }
 
 // askSize asks for a size, of what a disk has left. Enter is all of that, and then size is empty.
-func askSize(p *prompter, question, enter string, least, left uint64, disk string) (size string, n uint64, err error) {
-	size, err = p.askValid(question, enter, func(v string) error {
+func askSize(p *ui.Prompter, question, enter string, least, left uint64, disk string) (size string, n uint64, err error) {
+	size, err = p.AskValid(question, enter, func(v string) error {
 		if v == enter {
 			return nil
 		}
@@ -433,7 +434,7 @@ func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error 
 	what := x.who()
 
 	if len(x.docs) == 0 {
-		okf("%s", capitalise(what))
+		ui.OK("%s", ui.Capitalise(what))
 
 		if err := os.Remove(w.ClusterDir(volumesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -451,7 +452,7 @@ func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error 
 func (x *partitions) sayLeft(disks []hardware.Disk) {
 	for _, d := range disks {
 		if d.ID != x.disk.ID && x.left[d.ID] == d.Size {
-			hintf("%s is left as it is", d.ID)
+			ui.Hint("%s is left as it is", d.ID)
 		}
 	}
 }
@@ -465,9 +466,9 @@ func (b *bootstrapper) bootSize() uint64 {
 
 // askWipe asks whether to wipe a disk that holds something, so that a volume can go on it.
 func (b *bootstrapper) askWipe(w *waitingMachine, d hardware.Disk, volume string) (bool, error) {
-	b.p.forgetTyped()
+	b.p.ForgetTyped()
 
-	ok, err := b.p.yesNo(fmt.Sprintf("%s holds %s. Wipe it as well, to make room for %s?", d.ID, strings.Join(d.Holds, ", "), volume), false)
+	ok, err := b.p.YesNo(fmt.Sprintf("%s holds %s. Wipe it as well, to make room for %s?", d.ID, strings.Join(d.Holds, ", "), volume), false)
 	if !ok {
 		w.hw.keep = append(w.hw.keep, d.ID)
 	}
@@ -497,9 +498,9 @@ func (b *bootstrapper) placeVolumes(w *waitingMachine, asked bool) error {
 
 		for _, v := range volumes {
 			if v.There {
-				okf("%s is already on %s, and keeps what's on it", v.Name, v.Disk.ID)
+				ui.OK("%s is already on %s, and keeps what's on it", v.Name, v.Disk.ID)
 			} else if !asked {
-				okf("There's room for %s on %s", v.Name, v.Disk.ID)
+				ui.OK("There's room for %s on %s", v.Name, v.Disk.ID)
 			}
 		}
 
@@ -553,9 +554,9 @@ func (b *bootstrapper) goWithout(w *waitingMachine, v hardware.Volume) error {
 		where = w.hw.disk.ID
 	}
 
-	warnf("%s needs at least %s on %s, and %s doesn't have that", v.Name, humanize.Bytes(v.Min), where, w.name())
+	ui.Warn("%s needs at least %s on %s, and %s doesn't have that", v.Name, humanize.Bytes(v.Min), where, w.name())
 
-	ok, err := b.p.yesNo(fmt.Sprintf("Continue without %s on %s?", v.Name, w.name()), true)
+	ok, err := b.p.YesNo(fmt.Sprintf("Continue without %s on %s?", v.Name, w.name()), true)
 	if err != nil {
 		return err
 	}
@@ -570,7 +571,7 @@ func (b *bootstrapper) goWithout(w *waitingMachine, v hardware.Volume) error {
 	}
 
 	w.hw.without = append(w.hw.without, patch...)
-	item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), "without "+v.Name)
+	ui.Item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), "without "+v.Name)
 
 	return nil
 }
@@ -598,7 +599,7 @@ func (b *bootstrapper) wipeDisks(ctx context.Context, machines []*waitingMachine
 				return fmt.Errorf("couldn't wipe %s on %s: %w. Run %s again to continue", x.disk.ID, w.name(), err, b.again())
 			}
 
-			okf("%s on %s is wiped, and has room for %s", x.disk.ID, w.name(), x.volume)
+			ui.OK("%s on %s is wiped, and has room for %s", x.disk.ID, w.name(), x.volume)
 		}
 	}
 
@@ -636,7 +637,7 @@ func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle,
 		names[i] = v.Name
 	}
 
-	what := fmt.Sprintf("%s's %s ready (%s)", m.Name, plural(len(names), "volume is", "volumes are"), strings.Join(names, ", "))
+	what := fmt.Sprintf("%s's %s ready (%s)", m.Name, ui.Plural(len(names), "volume is", "volumes are"), strings.Join(names, ", "))
 
 	err = poll(ctx, what, min(b.o.timeout, 2*time.Minute), 5*time.Second, func(ctx context.Context) (bool, error) {
 		made, err := b.volumes(ctx, bundle, m.Address)
@@ -659,8 +660,8 @@ func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle,
 		return ctx.Err()
 	}
 
-	warnf("%s", cmp.Or(why, capitalise(err.Error())))
-	hintf("The machine runs without it for now. You can take a look with %s", code("talosctl -n "+m.Address+" get volumestatus"))
+	ui.Warn("%s", cmp.Or(why, ui.Capitalise(err.Error())))
+	ui.Hint("The machine runs without it for now. You can take a look with %s", ui.Code("talosctl -n "+m.Address+" get volumestatus"))
 
 	return nil
 }

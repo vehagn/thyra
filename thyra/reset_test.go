@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -117,7 +118,7 @@ func TestRestart(t *testing.T) {
 			w := setUp(t, folder)
 			before := there(t, w.Root)
 
-			if err := (restart{documents: true, keepKeys: &keep}).run(&prompter{yes: true}, w); err != nil {
+			if err := (restart{documents: true, keepKeys: &keep}).run(&ui.Prompter{Yes: true}, w); err != nil {
 				t.Fatal(err)
 			}
 
@@ -206,7 +207,7 @@ func TestKeepOrRestart(t *testing.T) {
 			}
 		}
 
-		p := &prompter{in: bufio.NewReader(strings.NewReader(c.answers)), out: io.Discard, tty: true}
+		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(c.answers)), Out: io.Discard, TTY: true}
 		o := &bootstrapOptions{path: workspace.DefaultPath, set: map[string]bool{}}
 
 		err := keepOrRestart(p, gitRepo{dir: w.Root}, o)
@@ -227,7 +228,7 @@ func TestKeepOrRestart(t *testing.T) {
 			t.Errorf("%q: the new one goes to %s", c.answers, o.path)
 		}
 
-		if left, _ := io.ReadAll(p.in); len(left) > 0 {
+		if left, _ := io.ReadAll(p.In); len(left) > 0 {
 			t.Errorf("%q: not asked for %q", c.answers, left)
 		}
 	}
@@ -249,14 +250,14 @@ func TestInitStartsOver(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		p := &prompter{yes: o.yes, in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true}
+		p := &ui.Prompter{Yes: o.yes, In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true}
 
 		w, written, err := initWorkspace(p, o)
 		if err != nil {
 			t.Fatal(err)
 		}
 
-		if left, _ := io.ReadAll(p.in); len(left) > 0 {
+		if left, _ := io.ReadAll(p.In); len(left) > 0 {
 			t.Errorf("not asked for %q", left)
 		}
 
@@ -300,7 +301,7 @@ func TestInitStartsOver(t *testing.T) {
 		t.Errorf("the Talos secrets changed: %v", err)
 	}
 
-	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{}, p: &prompter{yes: true}, w: w, g: g}
+	b := &bootstrapper{cmd: "thyra bootstrap", o: &bootstrapOptions{}, p: &ui.Prompter{Yes: true}, w: w, g: g}
 	if err := b.commitAndPush("cluster new"); err != nil {
 		t.Fatal(err)
 	}

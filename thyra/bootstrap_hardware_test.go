@@ -27,6 +27,7 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // h5 is an Odroid H5 as Talos shows it: two NVMe drives, one of them Ceph's, the eMMC it
@@ -155,7 +156,7 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 	}
 
 	b := &bootstrapper{w: newTestWorkspace(t, dir, "main"), o: &bootstrapOptions{timeout: time.Second},
-		p: &prompter{in: bufio.NewReader(strings.NewReader(answers)), out: io.Discard, tty: true},
+		p: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true},
 		look: func(context.Context, *secrets.Bundle, string, string) (*machineHardware, error) {
 			return h5Hardware(t), nil
 		}}
@@ -270,7 +271,7 @@ func TestPickInstallDiskYes(t *testing.T) {
 	t.Parallel()
 
 	b := testHome(t, "")
-	b.p = &prompter{yes: true}
+	b.p = &ui.Prompter{Yes: true}
 
 	if err := b.pickInstallDisk(b.waitingH5(t, "node-1", render.RoleControlPlane), false); !errors.Is(err, errInstallDisk) {
 		t.Errorf("err %v", err)
@@ -354,16 +355,16 @@ func TestConfirmInstalls(t *testing.T) {
 		t.Errorf("disk %s, install.yaml:\n%s", w.hw.disk.ID, b.read(t, installFile))
 	}
 
-	for answer, p := range map[string]*prompter{
-		"Enter":       {in: bufio.NewReader(strings.NewReader("\n")), out: io.Discard, tty: true},
-		"no terminal": {in: bufio.NewReader(strings.NewReader("")), out: io.Discard},
+	for answer, p := range map[string]*ui.Prompter{
+		"Enter":       {In: bufio.NewReader(strings.NewReader("\n")), Out: io.Discard, TTY: true},
+		"no terminal": {In: bufio.NewReader(strings.NewReader("")), Out: io.Discard},
 	} {
 		if b.p = p; b.confirmInstalls(b.waiting) == nil {
 			t.Errorf("%s wipes a disk", answer)
 		}
 	}
 
-	if b.p = (&prompter{yes: true}); b.confirmInstalls(b.waiting) != nil {
+	if b.p = (&ui.Prompter{Yes: true}); b.confirmInstalls(b.waiting) != nil {
 		t.Error("--yes doesn't go on")
 	}
 }

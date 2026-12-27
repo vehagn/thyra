@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -34,7 +35,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 		return isos, nil
 	}
 
-	section("Boot media")
+	ui.Section("Boot media")
 
 	if b.o.sharedISO {
 		missing = []string{sharedToken}
@@ -62,13 +63,13 @@ func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
 	}
 
 	if current {
-		okf("Using the existing %s %s", path, ui.style(styleDim, "(delete it to build it again)"))
+		ui.OK("Using the existing %s %s", path, ui.Style(ui.Dim, "(delete it to build it again)"))
 
 		return path, nil
 	}
 
 	if _, err := os.Stat(path); err == nil {
-		infof("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
+		ui.Info("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
 	}
 
 	return b.buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
@@ -97,8 +98,8 @@ func (b *bootstrapper) startThyra() error {
 		log.Close()
 	}
 
-	okf("Thyra is running at %s until %s is done", ui.style(styleBold, b.w.Context.Spec.Thyra.URL), b.cmd)
-	hintf("Its log is in %s", log.Name())
+	ui.OK("Thyra is running at %s until %s is done", ui.Style(ui.Bold, b.w.Context.Spec.Thyra.URL), b.cmd)
+	ui.Hint("Its log is in %s", log.Name())
 
 	return nil
 }
@@ -136,24 +137,24 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 	}
 
 	if b.o.reboot && len(b.leaving) > 0 { // it's still installed
-		infof("Restart %s, and start it from its boot medium. We ask before we wipe anything", strings.Join(names, ", "))
-		hintf("If its screen says \"already installed to disk\" and nothing happens here, its ISO is an older one. Restart it,")
-		hintf("and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes its disk right away")
+		ui.Info("Restart %s, and start it from its boot medium. We ask before we wipe anything", strings.Join(names, ", "))
+		ui.Hint("If its screen says \"already installed to disk\" and nothing happens here, its ISO is an older one. Restart it,")
+		ui.Hint("and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes its disk right away")
 
 		return
 	}
 
 	// The machine that node replace has just wiped, or those that come back.
 	if b.o.reboot || !slices.ContainsFunc(names, func(n string) bool { return b.back[n] == nil }) {
-		infof("Boot %s from the same boot medium as before. No disk is touched before you say yes", strings.Join(names, ", "))
-		hintf("If %s doesn't start from it, the firmware may still be trying the wiped disk. Pick the medium", plural(len(names), "the machine", "a machine"))
-		hintf("in its boot menu instead. To write a new one, use %s", code(strings.Join(flash, ", ")))
+		ui.Info("Boot %s from the same boot medium as before. No disk is touched before you say yes", strings.Join(names, ", "))
+		ui.Hint("If %s doesn't start from it, the firmware may still be trying the wiped disk. Pick the medium", ui.Plural(len(names), "the machine", "a machine"))
+		ui.Hint("in its boot menu instead. To write a new one, use %s", ui.Code(strings.Join(flash, ", ")))
 
 		return
 	}
 
 	steps := []string{
-		"In another terminal, write " + plural(len(flash), "the ISO to a", "each ISO to its") + " boot medium (e.g. a USB stick,",
+		"In another terminal, write " + ui.Plural(len(flash), "the ISO to a", "each ISO to its") + " boot medium (e.g. a USB stick,",
 		"an SD card, or an eMMC in an adapter) by running",
 	}
 
@@ -161,10 +162,10 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 		steps = append(steps, "  `"+f+"`")
 	}
 
-	steps = append(steps, "Next, boot "+plural(len(names), "the", "each")+" machine from it. Put the disk you want to install on first",
+	steps = append(steps, "Next, boot "+ui.Plural(len(names), "the", "each")+" machine from it. Put the disk you want to install on first",
 		"in the firmware's boot order. As long as that disk is empty, the machine",
 		"starts from the boot medium. No disk is touched before you say yes.")
-	box("Your turn", steps...)
+	ui.Box("Your turn", steps...)
 }
 
 // enrol waits until each machine that isn't there yet asks for a config, and makes it one
@@ -172,19 +173,19 @@ func (b *bootstrapper) sayBoot(names []string, isos map[string]string) {
 func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[string]string) error {
 	missing := b.missing(names)
 	if len(missing) == 0 {
-		okf("No new machines to wait for")
+		ui.OK("No new machines to wait for")
 
 		return nil
 	}
 
-	section("Boot %d %s", len(missing), plural(len(missing), "machine", "machines"))
+	ui.Section("Boot %d %s", len(missing), ui.Plural(len(missing), "machine", "machines"))
 
 	b.sayBoot(missing, isos)
 
-	limit := ui.style(styleDim, "(up to "+shortly(b.o.timeout)+")")
+	limit := ui.Style(ui.Dim, "(up to "+ui.Duration(b.o.timeout)+")")
 
-	waiting := begin("Waiting for %s to boot %s", strings.Join(missing, ", "), limit)
-	defer func() { waiting.end() }()
+	waiting := ui.Begin("Waiting for %s to boot %s", strings.Join(missing, ", "), limit)
+	defer func() { waiting.End() }()
 
 	// A machine goes by its own token where they share an ISO, too: thyra node flash
 	// --in-place may have given it one of its own since.
@@ -262,7 +263,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 				}
 			case !seen[m.UUID]:
 				seen[m.UUID] = true
-				warnf("Ignored a machine at %s (UUID %s), since its boot medium isn't for any of these", m.RemoteAddr, m.UUID)
+				ui.Warn("Ignored a machine at %s (UUID %s), since its boot medium isn't for any of these", m.RemoteAddr, m.UUID)
 			}
 		}
 
@@ -281,19 +282,19 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		}
 
 		for _, a := range b.store.Asking() {
-			waiting.end()
+			waiting.End()
 
 			if err := b.mayWipe(ctx, nameOf(a.uuid, a.tokenSHA256), a); err != nil {
 				return err
 			}
 
-			waiting, start, explained = begin("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit), time.Now(), true
+			waiting, start, explained = ui.Begin("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit), time.Now(), true
 		}
 
-		waiting.update("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit)
+		waiting.Update("Waiting for %s to boot %s", strings.Join(unnamed, ", "), limit)
 
 		if silent := time.Since(start); silent > b.o.timeout {
-			return fmt.Errorf("gave up after %s with no sign of %s. Run %s again to keep waiting", shortly(b.o.timeout), strings.Join(unnamed, ", "), b.again())
+			return fmt.Errorf("gave up after %s with no sign of %s. Run %s again to keep waiting", ui.Duration(b.o.timeout), strings.Join(unnamed, ", "), b.again())
 		} else if silent > 2*time.Minute && !explained && len(b.stopped) < len(unnamed) {
 			explained = true
 
@@ -321,11 +322,11 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 // explainSilence says why a machine that is on may not have asked, as far as Thyra can't know:
 // it can't be reached, or an ISO from an older Thyra keeps it from saying that it stopped.
 func (b *bootstrapper) explainSilence(names []string) {
-	warnf("Nothing from %s yet. If it's turned on, take a look at its screen. If that says", strings.Join(names, ", "))
-	hintf("\"already installed to disk\", there's an old install on one of its disks. Restart it, and pick Reset")
-	hintf("system disk in the boot menu (it waits 10 seconds), which wipes the disk with the old install. If it")
-	hintf("stops again, another disk has one as well")
-	hintf("\"failed to download config\", it can't reach %s. Check its cable, and the firewall on this machine", b.w.Context.Spec.Thyra.URL)
+	ui.Warn("Nothing from %s yet. If it's turned on, take a look at its screen. If that says", strings.Join(names, ", "))
+	ui.Hint("\"already installed to disk\", there's an old install on one of its disks. Restart it, and pick Reset")
+	ui.Hint("system disk in the boot menu (it waits 10 seconds), which wipes the disk with the old install. If it")
+	ui.Hint("stops again, another disk has one as well")
+	ui.Hint("\"failed to download config\", it can't reach %s. Check its cable, and the firewall on this machine", b.w.Context.Spec.Thyra.URL)
 }
 
 // stoppedFor is how long a machine that stopped may take to ask us what to do.
@@ -346,20 +347,20 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 		}
 
 		if name := b.installedAt(addr); name != "" {
-			warnf("%s started from its boot medium instead of the disk it's installed on, and stopped there", name)
-			hintf("Take the medium out, or put the disk first in the firmware's boot order, before you restart it. With a")
-			hintf("new ISO, it starts the disk by itself. You can write one with %s", code("thyra node flash "+name+" --in-place"))
+			ui.Warn("%s started from its boot medium instead of the disk it's installed on, and stopped there", name)
+			ui.Hint("Take the medium out, or put the disk first in the firmware's boot order, before you restart it. With a")
+			ui.Hint("new ISO, it starts the disk by itself. You can write one with %s", ui.Code("thyra node flash "+name+" --in-place"))
 
 			continue
 		}
 
-		warnf("The machine at %s stopped, since there's an old install on one of its disks", addr)
-		hintf("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes the disk")
-		hintf("with the old install. If it stops again, another disk has one as well")
+		ui.Warn("The machine at %s stopped, since there's an old install on one of its disks", addr)
+		ui.Hint("Restart it, and pick Reset system disk in the boot menu (it waits 10 seconds), which wipes the disk")
+		ui.Hint("with the old install. If it stops again, another disk has one as well")
 
 		comesBack := slices.ContainsFunc(sortedKeys(b.back), func(n string) bool { return b.back[n].Spec.Address == addr })
 		if len(b.inv.Machines) > 0 && !comesBack { // one of those may have another address on its boot medium
-			hintf("If it's one of the cluster's machines, take the medium out instead, and restart it")
+			ui.Hint("If it's one of the cluster's machines, take the medium out instead, and restart it")
 		}
 	}
 
@@ -384,19 +385,7 @@ func (b *bootstrapper) installedAt(addr string) string {
 }
 
 func sayFound(name string, m Machine) {
-	okf("Found %s at %s %s", ui.style(styleBold, name), m.RemoteAddr, ui.style(styleDim, "(UUID "+m.UUID+")"))
-}
-
-// shortly is a duration without its zeros: 1h, not 1h0m0s.
-func shortly(d time.Duration) string {
-	s := d.String()
-	for _, z := range []string{"m0s", "h0m"} {
-		if strings.HasSuffix(s, z) {
-			s = s[:len(s)-2]
-		}
-	}
-
-	return s
+	ui.OK("Found %s at %s %s", ui.Style(ui.Bold, name), m.RemoteAddr, ui.Style(ui.Dim, "(UUID "+m.UUID+")"))
 }
 
 // pending are the machines that have asked for a config and have none. It says which others

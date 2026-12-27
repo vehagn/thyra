@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // errInstallDisk stops bootstrap before a machine gets a config whose install selector
@@ -85,7 +86,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	if len(matched) == 1 && !again {
 		w.hw.disk = matched[0]
 		showDisks(disks)
-		okf("Install on %s, since it's the only disk that matches %s", ui.style(styleBold, matched[0].ID), expr)
+		ui.OK("Install on %s, since it's the only disk that matches %s", ui.Style(ui.Bold, matched[0].ID), expr)
 
 		return nil
 	}
@@ -95,7 +96,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 		found = fmt.Sprintf("%d disks match", len(matched))
 	}
 
-	if !b.p.interactive() {
+	if !b.p.Interactive() {
 		showDisks(disks)
 
 		return fmt.Errorf("%w. %s %s on %s, so nothing is wiped. Change it in %s/%s, or run %s without --yes to pick the disk",
@@ -103,15 +104,15 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	}
 
 	if len(matched) != 1 && expr != scaffold.DefaultInstallDisk {
-		warnf("%s the install selector, %s", found, expr)
+		ui.Warn("%s the install selector, %s", found, expr)
 	}
 
-	options := make([]choice, len(disks))
+	options := make([]ui.Choice, len(disks))
 	for i, d := range disks {
-		options[i] = choice{d.ID, strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")}
+		options[i] = ui.Choice{Name: d.ID, About: strings.TrimPrefix(hardware.DescribeDisk(d), d.ID+"  ")}
 	}
 
-	pick, err := b.p.choose("Install on which disk? (Disk will be wiped)", options, likelyDisk(matched, disks))
+	pick, err := b.p.Choose("Install on which disk? (Disk will be wiped)", options, likelyDisk(matched, disks))
 	if err != nil {
 		return err
 	}
@@ -163,7 +164,7 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 			doc := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: " + sel + "\n"
 			w.hw.own[installFile] = ownDocs{docs: []string{doc}, about: sel}
 
-			okf("Install on %s", ui.style(styleBold, d.ID))
+			ui.OK("Install on %s", ui.Style(ui.Bold, d.ID))
 
 			return nil
 		}
@@ -173,7 +174,7 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 
 	if before, err := os.ReadFile(file); err == nil && everywhere && len(b.inv.Machines) == 0 {
 		if setInstallSelector(file, sel) == nil && b.disksStand() {
-			item(b.w.Path(installFile), sel)
+			ui.Item(b.w.Path(installFile), sel)
 
 			return nil
 		}
@@ -189,7 +190,7 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 		return err
 	}
 
-	item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), sel)
+	ui.Item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), sel)
 
 	return nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -62,21 +63,21 @@ func cmdSync(fs *flag.FlagSet) runIn {
 		}
 
 		opts := &checkout{w: w}
-		o := syncOptions{machines: machines, skipGates: splitList(*skip), log: slog.New(logHandler())}
+		o := syncOptions{machines: machines, skipGates: splitList(*skip), log: slog.New(ui.LogHandler())}
 
-		if ui.live {
+		if ui.Stderr.Live {
 			p := &syncProgress{}
 			o.log, o.watch = slog.New(p), p.watch
 		}
 
-		ask := &syncQuestion{p: newPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
-		ask.wait = begin("Asking the machines what they're running")
+		ask := &syncQuestion{p: ui.NewPrompter(*yes), opts: opts, rewritten: *rewritten, machines: machines, skipped: o.skipGates}
+		ask.wait = ui.Begin("Asking the machines what they're running")
 		o.approve = ask.approve
 
 		stayAwake()
 
 		ro, err := syncHead(ctx, opts, o)
-		ask.wait.end()
+		ask.wait.End()
 
 		if ro == nil {
 			return err
@@ -94,11 +95,11 @@ func cmdSync(fs *flag.FlagSet) runIn {
 
 		switch {
 		case ro.Phase == state.PhasePaused:
-			warnf("Nothing has changed, since rollout.yaml says paused: true")
+			ui.Warn("Nothing has changed, since rollout.yaml says paused: true")
 		case len(ro.Done) == 0:
-			okf("Everything is already in sync%s", prefixed(" at ", shortHash(ro.Commit)))
+			ui.OK("Everything is already in sync%s", prefixed(" at ", shortHash(ro.Commit)))
 		default:
-			okf("%s %s in sync%s", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
+			ui.OK("%s %s in sync%s", strings.Join(ro.Done, ", "), ui.Plural(len(ro.Done), "is", "are"), prefixed(" with ", shortHash(ro.Commit)))
 		}
 
 		return nil
@@ -108,25 +109,25 @@ func cmdSync(fs *flag.FlagSet) runIn {
 // leftBehind says how a sync that didn't get to its end has left the cluster.
 func leftBehind(ro *state.Rollout, interrupted bool) {
 	if len(ro.Done) > 0 {
-		infof("%s %s done", strings.Join(ro.Done, ", "), plural(len(ro.Done), "is", "are"))
+		ui.Info("%s %s done", strings.Join(ro.Done, ", "), ui.Plural(len(ro.Done), "is", "are"))
 	}
 
 	if interrupted {
 		switch ro.Step {
 		case "":
 		case state.StepReboot:
-			infof("%s restarts by itself, and then runs its new install", ro.Node)
+			ui.Info("%s restarts by itself, and then runs its new install", ro.Node)
 		case state.StepInstall:
-			infof("%s hasn't restarted, so it still runs its old install. Run %s to try again", ro.Node, code("thyra sync"))
+			ui.Info("%s hasn't restarted, so it still runs its old install. Run %s to try again", ro.Node, ui.Code("thyra sync"))
 		case state.StepSettle, state.StepGateAfter:
-			infof("%s has been changed, though we didn't get to check that it stays healthy", ro.Node)
+			ui.Info("%s has been changed, though we didn't get to check that it stays healthy", ro.Node)
 		default:
-			infof("%s hasn't been changed", ro.Node)
+			ui.Info("%s hasn't been changed", ro.Node)
 		}
 	}
 
 	if ro.Drained != "" {
-		warnf("%s is still drained, so it doesn't get any new pods. To fix this, run either %s or %s", ro.Drained, code("thyra sync"), code("kubectl uncordon "+ro.Drained))
+		ui.Warn("%s is still drained, so it doesn't get any new pods. To fix this, run either %s or %s", ro.Drained, ui.Code("thyra sync"), ui.Code("kubectl uncordon "+ro.Drained))
 	}
 }
 
@@ -260,7 +261,7 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *clusterLook, part *
 	if len(stuck) > 0 {
 		hint := "Nothing has changed"
 		if len(others) > 0 {
-			hint += ". To leave " + plural(len(stuck), "it", "them") + " out for now, run thyra sync " + strings.Join(others, " ")
+			hint += ". To leave " + ui.Plural(len(stuck), "it", "them") + " out for now, run thyra sync " + strings.Join(others, " ")
 		}
 
 		return fmt.Errorf("%w. %s", errors.Join(errs...), hint)
@@ -291,7 +292,7 @@ func checkTuppr(ctx context.Context, g rollout.Gates) error {
 
 	switch {
 	case err != nil:
-		warnf("We couldn't check if tuppr upgrades Talos in this cluster (%v)", err)
+		ui.Warn("We couldn't check if tuppr upgrades Talos in this cluster (%v)", err)
 	case len(names) > 0:
 		return fmt.Errorf("tuppr upgrades Talos in this cluster, and would move the machines back to the version in its TalosUpgrade (%s). "+
 			"Delete that first, both in git and in the cluster, and try again", strings.Join(names, ", "))
@@ -304,39 +305,39 @@ func checkTuppr(ctx context.Context, g rollout.Gates) error {
 func warnBare(ctx context.Context, r *rollout.Runner, machine string) {
 	switch bare, err := r.Bare(ctx, machine); {
 	case err != nil:
-		warnf("We couldn't check if there are pods on %s that nothing recreates: %v", machine, err)
+		ui.Warn("We couldn't check if there are pods on %s that nothing recreates: %v", machine, err)
 	case len(bare) > 0:
-		warnf("Nothing recreates %s on %s, so %s gone once we've drained it: %s",
-			plural(len(bare), "this pod", "these pods"), machine, plural(len(bare), "it's", "they're"), strings.Join(bare, ", "))
+		ui.Warn("Nothing recreates %s on %s, so %s gone once we've drained it: %s",
+			ui.Plural(len(bare), "this pod", "these pods"), machine, ui.Plural(len(bare), "it's", "they're"), strings.Join(bare, ", "))
 	}
 }
 
 // syncQuestion shows what a sync does, and asks.
 type syncQuestion struct {
-	p         *prompter
+	p         *ui.Prompter
 	opts      *checkout
 	rewritten bool
 	machines  []string
 	skipped   []string
 	// wait is the spinner of the time before the question.
-	wait *spinner
+	wait *ui.Spinner
 }
 
 func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.Plan) error {
-	q.wait.end()
-	section("Sync %s with %s %s", l.res.Inventory.Cluster.Name, shortHash(part.Hash), ui.style(styleDim, part.Subject))
-	indented(func(w io.Writer) { writeChanges(w, ui, part.Machines) })
+	q.wait.End()
+	ui.Section("Sync %s with %s %s", l.res.Inventory.Cluster.Name, shortHash(part.Hash), ui.Style(ui.Dim, part.Subject))
+	ui.Indented(func(w io.Writer) { writeChanges(w, ui.Stderr, part.Machines) })
 	q.opts.warnings(part)
 
 	failing := slices.DeleteFunc(slices.Clone(part.Gates), func(g state.GateResult) bool { return g.OK || slices.Contains(q.skipped, g.Name) })
 	if len(failing) > 0 {
-		limit := shortly(time.Duration(l.res.Rollout.GateTimeout))
-		warnf("The cluster isn't healthy, since these gates fail: %s", gates.Failing(failing))
-		hintf("We wait up to %s for the cluster to become healthy before we change a machine. If that's what you're trying to fix, you can leave out the gate with --skip-gate %s", limit, failing[0].Name)
+		limit := ui.Duration(time.Duration(l.res.Rollout.GateTimeout))
+		ui.Warn("The cluster isn't healthy, since these gates fail: %s", gates.Failing(failing))
+		ui.Hint("We wait up to %s for the cluster to become healthy before we change a machine. If that's what you're trying to fix, you can leave out the gate with --skip-gate %s", limit, failing[0].Name)
 	}
 
 	if slices.ContainsFunc(part.Machines, plan.Machine.Installs) {
-		infof("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
+		ui.Info("To upgrade or reinstall a machine, we first move its pods to other machines, and then restart it. Its data is kept")
 	}
 
 	for _, m := range part.Machines {
@@ -346,11 +347,11 @@ func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.P
 	}
 
 	switch {
-	case q.p.yes && part.Rewritten != "" && !q.rewritten:
+	case q.p.Yes && part.Rewritten != "" && !q.rewritten:
 		return errors.New("the last synced commit is no longer in the branch, so --yes isn't enough. Take a look at the changes with thyra plan --diff, and add --rewritten if they're what you want")
-	case q.p.yes:
+	case q.p.Yes:
 		return nil
-	case !q.p.interactive():
+	case !q.p.Interactive():
 		return errors.New("we need your OK to sync. Run it on a terminal, or pass --yes")
 	}
 
@@ -360,9 +361,9 @@ func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.P
 	}
 
 	for {
-		q.p.forgetTyped()
+		q.p.ForgetTyped()
 
-		answer, err := q.p.letter("Apply these changes? (d: show the diff)", letters)
+		answer, err := q.p.Letter("Apply these changes? (d: show the diff)", letters)
 		if err != nil {
 			return err
 		}
@@ -376,7 +377,7 @@ func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.P
 
 		for _, m := range part.Machines {
 			if m.Diff != "" {
-				ui.print("\n" + styleDiff(ui, m.Diff) + "\n")
+				ui.Print("\n" + ui.Diff(ui.Stderr, m.Diff) + "\n")
 			}
 		}
 	}
@@ -385,7 +386,7 @@ func (q *syncQuestion) approve(ctx context.Context, l *clusterLook, part *plan.P
 // syncProgress shows a sync on a terminal: a line per step, and why it waits.
 type syncProgress struct {
 	at   state.Rollout
-	step *spinner
+	step *ui.Spinner
 	msg  string
 }
 
@@ -409,9 +410,9 @@ func (p *syncProgress) watch(ro state.Rollout) {
 
 	if p.step != nil {
 		if done := syncSteps[p.at.Step][1]; done != "" && ro.Phase != state.PhaseFailed {
-			p.step.succeed(done, p.at.Node)
+			p.step.Succeed(done, p.at.Node)
 		} else {
-			p.step.end()
+			p.step.End()
 		}
 
 		p.step = nil
@@ -419,7 +420,7 @@ func (p *syncProgress) watch(ro state.Rollout) {
 
 	if words, ok := syncSteps[ro.Step]; ok && ro.Phase != state.PhaseFailed {
 		p.msg = fmt.Sprintf(words[0], ro.Node)
-		p.step = begin("%s", p.msg)
+		p.step = ui.Begin("%s", p.msg)
 	}
 
 	p.at = ro
@@ -444,21 +445,23 @@ type syncLog struct {
 	attrs []slog.Attr
 }
 
-func (l *syncLog) Handle(ctx context.Context, r slog.Record) error {
+func (l *syncLog) Handle(_ context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelWarn {
-		return (&prettyHandler{attrs: l.attrs}).Handle(ctx, r)
+		ui.Log(r, l.attrs)
+
+		return nil
 	}
 
 	r.Attrs(func(a slog.Attr) bool {
 		if l.step != nil && slices.Contains([]string{"failing", "why", "err"}, a.Key) {
-			l.step.update("%s: %s", l.msg, a.Value)
+			l.step.Update("%s: %s", l.msg, a.Value)
 		}
 
 		return true
 	})
 
 	if l.step != nil && r.Message == rollout.TryingNetwork {
-		l.step.update("%s. If we can't reach it on the new network, it goes back to the old one", l.msg)
+		l.step.Update("%s. If we can't reach it on the new network, it goes back to the old one", l.msg)
 	}
 
 	return nil

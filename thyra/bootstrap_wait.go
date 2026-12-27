@@ -17,6 +17,7 @@ import (
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // errStop, wrapped in a check's error, ends a poll at once: waiting longer won't help.
@@ -27,7 +28,7 @@ var errStop = errors.New("giving up")
 func poll(ctx context.Context, what string, timeout, interval time.Duration, check func(context.Context) (bool, error)) error {
 	deadline := time.Now().Add(timeout)
 	last := ""
-	s := begin("%s %s", ui.style(styleDim, "Waiting:"), what)
+	s := ui.Begin("%s %s", ui.Style(ui.Dim, "Waiting:"), what)
 
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -35,31 +36,31 @@ func poll(ctx context.Context, what string, timeout, interval time.Duration, che
 		cancel()
 
 		if done {
-			s.succeed("%s", what)
+			s.Succeed("%s", what)
 
 			return nil
 		}
 
 		if errors.Is(err, errStop) {
-			s.fail("%s", what)
+			s.Fail("%s", what)
 
 			return err
 		}
 
 		if err != nil && err.Error() != last {
 			last = err.Error()
-			s.update("%s %s %s", ui.style(styleDim, "Waiting:"), what, ui.style(styleDim, "("+truncate(last, 60)+")"))
+			s.Update("%s %s %s", ui.Style(ui.Dim, "Waiting:"), what, ui.Style(ui.Dim, "("+ui.Truncate(last, 60)+")"))
 		}
 
 		if time.Now().After(deadline) {
-			s.fail("%s", what)
+			s.Fail("%s", what)
 
-			return fmt.Errorf("gave up after %s. We were waiting for this: %s (%s)", shortly(timeout), what, cmp.Or(last, "not yet"))
+			return fmt.Errorf("gave up after %s. We were waiting for this: %s (%s)", ui.Duration(timeout), what, cmp.Or(last, "not yet"))
 		}
 
 		select {
 		case <-ctx.Done():
-			s.end()
+			s.End()
 
 			return ctx.Err()
 		case <-time.After(interval):
@@ -82,9 +83,9 @@ func adminKube(bundle *secrets.Bundle, inv *render.Inventory) (kubernetes.Interf
 // waitNodes waits until Kubernetes answers and has a node for each machine named: a Ready
 // one, if ready.
 func waitNodes(ctx context.Context, kube kubernetes.Interface, machines []string, ready bool, timeout time.Duration) error {
-	what := plural(len(machines), "has", "have") + " joined Kubernetes"
+	what := ui.Plural(len(machines), "has", "have") + " joined Kubernetes"
 	if ready {
-		what = plural(len(machines), "is", "are") + " Ready in Kubernetes"
+		what = ui.Plural(len(machines), "is", "are") + " Ready in Kubernetes"
 	}
 
 	return poll(ctx, strings.Join(machines, ", ")+" "+what, timeout, 10*time.Second, func(ctx context.Context) (bool, error) {

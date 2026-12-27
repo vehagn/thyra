@@ -5,6 +5,8 @@ import (
 	"io"
 	"testing"
 
+	"github.com/vehagn/thyra/thyra/ui"
+
 	"github.com/spf13/cobra"
 )
 
@@ -24,7 +26,7 @@ func TestCapitalise(t *testing.T) {
 		"stopped. Nothing has changed":          "Stopped. Nothing has changed",
 		"cluster.yaml has no endpoint":          "cluster.yaml has no endpoint",
 	} {
-		if got := capitalise(in); got != want {
+		if got := ui.Capitalise(in); got != want {
 			t.Errorf("capitalise(%q) = %q, want %q", in, got, want)
 		}
 	}
@@ -35,7 +37,7 @@ func TestCapitalise(t *testing.T) {
 func TestQuieten(t *testing.T) {
 	t.Parallel()
 
-	for _, want := range []error{errInterrupted, exitCode(2)} {
+	for _, want := range []error{ui.ErrInterrupted, exitCode(2)} {
 		root := &cobra.Command{Use: "thyra"}
 		root.AddCommand(&cobra.Command{Use: "init", RunE: func(*cobra.Command, []string) error { return want }})
 		root.SetArgs([]string{"init"})

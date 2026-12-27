@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -78,16 +79,16 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 		return nil
 	}
 
-	section("Hardware")
-	hintf("%s for now. No disk is touched before you say yes",
-		plural(len(machines), "The machine runs from its boot medium", "The machines run from their boot media"))
+	ui.Section("Hardware")
+	ui.Hint("%s for now. No disk is touched before you say yes",
+		ui.Plural(len(machines), "The machine runs from its boot medium", "The machines run from their boot media"))
 
 	if err := b.meet(ctx, machines); err != nil {
 		return err
 	}
 
 	for i, w := range machines {
-		section("%s's hardware", w.name())
+		ui.Section("%s's hardware", w.name())
 		showHardware(w.hw)
 
 		if err := b.pickSettings(w, machines[:i]); err != nil {
@@ -137,7 +138,7 @@ func showHardware(hw *machineHardware) {
 	row("CPU", cpu)
 
 	if r.Memory > 0 {
-		row("memory", fmt.Sprintf("%s in %d %s", humanize.IBytes(r.Memory), r.Modules, plural(r.Modules, "module", "modules")))
+		row("memory", fmt.Sprintf("%s in %d %s", humanize.IBytes(r.Memory), r.Modules, ui.Plural(r.Modules, "module", "modules")))
 	}
 
 	if sb := r.SecureBoot; sb != nil {
@@ -145,7 +146,7 @@ func showHardware(hw *machineHardware) {
 	}
 
 	for _, n := range r.Notes {
-		hintf("Couldn't read %s", n)
+		ui.Hint("Couldn't read %s", n)
 	}
 }
 
@@ -157,7 +158,7 @@ func showDisks(disks []hardware.Disk) {
 
 func row(k, v string) {
 	if v != "" {
-		say("     %s %s", ui.style(styleDim, fmt.Sprintf("%-11s", k)), v)
+		ui.Say("     %s %s", ui.Style(ui.Dim, fmt.Sprintf("%-11s", k)), v)
 	}
 }
 
@@ -178,7 +179,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 			n += len(w.hw.wipe)
 		}
 
-		section("%s", plural(n, "This disk will be wiped before Talos is installed on it", "These disks will be wiped before Talos is installed"))
+		ui.Section("%s", ui.Plural(n, "This disk will be wiped before Talos is installed on it", "These disks will be wiped before Talos is installed"))
 
 		for _, w := range machines {
 			expr, matched, err := b.installDisks(w)
@@ -190,37 +191,37 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 				return fmt.Errorf("%w, and on %s, %s matches %d", errInstallDisk, w.name(), expr, len(matched))
 			}
 
-			say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(matched[0]), ui.style(styleDim, roleWords(w.doc.Spec.Role)))
+			ui.Say("     %s  %s  %s", ui.Style(ui.Bold, w.name()), hardware.DescribeDisk(matched[0]), ui.Style(ui.Dim, roleWords(w.doc.Spec.Role)))
 
 			for _, x := range w.hw.wipe {
-				say("     %s  %s  %s", ui.style(styleBold, w.name()), hardware.DescribeDisk(x.disk), ui.style(styleDim, "for "+x.volume))
+				ui.Say("     %s  %s  %s", ui.Style(ui.Bold, w.name()), hardware.DescribeDisk(x.disk), ui.Style(ui.Dim, "for "+x.volume))
 			}
 		}
 
-		if b.p.yes {
+		if b.p.Yes {
 			return nil
 		}
 
 		if b.allAgreed(machines) {
-			okf("You've said yes to that already")
+			ui.OK("You've said yes to that already")
 
 			return nil
 		}
 
-		if !b.p.interactive() {
+		if !b.p.Interactive() {
 			return errors.New("we need your OK before we wipe anything. Run it on a terminal, or pass --yes")
 		}
 
-		b.p.forgetTyped()
+		b.p.ForgetTyped()
 
-		switch answer, err := b.p.letter(plural(n, "Wipe it? (p: pick another disk)", "Wipe them? (p: pick other disks)"), "y/N/p"); {
+		switch answer, err := b.p.Letter(ui.Plural(n, "Wipe it? (p: pick another disk)", "Wipe them? (p: pick other disks)"), "y/N/p"); {
 		case err != nil:
 			return err
 		case answer == "y":
 			return nil
 		case answer == "n":
 			return fmt.Errorf("stopped. No disk has been touched, and %s waiting. Run %s again to continue",
-				plural(len(machines), "the machine keeps", "the machines keep"), b.again())
+				ui.Plural(len(machines), "the machine keeps", "the machines keep"), b.again())
 		}
 
 		// None is settled now, so the first pick can go into common/install.yaml again.
@@ -229,7 +230,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 		}
 
 		for i, w := range machines {
-			section("%s's disks", w.name())
+			ui.Section("%s's disks", w.name())
 
 			if err := b.settleDisks(w, len(b.inv.Machines)+i == 0, true); err != nil {
 				return err
@@ -241,7 +242,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 // writeMachines writes a Machine for each, with all that is settled, sets the endpoint to
 // the first control plane's address if there is none, and commits.
 func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
-	section("Config in %s/", b.w.Path())
+	ui.Section("Config in %s/", b.w.Path())
 
 	docs, names := make([]*v1alpha1.Machine, len(machines)), make([]string, len(machines))
 	kind, does := "chore", "reinstall " // unless one is new
@@ -273,7 +274,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 				return err
 			}
 
-			item(render.ClusterFile, "endpoint "+endpoint+", the first control plane")
+			ui.Item(render.ClusterFile, "endpoint "+endpoint+", the first control plane")
 		}
 	}
 
@@ -288,12 +289,12 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 			return err
 		}
 
-		item(file, fmt.Sprintf("%s at %s", roleWords(d.Spec.Role), d.Spec.Address))
+		ui.Item(file, fmt.Sprintf("%s at %s", roleWords(d.Spec.Role), d.Spec.Address))
 	}
 
 	b.written = true
 
-	if err := b.commitAndPush(commitMessage(b.inv, kind, does+listed(names, "machines"))); err != nil {
+	if err := b.commitAndPush(commitMessage(b.inv, kind, does+ui.List(names, "machines"))); err != nil {
 		return err
 	}
 
@@ -341,8 +342,8 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 		return nil
 	}
 
-	section("System extensions")
-	say("     Based on the detected hardware, we suggest adding these system extensions:")
+	ui.Section("System extensions")
+	ui.Say("     Based on the detected hardware, we suggest adding these system extensions:")
 
 	for _, e := range order {
 		of := ""
@@ -350,11 +351,11 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 			of = " (" + strings.Join(who[e], ", ") + ")"
 		}
 
-		say("     · %s  %s", ui.style(styleBold, e), ui.style(styleDim, "for "+why[e]+of))
+		ui.Say("     · %s  %s", ui.Style(ui.Bold, e), ui.Style(ui.Dim, "for "+why[e]+of))
 	}
 
-	if !b.p.interactive() {
-		hintf("You can add one with %s (and --machine <name> for one machine only)", code("thyra talos extensions add <name>"))
+	if !b.p.Interactive() {
+		ui.Hint("You can add one with %s (and --machine <name> for one machine only)", ui.Code("thyra talos extensions add <name>"))
 
 		return nil
 	}
@@ -370,10 +371,10 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	if len(every) > 0 {
 		them := strings.Join(every, ", ")
 		if len(every) == len(order) {
-			them = plural(len(every), "it", "them")
+			them = ui.Plural(len(every), "it", "them")
 		}
 
-		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for every machine?", them), true)
+		ok, err := b.p.YesNo(fmt.Sprintf("Add %s for every machine?", them), true)
 		if err != nil {
 			return err
 		}
@@ -383,7 +384,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 				return err
 			}
 
-			item(b.w.Path(render.ClusterFile), "extensions "+strings.Join(every, ", "))
+			ui.Item(b.w.Path(render.ClusterFile), "extensions "+strings.Join(every, ", "))
 
 			if err := b.reload(); err != nil {
 				return err
@@ -404,7 +405,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 			continue
 		}
 
-		ok, err := b.p.yesNo(fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name()), true)
+		ok, err := b.p.YesNo(fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name()), true)
 		if err != nil {
 			return err
 		}
@@ -420,31 +421,31 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 // suggestWatchdog offers a new cluster the hardware watchdog, if its machines have one: Talos
 // then pings it, and it resets a machine that hangs hard (kernel lockup, no more pings).
 func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
-	if fileExists(b.w.ClusterDir(watchdogFile)) || len(b.inv.Machines) > 0 || !b.p.interactive() {
+	if fileExists(b.w.ClusterDir(watchdogFile)) || len(b.inv.Machines) > 0 || !b.p.Interactive() {
 		return nil
 	}
 
-	section("Hardware watchdog")
+	ui.Section("Hardware watchdog")
 
 	var without []string
 
 	for _, w := range machines {
 		if found := w.hw.report.Watchdogs; len(found) > 0 {
-			okf("%s has one (%s)", ui.style(styleBold, w.name()), found[0].Identity)
+			ui.OK("%s has one (%s)", ui.Style(ui.Bold, w.name()), found[0].Identity)
 		} else {
 			without = append(without, w.name())
 		}
 	}
 
 	if len(without) > 0 {
-		infof("Found none on %s. It may be turned off in the firmware (look for TCO timer on Intel boards)", strings.Join(without, ", "))
+		ui.Info("Found none on %s. It may be turned off in the firmware (look for TCO timer on Intel boards)", strings.Join(without, ", "))
 	}
 
 	if len(without) == len(machines) {
 		return nil
 	}
 
-	ok, err := b.p.yesNo("Use the hardware watchdog? (It restarts a machine that hangs for a minute)", true)
+	ok, err := b.p.YesNo("Use the hardware watchdog? (It restarts a machine that hangs for a minute)", true)
 	if err != nil || !ok {
 		return err
 	}

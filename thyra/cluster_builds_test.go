@@ -23,6 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -45,7 +46,7 @@ func buildingCluster(t *testing.T, args ...string) *workspace.Workspace {
 		t.Fatal(err)
 	}
 
-	p := &prompter{yes: true}
+	p := &ui.Prompter{Yes: true}
 
 	c, err := askSettings(p, w, o, true)
 	if err != nil {
@@ -281,7 +282,7 @@ func TestBuildInClusterNeeds(t *testing.T) {
 		w := &workspace.Workspace{Root: o.folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
 			Repository: v1alpha1.RepositorySpec{URL: o.repoURL, Branch: "main"},
 		})}
-		if _, err := askSettings(&prompter{yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := askSettings(&ui.Prompter{Yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: %v", args, err)
 		}
 	}
@@ -317,7 +318,7 @@ func TestBuildInClusterAsks(t *testing.T) {
 		o := &bootstrapOptions{}
 		m := installerModule()
 		c := &modules.Cluster{OwnInstaller: true, Values: scaffold.Values{FluxPath: "clusters/home", SecureBoot: x.secureBoot, Distribution: "talos"}}
-		p := &prompter{in: bufio.NewReader(strings.NewReader(x.answer)), out: &asked, tty: true}
+		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(x.answer)), Out: &asked, TTY: true}
 
 		on, err := m.Ask(moduleUI{p, o}, c, false)
 		if err != nil || on != x.on {

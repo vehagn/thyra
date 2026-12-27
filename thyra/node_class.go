@@ -14,6 +14,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // What a new machine can get instead of the settings of a class.
@@ -110,7 +111,7 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 		return err
 	}
 
-	if w.hw.classes = b.o.classes; len(w.hw.classes) > 0 || !b.p.interactive() {
+	if w.hw.classes = b.o.classes; len(w.hw.classes) > 0 || !b.p.Interactive() {
 		return nil
 	}
 
@@ -119,14 +120,14 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 		return err
 	}
 
-	options := []choice{{sameSettings, "what every machine gets, as listed under Settings"}}
+	options := []ui.Choice{{Name: sameSettings, About: "what every machine gets, as listed under Settings"}}
 	for _, c := range classes {
-		options = append(options, choice{c, b.aboutClass(c, settled)})
+		options = append(options, ui.Choice{Name: c, About: b.aboutClass(c, settled)})
 	}
 
-	options = append(options, choice{ownSettings, "we ask about its disk, partitions, and port names"})
+	options = append(options, ui.Choice{Name: ownSettings, About: "we ask about its disk, partitions, and port names"})
 
-	pick, err := b.p.choose("Which settings should "+w.name()+" get?", options, sameSettings)
+	pick, err := b.p.Choose("Which settings should "+w.name()+" get?", options, sameSettings)
 
 	switch {
 	case err != nil:
@@ -188,7 +189,7 @@ func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
 	}
 
 	if len(names) > 0 {
-		if same, err := b.p.yesNo(fmt.Sprintf("Should %s get the same partitions as the others? (%s)", w.name(), strings.Join(names, ", ")), true); err != nil || same {
+		if same, err := b.p.YesNo(fmt.Sprintf("Should %s get the same partitions as the others? (%s)", w.name(), strings.Join(names, ", ")), true); err != nil || same {
 			return false, err
 		}
 	}
@@ -206,7 +207,7 @@ func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
 		docs, about = x.docs, x.who()
 	}
 
-	okf("%s", capitalise(about))
+	ui.OK("%s", ui.Capitalise(about))
 
 	if x != nil {
 		x.sayLeft(w.hw.report.Disks)
@@ -271,12 +272,12 @@ func (b *bootstrapper) ownLinkNames(w *waitingMachine, known map[string]string, 
 		if slices.ContainsFunc(common, func(d netPatch) bool {
 			return d.Name == alias || d.Parent == alias || slices.Contains(d.Links, alias)
 		}) {
-			warnf("The other machines have a network on %s, but %s doesn't have a port with that name, so it can't join it", alias, w.name())
+			ui.Warn("The other machines have a network on %s, but %s doesn't have a port with that name, so it can't join it", alias, w.name())
 		}
 	}
 
 	if len(docs) > 0 {
-		w.hw.own[linksFile] = ownDocs{docs, fmt.Sprintf("%d %s", names, plural(names, "port name", "port names"))}
+		w.hw.own[linksFile] = ownDocs{docs, fmt.Sprintf("%d %s", names, ui.Plural(names, "port name", "port names"))}
 	}
 
 	return nil
@@ -294,13 +295,13 @@ func (b *bootstrapper) nameClass(w *waitingMachine) error {
 		return err
 	}
 
-	section("%s's settings", w.name())
-	hintf("If you have more machines like this one, you can give the type a name, and pick these settings")
-	hintf("by that name the next time")
+	ui.Section("%s's settings", w.name())
+	ui.Hint("If you have more machines like this one, you can give the type a name, and pick these settings")
+	ui.Hint("by that name the next time")
 
 	none := "Enter: only for " + w.name()
 
-	name, err := b.p.askValid("What should this type of machine be called? (e.g. gpu)", none, func(v string) error {
+	name, err := b.p.AskValid("What should this type of machine be called? (e.g. gpu)", none, func(v string) error {
 		switch {
 		case v == none:
 			return nil
@@ -324,7 +325,7 @@ func (b *bootstrapper) nameClass(w *waitingMachine) error {
 
 	for _, f := range ownFiles {
 		if d, ok := w.hw.own[f]; ok {
-			item(b.machinePath(w.name()), d.about)
+			ui.Item(b.machinePath(w.name()), d.about)
 		}
 	}
 
@@ -348,7 +349,7 @@ func (b *bootstrapper) makeClass(w *waitingMachine, class string) error {
 		switch {
 		case ok:
 			text += "---\n" + strings.Join(d.docs, "---\n")
-			item(b.w.Path(name), d.about)
+			ui.Item(b.w.Path(name), d.about)
 		case f == installFile && len(w.hw.own) == 0: // git doesn't keep an empty folder
 		default:
 			if err := os.Remove(file); err != nil && !errors.Is(err, os.ErrNotExist) {

@@ -16,6 +16,7 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -125,17 +126,17 @@ func (o *checkout) warnings(p *plan.Plan) {
 	g := gitRepo{dir: o.w.Root}
 
 	if now := g.branch(); now != "" && now != o.w.Branch() {
-		warnf("You're on the branch %s, but we use what's on %s", now, o.w.Branch())
+		ui.Warn("You're on the branch %s, but we use what's on %s", now, o.w.Branch())
 	}
 
 	if files := g.uncommitted(o.w.Path()); len(files) > 0 {
-		warnf("%s %s uncommitted changes, which we don't include", listed(files, "files"), plural(len(files), "has", "have"))
+		ui.Warn("%s %s uncommitted changes, which we don't include", ui.List(files, "files"), ui.Plural(len(files), "has", "have"))
 	}
 
 	warnUnread(o.w)
 
 	if p.Rewritten != "" {
-		warnf("%s", capitalise(p.Rewritten))
+		ui.Warn("%s", ui.Capitalise(p.Rewritten))
 	}
 
 	var behind []string
@@ -147,15 +148,15 @@ func (o *checkout) warnings(p *plan.Plan) {
 	}
 
 	if len(behind) > 0 {
-		infof("%s %s another version of Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", listed(behind, "machines"), plural(len(behind), "is running", "are running"))
-		hintf("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#kubernetes")
+		ui.Info("%s %s another version of Kubernetes than the one in cluster.yaml, which thyra sync doesn't change", ui.List(behind, "machines"), ui.Plural(len(behind), "is running", "are running"))
+		ui.Hint("You can upgrade with tuppr, or with talosctl if you don't use it. Take a look at https://github.com/vehagn/thyra/blob/main/docs/changes.md#kubernetes")
 	}
 }
 
 // warnUnread names the files that no machine gets.
 func warnUnread(w *workspace.Workspace) {
 	if files, _ := render.Unread(w.ClusterDir()); len(files) > 0 {
-		warnf("No machine gets what's in %s, since we only read files that end in .yaml, and not the ones in subfolders", listed(files, "files"))
+		ui.Warn("No machine gets what's in %s, since we only read files that end in .yaml, and not the ones in subfolders", ui.List(files, "files"))
 	}
 }
 
@@ -166,15 +167,15 @@ var actionWords = map[string]string{
 }
 
 // syncWords says what a sync would do to a machine, and what to know about that.
-func syncWords(m plan.Machine) (cell, string) {
-	does := cell{actionWords[m.Action], actionStyle(m.Action)}
+func syncWords(m plan.Machine) (ui.Cell, string) {
+	does := ui.Cell{Text: actionWords[m.Action], Style: actionStyle(m.Action)}
 	// The action says that already, or installs Talos, which always comes with one.
 	why := slices.DeleteFunc(slices.Clone(m.Reasons), func(r string) bool { return r == rollout.NewConfig })
 
 	if m.Live != nil {
 		switch {
 		case m.Live.Silent != "" && m.Action == plan.ActionInstall:
-			why = []string{m.Reasons[0] + ". To install it, run " + code("thyra node add "+m.Name)}
+			why = []string{m.Reasons[0] + ". To install it, run " + ui.Code("thyra node add "+m.Name)}
 		case m.Live.Silent != "":
 			why = append(why, "doesn't answer: "+m.Live.Silent)
 		case m.Live.Problem != "":
@@ -182,13 +183,13 @@ func syncWords(m plan.Machine) (cell, string) {
 		}
 
 		if m.Action != plan.ActionInstall && m.Live.Silent+m.Live.Problem != "" {
-			does = cell{does.text + "?", styleWarn}
+			does = ui.Cell{Text: does.Text + "?", Style: ui.Yellow}
 		}
 	}
 
 	for i := range why {
 		if i > 0 {
-			why[i] = capitalise(why[i])
+			why[i] = ui.Capitalise(why[i])
 		}
 	}
 
@@ -196,26 +197,15 @@ func syncWords(m plan.Machine) (cell, string) {
 }
 
 // writeChanges writes a line per machine: what a sync would do to it.
-func writeChanges(w io.Writer, t *terminal, machines []plan.Machine) {
-	rows := [][]cell{{{"MACHINE", styleDim}, {"ROLE", styleDim}, {"SYNC", styleDim}, {"", styleDim}}}
+func writeChanges(w io.Writer, t *ui.Terminal, machines []plan.Machine) {
+	rows := [][]ui.Cell{{{Text: "MACHINE", Style: ui.Dim}, {Text: "ROLE", Style: ui.Dim}, {Text: "SYNC", Style: ui.Dim}, {Text: "", Style: ui.Dim}}}
 
 	for _, m := range machines {
 		does, why := syncWords(m)
-		rows = append(rows, []cell{{m.Name, styleBold}, {roleWords(m.Role), ""}, does, {why, ""}})
+		rows = append(rows, []ui.Cell{{Text: m.Name, Style: ui.Bold}, {Text: roleWords(m.Role), Style: ""}, does, {Text: why, Style: ""}})
 	}
 
-	writeTable(w, t, rows)
-}
-
-// indented is what write writes, further in, for the terminal.
-func indented(write func(io.Writer)) {
-	var b strings.Builder
-
-	write(&b)
-
-	for l := range strings.Lines(b.String()) {
-		ui.print("     " + l)
-	}
+	ui.Table(w, t, rows)
 }
 
 // phaseWords sums up a plan in a line.

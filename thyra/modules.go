@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -128,8 +129,8 @@ func (c moduleChoice) Set(name string) error {
 }
 
 // ask asks about the modules of a stage, and sets those up that the cluster gets.
-func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, stage modules.Stage, again bool) error {
-	ui, picked := moduleUI{p, o}, map[string]bool{}
+func (l moduleList) ask(p *ui.Prompter, o *bootstrapOptions, c *modules.Cluster, stage modules.Stage, again bool) error {
+	asker, picked := moduleUI{p, o}, map[string]bool{}
 
 	for _, m := range l {
 		if m.Stage != stage {
@@ -145,12 +146,12 @@ func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, st
 			picked[m.Choice] = true
 			from := moduleChoice{l.choice(m.Choice)}
 
-			options := make([]choice, len(from.from))
+			options := make([]ui.Choice, len(from.from))
 			for i, x := range from.from {
-				options[i] = choice{x.Name, x.About}
+				options[i] = ui.Choice{Name: x.Name, About: x.About}
 			}
 
-			name, err := p.choose(moduleChoices[m.Choice].question, options, from.String())
+			name, err := p.Choose(moduleChoices[m.Choice].question, options, from.String())
 			if err != nil {
 				return err
 			}
@@ -163,7 +164,7 @@ func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, st
 		case m.Flag != "" && o.set[m.Flag]:
 		default:
 			var err error
-			if m.On, err = askModule(ui, m, c, again); err != nil {
+			if m.On, err = askModule(asker, m, c, again); err != nil {
 				return err
 			}
 		}
@@ -177,7 +178,7 @@ func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, st
 		}
 
 		if m.On && m.Setup != nil {
-			if err := m.Setup(ui, c); err != nil {
+			if err := m.Setup(asker, c); err != nil {
 				return err
 			}
 		}
@@ -186,9 +187,9 @@ func (l moduleList) ask(p *prompter, o *bootstrapOptions, c *modules.Cluster, st
 	return nil
 }
 
-func askModule(ui moduleUI, m *modules.Module, c *modules.Cluster, again bool) (bool, error) {
+func askModule(asker moduleUI, m *modules.Module, c *modules.Cluster, again bool) (bool, error) {
 	if m.Ask != nil {
-		return m.Ask(ui, c, again)
+		return m.Ask(asker, c, again)
 	}
 
 	question, def := m.Question(c)
@@ -196,7 +197,7 @@ func askModule(ui moduleUI, m *modules.Module, c *modules.Cluster, again bool) (
 		def = m.On
 	}
 
-	return ui.YesNo(question, def)
+	return asker.YesNo(question, def)
 }
 
 // installed are the modules in a repository, by the files that they leave there.
@@ -256,32 +257,32 @@ func fluxFiles(folder, synced string) []string {
 
 // moduleUI is the terminal, as a module sees it.
 type moduleUI struct {
-	p *prompter
+	p *ui.Prompter
 	o *bootstrapOptions
 }
 
-func (u moduleUI) Interactive() bool     { return u.p.interactive() }
+func (u moduleUI) Interactive() bool     { return u.p.Interactive() }
 func (u moduleUI) More(flag string) bool { return u.o.more(u.p, flag) }
 func (u moduleUI) YesNo(question string, def bool) (bool, error) {
-	return u.p.yesNo(question, def)
+	return u.p.YesNo(question, def)
 }
 
 func (u moduleUI) Ask(question, def string, check func(string) error) (string, error) {
-	return u.p.askValid(question, def, check)
+	return u.p.AskValid(question, def, check)
 }
 
 func (u moduleUI) Choose(question string, options []modules.Option, def string) (string, error) {
-	list := make([]choice, len(options))
+	list := make([]ui.Choice, len(options))
 	for i, x := range options {
-		list[i] = choice{x.Name, x.About}
+		list[i] = ui.Choice{Name: x.Name, About: x.About}
 	}
 
-	return u.p.choose(question, list, def)
+	return u.p.Choose(question, list, def)
 }
 
-func (moduleUI) Hint(format string, a ...any) { hintf(format, a...) }
-func (moduleUI) Info(format string, a ...any) { infof(format, a...) }
-func (moduleUI) Warn(format string, a ...any) { warnf(format, a...) }
+func (moduleUI) Hint(format string, a ...any) { ui.Hint(format, a...) }
+func (moduleUI) Info(format string, a ...any) { ui.Info(format, a...) }
+func (moduleUI) Warn(format string, a ...any) { ui.Warn(format, a...) }
 
 // moduleRun is a bootstrap, as a module sees it.
 type moduleRun struct {
@@ -295,7 +296,7 @@ func (r moduleRun) Kubernetes() (kubernetes.Interface, error) { return adminKube
 
 func (r moduleRun) Pushed(who string) (bool, error) { return r.b.canPull(who) }
 
-func (moduleRun) Done(what, about string) { item(what, about) }
+func (moduleRun) Done(what, about string) { ui.Item(what, about) }
 
 // kubernetes has each module do what it needs once Kubernetes answers.
 func (r moduleRun) kubernetes(ctx context.Context) error {

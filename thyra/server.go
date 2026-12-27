@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 var (
@@ -107,7 +108,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 		!labelPattern.MatchString(req.MAC) || len(req.Token) > 256 {
 		// Said in the log: a machine refused here retries for good, and nothing else shows it.
 		s.log.Warn("config request refused: uuid, serial or mac unreadable", "remote", req.RemoteAddr,
-			"uuid", truncate(req.UUID, 64), "serial", truncate(req.Serial, 64), "mac", truncate(req.MAC, 64))
+			"uuid", ui.Truncate(req.UUID, 64), "serial", ui.Truncate(req.Serial, 64), "mac", ui.Truncate(req.MAC, 64))
 		http.Error(w, "bad request", http.StatusBadRequest)
 
 		return

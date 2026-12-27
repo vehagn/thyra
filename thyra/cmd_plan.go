@@ -10,13 +10,13 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -65,8 +65,8 @@ func cmdPlan(fs *flag.FlagSet) runIn {
 				return opts.lookAway(ctx)
 			}
 
-			s := begin("Asking the machines what they're running")
-			defer s.end()
+			s := ui.Begin("Asking the machines what they're running")
+			defer s.End()
 
 			return opts.look(ctx)
 		}
@@ -125,8 +125,8 @@ func cmdStatus(fs *flag.FlagSet) runIn {
 		}
 
 		opts := &checkout{w: w}
-		s := begin("Asking the machines and Kubernetes")
-		defer s.end()
+		s := ui.Begin("Asking the machines and Kubernetes")
+		defer s.End()
 
 		l, err := opts.look(ctx)
 		if err != nil {
@@ -153,7 +153,7 @@ func cmdStatus(fs *flag.FlagSet) runIn {
 		}
 
 		nodes := l.nodes(ctx)
-		s.end()
+		s.End()
 
 		printStatus(os.Stdout, l, st, nodes)
 		opts.warnings(l.res.Plan)
@@ -163,12 +163,12 @@ func cmdStatus(fs *flag.FlagSet) runIn {
 }
 
 func printStatus(w io.Writer, l *clusterLook, st *state.State, nodes []listedNode) {
-	t, p := stdoutStyle(w), l.res.Plan
+	t, p := ui.For(w), l.res.Plan
 
 	printCommit(w, p)
 
 	if last := lastSync(st); last != "" {
-		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last sync  "), last)
+		fmt.Fprintf(w, "%s  %s\n", t.Style(ui.Dim, "last sync  "), last)
 	}
 
 	if len(nodes) > 0 {
@@ -187,7 +187,7 @@ func lastSync(st *state.State) string {
 		return "none yet"
 	}
 
-	what := shortHash(r.Commit) + ", " + ago(time.Now(), r.Updated)
+	what := shortHash(r.Commit) + ", " + ui.Ago(time.Now(), r.Updated)
 
 	switch r.Phase {
 	case state.PhaseRunning, state.PhaseBlocked:
@@ -211,8 +211,8 @@ func lastSync(st *state.State) string {
 
 // printCommit writes which commit the rest is about.
 func printCommit(w io.Writer, p *plan.Plan) {
-	t := stdoutStyle(w)
-	fmt.Fprintf(w, "%s  %s  %s\n", t.style(styleDim, "last commit"), t.style(styleWarn, shortHash(p.Hash)), t.style(styleBold, p.Subject))
+	t := ui.For(w)
+	fmt.Fprintf(w, "%s  %s  %s\n", t.Style(ui.Dim, "last commit"), t.Style(ui.Yellow, shortHash(p.Hash)), t.Style(ui.Bold, p.Subject))
 }
 
 func writeJSONTo(w io.Writer, v any) error {
@@ -223,12 +223,12 @@ func writeJSONTo(w io.Writer, v any) error {
 }
 
 func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
-	t := stdoutStyle(w)
+	t := ui.For(w)
 
 	printCommit(w, p)
 
 	if p.Applied != p.Hash && p.Changes() {
-		fmt.Fprintf(w, "%s  %s\n", t.style(styleDim, "last synced"), cmp.Or(shortHash(p.Applied), "none yet"))
+		fmt.Fprintf(w, "%s  %s\n", t.Style(ui.Dim, "last synced"), cmp.Or(shortHash(p.Applied), "none yet"))
 	}
 
 	if len(p.Machines) > 0 {
@@ -240,7 +240,7 @@ func printPlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	if showDiff {
 		for _, m := range p.Machines {
 			if m.Diff != "" {
-				fmt.Fprintf(w, "\n%s", styleDiff(t, m.Diff))
+				fmt.Fprintf(w, "\n%s", ui.Diff(t, m.Diff))
 			}
 		}
 	}
@@ -253,117 +253,41 @@ func printGates(w io.Writer, results []state.GateResult) {
 		return
 	}
 
-	t := stdoutStyle(w)
+	t := ui.For(w)
 
 	fmt.Fprintln(w)
 
-	rows := [][]cell{{{"GATE", styleDim}, {"OK", styleDim}, {"", styleDim}}}
+	rows := [][]ui.Cell{{{Text: "GATE", Style: ui.Dim}, {Text: "OK", Style: ui.Dim}, {Text: "", Style: ui.Dim}}}
 
 	for _, g := range results {
-		ok := cell{"✗ no", styleErr}
+		ok := ui.Cell{Text: "✗ no", Style: ui.Red}
 		if g.OK {
-			ok = cell{"✓ yes", styleOK}
+			ok = ui.Cell{Text: "✓ yes", Style: ui.Green}
 		}
 
-		if !t.styled {
-			ok.text = strings.TrimPrefix(strings.TrimPrefix(ok.text, "✓ "), "✗ ")
+		if !t.Styled {
+			ok.Text = strings.TrimPrefix(strings.TrimPrefix(ok.Text, "✓ "), "✗ ")
 		}
 
-		rows = append(rows, []cell{{g.Name, styleBold}, ok, {g.Detail, ""}})
+		rows = append(rows, []ui.Cell{{Text: g.Name, Style: ui.Bold}, ok, {Text: g.Detail, Style: ""}})
 	}
 
-	writeTable(w, t, rows)
-}
-
-// stdoutStyle styles output to w when w is standard output on a terminal.
-func stdoutStyle(w io.Writer) *terminal {
-	if f, ok := w.(*os.File); ok {
-		return newTerminal(f)
-	}
-
-	return &terminal{out: w}
-}
-
-type cell struct {
-	text, style string
-}
-
-// writeTable writes rows in columns two spaces apart, styling each cell after padding,
-// so that colour does not upset the alignment.
-func writeTable(w io.Writer, t *terminal, rows [][]cell) {
-	widths := map[int]int{}
-
-	for _, r := range rows {
-		for i, c := range r {
-			widths[i] = max(widths[i], utf8.RuneCountInString(c.text))
-		}
-	}
-
-	for _, r := range rows {
-		var b strings.Builder
-
-		at := 0
-
-		for i, c := range r {
-			if i == len(r)-1 {
-				b.WriteString(t.style(c.style, hang(c.text, at, t.width())))
-
-				break
-			}
-
-			at += widths[i] + 2
-			b.WriteString(t.style(c.style, c.text) + strings.Repeat(" ", widths[i]-utf8.RuneCountInString(c.text)+2))
-		}
-
-		fmt.Fprintln(w, strings.TrimRight(b.String(), " "))
-	}
+	ui.Table(w, t, rows)
 }
 
 func actionStyle(action string) string {
 	switch action {
 	case "install":
-		return styleInfo
+		return ui.Cyan
 	case "apply":
-		return styleWarn
+		return ui.Yellow
 	case "reinstall", "upgrade":
-		return styleMore
+		return ui.Magenta
 	case "remove":
-		return styleErr
+		return ui.Red
 	default:
-		return styleDim
+		return ui.Dim
 	}
-}
-
-// styleDiff colours a unified diff: additions green, removals red, hunks cyan.
-func styleDiff(t *terminal, diff string) string {
-	if !t.styled {
-		return diff
-	}
-
-	var b strings.Builder
-
-	for line := range strings.Lines(diff) {
-		body, nl := strings.CutSuffix(line, "\n")
-
-		switch {
-		case strings.HasPrefix(body, "+++"), strings.HasPrefix(body, "---"):
-			body = t.style(styleBold, body)
-		case strings.HasPrefix(body, "+"):
-			body = t.style(styleOK, body)
-		case strings.HasPrefix(body, "-"):
-			body = t.style(styleErr, body)
-		case strings.HasPrefix(body, "@@"):
-			body = t.style(styleInfo, body)
-		}
-
-		b.WriteString(body)
-
-		if nl {
-			b.WriteString("\n")
-		}
-	}
-
-	return b.String()
 }
 
 func shortHash(h string) string {
@@ -405,11 +329,11 @@ func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) 
 	for _, c := range checkPlanInstallers(ctx, w, p, false) {
 		switch {
 		case c.err != nil:
-			warnf("Couldn't check if the installer %s exists: %v", c.ref, c.err)
+			ui.Warn("Couldn't check if the installer %s exists: %v", c.ref, c.err)
 		case !c.ok && c.reinstall:
-			warnf("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(w, c.ref))
+			ui.Warn("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.machines, ", "), c.ref, installerFix(w, c.ref))
 		case !c.ok:
-			warnf("The installer %s (%s) doesn't exist, and new machines need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(w, c.ref))
+			ui.Warn("The installer %s (%s) doesn't exist, and new machines need it. %s", c.ref, strings.Join(c.machines, ", "), installerFix(w, c.ref))
 		}
 	}
 }

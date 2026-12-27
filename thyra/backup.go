@@ -24,6 +24,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -121,12 +122,12 @@ func cmdBackup(fs *flag.FlagSet) runIn {
 				return fmt.Errorf("%w. You can back up the keys without etcd by using --keys-only", err)
 			}
 
-			okf("Created a snapshot of etcd on %s", from)
+			ui.OK("Created a snapshot of etcd on %s", from)
 
 			extra[path.Join(workspace.SnapshotsDir, name)] = filepath.Join(tmp, name)
 		}
 
-		pass, err := newPassphrase(newPrompter(false))
+		pass, err := newPassphrase(ui.NewPrompter(false))
 		if err != nil {
 			return err
 		}
@@ -152,11 +153,11 @@ func cmdBackup(fs *flag.FlagSet) runIn {
 			what = "the cluster's keys"
 		}
 
-		okf("Saved %s to %s (%d files, %s)", what, file, n, humanize.Bytes(uint64(size))) //nolint:gosec // never negative
-		hintf("Make sure to copy it to another computer or disk, and to keep the passphrase somewhere else, e.g. in a password manager")
+		ui.OK("Saved %s to %s (%d files, %s)", what, file, n, humanize.Bytes(uint64(size))) //nolint:gosec // never negative
+		ui.Hint("Make sure to copy it to another computer or disk, and to keep the passphrase somewhere else, e.g. in a password manager")
 
 		if len(extra) > 0 {
-			hintf("The state of Kubernetes changes all the time, so remember to create a new backup now and then. The data your pods keep on volumes isn't included")
+			ui.Hint("The state of Kubernetes changes all the time, so remember to create a new backup now and then. The data your pods keep on volumes isn't included")
 		}
 
 		return nil
@@ -276,8 +277,8 @@ func backupFile(w *workspace.Workspace, arg, cluster string, at time.Time) (stri
 }
 
 // newPassphrase asks for a passphrase, twice on a terminal.
-func newPassphrase(p *prompter) (string, error) {
-	pass, err := p.secret(fmt.Sprintf("Which passphrase should we use? (At least %d characters. You can't open the backup without it)", leastPassphrase))
+func newPassphrase(p *ui.Prompter) (string, error) {
+	pass, err := p.Secret(fmt.Sprintf("Which passphrase should we use? (At least %d characters. You can't open the backup without it)", leastPassphrase))
 	if err != nil {
 		return "", err
 	}
@@ -286,11 +287,11 @@ func newPassphrase(p *prompter) (string, error) {
 		return "", fmt.Errorf("the passphrase has to be at least %d characters long. A script can supply it on standard input", leastPassphrase)
 	}
 
-	if !p.interactive() {
+	if !p.Interactive() {
 		return pass, nil
 	}
 
-	again, err := p.secret("Type the passphrase again")
+	again, err := p.Secret("Type the passphrase again")
 	if err == nil && again != pass {
 		err = errors.New("the passphrases don't match. Nothing has been saved")
 	}
@@ -479,7 +480,7 @@ func cmdRestore(fs *flag.FlagSet) run {
 			return err
 		}
 
-		pass, err := newPrompter(false).secret("What's the passphrase for the backup?")
+		pass, err := ui.NewPrompter(false).Secret("What's the passphrase for the backup?")
 		if err != nil {
 			return err
 		}
@@ -544,17 +545,17 @@ func cmdRestore(fs *flag.FlagSet) run {
 			return err
 		}
 
-		okf("Restored the cluster's keys to %s", w.Dir())
+		ui.OK("Restored the cluster's keys to %s", w.Dir())
 
 		if snapshot == "" {
-			hintf("The backup doesn't have a snapshot of etcd. If the cluster is still running, you can take a look at it with %s", code("thyra status"))
+			ui.Hint("The backup doesn't have a snapshot of etcd. If the cluster is still running, you can take a look at it with %s", ui.Code("thyra status"))
 
 			return nil
 		}
 
-		hintf("If the cluster is still running, you can take a look at it with %s", code("thyra status"))
-		hintf("If the machines are gone or have been wiped, you can bring the cluster back to how it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
-			code("thyra bootstrap --restore-etcd "+path.Join(workspace.DirName, snapshot)))
+		ui.Hint("If the cluster is still running, you can take a look at it with %s", ui.Code("thyra status"))
+		ui.Hint("If the machines are gone or have been wiped, you can bring the cluster back to how it was on %s with %s", made.Local().Format("2 January 2006 at 15:04"),
+			ui.Code("thyra bootstrap --restore-etcd "+path.Join(workspace.DirName, snapshot)))
 
 		return nil
 	}

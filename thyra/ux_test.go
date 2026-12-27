@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"io"
 	"os"
@@ -13,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -74,7 +74,7 @@ func TestInitInAClone(t *testing.T) {
 		t.Fatalf("--yes: %v", err)
 	}
 
-	p := &prompter{in: bufio.NewReader(strings.NewReader("\n")), out: io.Discard, tty: true}
+	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader("\n")), Out: io.Discard, TTY: true}
 	if err := keysElsewhere(p, gitRepo{dir: dir}, &bootstrapOptions{path: "machineconfig"}); err == nil {
 		t.Fatal("Enter made new keys")
 	}
@@ -149,11 +149,7 @@ func TestUncommitted(t *testing.T) {
 
 // The steps of a sync on a terminal, and why it waits.
 func TestSyncProgress(t *testing.T) {
-	saved := ui
-	t.Cleanup(func() { ui = saved })
-
-	var out bytes.Buffer
-	ui = &terminal{out: &out, fd: -1}
+	out := captureUI(t)
 
 	l := newRunningCluster(t, false, 1, 1)
 	l.write("machineconfig/common/zz.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"10\"\n")

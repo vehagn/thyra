@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
+	"github.com/vehagn/thyra/thyra/ui"
 )
 
 // A machine that starts from its boot medium though Talos is installed on it asks what to do
@@ -156,7 +157,7 @@ func describeInstalled(disks []protocol.Disk) string {
 // its boot medium to be installed. With a no it starts its disk again, and we stop. Where we can't ask,
 // it stays where it is, and sayStopped says what you can do.
 func (b *bootstrapper) mayWipe(ctx context.Context, name string, a asking) error {
-	if !b.p.interactive() {
+	if !b.p.Interactive() {
 		b.store.AnswerBoot(a, protocol.Answer{Do: protocol.Stay})
 
 		return nil
@@ -167,10 +168,10 @@ func (b *bootstrapper) mayWipe(ctx context.Context, name string, a asking) error
 		name, what = "The machine at "+a.remoteAddr, "this machine"
 	}
 
-	infof("%s has started from its boot medium, and Talos is already installed on %s", name, describeInstalled(a.disks))
-	b.p.forgetTyped()
+	ui.Info("%s has started from its boot medium, and Talos is already installed on %s", name, describeInstalled(a.disks))
+	b.p.ForgetTyped()
 
-	ok, err := b.p.yesNo(fmt.Sprintf("Wipe %s, and install %s?", plural(len(a.disks), "it", "them"), what), false)
+	ok, err := b.p.YesNo(fmt.Sprintf("Wipe %s, and install %s?", ui.Plural(len(a.disks), "it", "them"), what), false)
 	if err != nil {
 		return err
 	}
@@ -192,7 +193,7 @@ func (b *bootstrapper) mayWipe(ctx context.Context, name string, a asking) error
 
 	b.agreed = append(b.agreed, a.disks...)
 	b.store.AnswerBoot(a, wipe)
-	okf("%s wipes %s, and restarts from its boot medium", name, plural(len(a.disks), "it", "them"))
+	ui.OK("%s wipes %s, and restarts from its boot medium", name, ui.Plural(len(a.disks), "it", "them"))
 
 	return nil
 }

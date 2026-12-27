@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -126,9 +127,9 @@ func ensureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 // and rebuild is off.
 func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t installerTarget, o installerOptions) error {
 	if len(t.extensions) == 0 {
-		section("Installer")
+		ui.Section("Installer")
 	} else {
-		section("Installer for %s, with %s", strings.Join(t.machines, ", "), strings.Join(t.extensions, ", "))
+		ui.Section("Installer for %s, with %s", strings.Join(t.machines, ", "), strings.Join(t.extensions, ", "))
 	}
 
 	if !o.rebuild {
@@ -139,7 +140,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 		switch {
 		case err != nil && o.unreachable:
-			warnf("We can't reach %s from here (%v). Make sure that %s exists, and that the machines can reach it", registryHost(spec.Talos.Installer), err, t.ref)
+			ui.Warn("We can't reach %s from here (%v). Make sure that %s exists, and that the machines can reach it", registryHost(spec.Talos.Installer), err, t.ref)
 
 			return nil
 		case err != nil:
@@ -154,11 +155,11 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 				"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
 				registryHost(spec.Talos.Installer), err, hint)
 		case ok:
-			okf("%s is already in the registry", ui.style(styleBold, t.ref))
+			ui.OK("%s is already in the registry", ui.Style(ui.Bold, t.ref))
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
 			if signed, err := signedHere(askCtx, w, t.ref, registryOptions(w, spec.Talos.Installer)...); err == nil && !signed {
-				hintf("It isn't signed with your key, though you can do that with %s", code("thyra talos sign"))
+				ui.Hint("It isn't signed with your key, though you can do that with %s", ui.Code("thyra talos sign"))
 			}
 
 			return nil
@@ -185,7 +186,7 @@ func registerTarget(ctx context.Context, factory string, inv *render.Inventory, 
 		return fmt.Errorf("the Image Factory says that %s schematic is %s, but we expected %s", t.whose(), got, t.id)
 	}
 
-	okf("The Image Factory builds %s installer, %s", t.whose(), ui.style(styleBold, t.ref))
+	ui.OK("The Image Factory builds %s installer, %s", t.whose(), ui.Style(ui.Bold, t.ref))
 
 	return nil
 }
@@ -237,29 +238,29 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 
 	ref := render.InstallerRepository(base, id) + ":" + spec.Talos.Version
 
-	sp := begin("Pushing %s", ref)
+	sp := ui.Begin("Pushing %s", ref)
 
 	digest, err := imager.Push(ctx, file, ref, registryOptions(w, base)...)
 	if err != nil {
-		sp.fail("Couldn't push %s", ref)
+		sp.Fail("Couldn't push %s", ref)
 
 		return fmt.Errorf("couldn't push %s: %w", ref, err)
 	}
 
 	os.RemoveAll(b.Out)
-	sp.succeed("Pushed %s", ui.style(styleBold, ref))
+	sp.Succeed("Pushed %s", ui.Style(ui.Bold, ref))
 
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
 	if signed, err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
-		warnf("Couldn't sign it (%v). Try again with %s", err, code("thyra talos sign"))
+		ui.Warn("Couldn't sign it (%v). Try again with %s", err, ui.Code("thyra talos sign"))
 	} else {
-		okf("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
-		hintf("%s", signed)
+		ui.OK("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
+		ui.Hint("%s", signed)
 	}
 
 	if spec.Talos.Installer != base {
-		warnf("The machines pull from %s (spec.talos.installer). Make sure that it's the same repository, only with an address that the machines can reach", spec.Talos.Installer)
+		ui.Warn("The machines pull from %s (spec.talos.installer). Make sure that it's the same repository, only with an address that the machines can reach", spec.Talos.Installer)
 	}
 
 	return nil
@@ -330,7 +331,7 @@ func checkSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 	for _, c := range checkPlanInstallers(ctx, w, p, true) {
 		switch {
 		case c.err != nil:
-			warnf("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.ref, c.err)
+			ui.Warn("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.ref, c.err)
 		case !c.ok:
 			return fmt.Errorf("%s would install from %s, which doesn't exist. %s, and try again",
 				strings.Join(c.machines, ", "), c.ref, installerFix(w, c.ref))

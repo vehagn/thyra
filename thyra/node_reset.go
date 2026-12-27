@@ -13,6 +13,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -100,47 +101,47 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 			return fmt.Errorf("there's no address for %s in git, so we can't reach it", name)
 		}
 
-		section("Reset %s (%s, %s)", name, roleWords(m.Role), m.Address)
-		infof("This wipes %s", describeWipe(o))
+		ui.Section("Reset %s (%s, %s)", name, roleWords(m.Role), m.Address)
+		ui.Info("This wipes %s", describeWipe(o))
 
 		if o.WipeMode != "user-disks" {
 			if id, words := systemDisk(ctx, bundle, m); id != "" {
-				infof("Its system disk is %s (%s)", id, words)
+				ui.Info("Its system disk is %s (%s)", id, words)
 			}
 		}
 
 		switch {
 		case o.Graceful && m.Role == "controlplane":
-			infof("It's drained and leaves etcd first")
+			ui.Info("It's drained and leaves etcd first")
 		case o.Graceful:
-			infof("It's drained first")
+			ui.Info("It's drained first")
 		}
 
 		if o.Reboot {
-			infof("Then it reboots")
+			ui.Info("Then it reboots")
 		} else {
-			infof("Then it shuts down")
+			ui.Info("Then it shuts down")
 		}
 
 		if left := len(l.res.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
 			switch {
 			case left == 0:
-				warnf("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
-				hintf("You can save a copy of that first with %s", code("thyra backup"))
+				ui.Warn("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
+				ui.Hint("You can save a copy of that first with %s", ui.Code("thyra backup"))
 			case left == 1 && !o.Graceful:
-				warnf("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
+				ui.Warn("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
 			}
 		}
 
 		if !*yes {
-			p := newPrompter(false)
-			if !p.interactive() {
+			p := ui.NewPrompter(false)
+			if !p.Interactive() {
 				return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
 			}
 
-			p.forgetTyped()
+			p.ForgetTyped()
 
-			ok, err := p.yesNo("Reset "+name+"?", false)
+			ok, err := p.YesNo("Reset "+name+"?", false)
 			if err != nil {
 				return err
 			}
@@ -163,13 +164,13 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 
 		if err := r.Reset(ctx, o); err != nil {
 			if o.Graceful {
-				hintf("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", code("--graceful=false"))
+				ui.Hint("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", ui.Code("--graceful=false"))
 			}
 
 			return fmt.Errorf("couldn't reset %s: %w", name, err)
 		}
 
-		okf("%s is resetting", name)
+		ui.OK("%s is resetting", name)
 
 		if err := forgetMachine(l.planner.State, name); err != nil {
 			return err
@@ -180,14 +181,14 @@ func cmdNodeReset(fs *flag.FlagSet) runIn {
 		}
 
 		if *wait {
-			infof("Waiting for maintenance mode (up to %s)", shortly(*timeout))
+			ui.Info("Waiting for maintenance mode (up to %s)", ui.Duration(*timeout))
 
 			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 			if err := rollout.WaitForMaintenance(ctx, log, m.Address, *timeout, 5*time.Second); err != nil {
 				return err
 			}
 
-			okf("%s is in maintenance mode", name)
+			ui.OK("%s is in maintenance mode", name)
 		}
 
 		return nil
@@ -203,7 +204,7 @@ func forgetMachine(dir state.Dir, name string) error {
 	}
 
 	if known {
-		infof("Git still lists %s, so thyra plan will want to install it again", name)
+		ui.Info("Git still lists %s, so thyra plan will want to install it again", name)
 	}
 
 	return nil

@@ -30,6 +30,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -218,8 +219,8 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 		data["zot-admin-password"] = nil
 
 		if host := registryHost(inv.Spec.Talos.Installer); !hasPushLogin(w, host) {
-			warnf("The cluster has no login to push the installers to %s with. Add one with %s, and run %s",
-				host, code("thyra talos registry-login --push "+host), code("thyra talos cluster-builds"))
+			ui.Warn("The cluster has no login to push the installers to %s with. Add one with %s, and run %s",
+				host, ui.Code("thyra talos registry-login --push "+host), ui.Code("thyra talos cluster-builds"))
 		}
 	}
 
@@ -271,13 +272,13 @@ func hasPushLogin(w *workspace.Workspace, host string) bool {
 }
 
 // askPushLogin asks for that login, unless it has it, or zot keeps the installer.
-func askPushLogin(p *prompter, w *workspace.Workspace, repo string) error {
+func askPushLogin(p *ui.Prompter, w *workspace.Workspace, repo string) error {
 	host := registryHost(repo)
-	if inZot(w, repo) || hasPushLogin(w, host) || !p.interactive() {
+	if inZot(w, repo) || hasPushLogin(w, host) || !p.Interactive() {
 		return nil
 	}
 
-	infof("The cluster needs a login of its own to push the installers it builds to %s", host)
+	ui.Info("The cluster needs a login of its own to push the installers it builds to %s", host)
 
 	return askLogin(p, w.File(workspace.RegistryPush), host, pushLogin(host))
 }
@@ -340,7 +341,7 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 			return fmt.Errorf("this needs Flux, which starts the builds, and there's no %s/20-flux.yaml here", scaffold.BootstrapPath(w.Path()))
 		}
 
-		section("Installer builds in the cluster")
+		ui.Section("Installer builds in the cluster")
 
 		c := &modules.Cluster{Workspace: w, OwnInstaller: true, ClusterBuilds: true, Values: scaffold.Values{
 			Name: inv.Cluster.Name, TalosVersion: t.Version, KubernetesVersion: inv.Cluster.KubernetesVersion, Distribution: t.Distribution,
@@ -348,21 +349,21 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 			SecureBoot: t.SecureBoot,
 		}}
 		l := newModules(&bootstrapOptions{})
-		ui := moduleUI{newPrompter(true), &bootstrapOptions{}}
+		asker := moduleUI{ui.NewPrompter(true), &bootstrapOptions{}}
 
 		// Only the first time: after that, the cluster has the keys already.
 		if !clusterBuilds(w) {
-			installer.Warn(ui, t.SecureBoot)
+			installer.Warn(asker, t.SecureBoot)
 
-			p := newPrompter(*yes)
-			if !*yes && !p.interactive() {
+			p := ui.NewPrompter(*yes)
+			if !*yes && !p.Interactive() {
 				return errors.New("this copies the keys to the cluster, so it needs a yes from you. Run it in a terminal, or add --yes")
 			}
 
-			if ok, err := p.yesNo("Copy the keys to the cluster?", *yes); err != nil {
+			if ok, err := p.YesNo("Copy the keys to the cluster?", *yes); err != nil {
 				return err
 			} else if !ok {
-				infof("Nothing has changed")
+				ui.Info("Nothing has changed")
 
 				return nil
 			}
@@ -375,7 +376,7 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 				continue
 			}
 
-			if err := m.Setup(ui, c); err != nil {
+			if err := m.Setup(asker, c); err != nil {
 				return err
 			}
 
@@ -391,16 +392,16 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		fileTree(written)
+		ui.FileTree(written)
 
 		// That file is from before tuppr had to look for installers: it has no login for a private registry,
 		// and tuppr before 0.5.17 can't handle a port in the registry's address.
 		if chart := tuppr.ChartFile(synced); slices.Contains(written, tuppr.TalosFile(synced)) && !slices.Contains(written, chart) {
-			warnf("We left %s as it was, but that tuppr may be too old to upgrade Talos, or have no login for the registry", chart)
-			hintf("To get a new one, delete the file and run %s again", code("thyra talos cluster-builds"))
+			ui.Warn("We left %s as it was, but that tuppr may be too old to upgrade Talos, or have no login for the registry", chart)
+			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra talos cluster-builds"))
 		}
 
-		if err := askPushLogin(newPrompter(false), w, t.Installer); err != nil {
+		if err := askPushLogin(ui.NewPrompter(false), w, t.Installer); err != nil {
 			return err
 		}
 
@@ -414,12 +415,12 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		if err := applyInstallerSecrets(ctx, kube, w, item); err != nil {
+		if err := applyInstallerSecrets(ctx, kube, w, ui.Item); err != nil {
 			return fmt.Errorf("couldn't give the cluster the keys (%w). Once it answers, run thyra talos cluster-builds again", err)
 		}
 
 		if len(written) > 0 {
-			box("Next", "Commit and push "+scaffold.InfrastructurePath(synced, "")+"/ and "+synced+"/.",
+			ui.Box("Next", "Commit and push "+scaffold.InfrastructurePath(synced, "")+"/ and "+synced+"/.",
 				"Flux then starts the first build, which has nothing to do if the installer is already there.")
 		}
 

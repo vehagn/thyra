@@ -12,6 +12,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -35,7 +36,7 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 			return err
 		}
 
-		section("Registry cache in the cluster")
+		ui.Section("Registry cache in the cluster")
 
 		addr, err := configureZot(w, *address, nil)
 		if err != nil {
@@ -87,19 +88,19 @@ func cmdZotCluster(fs *flag.FlagSet) runIn {
 				return err
 			}
 
-			item(file, "zot's chart and a HelmRelease, for Flux")
+			ui.Item(file, "zot's chart and a HelmRelease, for Flux")
 		} else {
-			item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
+			ui.Item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
 		}
 
 		if err := applyZotSecret(w, inv); err != nil {
-			warnf("Couldn't put the Secret %s/%s in the cluster (%v)", zot.Namespace, zot.SecretName, err)
-			hintf("Once the cluster answers, run %s again", code("thyra zot cluster --address "+*address))
+			ui.Warn("Couldn't put the Secret %s/%s in the cluster (%v)", zot.Namespace, zot.SecretName, err)
+			ui.Hint("Once the cluster answers, run %s again", ui.Code("thyra zot cluster --address "+*address))
 		} else {
-			okf("Created the Secret %s/%s in the cluster, with the config, logins, and certificate for zot", zot.Namespace, zot.SecretName)
+			ui.OK("Created the Secret %s/%s in the cluster, with the config, logins, and certificate for zot", zot.Namespace, zot.SecretName)
 		}
 
-		box("Next",
+		ui.Box("Next",
 			"Start by committing and pushing "+file+" and "+w.Path("common", mirrorsFile)+".",
 			"Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync` to make the machines use it.",
 			"If you build your own installer, you also have to push it there with `thyra talos installer`.",

@@ -20,6 +20,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -42,8 +43,8 @@ func cmdReset(fs *flag.FlagSet) runIn {
 	yes := fs.Bool("yes", false, "don't ask")
 
 	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
-		p := newPrompter(*yes)
-		if !p.yes && !p.interactive() {
+		p := ui.NewPrompter(*yes)
+		if !p.Yes && !p.Interactive() {
 			return errors.New("we need your OK to start over. Run it on a terminal, or pass --yes")
 		}
 
@@ -55,13 +56,13 @@ func cmdReset(fs *flag.FlagSet) runIn {
 			}
 		})
 
-		section("Reset %s", w.Root)
+		ui.Section("Reset %s", w.Root)
 
 		if err := r.run(p, w); err != nil {
 			return err
 		}
 
-		box("Next", "Run `thyra init` or `thyra bootstrap` to start again")
+		ui.Box("Next", "Run `thyra init` or `thyra bootstrap` to start again")
 
 		return nil
 	}
@@ -70,7 +71,7 @@ func cmdReset(fs *flag.FlagSet) runIn {
 // keepOrRestart shows the settings of a cluster that is set up here already, and asks
 // whether to go on with them or to start over. With --yes, or not on a terminal, they stay.
 // Settings it can't read are an error, unless you start over.
-func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
+func keepOrRestart(p *ui.Prompter, g gitRepo, o *bootstrapOptions) error {
 	w, err := workspace.Open(g.dir)
 	if errors.Is(err, os.ErrNotExist) { // a clone, say
 		w, err = &workspace.Workspace{Root: g.dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
@@ -82,32 +83,32 @@ func keepOrRestart(p *prompter, g gitRepo, o *bootstrapOptions) error {
 		return err
 	}
 
-	question, keep := "Keep these settings, or start over?", choice{"keep", "continue with these settings (to change one, press Ctrl-C and edit its file)"}
+	question, keep := "Keep these settings, or start over?", ui.Choice{Name: "keep", About: "continue with these settings (to change one, press Ctrl-C and edit its file)"}
 
 	inv, broken := render.LoadInventory(w.ClusterDir())
 
 	switch {
 	case broken == nil:
 		showSettings(w, inv)
-	case !p.interactive():
+	case !p.Interactive():
 		return broken
 	default:
-		warnf("%s", capitalise(broken.Error()))
-		question, keep = "Stop here, or start over?", choice{"stop", "so that you can fix that first"}
+		ui.Warn("%s", ui.Capitalise(broken.Error()))
+		question, keep = "Stop here, or start over?", ui.Choice{Name: "stop", About: "so that you can fix that first"}
 	}
 
 	if o.restoreEtcd != "" { // it's these settings that the snapshot goes with
 		return broken
 	}
 
-	pick, err := p.choose(question, []choice{
-		keep, {"restart", "answer all the questions again. The old files are moved aside, and you can keep the keys"},
-	}, keep.name)
+	pick, err := p.Choose(question, []ui.Choice{
+		keep, {Name: "restart", About: "answer all the questions again. The old files are moved aside, and you can keep the keys"},
+	}, keep.Name)
 	if err != nil {
 		return err
 	}
 
-	if pick == keep.name {
+	if pick == keep.Name {
 		return broken
 	}
 
@@ -135,7 +136,7 @@ var notKeys = []string{
 	workspace.ContextFile, workspace.StateDir, workspace.WaitingDir, workspace.RenderDir, workspace.TalosConfig, workspace.KubeConfig,
 }
 
-func (r restart) run(p *prompter, w *workspace.Workspace) error {
+func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 	keep, err := r.keys(p, w)
 	if err != nil {
 		return err
@@ -163,13 +164,13 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 	}
 
 	aside := workspace.DirName + ".reset-" + time.Now().Format("20060102-150405")
-	infof("These files will be moved to %s/, which git ignores: %s", aside, what)
+	ui.Info("These files will be moved to %s/, which git ignores: %s", aside, what)
 
 	machines := enrolledMachines(w)
 	forgets := len(machines) > 0 && (r.documents || !keep)
 
 	if forgets {
-		warnf("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
+		ui.Warn("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
 
 		if w.Has(workspace.SecretsBundle) {
 			name := "<name>"
@@ -177,12 +178,12 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 				name = machines[0]
 			}
 
-			hintf("To use a machine again, first wipe it while Thyra still knows it, with %s", code("thyra node reset "+name+" --graceful=false --reboot"))
+			ui.Hint("To use a machine again, first wipe it while Thyra still knows it, with %s", ui.Code("thyra node reset "+name+" --graceful=false --reboot"))
 		}
 	}
 
-	if (r.ask || forgets) && !p.yes {
-		ok, err := p.yesNo("Start over?", false)
+	if (r.ask || forgets) && !p.Yes {
+		ok, err := p.YesNo("Start over?", false)
 		if err != nil {
 			return err
 		}
@@ -203,7 +204,7 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 		return err
 	}
 
-	okf("The old files are in %s/. Delete it once you don't need them any more", aside)
+	ui.OK("The old files are in %s/. Delete it once you don't need them any more", aside)
 
 	// They run from their boot media with keys that nothing here has any more.
 	if waiting, _ := os.ReadDir(filepath.Join(w.Root, aside, workspace.DirName, workspace.WaitingDir)); len(waiting) > 0 {
@@ -212,14 +213,14 @@ func (r restart) run(p *prompter, w *workspace.Workspace) error {
 			names[i] = d.Name()
 		}
 
-		hintf("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), plural(len(names), "is", "are"), plural(len(names), "it", "them"))
+		ui.Hint("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), ui.Plural(len(names), "is", "are"), ui.Plural(len(names), "it", "them"))
 	}
 
 	return nil
 }
 
 // keys settles whether the keys stay, and says what new ones mean if they may not.
-func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
+func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (bool, error) {
 	if r.keepKeys != nil && *r.keepKeys {
 		return true, nil
 	}
@@ -240,17 +241,17 @@ func (r restart) keys(p *prompter, w *workspace.Workspace) (bool, error) {
 		return true, nil
 	}
 
-	warnf("If you replace the keys:")
+	ui.Warn("If you replace the keys:")
 
 	for _, l := range lost {
-		say("     · %s", l)
+		ui.Say("     · %s", l)
 	}
 
 	if r.keepKeys != nil {
 		return false, nil
 	}
 
-	return p.yesNo("Keep the keys in .thyra/?", true)
+	return p.YesNo("Keep the keys in .thyra/?", true)
 }
 
 // initDocuments are the paths of what init wrote outside .thyra/: the cluster's folder and
@@ -329,12 +330,12 @@ func stopZot(w *workspace.Workspace) {
 	}
 
 	if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
-		warnf("Couldn't stop zot (container %s): %v %s", name, err, strings.TrimSpace(string(out)))
+		ui.Warn("Couldn't stop zot (container %s): %v %s", name, err, strings.TrimSpace(string(out)))
 
 		return
 	}
 
-	okf("Stopped zot (container %s)", name)
+	ui.OK("Stopped zot (container %s)", name)
 }
 
 // ignoreResets keeps the folders reset moves .thyra/ to out of git.
