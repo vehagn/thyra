@@ -132,14 +132,15 @@ func ParseContract(talosVersion string) (*config.VersionContract, error) {
 }
 
 // ThrowawaySecrets is a fresh secrets bundle, for checks, and for a machine to wait with
-// (Waiting); never for a cluster.
+// (Waiting); never for a cluster. The key for service accounts isn't RSA as in a real one, since
+// that takes a second to make, and nobody gets to use it.
 func ThrowawaySecrets(talosVersion string) (*secrets.Bundle, error) {
 	contract, err := ParseContract(talosVersion)
 	if err != nil {
 		return nil, err
 	}
 
-	return secrets.NewBundle(secrets.NewClock(), contract)
+	return secrets.NewBundle(secrets.NewClock(), contract, secrets.WithECDSAServiceAccountKey())
 }
 
 // ReadDocuments reads each file as one Document named after its path. One that says nothing but
