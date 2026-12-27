@@ -5,8 +5,8 @@
 # with the keys in the cluster and pushes it, and tuppr upgrades the machines to it.
 #
 # This is how a user has it, except that the git server and the registry are here, and that Thyra's
-# container image is built from this checkout. The registry has no port in its address, since tuppr can't
-# handle one. It asks for a login, and has a certificate from the cluster's private CA.
+# container image is built from this checkout. The registry has a port in its address, asks for a login, and
+# has a certificate from the cluster's private CA, like zot.
 #
 # Needs the same as the walkthrough. Settings: WALK_DISTRIBUTION (heimdallos, or talos), WALK_FROM (the
 # version to start with), and the lab's LAB_MEMORY (5GiB here: a build may take 3 of them),
@@ -24,7 +24,7 @@ dir="$PWD/build/cluster-builds" repo="$PWD/build/cluster-builds/cluster"
 # Short, because swtpm's socket is in there (see the walkthrough).
 state=/tmp/thyra-builds name=builds
 # The registry and the git server have an address of their own, so that they're there before the VMs are.
-services=10.9.0.1 link=thyra-services
+services=10.9.0.1 registry=10.9.0.1:5443 link=thyra-services
 
 step() { printf '\n== %s\n' "$*"; }
 note() { printf '   %s\n' "$*"; }
@@ -99,7 +99,7 @@ git -C "$repo" remote add origin "$dir/git/cluster.git"
 extensions=()
 [ "$WALK_DISTRIBUTION" = talos ] || extensions=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
 run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --talos-version "$from" "${extensions[@]}" --arch "$LAB_ARCH" \
-  --secure-boot --installer "$services/talos/installer" --build-in-cluster --tuppr \
+  --secure-boot --installer "$registry/talos/installer" --build-in-cluster --tuppr \
   --flux-operator --repo-url "http://$services:3000/cluster.git" \
   --cni flannel --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
 # An extension, so that the build has to fetch one, and a kernel argument to see on the machines.
@@ -116,24 +116,24 @@ for user in us machines cluster; do
   "$CONTAINER_CLI" run --rm --entrypoint htpasswd docker.io/library/httpd:2.4-alpine -Bbn "$user" "$user-password"
 done > "$dir/registry/htpasswd"
 "$CONTAINER_CLI" run -d --name thyra-builds-registry --network host -v "$dir/registry:/auth:ro" \
-  -e REGISTRY_HTTP_ADDR="$services:443" -e REGISTRY_HTTP_TLS_CERTIFICATE=/auth/tls.crt -e REGISTRY_HTTP_TLS_KEY=/auth/tls.key \
+  -e REGISTRY_HTTP_ADDR="$registry" -e REGISTRY_HTTP_TLS_CERTIFICATE=/auth/tls.crt -e REGISTRY_HTTP_TLS_KEY=/auth/tls.key \
   -e REGISTRY_AUTH=htpasswd -e REGISTRY_AUTH_HTPASSWD_REALM=lab -e REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd \
   docker.io/library/registry:3 > /dev/null
-wait_for "the registry answers" 60 curl -sS --cacert "$ca/ca.crt" -o /dev/null "https://$services/v2/"
+wait_for "the registry answers" 60 curl -sS --cacert "$ca/ca.crt" -o /dev/null "https://$registry/v2/"
 # What Thyra and crane log in with here, and trust besides the usual CAs.
-jq -n --arg host "$services" --arg auth "$(printf us:us-password | base64)" '{auths: {($host): {auth: $auth}}}' > "$DOCKER_CONFIG/config.json"
+jq -n --arg host "$registry" --arg auth "$(printf us:us-password | base64)" '{auths: {($host): {auth: $auth}}}' > "$DOCKER_CONFIG/config.json"
 export SSL_CERT_DIR="$ca"
 yq -n '{"apiVersion": "v1alpha1", "kind": "TrustedRootsConfig", "name": "registry", "certificates": load_str("'"$ca/ca.crt"'")}' \
   > "$repo/machineconfig/common/registry-ca.yaml"
-run talos registry-login "$services" --username machines --password-stdin <<< machines-password
-run talos registry-login "$services" --username cluster --password-stdin --push <<< cluster-password
+run talos registry-login "$registry" --username machines --password-stdin <<< machines-password
+run talos registry-login "$registry" --username cluster --password-stdin --push <<< cluster-password
 
 step "Thyra's container image, from this checkout"
 cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
 "$CONTAINER_CLI" build -q --platform "linux/$LAB_ARCH" --build-arg "TARGETARCH=$LAB_ARCH" -f thyra/Containerfile -t thyra-builds "$dir/image"
 "$CONTAINER_CLI" save thyra-builds -o "$dir/image.tar"
-crane push "$dir/image.tar" "$services/thyra:lab"
-IMAGE="$services/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/talos-installer/job.yaml"
+crane push "$dir/image.tar" "$registry/thyra:lab"
+IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/talos-installer/job.yaml"
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
 run talos installer
@@ -205,7 +205,7 @@ until job | jq -e '.status.succeeded == 1' > /dev/null; do
 done
 note "the build took $((SECONDS - start))s"
 kubectl -n talos-installer logs job/talos-installer | sed 's/^/   | /'
-crane ls "$services/talos/installer/$(cd "$repo" && thyra talos schematic --id)"
+crane ls "$registry/talos/installer/$(cd "$repo" && thyra talos schematic --id)"
 run talos installer --missing > "$dir/missing.log" 2>&1
 sed 's/^/   | /' "$dir/missing.log"
 grep -q "is already in the registry" "$dir/missing.log" || die "the cluster didn't push the installer"

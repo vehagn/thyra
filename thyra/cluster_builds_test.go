@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -179,12 +180,13 @@ func TestBuildInCluster(t *testing.T) {
 	}
 }
 
-// With the installer in zot, the build gets zot's own login, and tuppr leaves Talos alone: it can't
-// handle the port.
+// With the installer in zot, the build gets zot's own login, and tuppr the machines'.
 func TestBuildInClusterWithZot(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !clusterBuilds(w) || tupprUpgradesTalos(w) || fileExists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
-		t.Error("tuppr upgrades Talos from a registry with a port")
+	if !clusterBuilds(w) || !tupprUpgradesTalos(w) || !fileExists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
+		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
 	data, err := buildSecret(w)
@@ -194,6 +196,26 @@ func TestBuildInClusterWithZot(t *testing.T) {
 
 	if string(data["zot-admin-password"]) != readFile(t, w.File(workspace.ZotDir, "admin-password")) || !strings.Contains(string(data["context.yaml"]), "nas.example.com:5443") {
 		t.Errorf("the build can't push to zot: %s", data["context.yaml"])
+	}
+
+	kube := fake.NewClientset()
+	if err := applyInstallerSecrets(t.Context(), kube, w, func(string, string) {}); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := kube.CoreV1().Secrets(tuppr.Namespace).Get(t.Context(), tuppr.RegistrySecret, metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pw, err := w.ReadSecret(filepath.Join(workspace.ZotDir, "machine-password"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	login := base64.StdEncoding.EncodeToString([]byte("talos:" + pw))
+	if want := `{"auths":{"nas.example.com:5443":{"auth":"` + login + `"}}}`; string(s.Data["config.json"]) != want || string(s.Data[keys.CACert]) != readFile(t, w.File(workspace.CADir, keys.CACert)) {
+		t.Errorf("tuppr can't look for installers in zot: %s", s.Data["config.json"])
 	}
 
 	if fix := installerFix(w, "x"); !strings.Contains(fix, "The cluster builds it") {
@@ -305,6 +327,40 @@ func TestBuildInClusterAsks(t *testing.T) {
 		if n := strings.Count(said.String(), "get hold of the keys"); n != 1 || strings.Contains(said.String(), "firmware") != x.secureBoot {
 			t.Errorf("%s: said it %d times:\n%s", name, n, said.String())
 		}
+	}
+}
+
+// A cluster that has tuppr already keeps the file with its version and settings, which may not do for
+// Talos, so we have to say so. Without the file, it gets what a new cluster does.
+func TestBuildInClusterKeepsTuppr(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com:5000/talos", "--build-in-cluster=false")
+	t.Chdir(w.Root)
+
+	chart := filepath.Join(w.Root, tuppr.ChartFile("clusters/home"))
+	before := readFile(t, chart)
+	said := captureUI(t)
+
+	// There's no cluster to give the keys to, so it stops once the files are there.
+	run := func() string {
+		said.Reset()
+
+		if err := dispatch([]string{"talos", "cluster-builds", "--yes"}); err == nil {
+			t.Fatal("gave the keys to a cluster that isn't there")
+		}
+
+		return said.String()
+	}
+
+	if got := run(); !tupprUpgradesTalos(w) || readFile(t, chart) != before || !strings.Contains(got, "delete the file") {
+		t.Errorf("tuppr upgrades Talos with a file that's\n%s\nand Thyra said\n%s", readFile(t, chart), got)
+	}
+
+	if err := os.Remove(chart); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := run(); !strings.Contains(readFile(t, chart), "DOCKER_CONFIG") || strings.Contains(got, "delete the file") {
+		t.Errorf("tuppr's new file is\n%s\nand Thyra said\n%s", readFile(t, chart), got)
 	}
 }
 

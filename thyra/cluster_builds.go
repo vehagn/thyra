@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	flag "github.com/spf13/pflag"
@@ -392,6 +393,13 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 
 		fileTree(written)
 
+		// That file is from before tuppr had to look for installers: it has no login for a private registry,
+		// and tuppr before 0.5.17 can't handle a port in the registry's address.
+		if chart := tuppr.ChartFile(synced); slices.Contains(written, tuppr.TalosFile(synced)) && !slices.Contains(written, chart) {
+			warnf("We left %s as it was, but that tuppr may be too old to upgrade Talos, or have no login for the registry", chart)
+			hintf("To get a new one, delete the file and run %s again", code("thyra talos cluster-builds"))
+		}
+
 		if err := askPushLogin(newPrompter(false), w, t.Installer); err != nil {
 			return err
 		}
@@ -411,7 +419,7 @@ func cmdClusterBuilds(fs *flag.FlagSet) runIn {
 		}
 
 		if len(written) > 0 {
-			box("Next", "Commit and push "+scaffold.InfrastructurePath(synced, installer.Name)+"/ and "+synced+"/.",
+			box("Next", "Commit and push "+scaffold.InfrastructurePath(synced, "")+"/ and "+synced+"/.",
 				"Flux then starts the first build, which has nothing to do if the installer is already there.")
 		}
 

@@ -228,10 +228,6 @@ Once the installer is in place, [tuppr](changes.md#kubernetes) upgrades the mach
 tuppr about the new version before the build is done, so there's no risk of it being too early. `thyra sync`
 then leaves the version of Talos alone.
 
-At the time of writing, tuppr can't handle a registry with a port in its address, e.g.
-`zot.example.com:5443`. The cluster still builds the installers, but you have to run `thyra sync` to upgrade to
-them.
-
 There are a few more things to be aware of
 
 - tuppr waits for the nodes and etcd to be healthy, but it doesn't read the
@@ -240,9 +236,10 @@ There are a few more things to be aware of
 - Change the version of Talos and the extensions in separate commits. tuppr only changes the version, so it
   would look for an installer with the old extensions and the new version, which nobody has built.
 - For new extensions, the cluster builds the installer, and you run `thyra sync` to reinstall the machines.
-- If you ran `thyra talos cluster-builds` on a cluster that already had tuppr, the *HelmRelease* in
-  `infrastructure/tuppr/controller/tuppr.yaml` is left as it was. For a private registry, tuppr also needs the
-  `values` that `thyra init` gives a new cluster.
+- If you ran `thyra talos cluster-builds` on a cluster that already had tuppr,
+  `infrastructure/tuppr/controller/tuppr.yaml` is left as it was. tuppr then has no login for a private registry,
+  and before version 0.5.17 it can't handle a port in the registry's address, e.g. `zot.example.com:5443`. To get
+  the same file as a new cluster, delete it and run the command again.
 
 ## Registry cache
 

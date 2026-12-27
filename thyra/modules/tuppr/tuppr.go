@@ -6,7 +6,6 @@ package tuppr
 import (
 	"embed"
 	"io/fs"
-	"strings"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
@@ -18,7 +17,7 @@ var files embed.FS
 
 // ChartVersion is the Helm chart that Flux installs.
 // renovate: datasource=docker depName=ghcr.io/home-operations/charts/tuppr
-const ChartVersion = "0.5.16"
+const ChartVersion = "0.5.18"
 
 // Namespace is tuppr's, and RegistrySecret what it looks for the installers with.
 const (
@@ -51,7 +50,7 @@ func New(talosctl string) *modules.Module {
 			}
 
 			what := "Kubernetes"
-			if upgradesTalos(c) {
+			if c.ClusterBuilds {
 				what = "Kubernetes and Talos"
 			}
 
@@ -66,14 +65,12 @@ func New(talosctl string) *modules.Module {
 				d.Talosctl = talosctl
 			}
 
-			if d.Talos = upgradesTalos(c); c.ClusterBuilds && !d.Talos {
-				ui.Warn("tuppr %s can't upgrade Talos from a registry with a port in its address (%s), so you still do that with thyra sync", ChartVersion, c.Installer)
-			}
+			d.Talos = c.ClusterBuilds
 
 			return nil
 		},
 		Summary: func(c *modules.Cluster) string {
-			if upgradesTalos(c) {
+			if c.ClusterBuilds {
 				return "upgrades Kubernetes and Talos"
 			}
 
@@ -88,11 +85,7 @@ func TalosFile(fluxPath string) string {
 	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/talos/talos-upgrade.yaml"
 }
 
-// upgradesTalos says if tuppr can upgrade Talos by itself: the cluster has to build the installer.
-// tuppr 0.5.16 also takes a port in the registry's address for the start of the tag. It waits for an
-// image that doesn't exist then, so leave it to thyra sync.
-func upgradesTalos(c *modules.Cluster) bool {
-	host, _, _ := strings.Cut(c.Installer, "/")
-
-	return c.ClusterBuilds && !strings.Contains(host, ":")
+// ChartFile has the version of tuppr that Flux installs, and its settings.
+func ChartFile(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/controller/tuppr.yaml"
 }
