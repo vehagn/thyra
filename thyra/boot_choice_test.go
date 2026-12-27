@@ -232,7 +232,7 @@ func TestNodeReplaceFromMedium(t *testing.T) {
 // A new machine that boots from the shared ISO has no name yet, but may have an old install as well. The
 // cluster's own machines, which may have the same ISO, are left alone.
 func TestNodeAddOldInstall(t *testing.T) {
-	l := newCluster(t, true, 1, 1)
+	l := newCluster(t, false, 1, 1)
 	out := captureUI(t)
 
 	m := l.machine(sharedToken, "4c4c4544-0042-3510-8052-b4c04f4d9999", "192.0.2.150")
@@ -242,7 +242,7 @@ func TestNodeAddOldInstall(t *testing.T) {
 	told := l.startsFromMedium(m, "50026B7687000002")
 	member := make(chan string, 1)
 
-	err := l.node("add", []string{worker, "y", likeTheOthers, noExtension, commitMachines}, func(ctx context.Context, b *bootstrapper) error {
+	err := l.node("add", []string{anyWorker, "y", likeTheOthers, noExtension, commitMachines}, func(ctx context.Context, b *bootstrapper) error {
 		b.o.sharedISO = true
 
 		go func() {
@@ -256,7 +256,6 @@ func TestNodeAddOldInstall(t *testing.T) {
 		return b.add(ctx, []string{"node-2"})
 	})
 	if err != nil {
-		t.Log(out)
 		t.Fatal(err)
 	}
 
