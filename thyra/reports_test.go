@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,13 +18,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/vehagn/thyra/thyra/bootmedium"
-	"github.com/vehagn/thyra/thyra/keys"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/protobuf/types/known/anypb"
+
+	"github.com/vehagn/thyra/thyra/bootmedium"
+	"github.com/vehagn/thyra/thyra/keys"
 )
 
 // Talos sends what it does to Thyra's own port, in clear text. Thyra hears from it that a
@@ -218,7 +222,7 @@ func TestISOReports(t *testing.T) {
 	writeScript(t, engine, `case $1 in
 info | rm) ;;
 create) echo 123 ;;
-cp) echo "$2" > "$3" ;;
+cp) printf '\050\265\057\375%s' "$2" > "$3" ;;
 *)
   printf '%s\n' "$@" > "${5%:/out}/metal-amd64.iso"
   for a; do case $a in *:/usr/install/*:ro) cp "${a%%:*}" "$INITRAMFS" ;; esac; done
@@ -247,15 +251,24 @@ esac`)
 			t.Errorf("the ISO doesn't have the machine ask what to do once it's installed:\n%s", data)
 		}
 
-		// Ours comes first, and has the token. Talos's own is after it.
+		// Talos's own comes first, since the imager looks there for its kernel modules. Ours has the token.
 		token, err := b.w.NodeToken("node-1")
 		if err != nil {
 			t.Fatal(err)
 		}
 
 		data, _ = os.ReadFile(initramfs)
-		if s := string(data); !strings.HasPrefix(s, "070701") || !strings.Contains(s, token) || !strings.HasSuffix(s, "\x00123:/usr/install/amd64/initramfs.xz\n") {
-			t.Errorf("the ISO has another initramfs, of %d bytes", len(data))
+
+		ours, ok := bytes.CutPrefix(data, []byte("\x28\xb5\x2f\xfd123:/usr/install/amd64/initramfs.xz"))
+
+		z, err := zstd.NewReader(bytes.NewReader(ours))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer z.Close()
+
+		if archive, err := io.ReadAll(z); !ok || err != nil || !bytes.HasPrefix(archive, []byte("070701")) || !bytes.Contains(archive, []byte(token)) {
+			t.Errorf("the ISO has another initramfs, of %d bytes: %v", len(data), err)
 		}
 
 		if left, _ := filepath.Glob(filepath.Join(filepath.Dir(iso), "*initramfs*")); len(left) > 0 {

@@ -34,8 +34,8 @@ func Ready(arch string) error {
 	return nil
 }
 
-// Initramfs is an archive with the chooser and what it has to know. The kernel unpacks one that
-// comes before Talos's own.
+// Initramfs is an archive with the chooser and what it has to know. The kernel unpacks it
+// beside Talos's own.
 func Initramfs(arch string, c *protocol.Config) ([]byte, error) {
 	chooser, err := bin.ReadFile("bin/chooser-" + arch)
 	if errors.Is(err, fs.ErrNotExist) {

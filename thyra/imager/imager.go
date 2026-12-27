@@ -29,6 +29,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
@@ -117,8 +118,8 @@ type Build struct {
 	Out string
 	// SecureBootDir holds SecureBootFiles: the secureboot kinds need it.
 	SecureBootDir string
-	// Before is an archive (cpio) that goes before the initramfs of an ISO, for the kernel to unpack too.
-	Before []byte
+	// Extra is an archive (cpio) for the kernel to unpack after Talos's own initramfs.
+	Extra []byte
 	// Args go to the imager after the kind and --arch.
 	Args []string
 	// Output gets the imager's output; nil: discarded.
@@ -183,7 +184,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 		return "", err
 	}
 
-	if b.Before != nil {
+	if b.Extra != nil {
 		initramfs, err := b.initramfs(ctx, command[0], out)
 		if err != nil {
 			return "", err
@@ -211,7 +212,8 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 func (b *Build) initramfsPath() string { return "/usr/install/" + b.Arch + "/initramfs.xz" }
 
-// initramfs is the imager's own initramfs with Before in front of it, in the folder out.
+// initramfs is the imager's own initramfs with Extra after it, in the folder out. The imager reads the first
+// archive in it for its kernel modules, so Extra can't come before that, and has to be compressed as well.
 func (b *Build) initramfs(ctx context.Context, engine, out string) (string, error) {
 	run := func(args ...string) (string, error) {
 		var stderr bytes.Buffer
@@ -253,11 +255,25 @@ func (b *Build) initramfs(ctx context.Context, engine, out string) (string, erro
 	}
 	defer to.Close()
 
-	if _, err := to.Write(b.Before); err != nil {
+	magic := make([]byte, 4)
+	if _, err := io.ReadFull(in, magic); err != nil || !bytes.Equal(magic, []byte{0x28, 0xb5, 0x2f, 0xfd}) {
+		return "", fmt.Errorf("the initramfs in %s isn't compressed with zstd", b.Image())
+	}
+
+	if _, err := io.Copy(to, io.MultiReader(bytes.NewReader(magic), in)); err != nil {
 		return "", err
 	}
 
-	if _, err := io.Copy(to, in); err != nil {
+	z, err := zstd.NewWriter(to)
+	if err != nil {
+		return "", err
+	}
+
+	if _, err := z.Write(b.Extra); err != nil {
+		return "", err
+	}
+
+	if err := z.Close(); err != nil {
 		return "", err
 	}
 

@@ -409,7 +409,7 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 	}
 
 	b.Args = append(b.Args, "--extra-kernel-arg", bootmedium.KernelArg)
-	b.Before, err = bootmedium.Initramfs(b.Arch, conf)
+	b.Extra, err = bootmedium.Initramfs(b.Arch, conf)
 
 	return err
 }
