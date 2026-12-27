@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/hardware"
@@ -193,7 +194,7 @@ func (b *bootstrapper) saySettings(names []string) error {
 		return err
 	}
 
-	doc, err := b.newMachine(names[0], b.roles[names[0]], Machine{})
+	doc, err := b.newMachine(names[0], b.roles[names[0]], enrol.Machine{})
 	if err == nil {
 		err = b.addClasses(doc)
 	}

@@ -26,6 +26,7 @@ thyra/                Thyra (Go)
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/
   hardware/           a machine's hardware from its Talos API, and which disks its selectors match
+  enrol/              what new machines talk to while Thyra waits for them
   source/             reading the last commit
   plan/               what a commit would change
   gates/              health gates
@@ -63,7 +64,7 @@ tells you what they're about
 | `bootstrap*.go` | `thyra bootstrap`, with a file for each thing it settles, e.g. disks and roles |
 | `network*.go` | the questions about addresses, VLANs, and bridges |
 | `node_*.go` | `thyra node`, with a file for each of its commands |
-| `server.go`, `boot_choice.go`, `store.go`, `reports.go` | what new machines talk to while Thyra waits for them |
+| `boot_choice.go` | whether a machine that starts from its boot medium may be wiped |
 | `installers.go`, `image_signing.go`, `cluster_builds.go` | building and signing the Talos images |
 | `zot*.go`, `registry_auth.go` | the registry cache, and logins for registries |
 | `modules.go` | which modules there are, and the questions about them |

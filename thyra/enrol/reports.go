@@ -1,4 +1,4 @@
-package main
+package enrol
 
 import (
 	"bufio"
@@ -13,11 +13,12 @@ import (
 
 	"github.com/siderolabs/siderolink/api/events"
 	"github.com/siderolabs/talos/pkg/machinery/api/machine"
-	"github.com/vehagn/thyra/thyra/rollout"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
 	grpcstatus "google.golang.org/grpc/status"
+
+	"github.com/vehagn/thyra/thyra/rollout"
 )
 
 // A machine that starts from its boot medium stops there if Talos is on one of its disks
@@ -25,8 +26,8 @@ import (
 // and only its screen says why. So Thyra's boot media also have Talos send what it does to
 // Thyra (talos.events.sink), and Thyra hears of it.
 
-// reportsTo is where a machine sends what it does, on Thyra's own port.
-func reportsTo(enrolURL string) (string, error) {
+// ReportsTo is where a machine sends what it does, on Thyra's own port.
+func ReportsTo(enrolURL string) (string, error) {
 	u, err := url.Parse(enrolURL)
 	if err != nil {
 		return "", err
@@ -115,7 +116,7 @@ func (r *reports) Publish(ctx context.Context, req *events.EventRequest) (*event
 
 		// All this travels in clear text, and a machine that can't fetch its config would send
 		// the URL that it tried, with its token. So it waits here until it has its config.
-		for asked := r.store.now().Add(-time.Minute); !r.store.ServedSince(addr, asked); {
+		for asked := r.store.Now().Add(-time.Minute); !r.store.ServedSince(addr, asked); {
 			if err := rollout.Sleep(ctx, time.Second); err != nil {
 				return nil, err
 			}

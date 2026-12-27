@@ -23,6 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/keys"
@@ -274,7 +275,7 @@ type bootstrapper struct {
 
 	inv *render.Inventory
 	// store has the machines that ask for a config, and stopThyra stops what they ask.
-	store     *Store
+	store     *enrol.Store
 	stopThyra func()
 	// stopped are the machines that this run has said to have stopped, by address.
 	stopped map[string]time.Time
@@ -302,7 +303,7 @@ type bootstrapper struct {
 	partitioned bool
 
 	// serve has s answer the machines, until stop.
-	serve func(s *Server) (stop func(), err error)
+	serve func(s *enrol.Server) (stop func(), err error)
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
 	// with another network, and installed says how far its install is. All go through its
 	// Talos API, with keys that open it; tests replace them.
@@ -326,9 +327,9 @@ type bootstrapper struct {
 func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *bootstrapOptions, cmd string, args ...string) *bootstrapper {
 	return &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
-		opts: &checkout{w: w}, store: NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		opts: &checkout{w: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
 		leaving: map[string]func(context.Context) error{},
-		serve: func(s *Server) (func(), error) {
+		serve: func(s *enrol.Server) (func(), error) {
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,

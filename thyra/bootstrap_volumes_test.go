@@ -13,6 +13,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -134,7 +135,7 @@ provisioning:
 	}
 
 	// This one's Micron is too small, so it goes on without what doesn't fit.
-	m := l.machine("node-3", testUUID, "192.0.2.103")
+	m := l.machine("node-3", uuid3, "192.0.2.103")
 	m.disk("nvme0n1").Size = 200_000_000_000
 	l.switchOn(m)
 
@@ -307,7 +308,7 @@ func TestWipeDisks(t *testing.T) {
 	t.Parallel()
 
 	b := testHome(t, "")
-	b.store = NewStore(1)
+	b.store = enrol.NewStore(1)
 
 	w := b.waitingH5(t, "node-1", render.RoleControlPlane)
 	w.hw.wipe = []wipedDisk{{w.hw.report.Disks[1], "data"}}

@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -36,6 +34,7 @@ import (
 	clienttesting "k8s.io/client-go/testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
@@ -81,7 +80,10 @@ type bootedMachine struct {
 // ones that install are its cluster: Kubernetes has a node for each, and etcd the control
 // planes.
 type lab struct {
-	*testEnv
+	t   *testing.T
+	now time.Time
+	// store is what the machines ask, as they would over the network.
+	store    *enrol.Store
 	dir      string
 	mu       sync.Mutex
 	machines []*bootedMachine
@@ -120,18 +122,8 @@ func h5Disks(t *testing.T) []hardware.Disk {
 func newLab(t *testing.T, static bool, count int) *lab {
 	t.Helper()
 
-	// The machines ask from here, each saying what its address is.
-	from := func(h http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if a := r.Header.Get("From"); a != "" {
-				r.RemoteAddr = net.JoinHostPort(a, "1024")
-			}
-
-			h.ServeHTTP(w, r)
-		})
-	}
-
-	l := &lab{testEnv: newTestEnv(t, from), dir: t.TempDir(), kube: fake.NewClientset()}
+	l := &lab{t: t, now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC), store: enrol.NewStore(4), dir: t.TempDir(), kube: fake.NewClientset()}
+	l.store.Now = func() time.Time { return l.now }
 	l.kube.PrependReactor("delete", "nodes", l.deleteNode)
 
 	v := scaffold.Values{Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64",
@@ -160,7 +152,7 @@ func newLab(t *testing.T, static bool, count int) *lab {
 		t.Fatal(err)
 	}
 
-	for i, uuid := range []string{uuid1, uuid2, testUUID}[:count] {
+	for i, uuid := range []string{uuid1, uuid2, uuid3}[:count] {
 		l.machines = append(l.machines, l.machine(fmt.Sprintf("node-%d", i+1), uuid, fmt.Sprintf("192.0.2.%d", 101+i)))
 	}
 
@@ -259,23 +251,8 @@ func (l *lab) ask() {
 			continue
 		}
 
-		req, _ := http.NewRequest(http.MethodGet, l.srv.URL+"/v1/config?uuid="+m.uuid+"&token="+m.token, nil)
-		req.Header.Set("From", m.address)
-
-		resp, err := l.srv.Client().Do(req)
-		if err != nil {
-			l.t.Fatal(err)
-		}
-
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-
-		if err != nil {
-			l.t.Fatal(err)
-		}
-
-		if resp.StatusCode == http.StatusOK {
-			l.take(m, body)
+		if config, outcome := l.store.Fetch(enrol.Request{UUID: m.uuid, Token: m.token, RemoteAddr: m.address}); outcome == enrol.OutcomeServed {
+			l.take(m, config)
 		}
 	}
 }
@@ -800,7 +777,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	b.opts.reach = func(*render.Inventory) *rollout.Runner {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}
-	b.store, b.serve = l.store, func(*Server) (func(), error) { return func() {}, nil }
+	b.store, b.serve = l.store, func(*enrol.Server) (func(), error) { return func() {}, nil }
 	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
 	b.buildISO, b.medium, b.flash = l.buildISO, l.medium, l.flash
 	b.system = func(context.Context, *secrets.Bundle, render.Machine) (string, string) {

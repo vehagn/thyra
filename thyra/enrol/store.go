@@ -1,4 +1,4 @@
-package main
+package enrol
 
 import (
 	"cmp"
@@ -67,24 +67,26 @@ type Store struct {
 	// (reports.go).
 	stopped map[string]time.Time
 	// asking are the installed machines that ask what to start and that wanted picks, and startsBy
-	// when the machine at an address last asked that (boot_choice.go).
-	asking     map[rowKey]*asking
+	// when the machine at an address last asked that (boot.go).
+	asking     map[rowKey]*Asking
 	wanted     func(uuid, tokenSHA256 string) bool
 	startsBy   map[string]time.Time
 	maxEntries int
-	now        func() time.Time
+	// Now is time.Now, unless a test has its own clock.
+	Now func() time.Time
 }
 
 type rowKey struct{ uuid, tokenSHA256 string }
 
+// NewStore has room for maxEntries machines, so that strangers can't fill up the memory.
 func NewStore(maxEntries int) *Store {
 	return &Store{
 		machines:   map[rowKey]*Machine{},
 		stopped:    map[string]time.Time{},
-		asking:     map[rowKey]*asking{},
+		asking:     map[rowKey]*Asking{},
 		startsBy:   map[string]time.Time{},
 		maxEntries: maxEntries,
-		now:        time.Now,
+		Now:        time.Now,
 	}
 }
 
@@ -105,7 +107,7 @@ func (s *Store) Fetch(req Request) ([]byte, Outcome) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.now()
+	now := s.Now()
 	tokenHash := HashToken(req.Token)
 
 	m := s.getOrAddLocked(req.UUID, tokenHash)
@@ -158,7 +160,7 @@ func (s *Store) Approve(uuid string, config []byte, tokenSHA256 string, ttl time
 	m.wipe()
 	m.config = config
 	m.State = StateApproved
-	m.approvedUntil = s.now().Add(ttl)
+	m.approvedUntil = s.Now().Add(ttl)
 }
 
 // List returns a copy of every machine, without configs, oldest first.
@@ -166,7 +168,7 @@ func (s *Store) List() []Machine {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.now()
+	now := s.Now()
 	out := make([]Machine, 0, len(s.machines))
 
 	for _, m := range s.machines {
@@ -187,7 +189,7 @@ func (s *Store) MarkStopped(addr string) {
 	defer s.mu.Unlock()
 
 	if _, ok := s.stopped[addr]; ok || len(s.stopped) < s.maxEntries {
-		s.stopped[addr] = s.now()
+		s.stopped[addr] = s.Now()
 	}
 }
 

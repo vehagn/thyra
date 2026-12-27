@@ -140,7 +140,7 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l.switchOn(l.machine("node-3", testUUID, "192.0.2.103"))
+	l.switchOn(l.machine("node-3", uuid3, "192.0.2.103"))
 
 	if err := l.add([]string{"node-3"}, "", likeTheOthers, "", noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)

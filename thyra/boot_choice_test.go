@@ -1,10 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,103 +9,13 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/plan"
 )
 
-// askBoot is what a boot medium does on an installed machine.
-func (e *testEnv) askBoot(addr string, req protocol.Request) protocol.Answer {
-	e.t.Helper()
-
-	body, err := json.Marshal(req)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-
-	r, _ := http.NewRequest(http.MethodPost, e.srv.URL+protocol.Path, bytes.NewReader(body))
-	r.Header.Set("From", addr)
-
-	resp, err := e.srv.Client().Do(r)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	defer resp.Body.Close()
-
-	var a protocol.Answer
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&a) != nil {
-		e.t.Fatalf("%s: %s", protocol.Path, resp.Status)
-	}
-
-	return a
-}
-
-// An installed machine starts its disk unless we wait for it, and is wiped once for each yes.
-func TestAskBoot(t *testing.T) {
-	e := newTestEnv(t)
-	req := protocol.Request{UUID: testUUID, Token: testNodeToken, Start: "one", Disks: []protocol.Disk{{Name: "nvme1n1"}}}
-
-	want := func(what, do string, req protocol.Request) {
-		t.Helper()
-
-		if a := e.askBoot("", req); a.Do != do {
-			t.Errorf("%s: %q, want %q", what, a.Do, do)
-		}
-	}
-
-	want("nobody waits for it", protocol.Start, req)
-
-	e.store.Expect(func(uuid, hash string) bool { return uuid == testUUID && hash == HashToken(testNodeToken) })
-
-	stranger := req
-	stranger.Token = "another"
-	want("with another token", protocol.Start, stranger)
-
-	stranger.Token = ""
-	want("without a token", protocol.Start, stranger)
-
-	want("we wait for it", protocol.Wait, req)
-
-	asks := e.store.Asking()
-	if len(asks) != 1 || asks[0].disks[0].Name != "nvme1n1" {
-		t.Fatalf("asking: %+v", asks)
-	}
-
-	e.store.AnswerBoot(asks[0], protocol.Answer{Do: protocol.Wipe, Disks: []string{"nvme1n1"}})
-	want("after a yes", protocol.Wipe, req)
-	want("if the answer got lost", protocol.Wipe, req)
-
-	again := req
-	again.Start = "two"
-	want("restarted, and still installed", protocol.Wait, again)
-
-	// An answer to what it asked before it restarted is of no use.
-	e.store.AnswerBoot(asks[0], protocol.Answer{Do: protocol.Wipe})
-	want("a late yes", protocol.Wait, again)
-
-	e.now = e.now.Add(askedWithin)
-
-	if asks := e.store.Asking(); len(asks) != 0 {
-		t.Errorf("it's off, but still asks: %+v", asks)
-	}
-
-	e.store.Expect(nil)
-
-	again.Start = "three"
-	want("we're done waiting", protocol.Start, again)
-
-	resp, err := e.srv.Client().Post(e.srv.URL+protocol.Path, "application/json", strings.NewReader(`{"uuid":"x"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Errorf("nonsense: %s", resp.Status)
-	}
-}
-
 // startsFromMedium has an installed machine start from its boot medium, until it's told what to do. It
-// returns what that was.
-func (l *lab) startsFromMedium(m *bootedMachine, serial string) <-chan string {
+// returns what that was. Once we wait for it, it first does what's in meanwhile.
+func (l *lab) startsFromMedium(m *bootedMachine, serial string, meanwhile ...func()) <-chan string {
 	installed := m.config
 
 	l.mu.Lock()
@@ -121,11 +28,22 @@ func (l *lab) startsFromMedium(m *bootedMachine, serial string) <-chan string {
 	told := make(chan string, 1)
 
 	go func() {
+		waited := false
+
 		for range 300 {
-			a := l.askBoot(m.dhcp, protocol.Request{
+			a := l.store.AskBoot(protocol.Request{
 				UUID: m.uuid, Token: m.token, Start: start, Disks: []protocol.Disk{{Name: "nvme1n1", Model: "KINGSTON", Serial: serial, Bytes: 240e9}},
-			})
-			if a.Do == protocol.Wait || a.Do == protocol.Start && !l.waited(m, start) {
+			}, m.dhcp)
+			if a.Do == protocol.Wait && !waited {
+				waited = true
+
+				for _, do := range meanwhile {
+					do()
+				}
+			}
+
+			// Told to start its disk before we wait for it, a machine would: here it asks again.
+			if a.Do == protocol.Wait || a.Do == protocol.Start && !waited {
 				time.Sleep(100 * time.Millisecond)
 
 				continue
@@ -156,16 +74,6 @@ func (l *lab) startsFromMedium(m *bootedMachine, serial string) <-chan string {
 	}()
 
 	return told
-}
-
-// waited reports whether somebody has waited for the machine, which starts its disk before that.
-func (l *lab) waited(m *bootedMachine, start string) bool {
-	l.store.mu.Lock()
-	defer l.store.mu.Unlock()
-
-	a := l.store.asking[rowKey{m.uuid, HashToken(m.token)}]
-
-	return a != nil && a.start == start
 }
 
 // A machine that started from its boot medium is installed again from there: a control plane, which can't leave
@@ -211,7 +119,7 @@ func TestNodeReplaceFromMedium(t *testing.T) {
 	l.wantNodes(all, all)
 	l.wantPlan(map[string]string{"node-1": plan.ActionNone, "node-2": plan.ActionNone, "node-3": plan.ActionNone})
 
-	if node3.token != token || l.machineDoc("node-3").TokenSHA256 != HashToken(token) {
+	if node3.token != token || l.machineDoc("node-3").TokenSHA256 != enrol.HashToken(token) {
 		t.Error("it has a new token, but the ISO on its boot medium has the old one")
 	}
 
@@ -239,19 +147,13 @@ func TestNodeAddOldInstall(t *testing.T) {
 	m.disk("nvme1n1").Serial = "50026B7687000002"
 	l.machines = append(l.machines, m)
 
-	told := l.startsFromMedium(m, "50026B7687000002")
 	member := make(chan string, 1)
+	told := l.startsFromMedium(m, "50026B7687000002", func() {
+		member <- l.store.AskBoot(protocol.Request{UUID: l.machines[0].uuid, Token: m.token, Start: "x"}, l.machines[0].dhcp).Do
+	})
 
 	err := l.node("add", []string{anyWorker, "y", likeTheOthers, noExtension, commitMachines}, func(ctx context.Context, b *bootstrapper) error {
 		b.o.sharedISO = true
-
-		go func() {
-			for l.wantsNobody() {
-				time.Sleep(50 * time.Millisecond)
-			}
-
-			member <- l.askBoot(l.machines[0].dhcp, protocol.Request{UUID: l.machines[0].uuid, Token: m.token, Start: "x"}).Do
-		}()
 
 		return b.add(ctx, []string{"node-2"})
 	})
@@ -272,12 +174,4 @@ func TestNodeAddOldInstall(t *testing.T) {
 	}
 
 	l.wantInstalled()
-}
-
-// wantsNobody reports whether we don't wait for any machine yet.
-func (l *lab) wantsNobody() bool {
-	l.store.mu.Lock()
-	defer l.store.mu.Unlock()
-
-	return l.store.wanted == nil
 }

@@ -14,6 +14,7 @@ import (
 const (
 	uuid1 = "03000200-0400-0500-0006-000700080001"
 	uuid2 = "03000200-0400-0500-0006-000700080002"
+	uuid3 = "4c4c4544-0042-3510-8052-b4c04f4d3233"
 )
 
 // fakeNode is a machine for the tests to build on, that does nothing.

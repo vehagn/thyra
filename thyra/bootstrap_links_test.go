@@ -11,6 +11,7 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
 )
@@ -76,7 +77,7 @@ func TestNameLinksByCable(t *testing.T) {
 			}()
 
 			b.p.In = bufio.NewReader(keyboard)
-			b.store = NewStore(1) // no machine asks for a config
+			b.store = enrol.NewStore(1) // no machine asks for a config
 
 			w := b.waitingH5(t, "hilbert", render.RoleControlPlane)
 			w.hw.report.Links = append(w.hw.report.Links, hardware.Link{Name: "enp3s0", BusPath: "0000:03:00.0"})

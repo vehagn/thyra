@@ -12,6 +12,7 @@ import (
 
 	"k8s.io/client-go/kubernetes/fake"
 
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
@@ -50,7 +51,7 @@ func TestBootstrapNewMachines(t *testing.T) {
 		{Name: "node-2", Role: render.RoleWorker, UUID: uuid2, Address: "192.0.2.12"},
 	} {
 		m, ok := b.inv.Machine(want.Name)
-		if !ok || m.Role != want.Role || m.UUID != want.UUID || m.Address != want.Address || m.TokenSHA256 != HashToken(l.machines[i].token) {
+		if !ok || m.Role != want.Role || m.UUID != want.UUID || m.Address != want.Address || m.TokenSHA256 != enrol.HashToken(l.machines[i].token) {
 			t.Errorf("%s: %+v", want.Name, m)
 		}
 

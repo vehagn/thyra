@@ -268,7 +268,7 @@ func TestNodeAddControlPlanes(t *testing.T) {
 
 	l := newCluster(t, true, 1, 1)
 	l.switchOn(l.machine("node-2", uuid2, "192.0.2.102"))
-	l.switchOn(l.machine("node-3", testUUID, "192.0.2.103"))
+	l.switchOn(l.machine("node-3", uuid3, "192.0.2.103"))
 
 	names := []string{"node-2", "node-3"}
 
@@ -442,7 +442,7 @@ func TestNodeReplace(t *testing.T) {
 		commitTakeOut   = "y"
 	)
 
-	l.next = []*bootedMachine{l.machine("node-2", testUUID, "192.0.2.150")}
+	l.next = []*bootedMachine{l.machine("node-2", uuid3, "192.0.2.150")}
 
 	if err := l.replace("node-2", another, takeOut, commitTakeOut, noExtension, "n"); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
 		t.Fatalf("without a yes: %v", err)
@@ -479,11 +479,11 @@ func TestNodeReplace(t *testing.T) {
 		}
 	}
 
-	check(testUUID, 3) // the sysctl, the static address and the DNS servers
+	check(uuid3, 3) // the sysctl, the static address and the DNS servers
 
 	// The same machine once more: its Machine comes back as it was, with what that says of the
 	// link beside the address too. Its boot medium is one that every machine shares.
-	shared := l.machine(sharedToken, testUUID, "")
+	shared := l.machine(sharedToken, uuid3, "")
 	l.edit(file, workspace.SHA256(node2.token), workspace.SHA256(shared.token))
 	l.edit(file, "      routes:\n", "      mtu: 9000\n      routes:\n")
 	l.edit(file, "      kind: ResolverConfig\n", "      kind: WatchdogTimerConfig\n      device: /dev/watchdog0\n    - apiVersion: v1alpha1\n      kind: ResolverConfig\n")
@@ -500,7 +500,7 @@ func TestNodeReplace(t *testing.T) {
 		t.Errorf("it was reset with %+v, want a reboot, and runs with\n%s", node2.reset, node2.config)
 	}
 
-	check(testUUID, 4)
+	check(uuid3, 4)
 
 	// It has a new token of its own, from the ISO that we wrote to its boot medium.
 	renewed := func(old string) {
@@ -553,7 +553,7 @@ func TestNodeReplace(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	check(testUUID, 4)
+	check(uuid3, 4)
 	renewed(before)
 }
 

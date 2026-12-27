@@ -142,7 +142,7 @@ func TestNodeAddDifferent(t *testing.T) {
 	}
 
 	// Another one like it, and one more by --class.
-	l.switchOn(l.other("node-3", testUUID, "192.0.2.103"))
+	l.switchOn(l.other("node-3", uuid3, "192.0.2.103"))
 
 	if err := l.add([]string{"node-3"}, anyWorker, "gpu", noExtension, wipe, commitMachines); err != nil {
 		t.Fatal(err)

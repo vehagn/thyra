@@ -25,6 +25,7 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
@@ -136,7 +137,7 @@ const (
 // hold makes a machine that asked for a config one that waits. It is kept in .thyra/
 // before it gets the config it waits with, since it asks for no other one after that: a
 // bootstrap that is interrupted finds it there again (resume).
-func (b *bootstrapper) hold(name, role string, m Machine) error {
+func (b *bootstrapper) hold(name, role string, m enrol.Machine) error {
 	keys, err := render.ThrowawaySecrets(b.inv.Spec.Talos.Version)
 	if err != nil {
 		return err
@@ -246,7 +247,7 @@ func (b *bootstrapper) returns(m render.Machine) error {
 
 // newMachine is the Machine of a machine that asked for a config, before anything about it is
 // settled. One that takes the place of another has what that one had.
-func (b *bootstrapper) newMachine(name, role string, m Machine) (*v1alpha1.Machine, error) {
+func (b *bootstrapper) newMachine(name, role string, m enrol.Machine) (*v1alpha1.Machine, error) {
 	doc := v1alpha1.NewMachine(name, v1alpha1.MachineSpec{
 		Role: role, UUID: m.UUID, Serial: m.Serial, MAC: m.MAC, TokenSHA256: m.TokenSHA256, Address: m.RemoteAddr,
 	})
@@ -352,7 +353,7 @@ func (b *bootstrapper) resume() error {
 			}
 
 			// With what its Machine says now.
-			if w.doc, err = b.newMachine(w.name(), m.Role, Machine{
+			if w.doc, err = b.newMachine(w.name(), m.Role, enrol.Machine{
 				UUID: m.UUID, Serial: doc.Spec.Serial, MAC: doc.Spec.MAC, TokenSHA256: doc.Spec.TokenSHA256, RemoteAddr: doc.Spec.Address,
 			}); err != nil {
 				return err
@@ -493,7 +494,7 @@ func (b *bootstrapper) checkConfigs() error {
 	}
 
 	for _, name := range sortedKeys(b.roles) {
-		doc, err := b.newMachine(name, b.roles[name], Machine{})
+		doc, err := b.newMachine(name, b.roles[name], enrol.Machine{})
 		if err == nil {
 			err = b.addClasses(doc)
 		}
@@ -526,7 +527,7 @@ func (b *bootstrapper) answer() error {
 		}
 
 		// A copy, since it's wiped once the machine has it, and the machine may ask again.
-		b.store.Approve(m.UUID, bytes.Clone(o.config), o.tokenSHA256, approvalTTL)
+		b.store.Approve(m.UUID, bytes.Clone(o.config), o.tokenSHA256, enrol.ApprovalTTL)
 
 		// It may have come back at another address.
 		for _, w := range b.waiting {

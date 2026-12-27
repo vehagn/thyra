@@ -1,4 +1,6 @@
-package main
+// Package enrol is what new machines talk to while Thyra waits for them: they ask for their configs,
+// what to start if they're installed already, and report what they do.
+package enrol
 
 import (
 	"context"
@@ -22,17 +24,18 @@ var (
 	labelPattern = regexp.MustCompile(`^[\x20-\x7e]{0,128}$`)
 )
 
-// approvalTTL is how long an approved config waits to be fetched. Talos asks less and less
+// ApprovalTTL is how long an approved config waits to be fetched. Talos asks less and less
 // often, about once an hour in the end.
-const approvalTTL = 2 * time.Hour
+const ApprovalTTL = 2 * time.Hour
 
 // Server is what the machines talk to: GET /v1/config for their config, POST /v1/boot for what to
-// start (boot_choice.go), and what they report (reports.go).
+// start (boot.go), and what they report (reports.go).
 type Server struct {
-	store *Store
-	log   *slog.Logger
+	Store *Store
+	Log   *slog.Logger
 }
 
+// Handler is what the machines can ask.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/config", s.handleConfig)
@@ -63,16 +66,16 @@ func (s *Server) Start(addr, certFile, keyFile string) (stop func(), err error) 
 		MaxHeaderBytes:    16 << 10,
 		// net/http's own complaints (a TLS handshake that a machine gave up on) go to the log,
 		// not between what we show.
-		ErrorLog: slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
+		ErrorLog: slog.NewLogLogger(s.Log.Handler(), slog.LevelWarn),
 	}
 
-	api, sent := split(l, s.log)
-	reports := newReports(s.store, s.log)
+	api, sent := split(l, s.Log)
+	reports := newReports(s.Store, s.Log)
 
 	go func() { _ = reports.Serve(sent) }()
 	go func() { _ = srv.ServeTLS(api, "", "") }()
 
-	s.log.Info("listening", "addr", l.Addr().String())
+	s.Log.Info("listening", "addr", l.Addr().String())
 
 	return func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -107,14 +110,14 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 	if !uuidPattern.MatchString(req.UUID) || !labelPattern.MatchString(req.Serial) ||
 		!labelPattern.MatchString(req.MAC) || len(req.Token) > 256 {
 		// Said in the log: a machine refused here retries for good, and nothing else shows it.
-		s.log.Warn("config request refused: uuid, serial or mac unreadable", "remote", req.RemoteAddr,
+		s.Log.Warn("config request refused: uuid, serial or mac unreadable", "remote", req.RemoteAddr,
 			"uuid", ui.Truncate(req.UUID, 64), "serial", ui.Truncate(req.Serial, 64), "mac", ui.Truncate(req.MAC, 64))
 		http.Error(w, "bad request", http.StatusBadRequest)
 
 		return
 	}
 
-	cfg, outcome := s.store.Fetch(req)
+	cfg, outcome := s.Store.Fetch(req)
 
 	attrs := []any{
 		"uuid", req.UUID, "serial", req.Serial, "mac", req.MAC, "remote", req.RemoteAddr,
@@ -123,7 +126,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 	switch outcome {
 	case OutcomeServed:
-		s.log.Info("config served", attrs...)
+		s.Log.Info("config served", attrs...)
 
 		w.Header().Set("Content-Type", "application/yaml")
 		w.Header().Set("Cache-Control", "no-store")
@@ -133,13 +136,13 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) {
 
 		return
 	case OutcomeTokenMismatch:
-		s.log.Warn("a machine presented the wrong token for the UUID of one that waits for its config", attrs...)
+		s.Log.Warn("a machine presented the wrong token for the UUID of one that waits for its config", attrs...)
 	case OutcomeReenrol:
-		s.log.Warn("the machine asked for a config again", attrs...)
+		s.Log.Warn("the machine asked for a config again", attrs...)
 	case OutcomeExpired:
-		s.log.Info("approval expired before the machine fetched it", attrs...)
+		s.Log.Info("approval expired before the machine fetched it", attrs...)
 	default:
-		s.log.Info("machine pending", attrs...)
+		s.Log.Info("machine pending", attrs...)
 	}
 
 	w.Header().Set("Cache-Control", "no-store")

@@ -25,6 +25,7 @@ import (
 	"github.com/vehagn/thyra/thyra/bootmedium"
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/keys"
@@ -477,7 +478,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	// Not one of its inputs: an ISO without it works too, and may be on a boot medium already.
 	inputs := isoInputs(w, b)
 
-	sink, err := reportsTo(enrolURL)
+	sink, err := enrol.ReportsTo(enrolURL)
 	if err != nil {
 		return "", err
 	}

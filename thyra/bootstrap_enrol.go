@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -82,7 +83,7 @@ func (b *bootstrapper) startThyra() error {
 		return err
 	}
 
-	stop, err := b.serve(&Server{store: b.store, log: slog.New(slog.NewJSONHandler(log, nil))})
+	stop, err := b.serve(&enrol.Server{Store: b.store, Log: slog.New(slog.NewJSONHandler(log, nil))})
 	if err != nil {
 		log.Close()
 
@@ -241,12 +242,12 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 	})
 	defer b.store.Expect(nil)
 
-	found := map[string]Machine{} // name → machine
+	found := map[string]enrol.Machine{} // name → machine
 	seen := map[string]bool{}
 	start, explained := time.Now(), false
 
 	for len(found) < len(missing) {
-		var sharedSeen []Machine
+		var sharedSeen []enrol.Machine
 
 		for _, m := range b.pending() {
 			if known[m.UUID] {
@@ -284,7 +285,7 @@ func (b *bootstrapper) enrol(ctx context.Context, names []string, isos map[strin
 		for _, a := range b.store.Asking() {
 			waiting.End()
 
-			if err := b.mayWipe(ctx, nameOf(a.uuid, a.tokenSHA256), a); err != nil {
+			if err := b.mayWipe(ctx, nameOf(a.UUID, a.TokenSHA256), a); err != nil {
 				return err
 			}
 
@@ -340,7 +341,7 @@ func (b *bootstrapper) sayStopped(stopped map[string]time.Time) {
 		}
 
 		// One with a newer ISO asks us what to do at about the same time.
-		if b.store.now().Sub(stopped[addr]) < stoppedFor || b.store.AsksBoot(addr) {
+		if b.store.Now().Sub(stopped[addr]) < stoppedFor || b.store.AsksBoot(addr) {
 			delete(stopped, addr)
 
 			continue
@@ -384,20 +385,20 @@ func (b *bootstrapper) installedAt(addr string) string {
 	return ""
 }
 
-func sayFound(name string, m Machine) {
+func sayFound(name string, m enrol.Machine) {
 	ui.OK("Found %s at %s %s", ui.Style(ui.Bold, name), m.RemoteAddr, ui.Style(ui.Dim, "(UUID "+m.UUID+")"))
 }
 
 // pending are the machines that have asked for a config and have none. It says which others
 // stopped before they asked.
-func (b *bootstrapper) pending() []Machine {
+func (b *bootstrapper) pending() []enrol.Machine {
 	b.sayStopped(b.store.Stopped())
 
-	return slices.DeleteFunc(b.store.List(), func(m Machine) bool { return m.State != StatePending })
+	return slices.DeleteFunc(b.store.List(), func(m enrol.Machine) bool { return m.State != enrol.StatePending })
 }
 
-func sortByAddress(ms []Machine) {
-	slices.SortFunc(ms, func(a, b Machine) int {
+func sortByAddress(ms []enrol.Machine) {
+	slices.SortFunc(ms, func(a, b enrol.Machine) int {
 		ia, ib := net.ParseIP(a.RemoteAddr), net.ParseIP(b.RemoteAddr)
 		if ia == nil || ib == nil {
 			return strings.Compare(a.RemoteAddr, b.RemoteAddr)

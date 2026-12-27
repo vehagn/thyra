@@ -1,4 +1,4 @@
-package main
+package enrol
 
 import (
 	"io"
@@ -24,20 +24,15 @@ type testEnv struct {
 	now   time.Time
 }
 
-// newTestEnv is a Thyra on this machine, with its handler inside those of wrap.
-func newTestEnv(t *testing.T, wrap ...func(http.Handler) http.Handler) *testEnv {
+// newTestEnv is a Thyra on this machine.
+func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 
 	e := &testEnv{t: t, now: time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)}
 	e.store = NewStore(4)
-	e.store.now = func() time.Time { return e.now }
+	e.store.Now = func() time.Time { return e.now }
 
-	h := (&Server{store: e.store, log: slog.New(slog.DiscardHandler)}).Handler()
-	for _, w := range wrap {
-		h = w(h)
-	}
-
-	e.srv = httptest.NewServer(h)
+	e.srv = httptest.NewServer((&Server{Store: e.store, Log: slog.New(slog.DiscardHandler)}).Handler())
 	t.Cleanup(e.srv.Close)
 
 	return e
@@ -73,7 +68,7 @@ func (e *testEnv) machine(uuid string) Machine {
 
 // approve has a config wait for the machine with testNodeToken.
 func (e *testEnv) approve(uuid, config string) {
-	e.store.Approve(uuid, []byte(config), HashToken(testNodeToken), approvalTTL)
+	e.store.Approve(uuid, []byte(config), HashToken(testNodeToken), ApprovalTTL)
 }
 
 func TestUnknownMachineIsPending(t *testing.T) {
@@ -160,7 +155,7 @@ func TestApprovalExpires(t *testing.T) {
 
 	e.approve(testUUID, "machine: {}\n")
 
-	e.now = e.now.Add(approvalTTL + time.Minute)
+	e.now = e.now.Add(ApprovalTTL + time.Minute)
 
 	if code, _ := e.fetch(testUUID, testNodeToken); code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d after expiry, want 503", code)
