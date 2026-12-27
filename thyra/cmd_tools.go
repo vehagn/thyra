@@ -397,7 +397,7 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 		return err
 	}
 
-	conf := &protocol.Config{URL: spec.Enrolment.URL, Token: token}
+	conf := &protocol.Config{URL: spec.Enrolment.URL, Token: token, RestartAfter: int(spec.Enrolment.RestartAfterOrDefault().Seconds())}
 
 	if ca := enrolCA(w, spec, dir); ca != "" {
 		pem, err := os.ReadFile(ca)
@@ -412,6 +412,18 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 	b.Extra, err = bootmedium.Initramfs(b.Arch, conf)
 
 	return err
+}
+
+// mediumHostname is what a machine is called while it runs from its boot medium, so that its screen and
+// the network say which one it is, and that it isn't the installed one.
+func mediumHostname(name string) string {
+	const suffix = "-boot-iso"
+
+	if name == sharedToken {
+		name = "thyra"
+	}
+
+	return strings.TrimRight(name[:min(len(name), 63-len(suffix))], "-") + suffix
 }
 
 // buildISO builds a machine's boot ISO into out (default .thyra/iso/<name>-<version>.iso),
@@ -436,7 +448,7 @@ func buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return "", err
 	}
 
-	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink)
+	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink, "--extra-kernel-arg", "talos.hostname="+mediumHostname(name))
 
 	if err := addChooser(w, spec, dir, name, b); err != nil {
 		return "", err

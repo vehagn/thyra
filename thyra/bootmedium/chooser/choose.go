@@ -80,9 +80,8 @@ func choose(conf *protocol.Config, say func(string, ...any)) error {
 		}
 
 		c.wiped()
-		say("Restarting")
 
-		return restart()
+		return restart(conf, say, "Restarting")
 	}
 
 	if len(disks) > 1 {
@@ -94,13 +93,13 @@ func choose(conf *protocol.Config, say func(string, ...any)) error {
 		return fmt.Errorf("couldn't have the firmware start %s: %w", disks[0].Name, err)
 	}
 
-	say("Restarting from %s (%s)", disks[0], entry)
-
-	return restart()
+	return restart(conf, say, fmt.Sprintf("Restarting from %s (%s)", disks[0], entry))
 }
 
-func restart() error {
-	time.Sleep(5 * time.Second) // so that a person can read why
+// restart gives a person time to read why, first.
+func restart(conf *protocol.Config, say func(string, ...any), why string) error {
+	say("%s in %d seconds", why, conf.RestartAfter)
+	time.Sleep(time.Duration(conf.RestartAfter) * time.Second)
 	unix.Sync()
 
 	return os.NewSyscallError("reboot", unix.Reboot(unix.LINUX_REBOOT_CMD_RESTART))

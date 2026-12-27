@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -352,6 +353,10 @@ func (inv *Inventory) validate() error {
 	case "amd64", "arm64":
 	default:
 		return fmt.Errorf("%s: spec.talos.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.Talos.Arch)
+	}
+
+	if d := inv.Spec.Enrolment.RestartAfterOrDefault(); d < 0 || d > 5*time.Minute {
+		return fmt.Errorf("%s: spec.enrolment.restartAfter %s: want between 0s and 5m", ClusterFile, d)
 	}
 
 	switch inv.Spec.Network.Addresses {

@@ -245,6 +245,10 @@ esac`)
 		t.Errorf("the ISO doesn't have the machine report to Thyra:\n%s", data)
 	}
 
+	if data, _ := os.ReadFile(iso); !strings.Contains(string(data), "\n--extra-kernel-arg\ntalos.hostname=node-1-boot-iso\n") {
+		t.Errorf("the ISO doesn't say which machine it's for:\n%s", data)
+	}
+
 	if bootmedium.Ready("amd64") == nil { // else we've only warned
 		data, _ := os.ReadFile(iso)
 		if !strings.Contains(string(data), "\n--extra-kernel-arg\n"+bootmedium.KernelArg+"\n") {
@@ -337,6 +341,20 @@ func TestSayStopped(t *testing.T) {
 		// It could be one of the cluster's at an address that Thyra doesn't know it by.
 		if n := strings.Count(out.String(), "If it's one of the cluster's machines, take the medium out"); n != step.old {
 			t.Errorf("step %d: said %d times not to wipe one of the cluster's, want %d:\n%s", i, n, step.old, out)
+		}
+	}
+}
+
+func TestMediumHostname(t *testing.T) {
+	long := strings.Repeat("a", 53)
+
+	for name, want := range map[string]string{
+		"node-1":           "node-1-boot-iso",
+		sharedToken:        "thyra-boot-iso",
+		long + "-and-more": long + "-boot-iso", // up to 63, and no two dashes in a row
+	} {
+		if got := mediumHostname(name); got != want || len(got) > 63 {
+			t.Errorf("%s: %s, want %s", name, got, want)
 		}
 	}
 }

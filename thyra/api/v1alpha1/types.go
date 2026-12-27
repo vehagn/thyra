@@ -137,6 +137,10 @@ type EnrolmentSpec struct {
 	// CAFile is a private CA's certificate that boot media trust, relative to this
 	// folder. Empty: Thyra has a public certificate.
 	CAFile string `yaml:"caFile,omitempty" json:"caFile,omitempty"`
+	// RestartAfter is how long an installed machine that starts from its boot medium leaves
+	// what it's about to do on the screen, before it restarts (default 10s, at most 5m). Boot
+	// media carry it too.
+	RestartAfter *Duration `yaml:"restartAfter,omitempty" json:"restartAfter,omitempty"`
 }
 
 // NetworkSpec is how machines get their addresses.
@@ -360,6 +364,15 @@ func (s *TalosSpec) ArchOrDefault() string {
 // SerialOrDefault is whether the enrolment URL asks for the serial number.
 func (e *EnrolmentSpec) SerialOrDefault() bool {
 	return e.Serial == nil || *e.Serial
+}
+
+// RestartAfterOrDefault is RestartAfter, ten seconds when it isn't set.
+func (e *EnrolmentSpec) RestartAfterOrDefault() time.Duration {
+	if e.RestartAfter == nil {
+		return 10 * time.Second
+	}
+
+	return time.Duration(*e.RestartAfter)
 }
 
 // ErrNotThyra is returned by Peek for a document of another apiVersion.

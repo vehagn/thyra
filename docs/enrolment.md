@@ -118,6 +118,12 @@ When a machine that already has Talos starts from its boot medium, it asks Thyra
 - If you're [replacing the machine](machines.md#replacing-a-machine), it waits until you've said if its disk can be
   wiped.
 
+The machine says what it's about to do on its screen, and restarts after 10 seconds. If you want more time to read it, or
+less, set `spec.enrolment.restartAfter` in `cluster.yaml` to e.g. `30s`, and build a new ISO.
+
+While a machine runs from its boot medium, it's called e.g. `node-1-boot-iso`, unless your DHCP server gives it another
+name. It gets its own name when Talos is installed.
+
 The machine gives up on Thyra within 15 seconds of having a network, or after a minute without one. It then restarts
 once to get to the disk, so each start takes a bit longer than when the disk comes first in the boot order.
 

@@ -11,6 +11,8 @@ type Config struct {
 	// CA is the certificate, in PEM, that Thyra's comes from; empty: a public one.
 	CA    string `json:"ca,omitempty"`
 	Token string `json:"token"`
+	// RestartAfter is how many seconds a person gets to read why the machine restarts.
+	RestartAfter int `json:"restartAfter"`
 }
 
 // Request is a machine that asks what to start.
