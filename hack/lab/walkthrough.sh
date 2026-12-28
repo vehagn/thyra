@@ -891,13 +891,34 @@ console() { lab_sudo grep -acF "[thyra] $1" "$vms/$(vm_name "$at").log" || true;
 called() { lab_sudo grep -acF "$last-boot-iso" "$vms/$(vm_name "$at").log" || true; }
 isos=$(called)
 asked() { [ "$(console "Thyra doesn't answer, so we start the disk")" -gt "$starts" ]; }
+# on_medium: it has asked the Thyra that waits for it.
+on_medium() { grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" 2> /dev/null; }
 back() {
   (cd "$repo" && thyra node list --output json) | jq -e --arg v "$WALK_VERSION" 'all(.[]; .state == "Ready" and .plan == "none" and .talos == $v)' > /dev/null
 }
 starts=$(console "Thyra doesn't answer, so we start the disk")
 # Without powercycle, Talos may start itself again without the firmware.
 talosctl -n "$at" -e "$at" reboot --mode powercycle --wait --timeout 5m > "$WALK_DIR/reboot.log" 2>&1 || tail -5 "$WALK_DIR/reboot.log"
+# On a busy host, a VM's firmware now and then doesn't see the mmc disk. It then forgets it, and puts it last
+# when it's there again. So for another try, it has to get back what it knew before.
+# afresh <file>: start the VM again, with its firmware as it was.
+afresh() {
+  vm "$at" poweroff
+  sleep 5
+  lab_sudo cp "$1" "$firmware"
+  vm "$at" poweron
+}
+# Not ours to fix, as long as the ISO never started.
+never_started() { [ "$(called)" = "$isos" ] || die "$last started from its boot medium, and didn't ask Thyra what to do"; }
+for _ in 1 2 3; do
+  ! asked || break
+  never_started
+  note "$last's VM didn't start from its boot medium, so we try again"
+  afresh "$firmware.new"
+  wait_for "$last is back" 600 back
+done
 if asked; then
+  lab_sudo cp "$firmware" "$firmware.medium" # it has the mmc disk first
   lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -4 | sed 's/^/   | /'
   in_cluster "$WALK_NODES"
   booted "$at"
@@ -907,20 +928,40 @@ if asked; then
   # Its pod may still be starting. The power goes right after, so it has to be on the disk by then.
   wait_for "a pod on $last writes to its other disk" 120 photos sh -c 'echo "from before that" > /photos/note && sync'
   vm "$at" poweroff
-  wait_for "$last doesn't answer" 60 bash -c "! talosctl -n $at -e $at version --timeout 3s"
+  wait_for "$last doesn't answer" 60 bash -c "! timeout 5 talosctl -n $at -e $at version"
   start medium node replace "$last" --timeout 40m
   until_it medium "== Boot 1 machine"
-  for _ in 1 2 3 4; do
-    seen=$(lost)
-    vm "$at" poweron
-    for _ in $(seq 48); do
-      ! grep -q "$last has started from its boot medium" "$WALK_DIR/medium.log" || break 2
-      is_over medium || sleep 5
+  isos=$(called) seen=$(lost)
+  vm "$at" poweron
+  for _ in 1 2 3 4 5; do
+    # Its Talos only answers once it has started from its disk.
+    for _ in $(seq 40); do
+      ! on_medium || break 2
+      ! is_over medium || break
+      ! timeout 5 talosctl -n "$at" -e "$at" version > /dev/null 2>&1 || break
+      sleep 5
     done
-    note "$last's VM didn't start from its boot medium, so we turn it off and on again"
-    vm "$at" poweroff
-    sleep 5
+    if [ "$(called)" -gt "$isos" ]; then
+      lab_sudo grep -aF '[thyra]' "$vms/$(vm_name "$at").log" | tail -8
+      tail -20 "$repo/.thyra/state/thyra.log"
+      die "$last started from its boot medium, and thyra node replace didn't hear of it"
+    fi
+    note "$last's VM didn't start from its boot medium, so we try again"
+    seen=$(lost)
+    afresh "$firmware.medium"
   done
+fi
+if ! asked; then
+  never_started
+  note "SKIPPED: the firmware of $last's VM doesn't find its mmc disk on this host, and starts the other one"
+elif ! on_medium; then
+  ! is_over medium || { show medium; die "thyra node replace $last stopped early"; }
+  printf '\003' >&"$keyboard" # Ctrl-C
+  wait_for "thyra node replace has stopped" 60 is_over medium
+  [ -z "$(git -C "$repo" status --porcelain)" ] || die "thyra node replace changed something before $last was there: $(git -C "$repo" status --short)"
+  note "SKIPPED: the firmware of $last's VM doesn't find its mmc disk any more, and starts the other one"
+  wait_for "$last is back from its disk" 600 back
+else
   or_cd medium "Found $last at"
   finish medium
   [ "$(console "Wiping ")" = $((wipes + 1)) ] || die "$last was wiped $(($(console "Wiping ") - wipes)) times"
@@ -931,11 +972,6 @@ if asked; then
   in_cluster "$WALK_NODES"
   booted "$at"
   note "$last is back again, from the same boot medium"
-else
-  # Not ours to fix, as long as the ISO never started.
-  [ "$(called)" = "$isos" ] || die "$last started from its boot medium, and didn't ask Thyra what to do"
-  note "SKIPPED: the firmware of $last's VM doesn't find its mmc disk on this host, and started the other one"
-  wait_for "$last is back from its disk" 600 back
 fi
 mv -f "$WALK_DIR/shared.iso" "$cd_iso"
 
