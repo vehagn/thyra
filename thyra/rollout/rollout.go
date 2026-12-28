@@ -386,6 +386,8 @@ func (r *Runner) apply(ctx context.Context, log *slog.Logger, m render.Machine, 
 	switch {
 	case err != nil:
 		return node, err
+	case len(change.Encryption) > 0:
+		return node, checkEncryption(m.Name, change)
 	case change.Issuer != "":
 		return node, fmt.Errorf("this config changes the issuer of the pods' tokens. The API server would then reject the ones they already have, from %s, for up to an hour. "+
 			"To keep them valid, add the old issuer to controlplane/issuer.yaml (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit the change, and run thyra sync again", change.Issuer)

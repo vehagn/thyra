@@ -13,6 +13,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/compatibility"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/plan"
@@ -102,6 +103,12 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 		}
 	}
 
+	if change, err := render.Compare(data, config); err != nil {
+		return err
+	} else if err := checkEncryption(m.Name, change); err != nil {
+		return err
+	}
+
 	running, err := node.Extensions(ctx)
 	if err != nil {
 		return fmt.Errorf("couldn't read its extensions: %w", err)
@@ -152,6 +159,25 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 	m.Diff = configDiff(m.Name, data, config)
 
 	return nil
+}
+
+// checkEncryption refuses a config that Talos would take, and that leaves the machine unable to read its
+// own disk once it restarts.
+func checkEncryption(name string, change render.Change) error {
+	if len(change.Encryption) == 0 {
+		return nil
+	}
+
+	again := "To install it again with this setting, run thyra node replace " + name
+
+	for _, v := range change.Encryption {
+		if v != constants.StatePartitionLabel && v != constants.EphemeralPartitionLabel {
+			again += ". If " + v + " isn't on the same disk as Talos, you have to wipe its disk as well"
+		}
+	}
+
+	return fmt.Errorf("git changes the encryption of %s, which Talos only does when it makes the partitions. The machine couldn't read them after the next restart. %s",
+		strings.Join(change.Encryption, " and "), again)
 }
 
 // checkUpgrade says why a machine can't go from one version of Talos to another. Besides not going
