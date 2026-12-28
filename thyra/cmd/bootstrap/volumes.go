@@ -12,9 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cosi-project/runtime/pkg/safe"
 	"github.com/dustin/go-humanize"
-	"github.com/siderolabs/talos/pkg/machinery/api/storage"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	blockconfig "github.com/siderolabs/talos/pkg/machinery/config/types/block"
@@ -27,7 +25,6 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -605,19 +602,6 @@ func (b *bootstrapper) wipeDisks(ctx context.Context, machines []*waitingMachine
 	return nil
 }
 
-// wipeDisk has the machine at an address wipe a disk that it doesn't use.
-func wipeDisk(ctx context.Context, keys *secrets.Bundle, address, disk string) error {
-	c, ctx, err := rollout.AdminTalosAt(ctx, keys, address)
-	if err != nil {
-		return err
-	}
-	defer c.Close()
-
-	return c.BlockDeviceWipe(ctx, &storage.BlockDeviceWipeRequest{
-		Devices: []*storage.BlockDeviceWipeDescriptor{{Device: disk, Method: storage.BlockDeviceWipeDescriptor_FAST}},
-	})
-}
-
 // checkVolumes waits until a machine that was just installed has its volumes. It runs without
 // them too, so if one doesn't come that's only a warning.
 func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle, m render.Machine, config []byte) error {
@@ -638,7 +622,7 @@ func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle,
 
 	what := fmt.Sprintf("%s's %s ready (%s)", m.Name, ui.Plural(len(names), "volume is", "volumes are"), strings.Join(names, ", "))
 
-	err = poll(ctx, what, min(b.o.Timeout, 2*time.Minute), 5*time.Second, func(ctx context.Context) (bool, error) {
+	err = ui.Poll(ctx, what, min(b.o.Timeout, 2*time.Minute), 5*time.Second, func(ctx context.Context) (bool, error) {
 		made, err := b.volumes(ctx, bundle, m.Address)
 		if err != nil {
 			return false, err
@@ -663,25 +647,4 @@ func (b *bootstrapper) checkVolumes(ctx context.Context, bundle *secrets.Bundle,
 	ui.Hint("The machine runs without it for now. You can take a look with %s", ui.Code("talosctl -n "+m.Address+" get volumestatus"))
 
 	return nil
-}
-
-// readVolumes asks a machine what has become of its volumes, by their labels.
-func readVolumes(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error) {
-	c, ctx, err := rollout.AdminTalosAt(ctx, keys, address)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-
-	list, err := safe.StateListAll[*block.VolumeStatus](ctx, c.State())
-	if err != nil {
-		return nil, err
-	}
-
-	out := map[string]block.VolumeStatusSpec{}
-	for v := range list.All() {
-		out[v.Metadata().ID()] = *v.TypedSpec()
-	}
-
-	return out, nil
 }

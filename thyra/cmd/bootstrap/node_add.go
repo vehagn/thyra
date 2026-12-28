@@ -19,7 +19,6 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/enrol"
-	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/host"
@@ -450,14 +449,4 @@ func without(inv *render.Inventory, names ...string) *render.Inventory {
 	rest.Machines = slices.DeleteFunc(slices.Clone(inv.Machines), func(m render.Machine) bool { return slices.Contains(names, m.Name) })
 
 	return &rest
-}
-
-// etcdHealthy asks each control plane for its etcd member, and says what is wrong.
-func etcdHealthy(ctx context.Context, checker rollout.Gates) error {
-	results := checker.Check(ctx, []gates.Gate{{Name: gates.TypeEtcd, Type: gates.TypeEtcd}})
-	if gates.AllOK(results) {
-		return nil
-	}
-
-	return errors.New(strings.TrimPrefix(gates.Failing(results), gates.TypeEtcd+": "))
 }

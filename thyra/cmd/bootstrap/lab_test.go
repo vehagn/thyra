@@ -463,7 +463,7 @@ func (l *lab) apply(_ context.Context, keys *secrets.Bundle, address string, con
 	defer l.mu.Unlock()
 
 	if l.cut == "apply" {
-		return errStop
+		return ui.ErrGiveUp
 	}
 
 	m, err := l.at(keys, address)
@@ -479,7 +479,7 @@ func (l *lab) installed(_ context.Context, keys *secrets.Bundle, address string)
 	defer l.mu.Unlock()
 
 	if l.cut != "" {
-		return nil, errStop
+		return nil, ui.ErrGiveUp
 	}
 
 	m, err := l.at(keys, address)
@@ -795,7 +795,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	return b
 }
 
-// images.BuildISO is a file with the token. You write it to the boot medium of the machine that it's for,
+// buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
 // unless that is still installed.
 func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, _ *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
 	token, err := w.NodeToken(name)

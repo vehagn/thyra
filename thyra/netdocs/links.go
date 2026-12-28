@@ -41,6 +41,7 @@ func ReadLinks(dir string, more []byte) (Links, error) {
 	return docs, err
 }
 
+// DecodeLinks picks those documents out of a file.
 func DecodeLinks(data []byte) (docs Links, err error) {
 	nodes, err := yamldoc.Nodes(data)
 

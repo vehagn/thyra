@@ -129,6 +129,7 @@ var madeBy = map[string]string{
 	network.LinkKindBond:   netconfig.BondKind,
 }
 
+// MACString is a MAC address as text; empty if the link has none.
 func MACString(a nethelpers.HardwareAddr) string {
 	if len(a) == 0 || bytes.Equal(a, make([]byte, len(a))) {
 		return ""
@@ -201,6 +202,7 @@ func (s *Static) AskGateway(p *ui.Prompter) error {
 	return nil
 }
 
+// PrefixString is an address with its prefix length as text; empty if there is none.
 func PrefixString(p netip.Prefix) string {
 	if !p.IsValid() {
 		return ""
@@ -246,6 +248,7 @@ func checkGateway(v string, address netip.Prefix) error {
 	return nil
 }
 
+// CheckAddrList checks a comma-separated list of IP addresses that someone typed.
 func CheckAddrList(v string) error {
 	list := ui.SplitList(v)
 	if len(list) == 0 {
@@ -272,6 +275,7 @@ type LinkPatch struct {
 	Routes       []linkRoute   `yaml:"routes,omitempty"`
 }
 
+// LinkAddress is an address in a document: a link's with its prefix length, or a DNS server's.
 type LinkAddress struct {
 	Address string `yaml:"address"`
 }
@@ -371,6 +375,7 @@ func (d *Doc) IsLink() bool {
 	return slices.Contains([]string{netconfig.LinkKind, netconfig.BridgeKind, netconfig.VLANKind, netconfig.BondKind}, d.Kind)
 }
 
+// ReadDoc reads a document for what it says of the network. Any other document reads as empty.
 func ReadDoc(n *yaml.Node) Doc {
 	var d Doc
 	if err := n.Decode(&d); err != nil {

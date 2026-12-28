@@ -27,6 +27,7 @@ import (
 // Checkout is the cluster's repository on this computer, and with the keys in its .thyra/ the
 // way to the cluster.
 type Checkout struct {
+	// Workspace is where the repository is, the cluster's folder in it, and its .thyra/.
 	Workspace *workspace.Workspace
 	// Reach takes the place of the cluster's own APIs in tests.
 	Reach func(*render.Inventory) *rollout.Runner

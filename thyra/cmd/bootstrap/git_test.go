@@ -160,21 +160,6 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 }
 
-// The bootstrap folder's files: every document an object, empty and comment-only ones
-// skipped, and one without a name refused.
-func TestDecodeManifests(t *testing.T) {
-	t.Parallel()
-
-	objs, err := decodeManifests([]byte("# a comment\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: a\n  namespace: kube-system\n---\n---\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: b\n"))
-	if err != nil || len(objs) != 2 || objs[1].GetKind() != "Job" || objs[0].GetNamespace() != "kube-system" {
-		t.Fatalf("%v, %v", objs, err)
-	}
-
-	if _, err := decodeManifests([]byte("apiVersion: v1\nkind: ConfigMap\n")); err == nil {
-		t.Error("no name should be an error")
-	}
-}
-
 // A bootstrap makes two commits, and asks once whether to push: after the last one. With a Flux to
 // start, which needs the commit, that comes right before it starts.
 func TestPushIsAskedOnce(t *testing.T) {
@@ -220,42 +205,6 @@ func TestPushIsAskedOnce(t *testing.T) {
 		if ok, err := (moduleRun{b: b}).ready("30-yours.yaml"); !ok || err != nil {
 			t.Errorf("a file of your own: %t, %v", ok, err)
 		}
-	}
-}
-
-// Before it asks anything, bootstrap knows if it can commit, and build the ISOs.
-func TestCanBootstrap(t *testing.T) {
-
-	dir, bin := t.TempDir(), t.TempDir()
-	o := &setup.Options{Folder: dir, Path: "machineconfig"}
-
-	engine := func(script string) {
-		t.Helper()
-
-		testkit.WriteScript(t, filepath.Join(bin, "podman"), script)
-	}
-
-	t.Setenv("CONTAINER_CLI", filepath.Join(bin, "podman"))
-	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "user.useConfigOnly")
-	t.Setenv("GIT_CONFIG_VALUE_0", "true")
-	engine("exit 125")
-
-	if err := canBootstrap(o); err == nil || !strings.Contains(err.Error(), "git doesn't know who you are") {
-		t.Fatal(err)
-	}
-
-	t.Setenv("GIT_COMMITTER_NAME", "Someone")
-	t.Setenv("GIT_COMMITTER_EMAIL", "someone@example.com")
-
-	if err := canBootstrap(o); err == nil || !strings.Contains(err.Error(), "doesn't answer") {
-		t.Fatal(err)
-	}
-
-	engine("exit 0")
-
-	if err := canBootstrap(o); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -1,4 +1,6 @@
-package bootstrap
+// Package manifests applies the bootstrap folder of a repository to a new cluster: each file once, in
+// the order of their names.
+package manifests
 
 import (
 	"bytes"
@@ -40,18 +42,19 @@ const (
 	fieldManager             = "thyra"
 )
 
-// manifestApplier applies the bootstrap folder's manifests to a new cluster.
-type manifestApplier struct {
+// Applier applies the bootstrap folder's manifests to a new cluster.
+type Applier struct {
 	kube    kubernetes.Interface
 	dynamic dynamic.Interface
 	mapper  *restmapper.DeferredDiscoveryRESTMapper
 	timeout time.Duration
-	// ready, when set, says whether a file may be applied now; one it holds back is
+	// Ready, when set, says whether a file may be applied now; one it holds back is
 	// applied by a later run.
-	ready func(name string) (bool, error)
+	Ready func(name string) (bool, error)
 }
 
-func newManifestApplier(rc *rest.Config, timeout time.Duration) (*manifestApplier, error) {
+// NewApplier is an applier for the cluster that rc reaches. Each wait for a Job may take timeout.
+func NewApplier(rc *rest.Config, timeout time.Duration) (*Applier, error) {
 	kube, err := kubernetes.NewForConfig(rc)
 	if err != nil {
 		return nil, err
@@ -67,16 +70,16 @@ func newManifestApplier(rc *rest.Config, timeout time.Duration) (*manifestApplie
 		return nil, err
 	}
 
-	return &manifestApplier{
+	return &Applier{
 		kube: kube, dynamic: dyn, timeout: timeout,
 		mapper: restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(disco)),
 	}, nil
 }
 
-// applyFolder applies every *.yaml in dir, in name order, each file once per cluster: a
+// ApplyFolder applies every *.yaml in dir, in name order, each file once per cluster: a
 // file the cluster's record names is skipped, with a note when it changed since. After
 // each file it waits for the file's Jobs to complete, so a later file can count on it.
-func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
+func (a *Applier) ApplyFolder(ctx context.Context, dir string) error {
 	files, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
 	if err != nil || len(files) == 0 {
 		return err
@@ -110,8 +113,8 @@ func (a *manifestApplier) applyFolder(ctx context.Context, dir string) error {
 			continue
 		}
 
-		if a.ready != nil {
-			ok, err := a.ready(name)
+		if a.Ready != nil {
+			ok, err := a.Ready(name)
 			if err != nil {
 				return err
 			}
@@ -182,7 +185,7 @@ func decodeManifests(data []byte) ([]*unstructured.Unstructured, error) {
 }
 
 // apply server-side applies one object, as field manager thyra.
-func (a *manifestApplier) apply(ctx context.Context, obj *unstructured.Unstructured) error {
+func (a *Applier) apply(ctx context.Context, obj *unstructured.Unstructured) error {
 	gvk := obj.GroupVersionKind()
 
 	mapping, err := a.mapper.RESTMapping(gvk.GroupKind(), gvk.Version)
@@ -218,8 +221,8 @@ func (a *manifestApplier) apply(ctx context.Context, obj *unstructured.Unstructu
 
 // waitJob waits until a Job has completed. While it runs, the spinner shows its pod's last
 // log line; when it fails or Thyra gives up, its last lines are shown.
-func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
-	err := poll(ctx, fmt.Sprintf("Job %s/%s completes", ns, name), a.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+func (a *Applier) waitJob(ctx context.Context, ns, name string) error {
+	err := ui.Poll(ctx, fmt.Sprintf("Job %s/%s completes", ns, name), a.timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
 		job, err := a.kube.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
 		if err != nil {
 			return false, err
@@ -234,7 +237,7 @@ func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
 			case batchv1.JobComplete:
 				return true, nil
 			case batchv1.JobFailed:
-				return false, fmt.Errorf("%w: Job %s/%s failed: %s", errStop, ns, name, c.Message)
+				return false, fmt.Errorf("%w: Job %s/%s failed: %s", ui.ErrGiveUp, ns, name, c.Message)
 			}
 		}
 
@@ -262,7 +265,7 @@ func (a *manifestApplier) waitJob(ctx context.Context, ns, name string) error {
 }
 
 // jobLog is the last lines of the log of a Job's newest pod, or "" when there is none yet.
-func (a *manifestApplier) jobLog(ctx context.Context, ns, name string, lines int64) string {
+func (a *Applier) jobLog(ctx context.Context, ns, name string, lines int64) string {
 	pods, err := a.kube.CoreV1().Pods(ns).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + name})
 	if err != nil || len(pods.Items) == 0 {
 		return ""
@@ -296,7 +299,7 @@ func lastLine(s string) string {
 }
 
 // record reads which files the cluster has had applied.
-func (a *manifestApplier) record(ctx context.Context) (map[string]string, error) {
+func (a *Applier) record(ctx context.Context) (map[string]string, error) {
 	cm, err := a.kube.CoreV1().ConfigMaps(bootstrapRecordNamespace).Get(ctx, bootstrapRecordName, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return map[string]string{}, nil
@@ -314,7 +317,7 @@ func (a *manifestApplier) record(ctx context.Context) (map[string]string, error)
 }
 
 // note adds a file to the cluster's record.
-func (a *manifestApplier) note(ctx context.Context, file, hash string) error {
+func (a *Applier) note(ctx context.Context, file, hash string) error {
 	patch := fmt.Sprintf(`{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":%q,"namespace":%q},"data":{%q:%q}}`,
 		bootstrapRecordName, bootstrapRecordNamespace, file, hash)
 

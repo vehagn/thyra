@@ -19,6 +19,7 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -118,7 +119,7 @@ func TestBootstrapHandsOverLater(t *testing.T) {
 
 			_, err := l.run([]string{"node-1", "node-2"}, commitCluster,
 				theKingston, fromTheList, nameLAN, nameCeph, everyExtension, noWatchdog, wipe, commitMachines)
-			if !errors.Is(err, errStop) {
+			if !errors.Is(err, ui.ErrGiveUp) {
 				t.Fatalf("err %v", err)
 			}
 
