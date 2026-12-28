@@ -1,5 +1,7 @@
 // Package cli has what the commands share: how one is made from its flags, the names they take, and what
 // they say when those don't fit.
+//
+// thyra version is here as well: the version is one more thing that they share.
 package cli
 
 import (

@@ -13,7 +13,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/netdocs"
@@ -92,7 +92,7 @@ func TestNetworks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	l.write("machineconfig/"+setup.NetworksFile, "# thyra bootstrap asks about the networks once the first machine has booted, and writes them here.\n")
+	l.write("machineconfig/"+clusterdir.NetworksFile, "# thyra bootstrap asks about the networks once the first machine has booted, and writes them here.\n")
 
 	answers := slices.Concat([]string{commitCluster, theKingston, fromTheList, nameLAN, nameCeph}, theNetworks,
 		[]string{"10.10.10.300", "10.10.10.11", ""}, []string{noExtension, noWatchdog, wipe, commitMachines})

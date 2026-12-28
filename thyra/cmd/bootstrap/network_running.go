@@ -12,7 +12,6 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/netdocs"
@@ -37,7 +36,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 
-	if !workspace.Exists(b.w.ClusterDir(setup.NetworksFile)) { // else thyra init has asked
+	if !workspace.Exists(b.w.ClusterDir(clusterdir.NetworksFile)) { // else thyra init has asked
 		if want, err = b.p.YesNo("Set up VLANs, bridges for VMs, or a storage network?", true); err != nil || !want {
 			return false, err
 		}
@@ -61,7 +60,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 
 	ui.Section("Config")
 
-	if err := os.WriteFile(b.w.ClusterDir(setup.NetworksFile), nets.common(), 0o644); err != nil {
+	if err := os.WriteFile(b.w.ClusterDir(clusterdir.NetworksFile), nets.common(), 0o644); err != nil {
 		return false, err
 	}
 

@@ -11,9 +11,9 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -59,7 +59,7 @@ func TestVolumes(t *testing.T) {
 	t.Parallel()
 
 	l := newLab(t, false, 2)
-	l.write("machineconfig/"+setup.VolumesFile, "# thyra bootstrap asks about the partitions once the first machine has booted, and writes them here.\n")
+	l.write("machineconfig/"+clusterdir.VolumesFile, "# thyra bootstrap asks about the partitions once the first machine has booted, and writes them here.\n")
 
 	b, err := l.run([]string{"node-1", "node-2"},
 		commitCluster, theKingston,
@@ -112,8 +112,8 @@ provisioning:
   maxSize: 400GB
 ---
 `
-	if got := b.read(t, setup.VolumesFile); !strings.Contains(got, want) {
-		t.Errorf("%s:\n%s", setup.VolumesFile, got)
+	if got := b.read(t, clusterdir.VolumesFile); !strings.Contains(got, want) {
+		t.Errorf("%s:\n%s", clusterdir.VolumesFile, got)
 	}
 
 	// Again, also with --advanced: it only asks about the networks.
@@ -167,7 +167,7 @@ func TestVolumesAreAskedAgain(t *testing.T) {
 	const pickAgain, theSame = "p", ""
 
 	l := newLab(t, false, 1)
-	l.write("machineconfig/"+setup.VolumesFile, askLater)
+	l.write("machineconfig/"+clusterdir.VolumesFile, askLater)
 
 	if _, err := l.run([]string{"node-1"}, commitCluster, theKingston,
 		allForTalos, "data", wipeMicron, allOfIt, filesystem,
@@ -179,8 +179,8 @@ func TestVolumesAreAskedAgain(t *testing.T) {
 	l.wantInstalled()
 	wantVolumes(t, l.machines[0], "META STATE EPHEMERAL", "bluestore")
 
-	if workspace.Exists(filepath.Join(l.dir, "machineconfig", setup.VolumesFile)) {
-		t.Error(setup.VolumesFile + " is there")
+	if workspace.Exists(filepath.Join(l.dir, "machineconfig", clusterdir.VolumesFile)) {
+		t.Error(clusterdir.VolumesFile + " is there")
 	}
 }
 
@@ -189,7 +189,7 @@ func TestVolumesStay(t *testing.T) {
 	const keepMicron = "n"
 
 	l := newLab(t, false, 1)
-	l.write("machineconfig/"+setup.VolumesFile, askLater)
+	l.write("machineconfig/"+clusterdir.VolumesFile, askLater)
 
 	if _, err := l.run([]string{"node-1"}, commitCluster, theKingston,
 		allForTalos, "data", keepMicron, "data", wipeMicron, allOfIt, filesystem,

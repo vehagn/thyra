@@ -94,13 +94,13 @@ func (n *clusterNetwork) about() string {
 // wantsNetworks reports whether to ask about the networks: with --advanced, unless common/ sets
 // up links already, or because thyra init --advanced left the file for them.
 func (b *bootstrapper) wantsNetworks() (bool, error) {
-	if !b.p.Interactive() || setup.Settled(b.w, setup.NetworksFile) {
+	if !b.p.Interactive() || clusterdir.Settled(b.w, clusterdir.NetworksFile) {
 		return false, nil
 	}
 
 	docs, err := netdocs.ReadLinks(b.w.ClusterDir(), nil)
 
-	return b.o.Advanced && len(docs) == 0 || workspace.Exists(b.w.ClusterDir(setup.NetworksFile)), err
+	return b.o.Advanced && len(docs) == 0 || workspace.Exists(b.w.ClusterDir(clusterdir.NetworksFile)), err
 }
 
 // askNetworks asks about the networks, by the links of the first of these machines, which have
@@ -565,7 +565,7 @@ func (n *networks) keep(b *bootstrapper) error {
 		names[i] = x.link()
 	}
 
-	ui.Item(b.w.Path(setup.NetworksFile), strings.Join(names, ", "))
+	ui.Item(b.w.Path(clusterdir.NetworksFile), strings.Join(names, ", "))
 
 	write := func(file, doc, what string) error {
 		if workspace.Exists(b.w.ClusterDir(file)) {
@@ -579,7 +579,7 @@ func (n *networks) keep(b *bootstrapper) error {
 	}
 
 	if n.several() {
-		if err := write(setup.EtcdFile, fmt.Sprintf("# etcd uses the machine's address on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
+		if err := write(clusterdir.EtcdFile, fmt.Sprintf("# etcd uses the machine's address on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
 			n.kube.name, n.kube.subnet), "etcd uses "+n.kube.name); err != nil {
 			return err
 		}
@@ -588,14 +588,14 @@ func (n *networks) keep(b *bootstrapper) error {
 	if n.vip.IsValid() {
 		lan := n.list[0]
 
-		if err := write(setup.VIPFile, fmt.Sprintf("# The control planes share this address for the Kubernetes API (the endpoint in cluster.yaml).\n"+
+		if err := write(clusterdir.VIPFile, fmt.Sprintf("# The control planes share this address for the Kubernetes API (the endpoint in cluster.yaml).\n"+
 			"# One of them has it at a time, and another takes over when that one stops.\napiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: %s\nlink: %s\n",
 			n.vip, lan.link()), n.vip.String()+" on "+lan.link()); err != nil {
 			return err
 		}
 
 		if n.issuer != "" {
-			if err := write(setup.IssuerFile, fmt.Sprintf("# The cluster's pods have tokens from this endpoint. If the endpoint in cluster.yaml changes, the\n"+
+			if err := write(clusterdir.IssuerFile, fmt.Sprintf("# The cluster's pods have tokens from this endpoint. If the endpoint in cluster.yaml changes, the\n"+
 				"# API server only accepts them as long as this one is named here.\napiVersion: v1alpha1\nkind: KubeServiceAccountConfig\nissuer:\n  issuerURL: %s\n",
 				n.issuer), "keeps the pods' tokens valid when the endpoint changes"); err != nil {
 				return err
