@@ -16,8 +16,10 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -431,4 +433,29 @@ func TrustEarly(caPEM []byte) (string, error) {
 	}
 
 	return base64.StdEncoding.EncodeToString(enc.EncodeAll(doc.Bytes(), nil)), nil
+}
+
+// CheckServerCert refuses a private CA's server certificate that is not for the URL's
+// host, so that no boot medium points at a Thyra that can't answer it. A missing
+// certificate is left alone: Thyra may run elsewhere.
+func CheckServerCert(certFile, rawURL string) error {
+	names, notAfter, err := CertNames(certFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+
+	if err != nil {
+		return err
+	}
+
+	u, _ := url.Parse(rawURL)
+	if !slices.Contains(names, u.Hostname()) {
+		return fmt.Errorf("%s is for %s, not %s. Run thyra ca %s to create a new one", certFile, strings.Join(names, ", "), u.Hostname(), u.Hostname())
+	}
+
+	if time.Until(notAfter) < 0 {
+		return fmt.Errorf("%s expired on %s. Run thyra ca to create a new one", certFile, notAfter.Format(time.DateOnly))
+	}
+
+	return nil
 }

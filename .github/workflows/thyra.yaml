@@ -30,7 +30,8 @@ jobs:
           cache-dependency-path: thyra/go.sum
       - name: Test
         working-directory: thyra
-        # The race detector takes the main package past the 10 minutes that a test may run for.
+        # With the race detector the tests of cmd/bootstrap take about four minutes. A slow runner shouldn't
+        # push them past the 10 minutes that a package's tests may otherwise run for.
         run: go generate ./bootmedium && go vet ./... && go test -race -timeout 30m ./...
       # What thyra init writes for a new cluster, Flux included, must render and validate
       # with throwaway secrets. Same check as `just thyra check`.
@@ -87,7 +88,7 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*} arch=${target#*/}
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -C thyra -trimpath \
-              -ldflags "-s -w -X main.version=$version" -o "$dist/thyra-$os-$arch" .
+              -ldflags "-s -w -X github.com/vehagn/thyra/thyra/cmd/cli.Version=$version" -o "$dist/thyra-$os-$arch" .
           done
           (cd "$dist" && sha256sum thyra-* > SHA256SUMS && cat SHA256SUMS)
           # The binary must say which release it is, and the others must be what they say.

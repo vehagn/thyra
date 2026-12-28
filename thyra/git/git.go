@@ -207,6 +207,12 @@ func (g Repo) ShowStaged(paths ...string) error {
 	return cmd.Run()
 }
 
+// CommitMessage is a message for a commit in conventional commits style, with the cluster as
+// its scope.
+func CommitMessage(cluster, kind, what string) string {
+	return fmt.Sprintf("%s(%s): %s", kind, cluster, what)
+}
+
 // CommitStaged commits files as they are staged, and leaves whatever else is staged where it
 // is. Whether the commit is signed is up to git's own settings.
 func (g Repo) CommitStaged(message string, files ...string) error {

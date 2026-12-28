@@ -1,0 +1,367 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	flag "github.com/spf13/pflag"
+
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/cmd/cli"
+	"github.com/vehagn/thyra/thyra/cmd/registry"
+	"github.com/vehagn/thyra/thyra/gates"
+	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
+	"github.com/vehagn/thyra/thyra/modules/flux"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/ui"
+	"github.com/vehagn/thyra/thyra/workspace"
+)
+
+const ResetUsage = `usage: thyra reset [--scaffold] [--keep-keys=false] [--yes]
+
+Start over in this repository, so that thyra init and thyra bootstrap begin from scratch. What
+they left here is moved to .thyra.reset-<time>/, which git ignores. Nothing is deleted, so you can
+do that yourself once you don't need it any more. The machines aren't touched.
+
+  · The keys in .thyra/ are kept, as well as the boot media and images made with them, unless you
+    say no when we ask, or use --keep-keys=false. We first tell you what new keys mean for
+    machines that have the old ones
+  · zot is stopped if it runs on this machine
+  · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
+    Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
+
+func CmdReset(fs *flag.FlagSet) cli.RunIn {
+	documents := fs.Bool("scaffold", false, "also move the Talos documents (machineconfig/), bootstrap/, and what init wrote for Flux")
+	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (we ask if you leave this out, and with --yes they're kept)")
+	yes := fs.Bool("yes", false, "don't ask")
+
+	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
+		p := ui.NewPrompter(*yes)
+		if !p.Yes && !p.Interactive() {
+			return errors.New("we need your OK to start over. Run it on a terminal, or pass --yes")
+		}
+
+		r := restart{documents: *documents, ask: true}
+
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "keep-keys" {
+				r.keepKeys = keepKeys
+			}
+		})
+
+		ui.Section("Reset %s", w.Root)
+
+		if err := r.run(p, w); err != nil {
+			return err
+		}
+
+		ui.Box("Next", "Run `thyra init` or `thyra bootstrap` to start again")
+
+		return nil
+	}
+}
+
+// keepOrRestart shows the settings of a cluster that is set up here already, and asks
+// whether to go on with them or to start over. With --yes, or not on a terminal, they stay.
+// Settings it can't read are an error, unless you start over.
+func keepOrRestart(p *ui.Prompter, g git.Repo, o *Options) error {
+	w, err := workspace.Open(g.Dir)
+	if errors.Is(err, os.ErrNotExist) { // a clone, say
+		w, err = &workspace.Workspace{Root: g.Dir, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{
+			Repository: v1alpha1.RepositorySpec{Branch: g.Branch(), Path: o.Path},
+		})}, nil
+	}
+
+	if err != nil || !workspace.Exists(w.ClusterDir(render.ClusterFile)) {
+		return err
+	}
+
+	question, keep := "Keep these settings, or start over?", ui.Choice{Name: "keep", About: "continue with these settings (to change one, press Ctrl-C and edit its file)"}
+
+	inv, broken := render.LoadInventory(w.ClusterDir())
+
+	switch {
+	case broken == nil:
+		showSettings(w, inv)
+	case !p.Interactive():
+		return broken
+	default:
+		ui.Warn("%s", ui.Capitalise(broken.Error()))
+		question, keep = "Stop here, or start over?", ui.Choice{Name: "stop", About: "so that you can fix that first"}
+	}
+
+	if o.RestoreEtcd != "" { // it's these settings that the snapshot goes with
+		return broken
+	}
+
+	pick, err := p.Choose(question, []ui.Choice{
+		keep, {Name: "restart", About: "answer all the questions again. The old files are moved aside, and you can keep the keys"},
+	}, keep.Name)
+	if err != nil {
+		return err
+	}
+
+	if pick == keep.Name {
+		return broken
+	}
+
+	if !o.set["path"] {
+		o.Path = w.Path()
+	}
+
+	return restart{documents: true}.run(p, w)
+}
+
+// restart moves what init and bootstrap left in a repository aside, so that they begin from
+// nothing again: what .thyra/ knows of the cluster, but for the keys.
+type restart struct {
+	// documents says that what init wrote outside .thyra/ goes too.
+	documents bool
+	// keepKeys says whether the keys stay; nil asks.
+	keepKeys *bool
+	// ask asks before anything moves. Where machines may run the cluster, it always does.
+	ask bool
+}
+
+// notKeys is what .thyra/ knows of a cluster. The rest is keys, and what is made with them:
+// boot media, zot's images.
+var notKeys = []string{
+	workspace.ContextFile, workspace.StateDir, workspace.WaitingDir, workspace.RenderDir, workspace.TalosConfig, workspace.KubeConfig,
+}
+
+func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
+	keep, err := r.keys(p, w)
+	if err != nil {
+		return err
+	}
+
+	what, goes := workspace.DirName+"/ with the keys", []string{workspace.DirName}
+
+	if keep {
+		what, goes = workspace.DirName+"/ without the keys", nil
+
+		for _, f := range notKeys {
+			goes = append(goes, path.Join(workspace.DirName, f))
+		}
+	}
+
+	if r.documents {
+		own, flux := initDocuments(w)
+		goes = slices.Concat(goes, own, flux)
+
+		if len(flux) > 0 {
+			what = fmt.Sprintf("%d files init wrote for Flux, %s", len(flux), what)
+		}
+
+		what = strings.Join(append(own, what), ", ")
+	}
+
+	aside := workspace.DirName + ".reset-" + time.Now().Format("20060102-150405")
+	ui.Info("These files will be moved to %s/, which git ignores: %s", aside, what)
+
+	machines := enrolledMachines(w)
+	forgets := len(machines) > 0 && (r.documents || !keep)
+
+	if forgets {
+		ui.Warn("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
+
+		if w.Has(workspace.SecretsBundle) {
+			name := "<name>"
+			if len(machines) == 1 {
+				name = machines[0]
+			}
+
+			ui.Hint("To use a machine again, first wipe it while Thyra still knows it, with %s", ui.Code("thyra node reset "+name+" --graceful=false --reboot"))
+		}
+	}
+
+	if (r.ask || forgets) && !p.Yes {
+		ok, err := p.YesNo("Start over?", false)
+		if err != nil {
+			return err
+		}
+
+		if !ok {
+			return errors.New("stopped, and nothing has changed")
+		}
+	}
+
+	stopZot(w)
+
+	// Before anything is in it: the keys may be.
+	if err := ignoreResets(w.Root); err != nil {
+		return err
+	}
+
+	if err := moveAside(w.Root, aside, goes); err != nil {
+		return err
+	}
+
+	ui.OK("The old files are in %s/. Delete it once you don't need them any more", aside)
+
+	// They run from their boot media with keys that nothing here has any more.
+	if waiting, _ := os.ReadDir(filepath.Join(w.Root, aside, workspace.DirName, workspace.WaitingDir)); len(waiting) > 0 {
+		names := make([]string, len(waiting))
+		for i, d := range waiting {
+			names[i] = d.Name()
+		}
+
+		ui.Hint("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), ui.Plural(len(names), "is", "are"), ui.Plural(len(names), "it", "them"))
+	}
+
+	return nil
+}
+
+// keys settles whether the keys stay, and says what new ones mean if they may not.
+func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (bool, error) {
+	if r.keepKeys != nil && *r.keepKeys {
+		return true, nil
+	}
+
+	var lost []string
+
+	for _, k := range [][2]string{
+		{workspace.SecretsBundle, "The cluster's keys: you can't reach a cluster that has the old ones any more, only wipe it from the boot media"},
+		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there"},
+		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working, so we build new ISOs for you to write"},
+	} {
+		if w.Has(k[0]) {
+			lost = append(lost, k[1])
+		}
+	}
+
+	if len(lost) == 0 {
+		return true, nil
+	}
+
+	ui.Warn("If you replace the keys:")
+
+	for _, l := range lost {
+		ui.Say("     · %s", l)
+	}
+
+	if r.keepKeys != nil {
+		return false, nil
+	}
+
+	return p.YesNo("Keep the keys in .thyra/?", true)
+}
+
+// initDocuments are the paths of what init wrote outside .thyra/: the cluster's folder and
+// bootstrap/, and the files Flux applies. What is yours beside those isn't among them.
+func initDocuments(w *workspace.Workspace) (own, applied []string) {
+	own = []string{w.Path()}
+
+	// The repository itself is the cluster's folder: only what Thyra reads of it.
+	if path.Clean(w.Path()) == "." {
+		own = []string{render.ClusterFile, gates.File, "common", "controlplane", "worker", render.ClassesFolder, render.MachinesFolder}
+	}
+
+	synced := "clusters/" + clusterdir.ClusterName(w)
+
+	if folder := flux.SyncPath(w); folder != "" {
+		synced = folder
+	}
+
+	gone := func(p string) bool { return !workspace.Exists(filepath.Join(w.Root, p)) }
+
+	return slices.DeleteFunc(append(own, scaffold.BootstrapPath(w.Path())), gone), slices.DeleteFunc(fluxFiles(w.Path(), synced), gone)
+}
+
+// moveAside moves those of paths that are there from root to the same places in its folder
+// aside. A folder that leaves empty goes: git doesn't keep one either.
+func moveAside(root, aside string, paths []string) error {
+	for _, p := range paths {
+		from, to := filepath.Join(root, p), filepath.Join(root, aside, p)
+		if !workspace.Exists(from) {
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+			return err
+		}
+
+		if err := os.Rename(from, to); err != nil {
+			return err
+		}
+
+		for dir := path.Dir(p); dir != "." && os.Remove(filepath.Join(root, dir)) == nil; {
+			dir = path.Dir(dir)
+		}
+	}
+
+	return nil
+}
+
+// enrolledMachines are the machines the Cluster names in machines/.
+func enrolledMachines(w *workspace.Workspace) []string {
+	files, _ := filepath.Glob(w.ClusterDir("machines", "*.yaml"))
+
+	var names []string
+	for _, f := range files {
+		names = append(names, strings.TrimSuffix(filepath.Base(f), ".yaml"))
+	}
+
+	return names
+}
+
+// stopZot removes zot's container when thyra runs it here; without podman or docker, or
+// without the container, there is nothing to stop.
+func stopZot(w *workspace.Workspace) {
+	if w.Context.Spec.Zot == nil {
+		return
+	}
+
+	engine, err := imager.Engine()
+	if err != nil {
+		return
+	}
+
+	name := registry.ZotContainer(w)
+	if exec.Command(engine, "inspect", name).Run() != nil {
+		return
+	}
+
+	if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
+		ui.Warn("Couldn't stop zot (container %s): %v %s", name, err, strings.TrimSpace(string(out)))
+
+		return
+	}
+
+	ui.OK("Stopped zot (container %s)", name)
+}
+
+// ignoreResets keeps the folders reset moves .thyra/ to out of git.
+func ignoreResets(root string) error {
+	path := filepath.Join(root, ".gitignore")
+
+	data, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+
+	const line = "/" + workspace.DirName + ".reset-*/"
+
+	if strings.Contains(string(data), line) {
+		return nil
+	}
+
+	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+		data = append(data, '\n')
+	}
+
+	data = append(data, "# .thyra/ as thyra reset left it: secrets, never in git.\n"+line+"\n"...)
+
+	return os.WriteFile(path, data, 0o644)
+}

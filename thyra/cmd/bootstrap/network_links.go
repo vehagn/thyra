@@ -1,0 +1,324 @@
+package bootstrap
+
+import (
+	"cmp"
+	"encoding/binary"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+
+	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
+	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/netdocs"
+	"github.com/vehagn/thyra/thyra/ui"
+)
+
+// linkCalled is the machine's link with that name, its own or the one it got.
+func (hw *machineHardware) linkCalled(name string) *hardware.Link {
+	for i, l := range hw.report.Links {
+		if l.Name == name || hw.aliases[l.Name] == name {
+			return &hw.report.Links[i]
+		}
+	}
+
+	return nil
+}
+
+// others are the machines with an address in subnet, which isn't the one Thyra reaches them at.
+type others struct {
+	subnet netip.Prefix
+	names  map[netip.Addr]string
+}
+
+// subnets are the networks where the other machines have such an address, by link: those in
+// machines/, and the ones settled in this run.
+func (b *bootstrapper) subnets(settled []*waitingMachine) (map[string]*others, error) {
+	out := map[string]*others{}
+
+	note := func(name, address string, p *yaml.Node) {
+		d := netdocs.ReadDoc(p)
+
+		for _, a := range d.Addresses {
+			x, err := netip.ParsePrefix(a.Address)
+			if err != nil || !d.IsLink() || !x.Addr().Is4() || x.Addr().String() == address {
+				continue
+			}
+
+			if out[d.Name] == nil {
+				out[d.Name] = &others{subnet: x.Masked(), names: map[netip.Addr]string{}}
+			}
+
+			out[d.Name].names[x.Addr()] = name
+		}
+	}
+
+	for _, m := range b.inv.Machines {
+		for _, p := range m.Patches {
+			var n yaml.Node
+			if err := yaml.Unmarshal(p.Data, &n); err != nil {
+				return nil, fmt.Errorf("%s: %w", p.Name, err)
+			}
+
+			note(m.Name, m.Address, &n)
+		}
+	}
+
+	for _, o := range settled {
+		m, err := o.machine()
+		if err != nil {
+			return nil, err
+		}
+
+		for i := range m.Spec.Patches {
+			note(o.name(), m.Spec.Address, &m.Spec.Patches[i])
+		}
+	}
+
+	return out, nil
+}
+
+// ownLinks settles what a machine has to itself on the links that common/ sets up: an address
+// on each where the other machines have one, or nets gives them one, and on a bridge that
+// has an address the MAC of its card. Without that, the bridge would take the one of a VM that
+// joins it, and lose its lease.
+func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, nets *networks) error {
+	docs, err := netdocs.ReadLinks(b.w.ClusterDir(), nets.common())
+	if err != nil || w.hw.lease.Link == "" {
+		return err
+	}
+
+	subnets, err := b.subnets(settled)
+	if err != nil {
+		return err
+	}
+
+	main := docs.Over(cmp.Or(w.hw.aliases[w.hw.lease.Link], w.hw.lease.Link))
+	mac := func(link string) string {
+		if l := w.hw.linkCalled(docs.Under(link)); l != nil {
+			return l.PermanentAddr
+		}
+
+		return ""
+	}
+
+	w.hw.links = nil
+	if nets != nil { // which may not be the ones of the last run
+		w.tried = nil
+	}
+
+	if w.hw.static == nil {
+		if err := w.moveLan(docs, main); err != nil {
+			return err
+		}
+	}
+
+	if s := w.hw.static; s != nil {
+		if kind := docs.Kind(main); kind != netconfig.LinkKind {
+			s.Alias, s.Kind, s.MAC = main, kind, cmp.Or(mac(main), s.MAC)
+		}
+
+		s.NoDHCP = docs.DHCP(main)
+	}
+
+	m, err := w.machine()
+	if err != nil {
+		return err
+	}
+
+	switch previous, err := b.previous(w.name()); {
+	case err != nil:
+		return err
+	case nets != nil:
+		nets.subnets(subnets)
+	case len(b.inv.Machines)+len(settled) == 0 && previous == nil && w.tried == nil: // nor an earlier run
+		if err := b.askLostSubnets(docs, main, subnets); err != nil {
+			return err
+		}
+	}
+
+	links := []string{main}
+	for _, d := range docs {
+		links = append(links, d.Name)
+	}
+
+	links = append(links, slices.Sorted(maps.Keys(subnets))...)
+
+	for i, link := range links {
+		subnet := subnets[link]
+		if slices.Index(links, link) < i || subnet == nil && link != main && !docs.DHCP(link) {
+			continue // it had its turn, or has no address
+		}
+
+		own := netdocs.LinkPatch{APIVersion: "v1alpha1", Kind: docs.Kind(link), Name: link}
+		has := netdocs.LinkPatch{}
+
+		for i := range m.Spec.Patches {
+			if d := netdocs.ReadDoc(&m.Spec.Patches[i]); d.IsLink() && d.Name == link {
+				has.HardwareAddr = cmp.Or(has.HardwareAddr, d.HardwareAddr)
+				has.Addresses = append(has.Addresses, d.Addresses...)
+			}
+		}
+
+		if own.Kind == netconfig.BridgeKind && has.HardwareAddr == "" {
+			own.HardwareAddr = mac(link)
+		}
+
+		if subnet != nil && len(has.Addresses) == 0 {
+			if mac(link) == "" {
+				ui.Warn("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.Under(link), subnet.subnet)
+
+				continue
+			}
+
+			a, err := b.askOwnAddress(w, link, subnet)
+			if err != nil {
+				return err
+			}
+
+			own.Addresses = []netdocs.LinkAddress{{Address: netip.PrefixFrom(a, subnet.subnet.Bits()).String()}}
+		}
+
+		if own.HardwareAddr == "" && own.Addresses == nil {
+			continue
+		}
+
+		var n yaml.Node
+		if err := n.Encode(own); err != nil {
+			return err
+		}
+
+		w.hw.links = append(w.hw.links, n)
+	}
+
+	return nil
+}
+
+// moveLan has what a machine's own documents say of its main address written anew, where
+// common/ makes something else of the network by now. A static address goes to the bridge over
+// its port, or without the DHCP that other machines use there. DHCP goes to the bridge with the
+// document that every machine gets.
+func (w *waitingMachine) moveLan(docs netdocs.Links, main string) error {
+	var ports []string // of the bridge
+	if d := docs.Find(main); d != nil {
+		ports = d.Links
+	}
+
+	s := w.static()
+	if s != nil {
+		moved := len(ports) == 0 || s.AliasName == main
+		noDHCP := slices.ContainsFunc(w.patches(), func(p yaml.Node) bool {
+			d := netdocs.ReadDoc(&p)
+
+			return d.Kind == netconfig.DHCPv4Kind && d.Name == main && d.Patch == "delete"
+		})
+
+		if moved && (noDHCP || !docs.DHCP(main)) {
+			return nil
+		}
+
+		s.Alias, s.MAC, s.DNS = s.AliasName, w.hw.lease.MAC, nil // its DNS servers stay as they are
+	}
+
+	rest := []yaml.Node{}
+
+	for _, p := range w.patches() {
+		d := netdocs.ReadDoc(&p)
+		moves := d.Kind == netconfig.DHCPv4Kind && slices.Contains(ports, d.Name) || s != nil && s.Replaces(&p) && d.Kind != netconfig.ResolverKind
+
+		switch {
+		case !moves:
+			rest = append(rest, p)
+		case !netdocs.IsPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.Address.String():
+			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks)", w.name(), d.Kind, d.Name)
+		}
+	}
+
+	if s != nil {
+		s.Alias = main
+	}
+
+	w.hw.static, w.hw.before = s, rest
+
+	return nil
+}
+
+// askOwnAddress asks a machine's address on a link, with the host part of its main one as the
+// default.
+func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) (netip.Addr, error) {
+	check := func(v string) error { return checkHost(v, o.subnet, o.names) }
+
+	def := hostIn(o.subnet, w.main().Addr()).String()
+	if check(def) != nil {
+		def = ""
+	}
+
+	v, err := b.p.AskValid(fmt.Sprintf("Which address should %s have on %s?", w.name(), strings.TrimPrefix(link, bridgePrefix)), def, check)
+	if err != nil {
+		return netip.Addr{}, err
+	}
+
+	return netip.ParseAddr(v)
+}
+
+// checkHost accepts an address of a host in subnet that none of taken has.
+func checkHost(v string, subnet netip.Prefix, taken map[netip.Addr]string) error {
+	a, err := netip.ParseAddr(v)
+
+	switch {
+	case err != nil || !a.Is4():
+		return fmt.Errorf("Type an address in %s, e.g. %s", subnet, hostIn(subnet, netip.MustParseAddr("0.0.0.11")))
+	case !subnet.Contains(a):
+		return fmt.Errorf("%s is outside %s", a, subnet)
+	case a == hostIn(subnet, netip.IPv4Unspecified()) || a == hostIn(subnet, netip.AddrFrom4([4]byte{255, 255, 255, 255})):
+		return fmt.Errorf("%s can't be a machine's address in %s", a, subnet)
+	case taken[a] != "":
+		return fmt.Errorf("%s already has %s", taken[a], a)
+	}
+
+	return nil
+}
+
+// hostIn is the address in subnet with the host part of a.
+func hostIn(subnet netip.Prefix, a netip.Addr) netip.Addr {
+	net, host, mask := subnet.Masked().Addr().As4(), a.As4(), uint32(1)<<(32-subnet.Bits())-1
+
+	var out [4]byte
+
+	binary.BigEndian.PutUint32(out[:], binary.BigEndian.Uint32(net[:])|binary.BigEndian.Uint32(host[:])&mask)
+
+	return netip.AddrFrom4(out)
+}
+
+// askLostSubnets asks for the machines' subnet on each link that common/ sets up without
+// DHCP or an address. The other machines' addresses would say it, but there are none: the only
+// machine was taken out of machines/, to be enrolled anew.
+func (b *bootstrapper) askLostSubnets(docs netdocs.Links, main string, subnets map[string]*others) error {
+	const none = "Enter: none"
+
+	for _, d := range docs {
+		if !d.IsLink() || d.Name == main || len(d.Addresses) > 0 || docs.DHCP(d.Name) || docs.Over(d.Name) != d.Name {
+			continue
+		}
+
+		v, err := b.p.AskValid("Which subnet do the machines use on "+d.Name+"? (If they have addresses there)", none, func(v string) error {
+			if v == none {
+				return nil
+			}
+
+			return (*networks)(nil).checkSubnet(v, 8, 30)
+		})
+		if err != nil {
+			return err
+		}
+
+		if v != none {
+			subnets[d.Name] = &others{subnet: netip.MustParsePrefix(v).Masked()}
+		}
+	}
+
+	return nil
+}

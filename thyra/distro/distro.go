@@ -5,6 +5,7 @@ package distro
 
 import (
 	"fmt"
+	"runtime/debug"
 	"slices"
 	"strings"
 
@@ -140,3 +141,16 @@ func series(v semver.Version) string {
 
 // HasFactory reports whether the distribution has an Image Factory to install from.
 func (d Distribution) HasFactory() bool { return d.Factory != "" }
+
+// DefaultTalosVersion is the Talos version Thyra was built against.
+func DefaultTalosVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, d := range info.Deps {
+			if d.Path == "github.com/siderolabs/talos/pkg/machinery" && strings.HasPrefix(d.Version, "v") {
+				return d.Version
+			}
+		}
+	}
+
+	return "v1.15.0"
+}
