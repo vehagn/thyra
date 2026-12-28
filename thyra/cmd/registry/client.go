@@ -3,7 +3,10 @@ package registry
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,6 +17,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/crane"
 
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -23,9 +27,9 @@ import (
 // Host is the registry endpoint of an image repository, as Talos's
 // RegistryAuthConfig names it: ghcr.io for ghcr.io/you/talos-installer.
 func Host(repo string) string {
-	host, _, _ := strings.Cut(repo, "/")
+	h, _, _ := strings.Cut(repo, "/")
 
-	return host
+	return h
 }
 
 // ZotTransport reaches the workspace's zot: straight, not through a proxy, as it is on
@@ -37,11 +41,11 @@ func ZotTransport(w *workspace.Workspace) *http.Transport {
 		pool.AppendCertsFromPEM(ca)
 	}
 
-	host, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
+	name, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
 
 	return &http.Transport{
 		Proxy:               nil,
-		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: host, MinVersion: tls.VersionTLS12},
+		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: name, MinVersion: tls.VersionTLS12},
 		TLSHandshakeTimeout: 10 * time.Second,
 	}
 }
@@ -50,6 +54,31 @@ func ZotTransport(w *workspace.Workspace) *http.Transport {
 // one zot caches.
 func InZot(w *workspace.Workspace, repo string) bool {
 	return w.Context.Spec.Zot != nil && Host(repo) == w.Context.Spec.Zot.Address
+}
+
+// ZotFix says what to do about the workspace's zot when it doesn't answer.
+func ZotFix(w *workspace.Workspace) string {
+	addr, _, _ := zot.SplitAddress(w.Context.Spec.Zot.Address)
+
+	switch moved := Moved(w, addr); {
+	case host.IsLocal(addr):
+		return "Start it with thyra zot up"
+	case moved != "":
+		return moved
+	default:
+		return "To run it there, make a folder with everything it needs with thyra zot bundle <folder>"
+	}
+}
+
+// Moved says what to do if addr was this computer's address and no longer is, or nothing. New machines
+// ask Thyra at this computer, so that is the address it had.
+func Moved(w *workspace.Workspace, addr string) string {
+	u, err := url.Parse(w.Context.Spec.Thyra.URL)
+	if err != nil || u.Hostname() != addr || net.ParseIP(addr) == nil || host.IsLocal(addr) {
+		return ""
+	}
+
+	return fmt.Sprintf("%s was the address of this computer, which now has %s. Get the old one back, or see \"A new address\" in docs/images.md", addr, host.Address())
 }
 
 // Options are how thyra reaches repo's registry: for the workspace's zot, with

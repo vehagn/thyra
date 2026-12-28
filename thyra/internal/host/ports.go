@@ -12,6 +12,10 @@ import (
 
 // DialError is why a server didn't answer, without the URL that was asked.
 func DialError(err error) string {
+	if timedOut(err) {
+		return "it took too long"
+	}
+
 	if u, ok := errors.AsType[*url.Error](err); ok {
 		err = u.Err
 	}
@@ -25,6 +29,20 @@ func DialError(err error) string {
 	}
 
 	return err.Error()
+}
+
+// NoAnswer reports whether err means that we never got through to the server, as opposed to an
+// answer that we didn't like.
+func NoAnswer(err error) bool {
+	o, ok := errors.AsType[*net.OpError](err)
+
+	return ok && o.Op == "dial" || timedOut(err)
+}
+
+func timedOut(err error) bool {
+	n, ok := errors.AsType[net.Error](err)
+
+	return ok && n.Timeout()
 }
 
 // taken reports whether another program listens on port here.

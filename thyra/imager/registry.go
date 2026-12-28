@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/google/go-containerregistry/pkg/crane"
@@ -68,6 +69,12 @@ func explain(ref string, err error) error {
 	}
 
 	host, _, _ := strings.Cut(ref, "/")
+
+	// For a private address, the error also has the plain HTTP that we refused to fall back to,
+	// after the reason that matters.
+	if u, ok := errors.AsType[*url.Error](err); ok && errors.Is(err, errPlainHTTP) && !errors.Is(u, errPlainHTTP) {
+		err = u
+	}
 
 	switch text := err.Error(); {
 	case strings.Contains(text, "server gave HTTP response to HTTPS client"):

@@ -3,6 +3,7 @@ package imager
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/crane"
@@ -99,5 +101,23 @@ func TestLoopbackRegistry(t *testing.T) {
 
 	if err := CanPush(t.Context(), repo); err != nil {
 		t.Errorf("can push: %v", err)
+	}
+}
+
+// A registry at a private address that doesn't answer has one reason, and that isn't plain HTTP.
+func TestNoAnswerHasOneReason(t *testing.T) {
+	away := http.DefaultTransport.(*http.Transport).Clone()
+	away.Proxy = nil
+	away.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}
+	}
+
+	_, err := Exists(t.Context(), "192.168.0.5:5000/talos/installer:v1", crane.WithTransport(away))
+	if err == nil {
+		t.Fatal("a registry that doesn't answer has the image")
+	}
+
+	if !errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, errPlainHTTP) || strings.Contains(err.Error(), "HTTP") {
+		t.Errorf("the reason is %v", err)
 	}
 }

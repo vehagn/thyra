@@ -74,6 +74,10 @@ func (b *bootstrapper) replace(ctx context.Context, name string) error {
 		return err
 	}
 
+	if err := b.canInstall(ctx); err != nil {
+		return err
+	}
+
 	previous, err := b.previous(name)
 	if err != nil {
 		return err

@@ -479,10 +479,7 @@ func CmdZotStatus(fs *flag.FlagSet) cli.RunIn {
 			}
 
 			ui.Warn("zot doesn't answer at %s (%s), so the machines pull straight from the registries", addr, why)
-
-			if name, _, _ := zot.SplitAddress(addr); host.IsLocal(name) {
-				ui.Hint("Start it with %s", ui.Code("thyra zot up"))
-			}
+			ui.Hint("%s", ZotFix(w))
 
 			return nil
 		}

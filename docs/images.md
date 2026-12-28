@@ -327,6 +327,33 @@ another registry.
 This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.talos.installer`
 to the new address and run `thyra talos installer` again.
 
+### A new address
+
+The machines know zot by the address that your computer had when you set it up. If your computer gets another one,
+e.g. because it's on another network, they can't find zot any more. Neither can Thyra, so `thyra plan` tells you
+that we can't reach the registry.
+
+There's no rush to do anything about it. The machines get their images straight from the internet in the
+meantime, and only need the installer in zot to install or upgrade Talos. If it's just for a while, go back to
+the network you were on before you do either of those.
+
+It's a good idea to reserve the address for your computer in your router. If you can't get the old one back, you
+can move everything to the new one. If the installer is in zot, start by changing `spec.talos.installer` in
+`cluster.yaml` to the new address. Next, run
+
+```sh
+thyra zot up --address 192.168.1.20
+thyra talos installer
+```
+
+before you commit the changes and run `thyra sync`. Note that a new address for the installer means that Talos is
+installed again on every machine, one at a time.
+
+Before you add or replace a machine, Thyra needs the new address as well. Change `spec.thyra.url` in
+`.thyra/context.yaml` and `spec.enrolment.url` in `cluster.yaml`, and run `thyra ca` for a certificate that fits.
+The address is part of the boot ISOs, so the machines also have to boot from new ones. `thyra node replace`
+writes one to the boot medium for you before it wipes the machine.
+
 ### Ports
 
 zot listens on port 5443. The usual port for a registry is 5000, but macOS already uses that for AirPlay. If

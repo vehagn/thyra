@@ -306,10 +306,12 @@ func status(st *state.State, p *plan.Plan) *state.Rollout {
 // have: one that a machine is about to install from stops thyra sync, and one that only new
 // machines need would fail them later.
 func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) {
-	for _, c := range images.CheckPlanInstallers(ctx, w, p, false) {
+	checks := images.CheckPlanInstallers(ctx, w, p, false)
+	images.SayUnchecked(w, checks)
+
+	for _, c := range checks {
 		switch {
-		case c.Err != nil:
-			ui.Warn("Couldn't check if the installer %s exists: %v", c.Ref, c.Err)
+		case c.Err != nil: // said above
 		case !c.OK && c.Reinstall:
 			ui.Warn("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.Machines, ", "), c.Ref, images.InstallerFix(w, c.Ref))
 		case !c.OK:

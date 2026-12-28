@@ -19,6 +19,7 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/installer"
@@ -152,16 +153,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 			return nil
 		case err != nil:
-			// The machines install from it: without it, every install would fail later, at
-			// the machines, where it is harder to see why.
-			hint := "Check the address and your login"
-			if registry.InZot(w, spec.Talos.Installer) {
-				hint = "Start zot there first (you can create a folder with everything it needs with thyra zot bundle <folder>)"
-			}
-
-			return fmt.Errorf("can't reach %s, which the machines install from (%w). %s, and try again. "+
-				"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
-				registry.Host(spec.Talos.Installer), err, hint)
+			return noRegistry(w, spec, err)
 		case ok:
 			ui.OK("%s is already in the registry", ui.Style(ui.Bold, t.ref))
 
@@ -252,6 +244,48 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	return nil
 }
 
+// CheckRegistry makes sure that the registry with your own installers answers, before a machine is
+// wiped to install from it.
+func CheckRegistry(ctx context.Context, w *workspace.Workspace, inv *render.Inventory) error {
+	if inv.Spec.Talos.Installer == "" {
+		return nil
+	}
+
+	targets, err := InstallerTargets(inv)
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	for _, t := range targets {
+		if _, err := imager.Exists(ctx, t.ref, registry.Options(w, inv.Spec.Talos.Installer)...); err != nil {
+			return noRegistry(w, &inv.Spec, err)
+		}
+	}
+
+	return nil
+}
+
+// noRegistry is the error for a registry that doesn't have an answer. The machines install from it:
+// without it, every install would fail later, at the machines, where it is harder to see why.
+func noRegistry(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, err error) error {
+	hint := "Check the address and your login"
+	if registry.InZot(w, spec.Talos.Installer) {
+		hint = registry.ZotFix(w)
+	}
+
+	why := err.Error()
+	if host.NoAnswer(err) {
+		why = host.DialError(err)
+	}
+
+	return fmt.Errorf("can't reach %s, which the machines install from (%s). %s, and try again. "+
+		"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
+		registry.Host(spec.Talos.Installer), why, hint)
+}
+
 // InstallerCheck is whether the registry has an installer a plan needs.
 type InstallerCheck struct {
 	// Ref is the installer, and Machines the ones that install from it.
@@ -285,14 +319,66 @@ func CheckPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 		out[i].Reinstall = out[i].Reinstall || m.Installs()
 	}
 
+	silent := map[string]error{} // the registries that don't answer, which we ask only once
+
 	for i := range out {
+		if err := silent[registry.Host(out[i].Ref)]; err != nil {
+			out[i].Err = err
+
+			continue
+		}
+
 		askCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 		out[i].OK, out[i].Err = imager.Exists(askCtx, out[i].Ref, registry.Options(w, out[i].Ref)...)
+
+		if host.NoAnswer(out[i].Err) {
+			silent[registry.Host(out[i].Ref)] = out[i].Err
+		}
 
 		cancel()
 	}
 
 	return out
+}
+
+// SayUnchecked says which installers we couldn't ask the registry for. A registry that doesn't answer
+// only matters to machines that are about to install, so otherwise it's no warning.
+func SayUnchecked(w *workspace.Workspace, checks []InstallerCheck) {
+	var said []string // the registries that don't answer
+
+	for _, c := range checks {
+		h := registry.Host(c.Ref)
+
+		switch {
+		case c.Err == nil || slices.Contains(said, h):
+			continue
+		case !host.NoAnswer(c.Err):
+			ui.Warn("We couldn't check if the installer %s exists: %v", c.Ref, c.Err)
+
+			continue
+		}
+
+		said = append(said, h)
+
+		var waiting []string
+
+		for _, o := range checks {
+			if o.Reinstall && registry.Host(o.Ref) == h {
+				waiting = append(waiting, o.Machines...)
+			}
+		}
+
+		if len(waiting) > 0 {
+			ui.Warn("We can't reach %s (%s), which %s would install from. Make sure that the machines can reach it",
+				h, host.DialError(c.Err), strings.Join(waiting, ", "))
+		} else {
+			ui.Info("We can't reach %s (%s), where the installer is. The machines only need it to install or upgrade Talos", h, host.DialError(c.Err))
+		}
+
+		if registry.InZot(w, c.Ref) {
+			ui.Hint("%s", registry.ZotFix(w))
+		}
+	}
 }
 
 // InstallerFix says how to make a missing installer.
@@ -316,11 +402,11 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 		return nil
 	}
 
-	for _, c := range CheckPlanInstallers(ctx, w, p, true) {
-		switch {
-		case c.Err != nil:
-			ui.Warn("We couldn't check if %s exists (%v). Make sure that the machines can reach it", c.Ref, c.Err)
-		case !c.OK:
+	checks := CheckPlanInstallers(ctx, w, p, true)
+	SayUnchecked(w, checks)
+
+	for _, c := range checks {
+		if c.Err == nil && !c.OK {
 			return fmt.Errorf("%s would install from %s, which doesn't exist. %s, and try again",
 				strings.Join(c.Machines, ", "), c.Ref, InstallerFix(w, c.Ref))
 		}

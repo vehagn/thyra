@@ -253,6 +253,10 @@ type bootstrapper struct {
 
 	// serve has s answer the machines, until stop.
 	serve func(s *enrol.Server) (stop func(), err error)
+	// reached checks that the machines' way to Thyra leads here.
+	reached func(ctx context.Context) error
+	// cached: this run has seen to the registry cache.
+	cached bool
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
 	// with another network, and installed says how far its install is. All go through its
 	// Talos API, with keys that open it; tests replace them.
@@ -274,7 +278,7 @@ type bootstrapper struct {
 
 // newBootstrapper is a run of cmd in a workspace.
 func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, cmd string, args ...string) *bootstrapper {
-	return &bootstrapper{
+	b := &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		checkout: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
 		leaving: map[string]func(context.Context) error{},
@@ -284,6 +288,9 @@ func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, c
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
 		buildISO: images.BuildISO, medium: flash.BootMedium, system: flash.SystemDisk, flash: flash.InPlace,
 	}
+	b.reached = b.reachThyra
+
+	return b
 }
 
 // again is the command line that goes on where this run stops.
@@ -317,6 +324,12 @@ func (b *bootstrapper) run(ctx context.Context) error {
 
 	if names, err = b.comeBack(ctx, names, true); err != nil {
 		return err
+	}
+
+	if len(b.missing(names))+len(b.waiting) > 0 {
+		if err := b.canInstall(ctx); err != nil {
+			return err
+		}
 	}
 
 	if done, err := b.addNetworks(ctx); err != nil || done && len(names) == 0 {
@@ -403,9 +416,11 @@ func (b *bootstrapper) withRole(role string) []render.Machine {
 // otherwise checks that the one elsewhere answers.
 func (b *bootstrapper) registryCache(ctx context.Context) error {
 	spec := b.w.Context.Spec.Zot
-	if spec == nil {
+	if spec == nil || b.cached {
 		return nil
 	}
+
+	b.cached = true
 
 	ui.Section("Registry cache")
 	ui.Hint("The machines pull their images through zot, or straight from the registries if zot is down")
@@ -425,8 +440,13 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 	}
 
 	if status, err := registry.AskZot(ctx, b.w, spec.Address, "/v2/", zot.MachineUser, pw, nil); err != nil || status != http.StatusOK {
-		ui.Warn("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
-		ui.Hint("To run it there, make a folder with all it needs with %s", ui.Code("thyra zot bundle <folder>"))
+		if registry.InZot(b.w, b.inv.Spec.Talos.Installer) {
+			ui.Warn("zot at %s doesn't answer. Until it does, no machine can install, since the installer is only there", spec.Address)
+		} else {
+			ui.Warn("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
+		}
+
+		ui.Hint("%s", registry.ZotFix(b.w))
 
 		return nil
 	}

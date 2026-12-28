@@ -106,6 +106,8 @@ type lab struct {
 	broken string
 	// kubernetes is the version that every machine runs, if not cluster.yaml's.
 	kubernetes string
+	// unreached is why the machines can't reach Thyra.
+	unreached error
 	// starts counts the machines that have started from their boot medium.
 	starts int
 }
@@ -783,6 +785,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}
 	b.store, b.serve = l.store, func(*enrol.Server) (func(), error) { return func() {}, nil }
+	b.reached = func(context.Context) error { return l.unreached }
 	b.look, b.apply, b.installed, b.wipeDisk, b.volumes = l.look, l.apply, l.installed, l.wipeDisk, l.volumesOf
 	b.buildISO, b.medium, b.flash = l.buildISO, l.medium, l.flash
 	b.system = func(context.Context, *secrets.Bundle, render.Machine) (string, string) {

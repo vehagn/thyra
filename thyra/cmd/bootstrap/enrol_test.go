@@ -1,11 +1,18 @@
 package bootstrap
 
 import (
+	"errors"
+	"net"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
+	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/ui"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
 
 // Bootstrap says of each machine that stopped why, and what to do, once each time it stops.
@@ -56,5 +63,72 @@ func TestSayStopped(t *testing.T) {
 		if n := strings.Count(out.String(), "If it's one of the cluster's machines, take the medium out"); n != step.old {
 			t.Errorf("step %d: said %d times not to wipe one of the cluster's, want %d:\n%s", i, n, step.old, out)
 		}
+	}
+}
+
+// Nothing is wiped if the machine couldn't get its config or its installer afterwards.
+func TestNoWipeWithoutUs(t *testing.T) {
+	t.Parallel()
+
+	l := newCluster(t, false, 2, 1)
+	stays := func(why string, err error) {
+		t.Helper()
+
+		if err == nil || !strings.Contains(err.Error(), why) {
+			t.Errorf("we said %v, want %q", err, why)
+		}
+
+		if m := l.machines[1]; m.reset != nil || m.off {
+			t.Fatalf("node-2 was reset: %+v", m.reset)
+		}
+
+		l.wantNodes([]string{"node-1", "node-2"}, []string{"node-1"})
+	}
+
+	l.unreached = errors.New("the machines can't reach Thyra")
+	stays("stopped before anything was installed or wiped", l.replace("node-2", "n"))
+
+	l.unreached = nil
+	l.edit("machineconfig/cluster.yaml", `installer: ""`, "installer: 127.0.0.1:1/talos/installer")
+	l.git("commit", "-qam", "an installer of our own")
+	stays("can't reach 127.0.0.1:1, which the machines install from (connection refused)", l.replace("node-2"))
+}
+
+// We ask Thyra something the way the machines do, so we notice an address that leads elsewhere, and a
+// certificate that they don't trust.
+func TestReachThyra(t *testing.T) {
+	t.Parallel()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	here := l.Addr().String()
+	_ = l.Close()
+
+	for name, c := range map[string]struct {
+		url, certFor, want string
+	}{
+		"here":                {"https://" + here, "127.0.0.1", ""},
+		"elsewhere":           {"https://127.0.0.1:1", "127.0.0.1", "(connection refused). Make sure that the address leads to this computer"},
+		"another certificate": {"https://" + here, "192.0.2.5", "make another certificate with thyra ca 127.0.0.1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := testkit.NewWorkspace(t, t.TempDir(), "main")
+			w.Context.Spec.Thyra.Listen = here
+
+			if err := keys.PrivateCA(w.File(workspace.CADir), keys.ECDSAP256, c.certFor); err != nil {
+				t.Fatal(err)
+			}
+
+			b := newBootstrapper(w, &ui.Prompter{}, nil, "thyra node add")
+			b.inv = &render.Inventory{Spec: v1alpha1.ClusterSpec{Enrolment: v1alpha1.EnrolmentSpec{URL: c.url}}}
+
+			err := b.reachThyra(t.Context())
+			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+				t.Errorf("we said %v, want %q", err, c.want)
+			}
+		})
 	}
 }

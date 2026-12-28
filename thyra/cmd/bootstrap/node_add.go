@@ -150,6 +150,10 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 		return nil
 	}
 
+	if err := b.canInstall(ctx); err != nil {
+		return err
+	}
+
 	if err := b.settleRoles(joining); err != nil {
 		return err
 	}
