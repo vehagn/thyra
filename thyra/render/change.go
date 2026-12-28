@@ -9,6 +9,7 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/encoder"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	"github.com/siderolabs/talos/pkg/machinery/config/types/v1alpha1"
+	"github.com/siderolabs/talos/pkg/machinery/constants"
 )
 
 // Change is what a rollout has to know of a machine's next config, next to the one it runs with.
@@ -18,6 +19,9 @@ type Change struct {
 	// Issuer is the one in the tokens that the cluster's pods have, if the API server would no
 	// longer accept it. Talos takes the endpoint for it, so it changes with that one.
 	Issuer string
+	// Encryption are the volumes that would be encrypted, or no longer be. Talos only does that when it
+	// makes them. It takes the config anyway, and can't open the volume after the next restart.
+	Encryption []string
 }
 
 // Compare compares a machine's next config to the one it runs with.
@@ -39,7 +43,46 @@ func Compare(live, next []byte) (Change, error) {
 
 	after, err := networkPart(will)
 
-	return Change{Network: !slices.Equal(before, after), Issuer: droppedIssuer(was, will)}, err
+	return Change{Network: !slices.Equal(before, after), Issuer: droppedIssuer(was, will), Encryption: otherEncryption(was, will)}, err
+}
+
+// otherEncryption are the volumes that both configs have, and only one of them encrypts.
+func otherEncryption(was, will config.Provider) []string {
+	before, after := encrypted(was), encrypted(will)
+
+	var out []string
+
+	for name, now := range after {
+		if then, ok := before[name]; ok && then != now {
+			out = append(out, name)
+		}
+	}
+
+	slices.Sort(out)
+
+	return out
+}
+
+// encrypted says of each volume in a config whether it's encrypted. Every machine has STATE and
+// EPHEMERAL, also if the config doesn't mention them.
+func encrypted(cfg config.Provider) map[string]bool {
+	out := map[string]bool{}
+
+	for _, name := range []string{constants.StatePartitionLabel, constants.EphemeralPartitionLabel} {
+		v, _ := cfg.Volumes().ByName(name)
+		out[name] = v.Encryption() != nil ||
+			cfg.Machine() != nil && cfg.Machine().SystemDiskEncryption().Get(name) != nil
+	}
+
+	for _, v := range cfg.UserVolumeConfigs() {
+		out[v.Name()] = v.Encryption() != nil
+	}
+
+	for _, v := range cfg.RawVolumeConfigs() {
+		out[v.Name()] = v.Encryption() != nil
+	}
+
+	return out
 }
 
 func networkPart(cfg config.Provider) ([]string, error) {

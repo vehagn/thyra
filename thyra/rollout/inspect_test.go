@@ -151,6 +151,53 @@ func TestInspectReinstall(t *testing.T) {
 	}
 }
 
+// Talos takes a config that encrypts partitions it has made already, or the other way around, and can't
+// open them after a restart. A sync stops before that, and adds a new volume either way.
+func TestEncryptionStays(t *testing.T) {
+	const (
+		luks = "encryption: {provider: luks2, keys: [{slot: 0, tpm: {}}]}\n"
+		file = "machineconfig/common/encryption.yaml"
+	)
+
+	volume := func(kind, name, more string) string {
+		return "apiVersion: v1alpha1\nkind: " + kind + "\nname: " + name + "\n" + more + "---\n"
+	}
+	talos := volume("VolumeConfig", "STATE", luks) + volume("VolumeConfig", "EPHEMERAL", luks)
+	disk := "provisioning: {diskSelector: {match: system_disk}, minSize: 1GB}\n"
+
+	f := synced(t)
+
+	for _, step := range []struct{ name, docs, want string }{
+		{"a volume that is new", volume("UserVolumeConfig", "data", disk+luks), ""},
+		{"the volume without it", volume("UserVolumeConfig", "data", disk), "the encryption of data"},
+		{"Talos's own partitions", volume("UserVolumeConfig", "data", disk+luks) + talos, "the encryption of EPHEMERAL and STATE"},
+		{"back to what it was", volume("UserVolumeConfig", "data", disk+luks) + volume("RawVolumeConfig", "osd", disk), ""},
+	} {
+		f.repo.Commit(step.name, map[string]string{file: strings.TrimSuffix(step.docs, "---\n")})
+
+		before := string(f.machines.live["192.0.2.11"])
+		m := f.inspect(t).Machines[0]
+		_, _, err := f.sync(t)
+
+		if step.want == "" {
+			if err != nil || m.Live.Problem != "" {
+				t.Fatalf("%s: %q, %v", step.name, m.Live.Problem, err)
+			}
+
+			continue
+		}
+
+		if err == nil || !strings.Contains(err.Error(), step.want) || !strings.Contains(m.Live.Problem, step.want+", which Talos only does when it makes the partitions") ||
+			!strings.Contains(m.Live.Problem, "thyra node replace node-1") {
+			t.Errorf("%s: the plan says %q, and the sync %v", step.name, m.Live.Problem, err)
+		}
+
+		if string(f.machines.live["192.0.2.11"]) != before {
+			t.Errorf("%s: node-1 got the config", step.name)
+		}
+	}
+}
+
 // The version that a machine runs decides if it's upgraded, and not the one on record.
 func TestInspectUpgrade(t *testing.T) {
 	cluster := func(talos string) map[string]string {
