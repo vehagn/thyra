@@ -23,9 +23,10 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// GiveStdin gives a command its standard input.
+// GiveStdin gives a command its standard input. There is only one, so the test runs by itself.
 func GiveStdin(t *testing.T, text string) {
 	t.Helper()
+	alone(t)
 
 	file := filepath.Join(t.TempDir(), "stdin")
 	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
@@ -113,15 +114,27 @@ func NewWorkspaceIn(t *testing.T, dir string, bundle *secrets.Bundle) *workspace
 	return w
 }
 
-// CaptureUI collects what the commands say on standard error, plain, for the test.
+// CaptureUI collects what the commands say on standard error, plain, for the test. Every test
+// prints to the same place, so the test runs by itself.
 func CaptureUI(t *testing.T) *bytes.Buffer {
 	t.Helper()
+	alone(t)
 
 	var out bytes.Buffer
 
 	t.Cleanup(ui.Capture(&out))
 
 	return &out
+}
+
+// alone stops a test that also calls t.Parallel. One that changes what all the tests share would
+// otherwise fail now and then, when another test happens to print or read at that moment. Go knows
+// one such change itself, which is an environment variable, and stops a parallel test that makes
+// it. That is all this variable is for.
+func alone(t *testing.T) {
+	t.Helper()
+
+	t.Setenv("THYRA_TEST_ALONE", "1")
 }
 
 // NewWorkspace is a workspace for the repository at root, which follows branch. Nothing is written.

@@ -317,8 +317,6 @@ func TestNodeAddControlPlanes(t *testing.T) {
 // A machine leaves only with a yes, and only where the cluster can do without it. One that
 // is off leaves too, but --yes doesn't say so.
 func TestNodeRemove(t *testing.T) {
-	t.Parallel()
-
 	l := newCluster(t, true, 3, 3)
 	all := []string{"node-1", "node-2", "node-3"}
 

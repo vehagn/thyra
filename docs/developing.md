@@ -197,8 +197,9 @@ The tests need `git`, but no machines, no cluster, and no network. A test that n
 test, and with made-up machines that behave the way Talos does. `TestNodeAdd` in
 `thyra/cmd/bootstrap/node_test.go` is a good example.
 
-Start the test with `t.Parallel()` if you can. One that reads what Thyra prints with `testkit.CaptureUI`, or
-changes an environment variable or the working directory, has to run by itself.
+Start the test with `t.Parallel()` if you can. One that reads what Thyra prints with `testkit.CaptureUI`, gives
+it standard input with `testkit.GiveStdin`, or changes an environment variable or the working directory, has to
+run by itself. A test that does both stops with Go's `can not use t.Parallel`.
 
 Lastly, there's a linter, and a check that the files from `thyra init` are valid. CI runs these as well
 
