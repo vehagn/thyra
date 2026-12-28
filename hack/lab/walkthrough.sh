@@ -18,7 +18,8 @@
 #
 # The VMs have UEFI firmware in setup mode and a TPM (swtpm), so the boot ISO enrols the
 # Secure Boot keys the way real firmware does, and every node must report
-# `secureBoot: true` in the end.
+# `secureBoot: true` in the end. Their disks are encrypted with the TPM, as thyra init suggests, and
+# we look for a secret on them the way someone who took them out would.
 #
 # Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
 # openssl, kubectl and a container engine. Settings: WALK_NODES (3; the last one is the one
@@ -168,6 +169,13 @@ reply() {
 }
 # machine <address>: what talosctl knows of a VM.
 machine() { lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM))'; }
+vm_name() { machine "$1" | yq .name; }
+# volume <address> <volume> <field>: what Talos says of one.
+volume() { talosctl -n "$1" -e "$1" get volumestatus "$2" -o json | jq -r ".spec.$3"; }
+# on_disk <address> <disk> <text>: how often a VM's disk has it, for someone who takes the disk out.
+on_disk() {
+  lab_sudo cat "$vms/$(vm_name "$1")-$2.disk" | LC_ALL=C tr -s '\0' '\n' | LC_ALL=C grep -acF -- "$3" || true
+}
 # pull <in|out>: node-1's cable WALK_CABLE, through its QEMU monitor. Which VM node-1 is, only
 # its address says: talosctl lists them in the order they came up, and leaves the last one off.
 pull() {
@@ -188,6 +196,8 @@ show() {
   [ "$total" -le "$shown" ] || sed -n "$((shown + 1)),${total}p" "$WALK_DIR/$1.log" | sed 's/^/   | /; s/\r$//'
   shown=$total
 }
+# unwrapped <name>: the same in one line, since errors are wrapped to the terminal's width.
+unwrapped() { tr -s ' \n' ' ' < "$WALK_DIR/$1.log"; }
 # until_it <name> <pattern>: wait until it says so.
 until_it() {
   local start=$SECONDS
@@ -498,7 +508,7 @@ kubectl get nodes -o wide | sed 's/^/   /'
 
 # booted <address>: the machine there runs what cluster.yaml asks for.
 booted() {
-  local a=$1 sb cmdline ext ver links
+  local a=$1 sb cmdline ext ver links v
   sb=$(talosctl -n "$a" -e "$a" get securitystate -o json | jq -r '.spec.secureBoot')
   cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
   ext=$(talosctl -n "$a" -e "$a" get extensions -o json | jq -rs '[.[].spec.metadata.name] | join(",")')
@@ -506,6 +516,11 @@ booted() {
   note "$a: $ver secureBoot=$sb extensions=$ext"
   [ "$ver" = "$WALK_VERSION" ] || die "$a runs $ver, not $WALK_DISTRIBUTION $WALK_VERSION"
   [ "$WALK_SECUREBOOT" != true ] || [ "$sb" = true ] || die "$a runs without Secure Boot"
+  if [ "$WALK_SECUREBOOT" = true ]; then
+    for v in STATE EPHEMERAL; do
+      [ "$(volume "$a" "$v" encryptionProvider)" = luks2 ] || die "$v on $a isn't encrypted"
+    done
+  fi
   links=$(talosctl -n "$a" -e "$a" get links -o json | jq -rs '[.[].spec.alias // empty] | sort | join(",")')
   [ "$links" = lan,storage ] || die "$a has these names for its links, not lan and storage: $links"
   [[ "$cmdline" == *thyra.walkthrough=1* ]] || die "$a lacks the schematic's kernel argument: $cmdline"
@@ -513,6 +528,18 @@ booted() {
 }
 step "Check: what the machines booted"
 for a in "${addrs[@]}"; do booted "$a"; done
+
+if [ "$WALK_SECUREBOOT" = true ]; then
+  step "Check: the machines' secrets can't be read from their disks"
+  secret=$(yq .trustdinfo.token "$repo/.thyra/cluster-secrets.yaml")
+  for a in "${addrs[@]}"; do
+    # That it's in the config as it is, and that we find what isn't encrypted, or this would prove nothing.
+    [ "$(talosctl -n "$a" -e "$a" get machineconfig v1alpha1 -o yaml | grep -cF "$secret")" -gt 0 ] || die "$a's config doesn't have the token"
+    [ "$(on_disk "$a" 0 thyra.walkthrough=1)" -gt 0 ] || die "$a's disk doesn't have its kernel arguments, so we can't search it"
+    [ "$(on_disk "$a" 0 "$secret")" = 0 ] || die "$a's config can be read from its disk"
+    note "$a: its disk has the kernel arguments in the clear, and its config is encrypted"
+  done
+fi
 
 # zot_holds <repository>: zot has cached it, so the machines pulled through zot.
 # (thyra writes its report to stderr; captured whole, so no pipe ends early.)
@@ -552,6 +579,25 @@ provisioning:
   diskSelector:
     match: '!system_disk && disk.transport != "mmc"'
   minSize: 1GB
+  maxSize: 1GB
+EOF
+  # One that's encrypted as well. The TPM hands out no keys once a machine has started, so it waits for
+  # the restart in step 11.
+  [ "$WALK_SECUREBOOT" != true ] || cat >> "$repo/machineconfig/common/volumes.yaml" <<'EOF'
+---
+apiVersion: v1alpha1
+kind: UserVolumeConfig
+name: letters
+provisioning:
+  diskSelector:
+    match: '!system_disk && disk.transport != "mmc"'
+  minSize: 500MB
+encryption:
+  provider: luks2
+  keys:
+    - slot: 0
+      tpm:
+        checkSecurebootStatusOnEnroll: true
 EOF
 fi
 commit "walkthrough: a sysctl, one for node-1 alone, and a volume"
@@ -576,7 +622,29 @@ kubectl -n kube-system rollout status daemonset/photos --timeout=5m
 # photos <command...>: run it in the pod on the last machine.
 photos() { kubectl -n kube-system exec "$(kubectl -n kube-system get pods -l app=photos --field-selector "spec.nodeName=$last" -o name)" -- "$@"; }
 photos df /photos | grep /dev/sda || die "photos isn't on $last's other disk: $(photos df /photos)"
-photos sh -c 'echo "from before" > /photos/note'
+photos sh -c 'echo "from before" > /photos/note && sync'
+if [ "$WALK_SECUREBOOT" = true ]; then
+  # thyra bootstrap has encrypted it. The one that we wrote by hand isn't.
+  found=$(on_disk "$(address "$last")" 2 "from before")
+  if [ "$WALK_ADVANCED" = start ]; then
+    [ "$found" = 0 ] || die "what's on photos can be read from $last's other disk"
+  else
+    [ "$found" -gt 0 ] || die "photos isn't encrypted, and what's on it can't be found on $last's other disk"
+    note "letters, which is encrypted, is $(volume "$a1" u-letters phase) until node-1 restarts: $(volume "$a1" u-letters errorMessage)"
+  fi
+
+  step "Encryption can't be turned off on machines that run: thyra sync stops"
+  git -C "$repo" rm -q machineconfig/common/encryption.yaml
+  commit "walkthrough: no more encryption"
+  if run sync --yes > "$WALK_DIR/decrypt.log" 2>&1; then die "thyra sync took the encryption away"; fi
+  if ! unwrapped decrypt | grep -o "changes the encryption of EPHEMERAL and STATE"; then
+    cat "$WALK_DIR/decrypt.log"
+    die "the refusal didn't say why"
+  fi
+  git -C "$repo" revert --no-edit HEAD > /dev/null
+  git -C "$repo" push -q origin main
+  in_cluster "$WALK_NODES"
+fi
 if [ "$WALK_ADVANCED" = start ]; then
   talosctl -n "$a1" -e "$a1" get volumestatus
   talosctl -n "$a1" -e "$a1" ls /dev/disk/by-partlabel | grep r-osd || die "node-1 has no partition for osd"
@@ -591,8 +659,6 @@ where=$(address "$last")
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "lan", "up": false}'
 commit "walkthrough: a mistake that takes $last off its network"
 if run sync --yes > "$WALK_DIR/mistake.log" 2>&1; then die "thyra sync didn't notice that $last was gone"; fi
-# An error is wrapped to the terminal's width, so its lines are put together first.
-unwrapped() { tr -s ' \n' ' ' < "$WALK_DIR/$1.log"; }
 unwrapped mistake | grep -o "so it went back to the old one. Nothing has changed" || { cat "$WALK_DIR/mistake.log"; die "$last didn't go back to its old network"; }
 yq -i 'del(.spec.patches[-1])' "$machines/$last.yaml"
 patch '{"apiVersion": "v1alpha1", "kind": "LinkConfig", "name": "storage", "addresses": [{"address": "10.6.0.33/24"}]}'
@@ -749,6 +815,8 @@ if [ "$WALK_UPGRADE" = true ]; then
     booted "$a"
     cmdline=$(talosctl -n "$a" -e "$a" read /proc/cmdline)
     [[ "$cmdline" == *thyra.walkthrough=upgraded* ]] || die "$a did not boot the second installer: $cmdline"
+    [ "$WALK_SECUREBOOT $WALK_ADVANCED" != "true later" ] || [ "$(volume "$a" u-letters 'phase + " " + .spec.encryptionProvider')" = "ready luks2" ] \
+      || die "letters isn't there and encrypted on $a: $(volume "$a" u-letters errorMessage)"
   done
   in_cluster "$WALK_NODES"
   wait_for "a pod on $last still finds what was on its other disk" 120 photos grep "from before" /photos/note
@@ -828,7 +896,6 @@ fi
 step "13. Install a machine again: thyra node replace $last --reboot"
 # The machine gets a new token, and Thyra writes the ISO with it to its boot medium first. The VMs boot
 # their ISO from a CD, which nobody can write to, so this one gets a boot medium of its own: an mmc disk.
-vm_name() { machine "$1" | yq .name; }
 at=$(address "$last")
 # mmc_of <address>: its mmc disk.
 mmc_of() { talosctl -n "$1" -e "$1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id'; }

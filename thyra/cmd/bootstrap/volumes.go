@@ -185,6 +185,46 @@ func (b *bootstrapper) askVolumes(w *waitingMachine) (*partitions, error) {
 	return x, nil
 }
 
+// canEncrypt stops before the disks are wiped if the config has them encrypted with the TPM, and the
+// machine can't do that: Talos would only find out half way through the installation.
+func (b *bootstrapper) canEncrypt(w *waitingMachine) error {
+	cfg, err := b.config(w)
+	if err != nil {
+		return err
+	}
+
+	tpm, secureBoot := false, false
+
+	for _, name := range []string{constants.StatePartitionLabel, constants.EphemeralPartitionLabel} {
+		v, _ := cfg.Volumes().ByName(name)
+		if v.Encryption() == nil {
+			continue
+		}
+
+		for _, k := range v.Encryption().Keys() {
+			if t := k.TPM(); t != nil {
+				tpm, secureBoot = true, secureBoot || t.CheckSecurebootOnEnroll()
+			}
+		}
+	}
+
+	has := func(b *bool) bool { return b == nil || *b } // Talos has the last word if it doesn't say
+
+	var missing string
+
+	switch r := w.hw.report; {
+	case tpm && !has(r.TPM):
+		missing = "it has no TPM 2.0. You may have to turn it on in the firmware, where it's often called Intel PTT or AMD fTPM"
+	case secureBoot && !has(r.SecureBoot):
+		missing = "Secure Boot is off. Put its firmware in setup mode, and start it from its boot medium again"
+	default:
+		return nil
+	}
+
+	return fmt.Errorf("stopped. The disks should be encrypted (%s), but %s can't do that, since %s. No disk has been touched. Run %s again to continue",
+		b.w.Path(clusterdir.EncryptionFile), w.name(), missing, b.again())
+}
+
 // encryption is how a machine's config encrypts Talos's own data, as a part of a document.
 func (b *bootstrapper) encryption(w *waitingMachine) (string, error) {
 	cfg, err := b.config(w)
@@ -194,7 +234,15 @@ func (b *bootstrapper) encryption(w *waitingMachine) (string, error) {
 
 	for _, d := range cfg.Documents() {
 		if v, ok := d.(*blockconfig.VolumeConfigV1Alpha1); ok && v.MetaName == constants.EphemeralPartitionLabel && !v.EncryptionSpec.IsZero() {
-			data, err := yamldoc.Marshal(map[string]any{"encryption": v.EncryptionSpec})
+			// A volume may outlive the installation, if it's on another disk, so its key can't depend on that.
+			spec := v.EncryptionSpec
+			spec.EncryptionKeys = slices.Clone(spec.EncryptionKeys)
+
+			for i := range spec.EncryptionKeys {
+				spec.EncryptionKeys[i].KeyLockToSTATE = nil
+			}
+
+			data, err := yamldoc.Marshal(map[string]any{"encryption": spec})
 
 			return string(data), err
 		}

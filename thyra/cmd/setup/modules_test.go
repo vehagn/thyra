@@ -368,10 +368,10 @@ func moduleNames(l Modules) []string {
 func TestAskAgain(t *testing.T) {
 	t.Parallel()
 
-	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nelsewhere\nnas.example.com\ny\nn\nn\nn\n"
-	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 11))
+	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nn\nelsewhere\nnas.example.com\ny\nn\nn\nn\n"
+	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 12))
 
-	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot ||
+	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot || c.EncryptDisks ||
 		c.EnrolmentURL != "https://192.0.2.6:8443" || c.Installer != "nas.example.com:5443/talos/installer" || c.FluxPath != "clusters/home" {
 		t.Errorf("modules %v, %+v\n%s", moduleNames(o.modules.on()), c.Values, out)
 	}
@@ -490,6 +490,47 @@ func TestPodEncryption(t *testing.T) {
 	w := &workspace.Workspace{Root: bad.Folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
 	if _, err := askSettings(&ui.Prompter{Yes: true}, w, bad, false); err == nil || !strings.Contains(err.Error(), "--pod-encryption only works with --cni cilium") {
 		t.Errorf("with Flannel: %v", err)
+	}
+}
+
+// The disks are encrypted with Secure Boot unless you say no, and never without it.
+func TestEncryptDisks(t *testing.T) {
+	t.Parallel()
+
+	const file = "machineconfig/common/encryption.yaml"
+
+	for _, tc := range []struct {
+		want    bool
+		answers string
+		args    []string
+	}{
+		{false, "", []string{"--yes"}},
+		{true, "", []string{"--yes", "--secure-boot"}},
+		{false, "", []string{"--yes", "--secure-boot", "--encrypt-disks=false"}},
+		{false, "home\n" + strings.Repeat(enter, 9), nil},
+		{true, "home\n\n\n\n\ny\n" + strings.Repeat(enter, 5), nil},
+		{false, "home\n\n\n\n\ny\nn\n" + strings.Repeat(enter, 4), nil},
+	} {
+		o, c, out := settle(t, "", tc.answers, tc.args...)
+
+		written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if c.EncryptDisks != tc.want || slices.Contains(written, file) != tc.want {
+			t.Errorf("%v %q: encrypted %t, want %t, and it wrote %v\n%s", tc.args, tc.answers, c.EncryptDisks, tc.want, written, out)
+		}
+	}
+
+	o, _, err := initOptions("--yes", "--encrypt-disks", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := &workspace.Workspace{Root: o.Folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
+	if _, err := askSettings(&ui.Prompter{Yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), "--encrypt-disks needs Secure Boot") {
+		t.Errorf("without Secure Boot: %v", err)
 	}
 }
 

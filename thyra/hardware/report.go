@@ -19,10 +19,12 @@ type Report struct {
 	Modules int
 	// SecureBoot is whether it's on. Nil when Talos doesn't say.
 	SecureBoot *bool
-	Disks      []Disk
-	Links      []Link
-	PCI        []PCI
-	Watchdogs  []Watchdog
+	// TPM is whether it has a TPM 2.0 that is turned on. Nil when Talos doesn't say.
+	TPM       *bool
+	Disks     []Disk
+	Links     []Link
+	PCI       []PCI
+	Watchdogs []Watchdog
 	// Notes are what couldn't be read, and why.
 	Notes []string
 }

@@ -33,7 +33,8 @@ Microsoft.
 ## Creating the images
 
 For a new cluster, all we need to do is to answer yes when `thyra init` asks about Secure Boot. Thyra then
-generates the keys, and builds the signed images during the bootstrap.
+generates the keys, and builds the signed images during the bootstrap. You're also asked if you want to
+[encrypt the disks](#encrypting-the-disks).
 
 You'll find the keys in `.thyra/secureboot/`. Make sure to include them in a [backup](backup.md), since a
 machine that trusts these keys won't start anything signed by others.
@@ -67,7 +68,8 @@ and build the installer with
 thyra talos installer
 ```
 
-Lastly, commit the change. The next boot ISOs are then signed as well.
+Lastly, commit the change. The next boot ISOs are then signed as well. If you also want to encrypt the disks, take
+a look [below](#machines-you-already-have).
 
 ## Preparing the firmware
 
@@ -114,13 +116,21 @@ also means that the machine starts everything else they've signed.
 
 ## Encrypting the disks
 
-With Secure Boot in place, we can also encrypt the disks. The keys are kept in a small chip called a Trusted
-Platform Module (TPM), which only hands them over if the machine was started with an image signed by you. If
-someone steals the disk they can't read it, and there's no passphrase to type when the machine restarts.
+Secure Boot decides what a machine can start, but it doesn't encrypt anything. Someone who takes the disk out of
+a machine can still read everything on it, including the keys to the cluster. Encrypting the disks takes care of
+that.
 
-Make sure that the TPM is turned on in the firmware. It's sometimes called Intel PTT or AMD fTPM.
+The keys are kept in a small chip called a Trusted Platform Module (TPM), which only hands them over if the
+machine was started with an image signed by you. This means that there's no passphrase to type when the machine
+restarts.
 
-We can then add `machineconfig/common/encryption.yaml`
+When you say yes to Secure Boot, `thyra init` also asks if you want to encrypt the disks, and the default is yes. If
+you'd rather not, answer no or add `--encrypt-disks=false`.
+
+Make sure that the TPM is turned on in the firmware. It's often called Intel PTT or AMD fTPM. The bootstrap checks
+this before it touches the disks, and stops if the machine has no TPM.
+
+Your answer ends up in `machineconfig/common/encryption.yaml`
 
 ```yaml
 apiVersion: v1alpha1
@@ -142,15 +152,64 @@ encryption:
     - slot: 0
       tpm:
         checkSecurebootStatusOnEnroll: true
+      lockToState: true
 ```
 
-where `checkSecurebootStatusOnEnroll` stops the installation if Secure Boot isn't turned on.
+Here `STATE` is where Talos keeps the configuration of the machine, and `EPHEMERAL` is where you'll find etcd,
+container images, and logs. `checkSecurebootStatusOnEnroll` stops the installation if Secure Boot isn't turned on,
+and `lockToState` makes sure that the second partition can only be opened together with the first one.
 
-The disks are only encrypted when Talos is installed, so this should be in place before you bootstrap the
-cluster. A machine you already have must be [replaced with itself](machines.md#replacing-a-machine) first.
+[Volumes](networks-and-disks.md#partitions) with a filesystem that you add during the bootstrap are encrypted in
+the same way. Raw volumes aren't, since the software that uses them gets the partition as it is. The same goes for
+whole disks that you hand over to e.g. Ceph, which has its own setting for encryption.
 
-If you've added your own [volumes](networks-and-disks.md#partitions) during the bootstrap, the ones with a
-filesystem are encrypted in the same way.
+### Testing
+
+Once Talos is installed, we can check that the partitions are encrypted by running
+
+```sh
+talosctl --nodes <address> get volumestatus EPHEMERAL -o yaml
+```
+
+where you should see `encryptionProvider: luks2`, and the same for `STATE`.
+
+### What it doesn't cover
+
+This protects a disk that's stolen, sold, or sent in for repair. It doesn't help much if someone runs off with the
+whole machine, since it unlocks the disks by itself when it starts. They still have to get past Talos though,
+which has no login and only answers those with a key.
+
+The disks are only as safe as your [Secure Boot keys](security.md#keys-in-the-cluster). Someone with both the keys
+and the machine can sign an image that unlocks the disks.
+
+### When the TPM says no
+
+The TPM also refuses to hand over the keys if something about Secure Boot itself has changed. This can happen if you
+turn it off, change its keys, or clear the TPM. Some firmware updates do this as well.
+
+The machine then can't read its own disks, and there's no other key. This is less dramatic than it sounds, since
+everything on `STATE` and `EPHEMERAL` can be recreated by
+[replacing the machine](machines.md#replacing-a-machine) with itself. Your own volumes can't, so make sure to have
+a backup of the data on them. If you only have one control plane, you also need a
+[snapshot of etcd](backup.md).
+
+It's therefore a good idea to update the firmware of one machine at a time, and to check that it comes back before
+you move on to the next one.
+
+### Machines you already have
+
+Talos only encrypts a partition when it's created, so the disks of a running machine stay as they are. If you
+add or remove the file above, `thyra plan` and `thyra sync` stop and tell you which machines have to be installed
+again. Talos itself accepts the change without a complaint, and then fails to read the disk after the next restart.
+
+To encrypt the disks of a running cluster, make sure that it uses Secure Boot, add the file, and commit it. Next,
+[replace each machine](machines.md#replacing-a-machine) with itself, one at a time
+
+```sh
+thyra node replace node-1
+```
+
+The volumes that you already have in `volumes.yaml` aren't affected by this.
 
 ## Upgrades
 
@@ -194,4 +253,5 @@ certificate.
 We test all of this on virtual machines, both with Talos Linux and HeimdallOS, and it has also been used on real
 hardware. So far that's only been one type of machine though, so your mileage may vary.
 
-Encrypting the disks hasn't been tested yet, and neither has arm64 or the two options for the boot ISO.
+Encrypted disks have only been tested on the virtual machines so far. We haven't tested arm64 or the two options for
+the boot ISO at all.
