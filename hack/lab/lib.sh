@@ -45,6 +45,19 @@ lab_remote() {
 # Keeps HOME so talosctl finds its caches, and PATH so sudo finds the same tools.
 lab_sudo() { sudo --preserve-env=HOME,PATH "$@"; }
 
+# lab_address add|remove: LAB_GATEWAY on this machine's loopback. thyra bootstrap checks that Thyra
+# answers there before it builds the ISO, and the bridge that has it later comes with the VMs, which
+# need the ISO. Remove it again before they start.
+lab_address() {
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ "$1" = add ]; then sudo ifconfig lo0 alias "$LAB_GATEWAY/32"; else sudo ifconfig lo0 -alias "$LAB_GATEWAY"; fi
+  elif [ "$1" = add ]; then
+    lab_sudo ip address replace "$LAB_GATEWAY/32" dev lo
+  else
+    lab_sudo ip address delete "$LAB_GATEWAY/32" dev lo
+  fi
+}
+
 lab_talosctl_cluster() {
   lab_sudo talosctl cluster "$@" --name "$LAB_NAME" --state "$LAB_DIR/state"
 }

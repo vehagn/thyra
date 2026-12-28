@@ -47,6 +47,7 @@ wait_for() {
 if [ "${1:-}" = destroy ]; then
   for p in "$dir"/*.pid; do [ ! -f "$p" ] || kill "$(cat "$p")" 2> /dev/null || true; done
   "$CONTAINER_CLI" rm -f thyra-builds-registry > /dev/null 2>&1 || true
+  lab_address remove 2> /dev/null || true # if it stopped before the VMs started
   [ ! -d "$state/$name" ] || lab_sudo talosctl cluster destroy --name "$name" --state "$state"
   lab_sudo ip link delete "$link" 2> /dev/null || true
   lab_sudo rm -rf "$dir" "$state"
@@ -138,12 +139,14 @@ IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image =
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
 run talos installer
+lab_address add
 (cd "$repo" && exec thyra bootstrap --yes --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
 bootstrap=$!
 until grep -q "== Boot 2 " "$dir/bootstrap.log"; do
   kill -0 "$bootstrap" 2> /dev/null || { cat "$dir/bootstrap.log"; die "thyra bootstrap stopped early"; }
   sleep 2
 done
+lab_address remove
 (cd "$dir/talosctl" && lab_sudo talosctl cluster create dev --name "$name" --state "$state" \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" --cidr "$LAB_CIDR" --controlplanes 2 --workers 0 \
   --memory "$LAB_MEMORY" --cpus "$LAB_CPUS" --with-tpm2 --disk-driver virtio --disk 20480 \

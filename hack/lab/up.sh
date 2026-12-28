@@ -27,6 +27,7 @@ git -C "$repo" config commit.gpgsign false
 # VMs have no serial number, and Talos would wait 90 seconds for one before each ask.
 yq -i '.spec.enrolment.serial = false' "$repo/machineconfig/cluster.yaml"
 
+lab_address add
 # In the background, since the VMs can only start once it has built their ISO.
 (cd "$repo" && exec "$LAB_DIR/thyra" bootstrap --yes --shared-iso --nodes "$LAB_NODES" --timeout 40m) > "$log" 2>&1 &
 bootstrap=$!
@@ -39,6 +40,7 @@ done
 # talosctl stops attaching the ISO once the disk has partitions: that is how a VM boots from disk
 # after its install. It writes the configs it generated (and we don't use) to the working directory.
 mkdir -p "$LAB_DIR/talosctl"
+lab_address remove
 (cd "$LAB_DIR/talosctl" && lab_talosctl_cluster create dev \
   --arch "$LAB_ARCH" --talos-version "$TALOS_VERSION" \
   --cidr "$LAB_CIDR" --controlplanes "$LAB_NODES" --workers 0 \

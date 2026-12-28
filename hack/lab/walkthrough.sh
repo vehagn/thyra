@@ -245,6 +245,7 @@ if [ "${1:-}" = destroy ]; then
   for p in "$WALK_DIR"/*.pid; do
     [ ! -f "$p" ] || kill "$(cat "$p")" 2> /dev/null || true
   done
+  lab_address remove 2> /dev/null || true # if it stopped before the VMs started
   if [ -d "$WALK_STATE/$WALK_NAME" ]; then
     lab_sudo talosctl cluster destroy --name "$WALK_NAME" --state "$WALK_STATE"
   fi
@@ -356,6 +357,7 @@ advanced=()
 [ "$WALK_ADVANCED" != start ] || advanced=(--advanced)
 mistake=""
 [ "$WALK_ADDRESSES" != static ] || mistake=10.6.0.2/24
+lab_address add
 start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m "${advanced[@]}"
 until_it bootstrap "== Boot $first machine"
 
@@ -364,6 +366,7 @@ note "here: VMs with UEFI firmware in setup mode$([ "$WALK_SECUREBOOT" != true ]
 tpm=()
 [ "$WALK_SECUREBOOT" != true ] || tpm=(--with-tpm2)
 mkdir -p "$WALK_DIR/talosctl"
+lab_address remove
 cd_iso="$repo/.thyra/iso/shared-$WALK_VERSION.iso" # an upgrade changes the version later on
 # --with-iommu comes with a second NIC, net1, and --with-lldp has a switch announce itself on net0.
 # The main disk has some 1.5 GB more than Talos needs, for a volume.
