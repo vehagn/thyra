@@ -174,7 +174,8 @@ vm_name() { machine "$1" | yq .name; }
 volume() { talosctl -n "$1" -e "$1" get volumestatus "$2" -o json | jq -r ".spec.$3"; }
 # on_disk <address> <disk> <text>: how often a VM's disk has it, for someone who takes the disk out.
 on_disk() {
-  lab_sudo cat "$vms/$(vm_name "$1")-$2.disk" | LC_ALL=C tr -s '\0' '\n' | LC_ALL=C grep -acF -- "$3" || true
+  # tar leaves out what the VM has never written, which is most of it.
+  lab_sudo tar -cSf - -C "$vms" "$(vm_name "$1")-$2.disk" | LC_ALL=C tr -s '\0' '\n' | LC_ALL=C grep -acF -- "$3" || true
 }
 # pull <in|out>: node-1's cable WALK_CABLE, through its QEMU monitor. Which VM node-1 is, only
 # its address says: talosctl lists them in the order they came up, and leaves the last one off.
@@ -621,7 +622,7 @@ kubectl apply -f hack/lab/pods/photos.yaml
 kubectl -n kube-system rollout status daemonset/photos --timeout=5m
 # photos <command...>: run it in the pod on the last machine.
 photos() { kubectl -n kube-system exec "$(kubectl -n kube-system get pods -l app=photos --field-selector "spec.nodeName=$last" -o name)" -- "$@"; }
-photos df /photos | grep /dev/sda || die "photos isn't on $last's other disk: $(photos df /photos)"
+[ "$(volume "$(address "$last")" u-photos parentLocation)" = /dev/sda ] || die "photos isn't on $last's other disk: $(photos df /photos)"
 photos sh -c 'echo "from before" > /photos/note && sync'
 if [ "$WALK_SECUREBOOT" = true ]; then
   # thyra bootstrap has encrypted it. The one that we wrote by hand isn't.
