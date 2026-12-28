@@ -121,3 +121,12 @@ func Plural(n int, one, many string) string {
 
 	return many
 }
+
+// Prefixed is s after a prefix, or nothing where there's nothing.
+func Prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+
+	return prefix + s
+}

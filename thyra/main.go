@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/ui"
 )
 
@@ -28,20 +29,12 @@ func main() {
 			os.Exit(130) // as a shell reports a Ctrl-C
 		}
 
-		if code, ok := errors.AsType[exitCode](err); ok {
+		if code, ok := errors.AsType[cli.ExitCode](err); ok {
 			os.Exit(int(code))
 		}
 
 		os.Exit(1)
 	}
-}
-
-func env(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok && v != "" {
-		return v
-	}
-
-	return fallback
 }
 
 // signalContext ends on the first Ctrl-C (or SIGTERM), so a command can stop what it is

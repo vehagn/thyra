@@ -1,34 +1,84 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 
-	"github.com/vehagn/thyra/thyra/ui"
-
 	"github.com/spf13/cobra"
+
+	"github.com/vehagn/thyra/thyra/cmd/cli"
+	"github.com/vehagn/thyra/thyra/internal/testkit"
+	"github.com/vehagn/thyra/thyra/ui"
+	"github.com/vehagn/thyra/thyra/zot"
 )
 
-func TestCapitalise(t *testing.T) {
-	t.Parallel()
+func TestMain(m *testing.M) { testkit.Main(m) }
 
-	for in, want := range map[string]string{
-		"no cluster.yaml here":                  "No cluster.yaml here",
-		"/home/runner/cluster: no cluster.yaml": "/home/runner/cluster: no cluster.yaml",
-		"RSA keys only":                         "RSA keys only",
-		"  bootstrap: failed":                   "  Bootstrap: failed",
-		"":                                      "",
-		"Already":                               "Already",
-		"is this the folder?.":                  "Is this the folder?",
-		"done it..":                             "Done it.",
-		"there's no machine node-9":             "There's no machine node-9",
-		"stopped. Nothing has changed":          "Stopped. Nothing has changed",
-		"cluster.yaml has no endpoint":          "cluster.yaml has no endpoint",
+// dispatch runs a command line, as tests do: plain, the error returned.
+func dispatch(args []string) error {
+	root := newRoot()
+	root.SetArgs(args)
+
+	return root.ExecuteContext(context.Background())
+}
+
+// Outside a cluster repository, every command that needs one says the same.
+func TestOutsideARepository(t *testing.T) {
+	t.Chdir(t.TempDir())
+	testkit.CaptureUI(t)
+
+	for _, line := range []string{
+		"plan", "sync", "status", "node list", "node remove node-1", "node reset node-1", "node add node-1", "node address node-1",
+		"render node-1", "kubeconfig", "talosconfig", "backup", "zot status", "talos installer", "talos extensions list",
 	} {
-		if got := ui.Capitalise(in); got != want {
-			t.Errorf("capitalise(%q) = %q, want %q", in, got, want)
+		if err := dispatch(strings.Fields(line)); err == nil || !strings.HasPrefix(err.Error(), "this isn't a cluster repository") {
+			t.Errorf("thyra %s: %v", line, err)
 		}
+	}
+}
+
+func TestUnknownCommand(t *testing.T) {
+	for line, want := range map[string]string{
+		"sycn":           "Did you mean thyra sync?",
+		"node lits":      "Did you mean thyra node list?",
+		"zot frobnicate": "You can list them all with thyra zot --help",
+	} {
+		if err := dispatch(strings.Fields(line)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("thyra %s: %v, want %q", line, err, want)
+		}
+	}
+}
+
+// A folder for zot on another host is never set up for this computer's address, and git leaves its
+// logins and key alone.
+func TestZotBundle(t *testing.T) {
+	testkit.CaptureUI(t)
+	t.Chdir(t.TempDir())
+
+	if err := dispatch(strings.Fields("init --yes --name home --distribution talos --zot here")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := dispatch(strings.Fields("zot bundle nas")); err == nil || !strings.Contains(err.Error(), "we need the address") {
+		t.Fatalf("for this computer's address: %v", err)
+	}
+
+	if err := dispatch(strings.Fields("zot bundle nas --address nas.example.com")); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := os.Stat(filepath.Join("nas", zot.KeyFile)); err != nil {
+		t.Fatal(err)
+	}
+
+	if out, _ := exec.Command("git", "status", "--short").Output(); strings.Contains(string(out), "nas/") {
+		t.Errorf("git would commit it:\n%s", out)
 	}
 }
 
@@ -37,7 +87,7 @@ func TestCapitalise(t *testing.T) {
 func TestQuieten(t *testing.T) {
 	t.Parallel()
 
-	for _, want := range []error{ui.ErrInterrupted, exitCode(2)} {
+	for _, want := range []error{ui.ErrInterrupted, cli.ExitCode(2)} {
 		root := &cobra.Command{Use: "thyra"}
 		root.AddCommand(&cobra.Command{Use: "init", RunE: func(*cobra.Command, []string) error { return want }})
 		root.SetArgs([]string{"init"})

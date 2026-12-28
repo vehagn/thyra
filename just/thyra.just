@@ -12,7 +12,7 @@ install:
     set -euo pipefail
     cd thyra
     go generate ./bootmedium # goes on the boot ISOs
-    go install -ldflags "-X main.version={{thyra_version}}" .
+    go install -ldflags "-X github.com/vehagn/thyra/thyra/cmd/cli.Version={{thyra_version}}" .
     bin=$(go env GOBIN)
     [ -n "$bin" ] || bin=$(go env GOPATH)/bin
     echo "Installed $bin/thyra: $("$bin/thyra" version)"

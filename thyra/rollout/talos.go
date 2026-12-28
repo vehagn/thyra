@@ -22,6 +22,7 @@ import (
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"github.com/siderolabs/talos/pkg/machinery/role"
 	"google.golang.org/protobuf/types/known/durationpb"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 
 	"github.com/vehagn/thyra/thyra/render"
@@ -50,6 +51,19 @@ func TalosConfigFor(bundle *secrets.Bundle, context string, endpoints []string, 
 	}
 
 	return clientconfig.NewConfig(context, endpoints, bundle.Certs.OS.Crt, crt), nil
+}
+
+// AdminKube is a cluster-admin client for the API server at endpoint, minted from the bundle for
+// an hour.
+func AdminKube(bundle *secrets.Bundle, endpoint string) (kubernetes.Interface, error) {
+	rc, err := AdminKubeConfigFor(bundle, endpoint, time.Hour)
+	if err != nil {
+		return nil, err
+	}
+
+	rc.Timeout = 30 * time.Second
+
+	return kubernetes.NewForConfig(rc)
 }
 
 // AdminKubeConfigFor mints a cluster-admin client certificate that lasts ttl from the
@@ -483,3 +497,40 @@ func (n *talosNode) Snapshot(ctx context.Context, w io.Writer) (int64, error) {
 }
 
 func (n *talosNode) Close() error { return n.c.Close() }
+
+// AdminTalosAt is a client for the Talos API of the machine at address, with keys.
+func AdminTalosAt(ctx context.Context, keys *secrets.Bundle, address string) (*talosclient.Client, context.Context, error) {
+	cfg, err := TalosConfig(keys, []string{address}, role.Admin)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	c, err := talosclient.New(ctx, talosclient.WithConfig(cfg), talosclient.WithEndpoints(address))
+
+	return c, talosclient.WithNode(ctx, address), err
+}
+
+// AdminNode is a machine in the cluster, once it has shown that it is that machine.
+func AdminNode(ctx context.Context, keys *secrets.Bundle, m render.Machine) (Node, error) {
+	machines, err := AdminMachines(keys)
+	if err != nil {
+		return nil, err
+	}
+
+	node, _, err := Reach(ctx, machines, m)
+
+	return node, err
+}
+
+// AdminTalos is a client for the Talos API of a machine in the cluster, once it has shown that it
+// is that machine.
+func AdminTalos(ctx context.Context, keys *secrets.Bundle, m render.Machine) (*talosclient.Client, context.Context, error) {
+	node, err := AdminNode(ctx, keys, m)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	node.Close()
+
+	return AdminTalosAt(ctx, keys, m.Address)
+}

@@ -36,6 +36,7 @@ import (
 	"strings"
 
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
+
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
@@ -66,6 +67,13 @@ const (
 	ISODir          = "iso"
 	BuildDir        = "build"
 )
+
+// SharedToken names the token of a --shared-iso in NodesDir, and that ISO.
+const SharedToken = "shared"
+
+// PreviousFile is the Machine that a waiting machine takes the place of, beside its own in
+// WaitingDir. It is there until the new one is settled.
+const PreviousFile = "previous.yaml"
 
 // Defaults for a Context's repository.
 const (
@@ -211,7 +219,21 @@ func (w *Workspace) Bundle() (*secrets.Bundle, error) {
 
 // Has reports whether a file in the .thyra folder exists.
 func (w *Workspace) Has(elem ...string) bool {
-	_, err := os.Stat(w.File(elem...))
+	return Exists(w.File(elem...))
+}
+
+// Rel is a file as it's called from the root of the repository.
+func (w *Workspace) Rel(file string) string {
+	if rel, err := filepath.Rel(w.Root, file); err == nil {
+		return rel
+	}
+
+	return file
+}
+
+// Exists reports whether there's a file or folder at path.
+func Exists(path string) bool {
+	_, err := os.Stat(path)
 
 	return err == nil
 }

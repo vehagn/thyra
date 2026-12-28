@@ -87,7 +87,7 @@ jobs:
           for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
             os=${target%/*} arch=${target#*/}
             CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -C thyra -trimpath \
-              -ldflags "-s -w -X main.version=$version" -o "$dist/thyra-$os-$arch" .
+              -ldflags "-s -w -X github.com/vehagn/thyra/thyra/cmd/cli.Version=$version" -o "$dist/thyra-$os-$arch" .
           done
           (cd "$dist" && sha256sum thyra-* > SHA256SUMS && cat SHA256SUMS)
           # The binary must say which release it is, and the others must be what they say.
