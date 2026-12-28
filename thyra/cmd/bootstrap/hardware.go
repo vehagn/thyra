@@ -377,7 +377,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 		}
 
 		if ok {
-			if err := clusterdir.EditList(b.w.ClusterDir(render.ClusterFile), images.ClusterExtensionsPath, every, nil); err != nil {
+			if err := images.AddClusterExtensions(b.w, every); err != nil {
 				return err
 			}
 

@@ -24,15 +24,17 @@ import (
 
 // Look is the head of the branch, beside what the cluster says of itself.
 type Look struct {
+	// Planner made the plan, and Result has it, beside the inventory it is for.
 	Planner *plan.Planner
 	Result  *plan.Result
 	// runner reaches the machines, which get configs. It is nil when we couldn't ask them, and
-	// res goes by the state folder alone.
+	// Result goes by the state folder alone.
 	runner  *rollout.Runner
 	configs map[string][]byte
 	cleanup []func()
 }
 
+// Close lets go of what the look holds: the commit that it read, and its way to the machines.
 func (l *Look) Close() {
 	for _, f := range slices.Backward(l.cleanup) {
 		f()
@@ -41,29 +43,29 @@ func (l *Look) Close() {
 
 // Look plans the head of the branch by what the machines run, and checks the gates. That takes
 // the cluster's keys. Without them the plan goes by the state folder, and the gates fail.
-func (o *Checkout) Look(ctx context.Context) (*Look, error) {
-	l, err := o.LookAway(ctx)
+func (c *Checkout) Look(ctx context.Context) (*Look, error) {
+	l, err := c.LookAway(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	if !o.Workspace.Has(workspace.SecretsBundle) {
+	if !c.Workspace.Has(workspace.SecretsBundle) {
 		l.Result.Plan.Gates = (&gates.Checker{}).Check(ctx, l.Result.Rollout.Gates)
 
 		return l, nil
 	}
 
-	bundle, err := o.Bundle()
+	bundle, err := c.Bundle()
 	if err != nil {
 		return nil, err
 	}
 
-	docs, err := registry.LoginDocuments(o.Workspace)
+	docs, err := registry.LoginDocuments(c.Workspace)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := l.ask(ctx, o, bundle, func(name, kube string) ([]byte, error) {
+	if err := l.ask(ctx, c, bundle, func(name, kube string) ([]byte, error) {
 		return rollout.RenderMachine(l.Result, bundle, docs, name, kube)
 	}); err != nil {
 		l.Close()
@@ -75,8 +77,8 @@ func (o *Checkout) Look(ctx context.Context) (*Look, error) {
 }
 
 // LookAway plans by the state folder, without a word to the machines.
-func (o *Checkout) LookAway(ctx context.Context) (*Look, error) {
-	planner, err := o.Planner()
+func (c *Checkout) LookAway(ctx context.Context) (*Look, error) {
+	planner, err := c.Planner()
 	if err != nil {
 		return nil, err
 	}
@@ -89,7 +91,7 @@ func (o *Checkout) LookAway(ctx context.Context) (*Look, error) {
 	return &Look{Planner: planner, Result: res, cleanup: []func(){res.Cleanup}}, nil
 }
 
-func (l *Look) ask(ctx context.Context, o *Checkout, bundle *secrets.Bundle, render func(name, kube string) ([]byte, error)) error {
+func (l *Look) ask(ctx context.Context, c *Checkout, bundle *secrets.Bundle, render func(name, kube string) ([]byte, error)) error {
 	l.configs = map[string][]byte{}
 
 	for _, m := range l.Result.Inventory.Machines {
@@ -101,7 +103,7 @@ func (l *Look) ask(ctx context.Context, o *Checkout, bundle *secrets.Bundle, ren
 		l.configs[m.Name] = config
 	}
 
-	runner, done, err := o.SyncTargets(ctx, bundle, l.Result.Inventory)
+	runner, done, err := c.Runner(ctx, bundle, l.Result.Inventory)
 	if err != nil {
 		return err
 	}
@@ -109,8 +111,8 @@ func (l *Look) ask(ctx context.Context, o *Checkout, bundle *secrets.Bundle, ren
 	runner.Planner, runner.Rerender = l.Planner, render
 	l.runner, l.cleanup = runner, append(l.cleanup, done)
 
-	if c, ok := runner.Gates.(*gates.Checker); ok {
-		c.All = true
+	if checker, ok := runner.Gates.(*gates.Checker); ok {
+		checker.All = true
 	}
 
 	var wg sync.WaitGroup
@@ -124,18 +126,18 @@ func (l *Look) ask(ctx context.Context, o *Checkout, bundle *secrets.Bundle, ren
 
 // warnings are what the plan itself doesn't show: what git has and the head of the branch
 // doesn't, and a history that was rewritten.
-func (o *Checkout) warnings(p *plan.Plan) {
-	g := git.Repo{Dir: o.Workspace.Root}
+func (c *Checkout) warnings(p *plan.Plan) {
+	g := git.Repo{Dir: c.Workspace.Root}
 
-	if now := g.Branch(); now != "" && now != o.Workspace.Branch() {
-		ui.Warn("You're on the branch %s, but we use what's on %s", now, o.Workspace.Branch())
+	if now := g.Branch(); now != "" && now != c.Workspace.Branch() {
+		ui.Warn("You're on the branch %s, but we use what's on %s", now, c.Workspace.Branch())
 	}
 
-	if files := g.Uncommitted(o.Workspace.Path()); len(files) > 0 {
+	if files := g.Uncommitted(c.Workspace.Path()); len(files) > 0 {
 		ui.Warn("%s %s uncommitted changes, which we don't include", ui.List(files, "files"), ui.Plural(len(files), "has", "have"))
 	}
 
-	warnUnread(o.Workspace)
+	warnUnread(c.Workspace)
 
 	if p.Rewritten != "" {
 		ui.Warn("%s", ui.Capitalise(p.Rewritten))

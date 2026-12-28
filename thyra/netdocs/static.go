@@ -22,7 +22,6 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -195,7 +194,7 @@ func (s *Static) AskGateway(p *ui.Prompter) error {
 	}
 
 	s.DNS = nil
-	for _, v := range cli.SplitList(answer) {
+	for _, v := range ui.SplitList(answer) {
 		s.DNS = append(s.DNS, netip.MustParseAddr(v))
 	}
 
@@ -248,7 +247,7 @@ func checkGateway(v string, address netip.Prefix) error {
 }
 
 func CheckAddrList(v string) error {
-	list := cli.SplitList(v)
+	list := ui.SplitList(v)
 	if len(list) == 0 {
 		return errors.New("Type at least one address")
 	}

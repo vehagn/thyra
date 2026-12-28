@@ -28,6 +28,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// ResetUsage is the help of thyra reset.
 const ResetUsage = `usage: thyra reset [--scaffold] [--keep-keys=false] [--yes]
 
 Start over in this repository, so that thyra init and thyra bootstrap begin from scratch. What
@@ -41,6 +42,7 @@ do that yourself once you don't need it any more. The machines aren't touched.
   · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
     Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
 
+// CmdReset moves the old files aside, so that thyra init starts from nothing.
 func CmdReset(fs *flag.FlagSet) cli.RunIn {
 	documents := fs.Bool("scaffold", false, "also move the Talos documents (machineconfig/), bootstrap/, and what init wrote for Flux")
 	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (we ask if you leave this out, and with --yes they're kept)")

@@ -238,6 +238,8 @@ func Logins(file string) (map[string]zot.Login, error) {
 	return ParseLogins(data)
 }
 
+// ParseLogins are the logins in a registry-auth file's content, by registry. It clears data when
+// it has them.
 func ParseLogins(data []byte) (map[string]zot.Login, error) {
 	defer clear(data)
 

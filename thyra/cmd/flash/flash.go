@@ -28,6 +28,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// Usage is the help of thyra node flash.
 const Usage = `usage: thyra node flash <name or image file> [disk]
        thyra node flash <name> --in-place [--disk <disk>] [--confirm <disk>]
 

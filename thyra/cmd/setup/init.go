@@ -26,6 +26,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// InitUsage is the help of thyra init.
 const InitUsage = `thyra init [folder] [flags]: set up a repository for a new cluster
 
 We set up the following in the folder's git checkout. If it isn't one yet, we run git init, or
@@ -46,6 +47,7 @@ If there's already a cluster here, we show its settings, and ask if you want to 
 over. If you start over, we also ask if you want to keep the keys. With --yes, everything is kept.
 `
 
+// CmdInit asks about a new cluster, and writes its files to a repository.
 func CmdInit(fs *flag.FlagSet) cli.Run {
 	var o Options
 

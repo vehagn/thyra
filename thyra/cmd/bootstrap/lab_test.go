@@ -779,7 +779,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), Out: io.Discard, TTY: true}
 
 	b := newBootstrapper(w, p, &setup.Options{Timeout: time.Minute, ControlPlanes: 1}, cmd)
-	b.opts.Reach = func(*render.Inventory) *rollout.Runner {
+	b.checkout.Reach = func(*render.Inventory) *rollout.Runner {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}
 	b.store, b.serve = l.store, func(*enrol.Server) (func(), error) { return func() {}, nil }

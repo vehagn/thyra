@@ -44,7 +44,7 @@ func installerModule() *modules.Module {
 	m := installer.New(imageVersion())
 	m.Here = images.ClusterBuilds
 	m.Written = func(c *modules.Cluster) ([]string, error) {
-		file, err := ListMachines(c.Workspace)
+		file, err := WriteMachineList(c.Workspace)
 
 		return []string{file}, err
 	}
@@ -60,16 +60,10 @@ func installerModule() *modules.Module {
 	return m
 }
 
-// TupprUpgradesTalos reports whether tuppr upgrades Talos to the version in git, once the cluster has
-// built its installers.
-func TupprUpgradesTalos(w *workspace.Workspace) bool {
-	return images.ClusterBuilds(w) && workspace.Exists(filepath.Join(w.Root, tuppr.TalosFile(flux.SyncPath(w))))
-}
-
-// ListMachines tells the build in the cluster which files the machines are in, since kustomize has to
+// WriteMachineList tells the build in the cluster which files the machines are in, since kustomize has to
 // have each by its name. It returns the file with the list, or nothing if the cluster builds no
 // installers.
-func ListMachines(w *workspace.Workspace) (string, error) {
+func WriteMachineList(w *workspace.Workspace) (string, error) {
 	if !images.ClusterBuilds(w) {
 		return "", nil
 	}
@@ -152,7 +146,7 @@ func applyInstallerSecrets(ctx context.Context, kube kubernetes.Interface, w *wo
 
 	done(installer.Namespace+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
 
-	if !TupprUpgradesTalos(w) {
+	if !images.TupprUpgradesTalos(w) {
 		return nil
 	}
 
@@ -302,6 +296,7 @@ func applySecret(ctx context.Context, kube kubernetes.Interface, namespace, name
 	return err
 }
 
+// ClusterBuildsUsage is the help of thyra talos cluster-builds.
 const ClusterBuildsUsage = `usage: thyra talos cluster-builds
 
 Have the cluster build its installers. When the version of Talos or the extensions change in git,
@@ -387,7 +382,7 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 			written = append(written, files...)
 		}
 
-		if _, err := ListMachines(w); err != nil {
+		if _, err := WriteMachineList(w); err != nil {
 			return err
 		}
 

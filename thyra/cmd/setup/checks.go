@@ -14,8 +14,8 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/cel"
 	"github.com/siderolabs/talos/pkg/machinery/cel/celenv"
 
-	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
 )
@@ -83,7 +83,7 @@ var (
 )
 
 func checkNTP(s string) error {
-	servers := cli.SplitList(s)
+	servers := ui.SplitList(s)
 	if len(servers) == 0 {
 		return errors.New("Name at least one NTP server, e.g. time.cloudflare.com or 192.0.2.1")
 	}

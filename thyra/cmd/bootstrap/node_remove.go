@@ -29,6 +29,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeRemoveUsage is the help of thyra node remove.
 const NodeRemoveUsage = `usage: thyra node remove <name> [flags]
 
 Take a machine out of the cluster for good. We first check that the cluster can do without it,
@@ -43,6 +44,7 @@ are left alone.
     thyra node add, we build a new one
   · If it's interrupted, you can run it again to continue`
 
+// CmdNodeRemove takes a machine out of the cluster for good.
 func CmdNodeRemove(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
@@ -190,7 +192,7 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 		return nil, nil, err
 	}
 
-	runner, done, err := b.opts.SyncTargets(ctx, bundle, l.rest)
+	runner, done, err := b.checkout.Runner(ctx, bundle, l.rest)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -504,5 +506,5 @@ func (b *bootstrapper) forgetMachine(ctx context.Context, name string) error {
 	}
 
 	// The endpoints in your talosconfig are the control planes.
-	return b.accessFiles()
+	return cluster.WriteAccess(b.w)
 }

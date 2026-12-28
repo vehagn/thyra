@@ -21,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// PlanUsage is the help of thyra plan.
 const PlanUsage = `usage: thyra plan [--diff] [--offline] [--output text|json]
 
 Show what thyra sync would do, without changing anything. We ask every machine what it's running,
@@ -47,16 +48,16 @@ func CmdPlan(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		opts := &Checkout{Workspace: w}
+		c := &Checkout{Workspace: w}
 		look := func() (*Look, error) {
 			if *offline {
-				return opts.LookAway(ctx)
+				return c.LookAway(ctx)
 			}
 
 			s := ui.Begin("Asking the machines what they're running")
 			defer s.End()
 
-			return opts.Look(ctx)
+			return c.Look(ctx)
 		}
 
 		l, err := look()
@@ -72,8 +73,8 @@ func CmdPlan(fs *flag.FlagSet) cli.RunIn {
 				return err
 			}
 		} else {
-			PrintPlan(os.Stdout, p, *showDiff)
-			opts.warnings(p)
+			WritePlan(os.Stdout, p, *showDiff)
+			c.warnings(p)
 
 			if !*offline {
 				printInstallers(ctx, w, p)
@@ -92,6 +93,7 @@ func CmdPlan(fs *flag.FlagSet) cli.RunIn {
 // scheduled job can tell them from an error.
 const errChanges = cli.ExitCode(2)
 
+// StatusUsage is the help of thyra status.
 const StatusUsage = `usage: thyra status [--output text|json]
 
 Show how the cluster is doing. This includes the last commit, the last sync, the machines, and the
@@ -107,11 +109,11 @@ func CmdStatus(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		opts := &Checkout{Workspace: w}
+		c := &Checkout{Workspace: w}
 		s := ui.Begin("Asking the machines and Kubernetes")
 		defer s.End()
 
-		l, err := opts.Look(ctx)
+		l, err := c.Look(ctx)
 		if err != nil {
 			return err
 		}
@@ -138,14 +140,15 @@ func CmdStatus(fs *flag.FlagSet) cli.RunIn {
 		nodes := l.Nodes(ctx)
 		s.End()
 
-		PrintStatus(os.Stdout, l, st, nodes)
-		opts.warnings(l.Result.Plan)
+		WriteStatus(os.Stdout, l, st, nodes)
+		c.warnings(l.Result.Plan)
 
 		return nil
 	}
 }
 
-func PrintStatus(w io.Writer, l *Look, st *state.State, nodes []Node) {
+// WriteStatus writes how the cluster is doing: the last commit and sync, the machines, and the gates.
+func WriteStatus(w io.Writer, l *Look, st *state.State, nodes []Node) {
 	t, p := ui.For(w), l.Result.Plan
 
 	printCommit(w, p)
@@ -198,7 +201,8 @@ func printCommit(w io.Writer, p *plan.Plan) {
 	fmt.Fprintf(w, "%s  %s  %s\n", t.Style(ui.Dim, "last commit"), t.Style(ui.Yellow, shortHash(p.Hash)), t.Style(ui.Bold, p.Subject))
 }
 
-func PrintPlan(w io.Writer, p *plan.Plan, showDiff bool) {
+// WritePlan writes what a sync would do to each machine, and with showDiff what it changes in their configs.
+func WritePlan(w io.Writer, p *plan.Plan, showDiff bool) {
 	t := ui.For(w)
 
 	printCommit(w, p)

@@ -31,6 +31,7 @@ var moduleChoices = map[string]struct{ title, question, usage string }{
 	"cni": {"CNI", "Which CNI? (The network between pods)", "the network between pods"},
 }
 
+// Modules are what a cluster can have: all the modules there are, or the ones in a repository.
 type Modules []*modules.Module
 
 // choice are the modules that a flag such as cni picks from.

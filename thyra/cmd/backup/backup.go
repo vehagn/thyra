@@ -35,6 +35,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// BackupUsage is the help of thyra backup.
 const BackupUsage = `thyra backup [file or folder] [flags]: back up the cluster's keys and etcd to an encrypted file
 
 The backup contains the cluster's keys (.thyra/) and a snapshot of etcd, which has the state of
@@ -49,6 +50,7 @@ To restore it, use thyra restore. You can also open it without Thyra by running
 age -d <file> | tar xz
 `
 
+// RestoreUsage is the help of thyra restore.
 const RestoreUsage = `thyra restore <file>: restore the cluster's keys from a backup
 
 Run this in a clone of the cluster's repository to get .thyra/ back as it was when the backup was

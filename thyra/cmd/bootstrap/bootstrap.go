@@ -4,7 +4,6 @@
 package bootstrap
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +19,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
-	"github.com/siderolabs/talos/pkg/machinery/role"
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
@@ -46,6 +44,7 @@ import (
 	"github.com/vehagn/thyra/thyra/zot"
 )
 
+// Usage is the help of thyra bootstrap.
 const Usage = `thyra bootstrap [folder] [flags]: bring up a cluster from scratch
 
 We start with thyra init, which keeps the settings that are already here unless you want to
@@ -64,6 +63,7 @@ If it's interrupted, you can run it again to continue. Steps that are already do
 Once the cluster is up, use thyra node add for more machines, and thyra sync to apply changes.
 `
 
+// Cmd is thyra bootstrap: it sets the repository up if thyra init hasn't, and brings up the cluster.
 func Cmd(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
@@ -116,7 +116,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 	b := newBootstrapper(w, p, o, bootstrapCommand)
 	defer func() { b.stopThyra() }()
 
-	unlock, err := b.opts.Lock()
+	unlock, err := b.checkout.Lock()
 	if err != nil {
 		return err
 	}
@@ -216,8 +216,8 @@ type bootstrapper struct {
 	// cmd is the command that runs, for its commits, and args its arguments: with those it
 	// goes on where a run stopped.
 	cmd, args string
-	// opts reach the repository and the cluster.
-	opts *cluster.Checkout
+	// checkout reach the repository and the cluster.
+	checkout *cluster.Checkout
 
 	inv *render.Inventory
 	// store has the machines that ask for a config, and stopThyra stops what they ask.
@@ -273,7 +273,7 @@ type bootstrapper struct {
 func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, cmd string, args ...string) *bootstrapper {
 	return &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
-		opts: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		checkout: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
 		leaving: map[string]func(context.Context) error{},
 		serve: func(s *enrol.Server) (func(), error) {
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
@@ -459,7 +459,7 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 		}
 
 		for _, t := range targets {
-			if err := images.RegisterTarget(ctx, cmp.Or(os.Getenv("TALOS_FACTORY_URL"), images.DefaultFactory), b.inv, t); err != nil {
+			if err := t.Register(ctx, images.FactoryURL()); err != nil {
 				ui.Warn("%s", ui.Capitalise(err.Error()))
 				ui.Hint("Make sure to run %s before the machines install", ui.Code("thyra talos schematic --register"))
 			}
@@ -508,7 +508,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		return err
 	}
 
-	runner, done, err := b.opts.SyncTargets(ctx, bundle, b.inv)
+	runner, done, err := b.checkout.Runner(ctx, bundle, b.inv)
 	if err != nil {
 		return err
 	}
@@ -549,23 +549,7 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 		}
 	}
 
-	return b.accessFiles()
-}
-
-// accessFiles writes your own access into .thyra/: with the control planes as they are now.
-func (b *bootstrapper) accessFiles() error {
-	a := &cluster.Access{TTL: cluster.DefaultAccessTTL, Out: b.w.File(workspace.TalosConfig)}
-	if err := a.Open(b.w); err != nil {
-		return err
-	}
-
-	if err := a.TalosConfig(string(role.Admin)); err != nil {
-		return err
-	}
-
-	a.Out = b.w.File(workspace.KubeConfig)
-
-	return a.KubeConfig()
+	return cluster.WriteAccess(b.w)
 }
 
 // applyBootstrap applies the repository's bootstrap folder once, as soon as
@@ -596,7 +580,7 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 
 // known are the machines that a sync has found installed, by the state folder.
 func (b *bootstrapper) known() ([]string, error) {
-	dir, err := b.opts.State()
+	dir, err := b.checkout.State()
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +597,7 @@ func (b *bootstrapper) known() ([]string, error) {
 // wiped without Thyra, e.g. from its ISO's boot menu, is still there with what it had before, so
 // thyra plan would want to upgrade it to what it runs already.
 func (b *bootstrapper) forgetWaiting() error {
-	dir, err := b.opts.State()
+	dir, err := b.checkout.State()
 	if err != nil {
 		return err
 	}
@@ -668,7 +652,7 @@ func (b *bootstrapper) record(ctx context.Context, names []string) error {
 // changes are the machines for which git and the state folder differ: those that are new or
 // gone, among names if there are any, and the others.
 func (b *bootstrapper) changes(ctx context.Context, names []string) (mine, others []string, err error) {
-	planner, err := b.opts.Planner()
+	planner, err := b.checkout.Planner()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -702,7 +686,7 @@ func (b *bootstrapper) syncOnly(ctx context.Context, machines []string) error {
 	}
 	defer log.Close()
 
-	ro, err := cluster.SyncHead(ctx, b.opts, cluster.SyncOptions{Log: slog.New(slog.NewJSONHandler(log, nil)), Machines: machines})
+	ro, err := b.checkout.Sync(ctx, cluster.SyncOptions{Log: slog.New(slog.NewJSONHandler(log, nil)), Machines: machines})
 	if err == nil && ro.Phase != state.PhaseDone {
 		err = fmt.Errorf("the rollout is %s", ro.Phase)
 	}

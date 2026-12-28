@@ -26,6 +26,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeReplaceUsage is the help of thyra node replace.
 const NodeReplaceUsage = `usage: thyra node replace <name> [flags]
 
 Install a machine again, or put another one in its place under the same name. We first take the
@@ -45,6 +46,7 @@ only kept if it's the same machine. For another one, we go through the install d
 network ports again. The other machines are left alone. If it's interrupted, you can run it
 again to continue.`
 
+// CmdNodeReplace installs a machine again, or puts another one in its place.
 func CmdNodeReplace(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
@@ -233,7 +235,7 @@ func (b *bootstrapper) fromMedium(l *leaver) error {
 			return err
 		}
 
-		runner, done, err := b.opts.SyncTargets(ctx, bundle, l.rest)
+		runner, done, err := b.checkout.Runner(ctx, bundle, l.rest)
 		if err != nil {
 			return err
 		}

@@ -130,3 +130,17 @@ func Prefixed(prefix, s string) string {
 
 	return prefix + s
 }
+
+// SplitList are the values in a comma-separated list that someone typed, without the space
+// around them.
+func SplitList(s string) []string {
+	var out []string
+
+	for f := range strings.SplitSeq(s, ",") {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+
+	return out
+}

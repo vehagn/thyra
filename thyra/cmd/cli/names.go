@@ -11,6 +11,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// RoleWords is a role the way we write it for people.
 func RoleWords(role string) string {
 	if role == v1alpha1.RoleControlPlane {
 		return "control plane"
@@ -19,6 +20,7 @@ func RoleWords(role string) string {
 	return role
 }
 
+// ErrStopped is the answer no to a question that asks before anything changes.
 var ErrStopped = errors.New("stopped. Nothing has changed")
 
 // Missing is the error of a command that was given too few names, or too many: what it needs,
@@ -69,16 +71,4 @@ func UnknownMachine(name, where string, names []string) error {
 	}
 
 	return fmt.Errorf("there's no machine %s in %s, only %s", name, where, ui.List(names, "others"))
-}
-
-func SplitList(s string) []string {
-	var out []string
-
-	for f := range strings.SplitSeq(s, ",") {
-		if f = strings.TrimSpace(f); f != "" {
-			out = append(out, f)
-		}
-	}
-
-	return out
 }

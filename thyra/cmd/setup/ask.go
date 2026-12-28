@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/images"
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -215,7 +214,7 @@ func (a *asker) network() (err error) {
 		}
 	}
 
-	a.c.NTPServers = cli.SplitList(o.ntp)
+	a.c.NTPServers = ui.SplitList(o.ntp)
 
 	return o.modules.ask(p, o, a.c, modules.Network, a.again)
 }

@@ -93,11 +93,11 @@ func TestSyncNeedsAnAnswer(t *testing.T) {
 	testkit.CaptureUI(t)
 
 	typeKeys := onTerminal(t)
-	q := &SyncQuestion{Prompter: ui.NewPrompter(false), Checkout: &Checkout{Workspace: testkit.NewWorkspace(t, t.TempDir(), "main")}, Wait: ui.Begin("Asking")}
+	q := &syncQuestion{p: ui.NewPrompter(false), checkout: &Checkout{Workspace: testkit.NewWorkspace(t, t.TempDir(), "main")}, wait: ui.Begin("Asking")}
 
 	look := &Look{Result: &plan.Result{Inventory: &render.Inventory{Cluster: render.Cluster{Name: "home"}}}}
 	asked := 0
-	q.Prompter.Out = writerFunc(func(s string) {
+	q.p.Out = writerFunc(func(s string) {
 		if strings.Contains(s, "Apply these changes?") {
 			asked++
 
@@ -107,7 +107,7 @@ func TestSyncNeedsAnAnswer(t *testing.T) {
 
 	typeKeys("\n")
 
-	if err := q.Approve(context.Background(), look, &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionApply}}}); !errors.Is(err, ui.ErrNoAnswer) || asked != 1 {
+	if err := q.approve(context.Background(), look, &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionApply}}}); !errors.Is(err, ui.ErrNoAnswer) || asked != 1 {
 		t.Errorf("asked %d times: %v", asked, err)
 	}
 }

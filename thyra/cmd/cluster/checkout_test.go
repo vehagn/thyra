@@ -126,7 +126,7 @@ func TestAccessFromBundle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runner, cleanup, err := (&Checkout{Workspace: w}).SyncTargets(t.Context(), bundle, inv)
+	runner, cleanup, err := (&Checkout{Workspace: w}).Runner(t.Context(), bundle, inv)
 	if err != nil {
 		t.Fatal(err)
 	}

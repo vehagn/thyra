@@ -31,7 +31,7 @@ import (
 
 // The official extensions of a schematic, in cluster.yaml and in a Machine.
 var (
-	ClusterExtensionsPath = []string{"talos", "schematic", "customization", "systemExtensions", "officialExtensions"}
+	clusterExtensionsPath = []string{"talos", "schematic", "customization", "systemExtensions", "officialExtensions"}
 	machineExtensionsPath = []string{"extensions"}
 )
 
@@ -322,12 +322,12 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 			names = append(names, n)
 		}
 
-		file, path := clusterFile, ClusterExtensionsPath
+		file, path := clusterFile, clusterExtensionsPath
 		if o.machine != "" {
 			file, path = clusterdir.MachineFile(dir, o.machine), machineExtensionsPath
 		}
 
-		if err := clusterdir.EditList(file, path, nil, names); err != nil {
+		if err := yamldoc.EditList(file, path, nil, names); err != nil {
 			return err
 		}
 
@@ -410,7 +410,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 		}
 
 		file := filepath.Join(dir, render.ClusterFile)
-		if err := clusterdir.EditList(file, ClusterExtensionsPath, fresh, nil); err != nil {
+		if err := yamldoc.EditList(file, clusterExtensionsPath, fresh, nil); err != nil {
 			return err
 		}
 
@@ -430,7 +430,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 			}
 
 			mf := clusterdir.MachineFile(dir, m.Name)
-			if err := clusterdir.EditList(mf, machineExtensionsPath, nil, own); err != nil {
+			if err := yamldoc.EditList(mf, machineExtensionsPath, nil, own); err != nil {
 				return err
 			}
 
@@ -460,7 +460,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 	}
 
 	file := clusterdir.MachineFile(dir, machine)
-	if err := clusterdir.EditList(file, machineExtensionsPath, fresh, nil); err != nil {
+	if err := yamldoc.EditList(file, machineExtensionsPath, fresh, nil); err != nil {
 		return err
 	}
 
@@ -629,4 +629,9 @@ func addPatches(file, docs string) (bool, error) {
 			patches.Content = append(patches.Content, d.Content[0])
 		}
 	})
+}
+
+// AddClusterExtensions adds official extensions to cluster.yaml, for every machine.
+func AddClusterExtensions(w *workspace.Workspace, names []string) error {
+	return yamldoc.EditList(w.ClusterDir(render.ClusterFile), clusterExtensionsPath, names, nil)
 }
