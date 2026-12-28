@@ -50,6 +50,8 @@ type Values struct {
 	EnrolmentURL string
 	Installer    string
 	SecureBoot   bool
+	// EncryptDisks writes common/encryption.yaml.
+	EncryptDisks bool
 	// Distribution is spec.talos.distribution; empty or talos writes none.
 	Distribution string
 	// DistributionTitle, Releases (owner/name on GitHub, for Renovate) and HasFactory

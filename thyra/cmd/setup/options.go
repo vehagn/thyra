@@ -35,6 +35,7 @@ type Options struct {
 	arch         string
 	thyraURL     string
 	secureBoot   bool
+	encryptDisks bool
 	installer    string
 	kubeVersion  string
 	zot          string // here, or an address
@@ -92,6 +93,7 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, amd64 or arm64")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where the machines can reach Thyra (default: https://<this machine's address>:8443)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "use Secure Boot with your own keys. We make the keys, and sign the boot ISOs and the installer with them (the installer goes to --installer, or else to zot on this machine)")
+	fs.BoolVar(&o.encryptDisks, "encrypt-disks", false, "encrypt Talos's own data on the disks, and your volumes with a filesystem, with a key in each machine's TPM. It's the default with --secure-boot, which it needs, and --encrypt-disks=false leaves the disks unencrypted")
 	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the Talos version becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
 
 	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "the Kubernetes version that new machines get")

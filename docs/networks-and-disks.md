@@ -295,6 +295,12 @@ Here the first document limits Talos to 100 GB, and the second one gives the res
 To add another volume, add a document for it, commit the change, and run `thyra sync`. If there's enough free
 space, Talos creates it right away without a restart.
 
+If the rest of the disk is [encrypted](secure-boot.md#encrypting-the-disks), you probably want this for the new
+volume as well. Volumes from the bootstrap already are, so you can copy the `encryption` part from one of them, or
+from `EPHEMERAL` in `common/encryption.yaml` without `lockToState`. The TPM only hands out keys early
+in the boot, so an encrypted volume isn't ready until you've restarted the machine with e.g.
+`talosctl --nodes <address> reboot`.
+
 Be careful with old disks when doing this. Talos thinks that a disk with an MBR partition table is empty, and
 will happily write over it. The bootstrap warns you about this, but `thyra sync` can't.
 

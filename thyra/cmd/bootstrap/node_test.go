@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -415,6 +416,37 @@ func TestNodeRemove(t *testing.T) {
 
 	if got := strings.Split(strings.TrimSpace(l.git("log", "-2", "--format=%s")), "\n"); !slices.Equal(got, []string{"chore(home): remove node-2", "chore(home): remove node-3"}) {
 		t.Errorf("commits %q", got)
+	}
+}
+
+// A running cluster gets encrypted disks one machine at a time: replacing a machine with itself
+// encrypts its disk, and the others are left as they are until it's their turn.
+func TestNodeReplaceEncrypts(t *testing.T) {
+	t.Parallel()
+
+	l := newCluster(t, true, 2, 1)
+	docs := "apiVersion: v1alpha1\nkind: VolumeConfig\nname: %s\nencryption: {provider: luks2, keys: [{slot: 0, tpm: {}}]}\n"
+
+	l.write("machineconfig/"+clusterdir.EncryptionFile, fmt.Sprintf(docs, "STATE")+"---\n"+fmt.Sprintf(docs, "EPHEMERAL"))
+	l.git("add", ".")
+	l.git("commit", "-qm", "encrypt the disks")
+
+	node1, node2 := l.machines[0], l.machines[1]
+	before := string(node1.config)
+	l.next = []*bootedMachine{node2}
+
+	if err := l.replace("node-2", "1", "y", "y", noExtension, wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantNodes([]string{"node-1", "node-2"}, []string{"node-1"})
+
+	if node2.reset == nil || strings.Count(string(node2.config), "provider: luks2") != 2 {
+		t.Errorf("node-2 was reset with %+v, and runs with\n%s", node2.reset, node2.config)
+	}
+
+	if string(node1.config) != before {
+		t.Errorf("node-1 runs with\n%s", node1.config)
 	}
 }
 
