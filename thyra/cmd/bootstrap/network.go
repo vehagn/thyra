@@ -11,7 +11,7 @@ import (
 
 	"go.yaml.in/yaml/v4"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -67,7 +67,7 @@ func (b *bootstrapper) tryNetworks(ctx context.Context, w *waitingMachine, nets 
 		return b.tryNetwork(ctx, w)
 	}
 
-	file := b.w.ClusterDir(setup.NetworksFile)
+	file := b.w.ClusterDir(clusterdir.NetworksFile)
 	before, _ := os.ReadFile(file)
 
 	if err := os.WriteFile(file, nets.common(), 0o644); err != nil {

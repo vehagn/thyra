@@ -1,5 +1,7 @@
 // Package images makes the Talos images of a cluster: its installers and boot ISOs, the system extensions in
 // them, and the keys that sign them.
+//
+// Its commands are thyra talos extensions, installer, sign, keys and schematic, and thyra node iso.
 package images
 
 import (

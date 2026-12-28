@@ -1,5 +1,7 @@
 // Package cluster goes between the cluster's repository and the running cluster: it plans, shows and
 // applies the changes, and gives out access.
+//
+// Its commands are thyra status, plan, sync, render, kubeconfig and talosconfig, and thyra node list.
 package cluster
 
 import (

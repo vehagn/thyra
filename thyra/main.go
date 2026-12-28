@@ -17,7 +17,6 @@ import (
 	"syscall"
 
 	"github.com/vehagn/thyra/thyra/cmd/cli"
-	"github.com/vehagn/thyra/thyra/ui"
 )
 
 func main() {
@@ -25,7 +24,7 @@ func main() {
 	defer stop()
 
 	if err := execute(ctx); err != nil {
-		if errors.Is(err, ui.ErrInterrupted) || errors.Is(err, context.Canceled) {
+		if cli.IsInterrupt(err) {
 			os.Exit(130) // as a shell reports a Ctrl-C
 		}
 

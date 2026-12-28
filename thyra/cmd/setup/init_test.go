@@ -11,6 +11,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/modules"
@@ -121,8 +122,8 @@ func TestAskForLater(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct{ answers, file, about, not string }{
-		{"y\nn\n", NetworksFile, "the networks", VolumesFile},
-		{"n\ny\n", VolumesFile, "the partitions", NetworksFile},
+		{"y\nn\n", clusterdir.NetworksFile, "the networks", clusterdir.VolumesFile},
+		{"n\ny\n", clusterdir.VolumesFile, "the partitions", clusterdir.NetworksFile},
 	} {
 		w := testkit.NewWorkspace(t, t.TempDir(), "main")
 		if err := os.MkdirAll(w.ClusterDir("common"), 0o755); err != nil {
@@ -135,8 +136,8 @@ func TestAskForLater(t *testing.T) {
 		}
 
 		want := "# thyra bootstrap asks about " + c.about + " once the first machine has booted, and writes them here.\n"
-		if data, err := os.ReadFile(w.ClusterDir(c.file)); err != nil || string(data) != want || Settled(w, c.file) {
-			t.Errorf("%s is settled: %t, %v\n%s", c.file, Settled(w, c.file), err, data)
+		if data, err := os.ReadFile(w.ClusterDir(c.file)); err != nil || string(data) != want || clusterdir.Settled(w, c.file) {
+			t.Errorf("%s is settled: %t, %v\n%s", c.file, clusterdir.Settled(w, c.file), err, data)
 		}
 
 		if workspace.Exists(w.ClusterDir(c.not)) {

@@ -8,8 +8,8 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
@@ -22,7 +22,7 @@ func newMixedCluster(t *testing.T) *lab {
 	t.Helper()
 
 	l := newCluster(t, false, 1, 1)
-	l.write("machineconfig/"+setup.VolumesFile, `apiVersion: v1alpha1
+	l.write("machineconfig/"+clusterdir.VolumesFile, `apiVersion: v1alpha1
 kind: VolumeConfig
 name: EPHEMERAL
 provisioning:

@@ -1,6 +1,8 @@
 // Package bootstrap installs Talos on new machines and makes a cluster of them, and looks after its machines
-// later: one that joins, leaves, is replaced, or gets another address. All of them go through the same
-// bootstrapper.
+// later: thyra bootstrap, and thyra node add, replace, remove, address and reset.
+//
+// A new cluster, and a machine that joins, leaves or is replaced, are made of the same steps, so they all go
+// through the bootstrapper. Each thing that it settles has a file: the disks, the roles, the network.
 package bootstrap
 
 import (

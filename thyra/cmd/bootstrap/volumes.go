@@ -20,7 +20,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/imager/quirks"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
@@ -115,7 +114,7 @@ func (b *bootstrapper) wantsVolumes(w *waitingMachine) (bool, error) {
 		return b.partitioned, nil
 	}
 
-	data, err := os.ReadFile(b.w.ClusterDir(setup.VolumesFile))
+	data, err := os.ReadFile(b.w.ClusterDir(clusterdir.VolumesFile))
 	if err == nil || !b.o.Advanced {
 		return render.OnlyComments(data), nil
 	}
@@ -432,10 +431,10 @@ func (x *partitions) write(w *workspace.Workspace, disks []hardware.Disk) error 
 	if len(x.docs) == 0 {
 		ui.OK("%s", ui.Capitalise(what))
 
-		if err := os.Remove(w.ClusterDir(setup.VolumesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := os.Remove(w.ClusterDir(clusterdir.VolumesFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-	} else if err := clusterdir.WriteDoc(w, setup.VolumesFile, []byte(volumesHead+"---\n"+strings.Join(x.docs, "---\n")), what); err != nil {
+	} else if err := clusterdir.WriteDoc(w, clusterdir.VolumesFile, []byte(volumesHead+"---\n"+strings.Join(x.docs, "---\n")), what); err != nil {
 		return err
 	}
 

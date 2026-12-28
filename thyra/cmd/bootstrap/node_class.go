@@ -13,8 +13,8 @@ import (
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -27,7 +27,7 @@ const (
 )
 
 // ownFiles are the files in common/ that a machine that differs has documents instead of.
-var ownFiles = []string{installFile, linksFile, setup.VolumesFile}
+var ownFiles = []string{installFile, linksFile, clusterdir.VolumesFile}
 
 // ownDocs are what a machine has instead of one of those files, and what they say in a few words.
 type ownDocs struct {
@@ -172,7 +172,7 @@ func (b *bootstrapper) aboutClass(class string, settled []*waitingMachine) strin
 // ownVolumes settles the partitions of a machine that differs: those that every machine gets,
 // or its own instead. It reports whether it asked about them one by one.
 func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
-	delete(w.hw.own, setup.VolumesFile)
+	delete(w.hw.own, clusterdir.VolumesFile)
 
 	cfg, err := b.config(w)
 	if err != nil {
@@ -226,7 +226,7 @@ func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
 	}
 
 	if docs = slices.Concat(drop, docs); len(docs) > 0 {
-		w.hw.own[setup.VolumesFile] = ownDocs{docs, about}
+		w.hw.own[clusterdir.VolumesFile] = ownDocs{docs, about}
 	}
 
 	return true, nil

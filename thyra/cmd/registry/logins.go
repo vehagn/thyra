@@ -1,5 +1,7 @@
 // Package registry is how Thyra and the machines reach the registries: their logins, and zot, the registry
 // cache.
+//
+// Its commands are thyra zot up, down, status, config and bundle, and thyra talos registry-login.
 package registry
 
 import (

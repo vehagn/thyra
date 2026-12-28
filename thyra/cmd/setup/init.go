@@ -1,5 +1,8 @@
 // Package setup is thyra init and thyra reset: the questions about a new cluster, what it has, and the files that
 // come of it.
+//
+// It also has the commands that set up more in the repository later: thyra ca, thyra talos cluster-builds, and
+// thyra zot cluster.
 package setup
 
 import (
@@ -20,6 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -174,7 +178,7 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 	}
 
 	for _, x := range afterBoot {
-		if o.explicit["advanced"] && Settled(w, x.file) {
+		if o.explicit["advanced"] && clusterdir.Settled(w, x.file) {
 			ui.Info("We don't ask about %s, since %s/%s is already there. Edit that instead", x.about, w.Path(), x.file)
 		}
 	}

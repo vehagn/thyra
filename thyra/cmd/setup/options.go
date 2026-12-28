@@ -55,7 +55,7 @@ type Options struct {
 	installerLogin bool
 
 	// What follows is for bootstrap and the node commands. Nodes are the machines to bring up: their
-	// names, or how many there are. ControlPlanes is how many of them are control planes.
+	// names, or how many there are. ControlPlanes is how many control planes the cluster should have in all.
 	Nodes         string
 	ControlPlanes int
 	// SharedISO builds one ISO, with one token, for every machine.

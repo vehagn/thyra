@@ -1,4 +1,5 @@
-// Package backup saves the cluster's keys and a snapshot of etcd in an encrypted file, and puts them back.
+// Package backup saves the cluster's keys and a snapshot of etcd in an encrypted file, and puts them back: thyra
+// backup and thyra restore.
 package backup
 
 import (
