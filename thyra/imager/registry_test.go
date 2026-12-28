@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/crane"
@@ -34,10 +35,11 @@ func TestLoginNeedsTLS(t *testing.T) {
 		"marked as plain HTTP":             {httptest.NewServer, []crane.Option{PlainHTTP}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			login := ""
+			var login atomic.Value // CanPush's last request may still be going on when it returns
+
 			srv := c.serve(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if a := r.Header.Get("Authorization"); a != "" {
-					login = a
+					login.Store(a)
 					images.ServeHTTP(w, r)
 
 					return
@@ -76,8 +78,8 @@ func TestLoginNeedsTLS(t *testing.T) {
 				}
 			}
 
-			if (login != "") != (c.want == "") {
-				t.Errorf("the registry got the login %q", login)
+			if got := login.Load(); (got != nil) != (c.want == "") {
+				t.Errorf("the registry got the login %v", got)
 			}
 		})
 	}
