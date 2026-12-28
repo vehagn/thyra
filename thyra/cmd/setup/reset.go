@@ -235,7 +235,7 @@ func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (bool, error) {
 
 	for _, k := range [][2]string{
 		{workspace.SecretsBundle, "The cluster's keys: you can't reach a cluster that has the old ones any more, only wipe it from the boot media"},
-		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there"},
+		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there, and can't read what it has encrypted"},
 		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working, so we build new ISOs for you to write"},
 	} {
 		if w.Has(k[0]) {

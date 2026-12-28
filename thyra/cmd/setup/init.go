@@ -138,7 +138,7 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 
 	if workspace.Exists(w.ClusterDir(render.ClusterFile)) {
 		ignoredFlags(o, w.Path()+"/cluster.yaml is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
-			"name", "distribution", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot",
+			"name", "distribution", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot", "encrypt-disks",
 			"installer", "ntp", "install-disk", "control-plane-workloads",
 		}, o.modules.flagNames()), func(f string) bool { return f == "zot" })...)
 		ignoredFlags(o, "the cluster is already there. Set up zot with thyra zot config instead", "zot")

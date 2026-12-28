@@ -150,7 +150,8 @@ flowchart TD
   addr --> url("Which address can the machines<br/>reach Thyra at?"):::ask
   url --> cni("Which CNI?"):::ask
   cni --> sb("Use Secure Boot with your own keys?"):::ask
-  sb --> zot("Where should the registry cache run?"):::ask
+  sb -- yes --> crypt("Encrypt the disks?"):::ask --> zot
+  sb -- no --> zot("Where should the registry cache run?"):::ask
   zot --> own{{"Do we need our own installer,<br/>but have no registry cache?"}}
   own -- yes --> repo("Which repository should the installer go to?<br/>Is that repository private?"):::ask --> flux
   own -- no --> flux("Add the Flux Operator?"):::ask
@@ -185,6 +186,7 @@ You can add `--advanced` to get even more questions, which are marked in the sec
 | [Encryption between pods](networks-and-disks.md#encryption-between-pods) on different machines, if the CNI is Cilium | yes | no |
 | **Security** | | |
 | Secure Boot with your own keys | | no |
+| [Encrypted disks](secure-boot.md#encrypting-the-disks), if you've said yes to Secure Boot | | yes |
 | Post-quantum certificates for the Talos API | yes | yes, from Talos 1.15 |
 | Key type of the private CA | yes | `ecdsa-p384` |
 | **Images** | | |
@@ -365,7 +367,9 @@ at the hardware before we decide what to do with it.
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
   this(["8. Disks"]):::go --> read
-  read["Read and show the hardware"] --> one{{Does the disk selector match exactly one disk?}}
+  read["Read and show the hardware"] --> tpm{{"Can it encrypt the disks,<br/>if you want that?"}}
+  tpm -- no --> err
+  tpm -- yes --> one{{Does the disk selector match exactly one disk?}}
   one -- "no, with --yes" --> err([Error: no disks have been touched]):::stop
   one -- no --> disk("Install on which disk?"):::ask --> first
   one -- yes --> first{{"First machine of a new cluster,<br/>with --advanced?"}}
@@ -382,7 +386,10 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-Your choice is saved in `common/install.yaml` as a rule for which disk to use, instead of the name of the disk.
+If the disks should be [encrypted](secure-boot.md#encrypting-the-disks), we need a TPM and Secure Boot. Without them we
+stop here, so that you can turn them on in the firmware first.
+
+Your choice of disk is saved in `common/install.yaml` as a rule for which disk to use, instead of the name of the disk.
 If possible it goes by the model, so that the same rule works for all machines with the same hardware. This also
 means that you're only asked once if your machines are identical.
 

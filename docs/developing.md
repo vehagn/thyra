@@ -287,6 +287,7 @@ We start with two of the machines, and then go through
 
 - adding the third machine, and checking that the others are left alone.
 - changing a setting, and adding a volume.
+- looking for secrets on the encrypted disks, and checking that they can't be read.
 - making a mistake in the network, and checking that the machine recovers.
 - adding a VLAN, bridges for virtual machines, and a shared address for the Kubernetes API.
 - upgrading Talos with a new signed installer, and then Kubernetes.

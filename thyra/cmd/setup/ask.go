@@ -39,6 +39,8 @@ type asker struct {
 	c *modules.Cluster
 	// known says that .thyra/context.yaml was there already.
 	known bool
+	// plainDisks is set once you've said no to encrypted disks.
+	plainDisks bool
 	// again is set when you go through the questions once more: what you answered is the default.
 	again bool
 }
@@ -263,7 +265,7 @@ func withThyraPort(s string) (string, error) {
 }
 
 func (a *asker) security() (err error) {
-	a.part("Security", "secure-boot")
+	a.part("Security", "secure-boot", "encrypt-disks")
 
 	o, p := a.o, a.p
 
@@ -274,6 +276,10 @@ func (a *asker) security() (err error) {
 	}
 
 	a.c.SecureBoot = o.secureBoot
+
+	if err := a.encryption(); err != nil {
+		return err
+	}
 
 	// A post-quantum Talos API is what Talos itself does from 1.15 on, so only --advanced asks.
 	if newKeys := !a.w.Has(workspace.SecretsBundle); newKeys && keys.PQCSupported(o.talosVersion) && !o.set["pqc"] {
@@ -298,6 +304,35 @@ func (a *asker) security() (err error) {
 			return err
 		}
 	}
+
+	return nil
+}
+
+// encryption asks whether to encrypt the disks. That takes Secure Boot: without it, the TPM hands the
+// key to whatever the machine is started with.
+func (a *asker) encryption() error {
+	o, given := a.o, a.o.set["encrypt-disks"]
+
+	switch {
+	case !o.secureBoot && given && o.encryptDisks:
+		return errors.New("--encrypt-disks needs Secure Boot (--secure-boot). Without it, the TPM gives the key to any operating system that the machine is started with")
+	case !o.secureBoot:
+		o.encryptDisks = false
+	case !given:
+		if a.p.Interactive() {
+			ui.Hint("The key is kept in each machine's TPM, which you may have to turn on in the firmware first. It can't")
+			ui.Hint("be changed later without reinstalling the machines")
+		}
+
+		yes, err := a.p.YesNo("Encrypt the disks? (Nobody can then read them outside of the machine they're in)", !a.plainDisks)
+		if err != nil {
+			return err
+		}
+
+		o.encryptDisks, a.plainDisks = yes, !yes
+	}
+
+	a.c.EncryptDisks = o.encryptDisks
 
 	return nil
 }
@@ -453,7 +488,7 @@ func (a *asker) show() {
 		{"addresses", addresses},
 		{"Thyra", a.c.EnrolmentURL},
 		{"NTP", strings.Join(a.c.NTPServers, ", ")},
-		{"Secure Boot", ui.YesOrNo(o.secureBoot)},
+		{"Secure Boot", secureBootWords(o.secureBoot, o.encryptDisks)},
 		{"installer", cmp.Or(o.installer, "the Image Factory")},
 	}
 

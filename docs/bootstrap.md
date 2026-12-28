@@ -349,6 +349,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--pod-encryption` | | [encrypt the traffic](networks-and-disks.md#encryption-between-pods) between pods with Cilium |
 | `--ntp` | `time.cloudflare.com` | time servers, separated by commas |
 | `--secure-boot` | | use [Secure Boot](secure-boot.md) with your own keys |
+| `--encrypt-disks=false` | on with Secure Boot | don't [encrypt the disks](secure-boot.md#encrypting-the-disks) |
 | `--zot here` or `--zot <host>` | | use a [registry cache](images.md#registry-cache) |
 | `--installer <repository>` | the registry cache | where to keep [your own installer](images.md#your-own-installer) |
 | `--install-disk <selector>` | `disk.transport == "nvme"` | the disk to install on, as a Talos disk selector |

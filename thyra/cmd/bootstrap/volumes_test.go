@@ -11,11 +11,13 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
+	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -230,6 +232,7 @@ encryption:
     - slot: 0
       tpm:
         checkSecurebootStatusOnEnroll: true
+      lockToState: true
 `
 
 	b := testHome(t, strings.Join([]string{theKingston, "100GB", "data", onKingston, "50GB", filesystem, "osd", onKingston, allOfIt, raw, noVolume}, "\n")+"\n")
@@ -250,16 +253,54 @@ encryption:
 	}
 
 	talos, _ := cfg.Volumes().ByName("EPHEMERAL")
-	if size, _ := talos.Provisioning().MaxSize().Get(); size != 100_000_000_000 || talos.Encryption() == nil {
+	if size, _ := talos.Provisioning().MaxSize().Get(); size != 100_000_000_000 || talos.Encryption() == nil || !talos.Encryption().Keys()[0].LockToSTATE() {
 		t.Errorf("Talos gets %d bytes, encrypted with %v", size, talos.Encryption())
 	}
 
-	if e := cfg.UserVolumeConfigs()[0].Encryption(); e == nil || len(e.Keys()) != 1 || e.Keys()[0].TPM() == nil {
-		t.Errorf("data is encrypted with %v", e)
+	if e := cfg.UserVolumeConfigs()[0].Encryption(); e == nil || len(e.Keys()) != 1 || e.Keys()[0].TPM() == nil || e.Keys()[0].LockToSTATE() {
+		t.Errorf("data is encrypted with %v", e) // it outlives the installation on another disk
 	}
 
 	if e := cfg.RawVolumeConfigs()[0].Encryption(); e != nil {
 		t.Errorf("osd is encrypted with %v", e)
+	}
+}
+
+// A machine that can't encrypt its disks is found out before they're wiped.
+func TestCanEncrypt(t *testing.T) {
+	t.Parallel()
+
+	yes, no := new(true), new(false)
+
+	for _, tc := range []struct {
+		name            string
+		encrypt         bool
+		tpm, secureBoot *bool
+		want            string
+	}{
+		{"both", true, yes, yes, ""},
+		{"it doesn't say", true, nil, nil, ""},
+		{"no TPM", true, no, yes, "node-1 can't do that, since it has no TPM 2.0"},
+		{"no Secure Boot", true, yes, no, "node-1 can't do that, since Secure Boot is off"},
+		{"neither, and it doesn't matter", false, no, no, ""},
+	} {
+		dir := t.TempDir()
+		if _, err := scaffold.Write(dir, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", EnrolmentURL: "https://192.0.2.5:8443",
+			TalosPath: "machineconfig", SecureBoot: true, EncryptDisks: tc.encrypt, Installer: "192.0.2.5:5443/talos/installer"}); err != nil {
+			t.Fatal(err)
+		}
+
+		b := &bootstrapper{w: testkit.NewWorkspace(t, dir, "main"), o: &setup.Options{}}
+		if err := b.reload(); err != nil {
+			t.Fatal(err)
+		}
+
+		w := b.waitingH5(t, "node-1", render.RoleControlPlane)
+		w.hw.report.TPM, w.hw.report.SecureBoot = tc.tpm, tc.secureBoot
+
+		if err := b.canEncrypt(w); (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %v, want %q", tc.name, err, tc.want)
+		}
 	}
 }
 

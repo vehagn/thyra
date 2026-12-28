@@ -100,6 +100,10 @@ func (b *bootstrapper) settle(ctx context.Context) error {
 			return err
 		}
 
+		if err := b.canEncrypt(w); err != nil {
+			return err
+		}
+
 		if err := b.settleDisks(w, len(b.inv.Machines)+i == 0, false); err != nil {
 			return err
 		}
@@ -148,6 +152,10 @@ func showHardware(hw *machineHardware) {
 
 	if sb := r.SecureBoot; sb != nil {
 		row("Secure Boot", map[bool]string{true: "on", false: "off"}[*sb])
+	}
+
+	if tpm := r.TPM; tpm != nil {
+		row("TPM", map[bool]string{true: "2.0", false: "none, or it's turned off"}[*tpm])
 	}
 
 	for _, n := range r.Notes {

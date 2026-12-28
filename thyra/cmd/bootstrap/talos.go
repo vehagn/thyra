@@ -54,7 +54,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 		return nil, errors.New("it doesn't show any disks")
 	}
 
-	rep.Watchdogs = readWatchdogs(ctx, c)
+	rep.Watchdogs, rep.TPM = readWatchdogs(ctx, c), readTPM(ctx, c)
 
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
 
@@ -65,6 +65,27 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 
 	return hw, nil
+}
+
+// readTPM asks a machine whether it has a TPM 2.0, which is the only kind that Talos uses. Nil is that
+// it doesn't say.
+func readTPM(ctx context.Context, c *talosclient.Client) *bool {
+	r, err := c.Read(ctx, "/sys/class/tpm/tpm0/tpm_version_major")
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+
+	version, err := io.ReadAll(r)
+
+	switch {
+	case err == nil:
+		return new(strings.TrimSpace(string(version)) == "2")
+	case strings.Contains(err.Error(), "no such file"):
+		return new(false)
+	}
+
+	return nil
 }
 
 // readWatchdogs asks a machine for its hardware watchdogs. Talos has loaded their drivers by
