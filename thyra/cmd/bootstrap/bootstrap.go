@@ -34,6 +34,7 @@ import (
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/keys"
+	"github.com/vehagn/thyra/thyra/manifests"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -216,7 +217,7 @@ type bootstrapper struct {
 	// cmd is the command that runs, for its commits, and args its arguments: with those it
 	// goes on where a run stopped.
 	cmd, args string
-	// checkout reach the repository and the cluster.
+	// checkout reaches the repository and the cluster.
 	checkout *cluster.Checkout
 
 	inv *render.Inventory
@@ -261,7 +262,7 @@ type bootstrapper struct {
 	// its volumes.
 	wipeDisk func(ctx context.Context, keys *secrets.Bundle, address, disk string) error
 	volumes  func(ctx context.Context, keys *secrets.Bundle, address string) (map[string]block.VolumeStatusSpec, error)
-	// images.BuildISO builds a machine's boot ISO, medium finds the one disk of a running machine that
+	// buildISO builds a machine's boot ISO, medium finds the one disk of a running machine that
 	// holds one, and flash writes a new one there.
 	buildISO func(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error)
 	medium   func(ctx context.Context, keys *secrets.Bundle, m render.Machine, isoBytes int64) (flash.Medium, error)
@@ -566,16 +567,16 @@ func (b *bootstrapper) applyBootstrap(ctx context.Context, run moduleRun) error 
 		return err
 	}
 
-	a, err := newManifestApplier(rc, b.o.Timeout)
+	a, err := manifests.NewApplier(rc, b.o.Timeout)
 	if err != nil {
 		return err
 	}
 
-	a.ready = run.ready
+	a.Ready = run.ready
 
 	ui.Hint("We apply each file in %s/ once, in alphabetical order. After that, it's up to Flux or you to keep what they've installed up to date", folder)
 
-	return a.applyFolder(ctx, dir)
+	return a.ApplyFolder(ctx, dir)
 }
 
 // known are the machines that a sync has found installed, by the state folder.

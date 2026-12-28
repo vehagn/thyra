@@ -354,7 +354,7 @@ func (b *bootstrapper) goesFrom(ctx context.Context, l *leaver) error {
 	every := cmp.Or(l.runner.Interval, 5*time.Second)
 
 	if isControlPlane(l.m) {
-		if err := poll(ctx, l.m.Name+" is out of etcd", b.o.Timeout, every, func(ctx context.Context) (bool, error) {
+		if err := ui.Poll(ctx, l.m.Name+" is out of etcd", b.o.Timeout, every, func(ctx context.Context) (bool, error) {
 			err := l.leaveEtcd(ctx)
 
 			return err == nil, err
@@ -363,7 +363,7 @@ func (b *bootstrapper) goesFrom(ctx context.Context, l *leaver) error {
 		}
 	}
 
-	return poll(ctx, l.m.Name+" is out of Kubernetes", b.o.Timeout, every, func(ctx context.Context) (bool, error) {
+	return ui.Poll(ctx, l.m.Name+" is out of Kubernetes", b.o.Timeout, every, func(ctx context.Context) (bool, error) {
 		err := l.runner.Kube.CoreV1().Nodes().Delete(ctx, l.m.Name, metav1.DeleteOptions{})
 
 		return err == nil || apierrors.IsNotFound(err), err
@@ -431,7 +431,7 @@ func (b *bootstrapper) wipe(ctx context.Context, l *leaver) error {
 func stops(ctx context.Context, node rollout.Node, what string, timeout, every time.Duration) error {
 	silent := 0
 
-	return poll(ctx, what, timeout, every, func(ctx context.Context) (bool, error) {
+	return ui.Poll(ctx, what, timeout, every, func(ctx context.Context) (bool, error) {
 		if _, err := node.Version(ctx); err != nil {
 			silent++
 

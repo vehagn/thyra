@@ -8,15 +8,12 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"time"
 
-	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
 )
 
@@ -192,30 +189,4 @@ func (b *bootstrapper) tryNetwork(ctx context.Context, w *waitingMachine) error 
 	w.tried, w.hw.links = append([]yaml.Node{}, slices.Concat(w.tried, w.hw.links)...), nil
 
 	return b.saveWaiting(w)
-}
-
-// tryConfig has the machine at an address try a config with another network, on which it is
-// m, and keep it if it answers there (rollout.ApplyNetwork).
-func tryConfig(ctx context.Context, keys *secrets.Bundle, address string, m render.Machine, config []byte) error {
-	machines, err := rollout.AdminMachines(keys)
-	if err != nil {
-		return err
-	}
-
-	return tryOn(ctx, machines, address, m, config, time.Second)
-}
-
-func tryOn(ctx context.Context, machines rollout.Machines, address string, m render.Machine, config []byte, every time.Duration) error {
-	node, err := machines.Node(ctx, address)
-	if err != nil {
-		return err
-	}
-	defer node.Close()
-
-	next, err := rollout.ApplyNetwork(ctx, machines, m, node, config, every)
-	if next != nil {
-		next.Close()
-	}
-
-	return err
 }

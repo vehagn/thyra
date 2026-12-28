@@ -75,6 +75,7 @@ const leastPassphrase = 12
 // lower it.
 var backupWork = 18
 
+// CmdBackup writes the cluster's keys and a snapshot of its etcd to an encrypted file.
 func CmdBackup(fs *flag.FlagSet) cli.RunIn {
 	keysOnly := fs.Bool("keys-only", false, "only back up the keys, e.g. when the cluster doesn't answer")
 
@@ -467,6 +468,7 @@ func readBackup(file, pass string, each func(*tar.Header, io.Reader) error) erro
 	}
 }
 
+// CmdRestore puts the keys of a backup back in a clone of the repository.
 func CmdRestore(fs *flag.FlagSet) cli.Run {
 	return func(_ context.Context, pos []string) error {
 		if len(pos) != 1 {

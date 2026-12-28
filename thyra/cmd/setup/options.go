@@ -54,14 +54,18 @@ type Options struct {
 	// installerLogin says that the machines need a login for the installer's registry.
 	installerLogin bool
 
-	// bootstrap, and the node commands
+	// What follows is for bootstrap and the node commands. Nodes are the machines to bring up: their
+	// names, or how many there are. ControlPlanes is how many of them are control planes.
 	Nodes         string
 	ControlPlanes int
-	SharedISO     bool
-	NoPush        bool
+	// SharedISO builds one ISO, with one token, for every machine.
+	SharedISO bool
+	// NoPush commits, and leaves the push to you.
+	NoPush bool
 	// UnreachableInstaller goes on when this machine can't reach the installer's registry.
 	UnreachableInstaller bool
-	Timeout              time.Duration
+	// Timeout is how long each wait for machines or the cluster may take.
+	Timeout time.Duration
 	// RestoreEtcd is a snapshot that etcd starts with, instead of from nothing.
 	RestoreEtcd string
 	// Classes are the ones that the machines of node add get, instead of a question.

@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/netip"
 	"os"
@@ -16,23 +15,17 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cosi-project/runtime/pkg/safe"
-	"github.com/cosi-project/runtime/pkg/state"
-	talosclient "github.com/siderolabs/talos/pkg/machinery/client"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
-	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 	runtimeres "github.com/siderolabs/talos/pkg/machinery/resources/runtime"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/enrol"
-	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/render"
-	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -559,7 +552,7 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 
 // answers waits until a machine that waits answers, and reads its hardware.
 func (b *bootstrapper) answers(ctx context.Context, w *waitingMachine) (hw *machineHardware, err error) {
-	err = poll(ctx, w.name()+" answers", b.o.Timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
+	err = ui.Poll(ctx, w.name()+" answers", b.o.Timeout, 5*time.Second, func(ctx context.Context) (bool, error) {
 		if err := b.answer(); err != nil {
 			return false, err
 		}
@@ -599,7 +592,7 @@ func (b *bootstrapper) install(ctx context.Context, machines []render.Machine) e
 		w := b.waits(m.Name) // nil for one that is installed
 		failure := ""
 
-		err := poll(ctx, m.Name+" runs from its install disk", b.o.Timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+		err := ui.Poll(ctx, m.Name+" runs from its install disk", b.o.Timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
 			if err := b.answer(); err != nil {
 				return false, err
 			}
@@ -699,110 +692,4 @@ func (b *bootstrapper) handOver(ctx context.Context) {
 	}
 
 	wg.Wait()
-}
-
-// readHardware asks a machine for its hardware, and for what DHCP gave it.
-func readHardware(ctx context.Context, keys *secrets.Bundle, name, address string) (*machineHardware, error) {
-	c, ctx, err := rollout.AdminTalosAt(ctx, keys, address)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-
-	// Its disks turn up one by one, and Talos says when it has them all: one that came later
-	// could match the selector too.
-	st, err := safe.StateGetByID[*block.DiscoveredVolumesStatus](ctx, c.State(), block.DiscoveredVolumesStatusID)
-	if err != nil && !state.IsNotFoundError(err) {
-		return nil, err
-	}
-
-	if err != nil || !st.TypedSpec().Ready {
-		return nil, errors.New("it's still looking for its disks")
-	}
-
-	rep, err := hardware.FromTalos(ctx, c.State())
-	if err != nil {
-		return nil, err
-	}
-
-	if len(rep.Disks) == 0 {
-		return nil, errors.New("it doesn't show any disks")
-	}
-
-	rep.Watchdogs = readWatchdogs(ctx, c)
-
-	hw := &machineHardware{report: rep, aliases: map[string]string{}}
-
-	if ip, err := netip.ParseAddr(address); err == nil {
-		if l, err := netdocs.ReadLease(ctx, c.State(), ip); err == nil {
-			hw.lease = l
-		}
-	}
-
-	return hw, nil
-}
-
-// readWatchdogs asks a machine for its hardware watchdogs. Talos has loaded their drivers by
-// itself, the same ones while the machine waits as when it is installed.
-func readWatchdogs(ctx context.Context, c *talosclient.Client) (found []hardware.Watchdog) {
-	for i := 0; ; i++ {
-		r, err := c.Read(ctx, fmt.Sprintf("/sys/class/watchdog/watchdog%d/identity", i))
-		if err != nil {
-			return found
-		}
-
-		identity, err := io.ReadAll(r)
-		r.Close()
-
-		if err != nil { // there is no such file
-			return found
-		}
-
-		found = append(found, hardware.Watchdog{Device: fmt.Sprintf("/dev/watchdog%d", i), Identity: strings.TrimSpace(string(identity))})
-	}
-}
-
-// applyConfig gives a machine a config, which it takes on without a reboot.
-func applyConfig(ctx context.Context, keys *secrets.Bundle, address string, config []byte) error {
-	machines, err := rollout.AdminMachines(keys)
-	if err != nil {
-		return err
-	}
-
-	node, err := machines.Node(ctx, address)
-	if err != nil {
-		return err
-	}
-	defer node.Close()
-
-	return node.Apply(ctx, config)
-}
-
-// installStatus asks a machine how far its install is. It answers to the keys of its config
-// before that is over: while it installs, and until it reboots into the disk.
-func installStatus(ctx context.Context, keys *secrets.Bundle, address string) (*runtimeres.UnattendedInstallStatusSpec, error) {
-	c, ctx, err := rollout.AdminTalosAt(ctx, keys, address)
-	if err != nil {
-		return nil, err
-	}
-	defer c.Close()
-
-	st, err := safe.StateGetByID[*runtimeres.UnattendedInstallStatus](ctx, c.State(), runtimeres.UnattendedInstallStatusID)
-	if err == nil {
-		return st.TypedSpec(), nil
-	}
-
-	if !state.IsNotFoundError(err) {
-		return nil, err
-	}
-
-	// An install the old way (machine.install) has no status: go by the disk it runs from.
-	spec := &runtimeres.UnattendedInstallStatusSpec{Phase: runtimeres.UnattendedInstallPhaseInstalled}
-
-	_, err = safe.StateGetByID[*block.SystemDisk](ctx, c.State(), block.SystemDiskID)
-	if state.IsNotFoundError(err) {
-		spec.Phase, err = runtimeres.UnattendedInstallPhaseInstalling, nil
-	}
-
-	return spec, err
 }

@@ -25,6 +25,7 @@ import (
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
+	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
@@ -290,7 +291,7 @@ func TestNodeAddControlPlanes(t *testing.T) {
 	}
 
 	l.broken, l.cut = "", "apply"
-	if err := l.add(names, "3", likeTheOthers, "192.0.2.12/24", "", "", likeTheOthers, "192.0.2.13/24", "", "", noExtension, noExtension, wipe, commitMachines); !errors.Is(err, errStop) {
+	if err := l.add(names, "3", likeTheOthers, "192.0.2.12/24", "", "", likeTheOthers, "192.0.2.13/24", "", "", noExtension, noExtension, wipe, commitMachines); !errors.Is(err, ui.ErrGiveUp) {
 		t.Fatalf("cut off: %v", err)
 	}
 

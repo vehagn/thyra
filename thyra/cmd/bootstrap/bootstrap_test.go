@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -11,10 +12,31 @@ import (
 
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
+
+// etcd is only restored with the keys that it was made with.
+func TestRestoreEtcdNeedsKeys(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+
+	snapshot := filepath.Join(dir, "etcd.snapshot")
+	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "couldn't find the snapshot") {
+		t.Errorf("no snapshot: %v", err)
+	}
+
+	if err := os.WriteFile(snapshot, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "thyra restore") {
+		t.Errorf("no keys: %v", err)
+	}
+}
 
 // thyra init where a cluster is set up already, and you start over: every question again,
 // also for what .thyra/ holds beside the keys, but with the same keys. The next commit then
@@ -100,5 +122,41 @@ func TestInitStartsOver(t *testing.T) {
 
 	if files, _ := g.Run("ls-files", "bootstrap"); files != "" {
 		t.Errorf("Cilium's install is still in git: %s", files)
+	}
+}
+
+// Before it asks anything, bootstrap knows if it can commit, and build the ISOs.
+func TestCanBootstrap(t *testing.T) {
+
+	dir, bin := t.TempDir(), t.TempDir()
+	o := &setup.Options{Folder: dir, Path: "machineconfig"}
+
+	engine := func(script string) {
+		t.Helper()
+
+		testkit.WriteScript(t, filepath.Join(bin, "podman"), script)
+	}
+
+	t.Setenv("CONTAINER_CLI", filepath.Join(bin, "podman"))
+	t.Setenv("GIT_CONFIG_COUNT", "1")
+	t.Setenv("GIT_CONFIG_KEY_0", "user.useConfigOnly")
+	t.Setenv("GIT_CONFIG_VALUE_0", "true")
+	engine("exit 125")
+
+	if err := canBootstrap(o); err == nil || !strings.Contains(err.Error(), "git doesn't know who you are") {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GIT_COMMITTER_NAME", "Someone")
+	t.Setenv("GIT_COMMITTER_EMAIL", "someone@example.com")
+
+	if err := canBootstrap(o); err == nil || !strings.Contains(err.Error(), "doesn't answer") {
+		t.Fatal(err)
+	}
+
+	engine("exit 0")
+
+	if err := canBootstrap(o); err != nil {
+		t.Fatal(err)
 	}
 }

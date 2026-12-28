@@ -1,18 +1,13 @@
-package bootstrap
+package manifests
 
 import (
 	"context"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
-
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 )
 
 func TestLastLine(t *testing.T) {
@@ -40,7 +35,7 @@ func TestJobLog(t *testing.T) {
 		}}
 	}
 
-	a := &manifestApplier{kube: fake.NewClientset(pod("old", time.Hour), pod("new", time.Minute))}
+	a := &Applier{kube: fake.NewClientset(pod("old", time.Hour), pod("new", time.Minute))}
 	if got := a.jobLog(context.Background(), "kube-system", "flux-install", 1); got != "fake logs" {
 		t.Errorf("jobLog = %q", got)
 	}
@@ -50,22 +45,17 @@ func TestJobLog(t *testing.T) {
 	}
 }
 
-// etcd is only restored with the keys that it was made with.
-func TestRestoreEtcdNeedsKeys(t *testing.T) {
+// The bootstrap folder's files: every document an object, empty and comment-only ones
+// skipped, and one without a name refused.
+func TestDecodeManifests(t *testing.T) {
 	t.Parallel()
 
-	dir := t.TempDir()
-
-	snapshot := filepath.Join(dir, "etcd.snapshot")
-	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "couldn't find the snapshot") {
-		t.Errorf("no snapshot: %v", err)
+	objs, err := decodeManifests([]byte("# a comment\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: a\n  namespace: kube-system\n---\n---\napiVersion: batch/v1\nkind: Job\nmetadata:\n  name: b\n"))
+	if err != nil || len(objs) != 2 || objs[1].GetKind() != "Job" || objs[0].GetNamespace() != "kube-system" {
+		t.Fatalf("%v, %v", objs, err)
 	}
 
-	if err := os.WriteFile(snapshot, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "thyra restore") {
-		t.Errorf("no keys: %v", err)
+	if _, err := decodeManifests([]byte("apiVersion: v1\nkind: ConfigMap\n")); err == nil {
+		t.Error("no name should be an error")
 	}
 }
