@@ -313,6 +313,16 @@ There are two versions of the walkthrough, so that we get to test different choi
 The first one is the default, and you can pick the other one with `WALK_DISTRIBUTION=heimdallos`. The other
 settings are explained at the top of `hack/lab/walkthrough.sh`.
 
+If you've only changed something that a part of the walkthrough gets to, you can go straight there by setting
+`WALK_PART`. Each part still has to set up a cluster of three machines first, so expect it to take about half an
+hour
+
+| `WALK_PART` | Tests |
+|---|---|
+| `networks` | networks, removing a machine, and restoring the cluster from a backup |
+| `upgrades` | upgrading Talos and Kubernetes, and a system extension for one machine |
+| `machines` | replacing and removing a machine, boot media, and an old install on another disk |
+
 There's also a separate test for a cluster that [builds its own installers](images.md#building-in-the-cluster)
 
 ```sh
@@ -324,7 +334,18 @@ should then build the installer and upgrade itself.
 
 If all of this sounds like a lot of work, you can also leave it to CI. It runs the tests, the lab, and all of the
 above on changes to `main` and on pull requests, as long as the code they test has changed. They also
-run every night.
+run every night. There's one workflow for Talos Linux and one for HeimdallOS, and each of them runs the three
+parts of the walkthrough side by side.
+
+To test a branch without a pull request, start the workflows by hand
+
+```sh
+gh workflow run talos.yaml --ref my-branch
+gh workflow run heimdallos.yaml --ref my-branch
+```
+
+If everything passes, `main` doesn't test the same commit again. To only run a part of it, add e.g.
+`-f run=networks`.
 
 ## Releasing Thyra
 

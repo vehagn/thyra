@@ -1,0 +1,45 @@
+name: talos
+
+# The test lab and the walkthrough on Talos Linux (docs/developing.md, "Test lab"),
+# on changes to them or Thyra, every night, and by hand. The jobs are in e2e.yaml.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "thyra/**"
+      - "hack/**"
+      - "justfile"
+      - "just/**"
+      - ".github/workflows/e2e.yaml"
+      - ".github/workflows/talos.yaml"
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      run:
+        description: What to run
+        type: choice
+        options: [everything, lab, networks, upgrades, machines]
+      nodes:
+        description: Number of VMs
+        default: "3"
+
+permissions:
+  contents: read
+  actions: read
+
+# Pushes to main come often and from several hands: let each run finish, one at a time,
+# rather than cancel a lab half way. A pull request only needs its latest run.
+concurrency:
+  group: talos-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  talos:
+    uses: ./.github/workflows/e2e.yaml
+    with:
+      distribution: talos
+      run: ${{ inputs.run || 'everything' }}
+      nodes: ${{ inputs.nodes || '3' }}

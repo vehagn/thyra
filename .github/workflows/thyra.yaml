@@ -13,8 +13,14 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  # The tests of cmd/bootstrap take the longest, by far, so each half of them has a runner of its own.
+  test:
+    name: test (${{ matrix.tests }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: [bootstrap 1, bootstrap 2, the rest]
     steps:
       # The repo uses SHA-256 object names, and actions/checkout only creates SHA-1
       # repositories, so it can't fetch our commits. Plain git can.
@@ -26,21 +32,29 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
-          # The module is in thyra/, not at the top, so say where the cache key comes from.
-          cache-dependency-path: thyra/go.sum
+          cache: false
+      # What setup-go caches is from the first job that's done, which is lint. That has nothing built with
+      # the race detector, and building all we depend on with it takes three minutes.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-race-${{ runner.os }}-${{ hashFiles('thyra/go.mod', 'thyra/go.sum') }}
       - name: Test
         working-directory: thyra
-        # With the race detector the tests of cmd/bootstrap take about four minutes. A slow runner shouldn't
-        # push them past the 10 minutes that a package's tests may otherwise run for.
-        run: go generate ./bootmedium && go vet ./... && go test -race -timeout 30m ./...
-      # What thyra init writes for a new cluster, Flux included, must render and validate
-      # with throwaway secrets. Same check as `just thyra check`.
-      - name: thyra init check
+        shell: bash
+        env:
+          TESTS: ${{ matrix.tests }}
+        # A slow runner shouldn't push them past the 10 minutes that a package's tests may otherwise run for.
         run: |
-          go build -C thyra -o "$RUNNER_TEMP/thyra" .
-          "$RUNNER_TEMP/thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
-            --flux-operator --repo-url https://git.example.com/cluster.git
-          cd "$RUNNER_TEMP/cluster" && "$RUNNER_TEMP/thyra" render --check --throwaway-secrets --all
+          go generate ./bootmedium
+          if [ "$TESTS" = "the rest" ]; then
+            go list ./... | grep -v '/cmd/bootstrap$' | xargs go test -race -timeout 30m
+          else
+            half=$(go test -race -list . ./cmd/bootstrap | grep '^Test' | awk -v n="${TESTS#* }" 'NR % 2 == n % 2' | paste -sd '|')
+            go test -race -timeout 30m -run "^($half)\$" ./cmd/bootstrap
+          fi
 
   # Bugs that a linter finds, calls that are going away, and vulnerabilities in what we use.
   # A release doesn't wait for it: a new vulnerability may have nothing to do with it.
@@ -56,6 +70,8 @@ jobs:
         with:
           go-version-file: thyra/go.mod
           cache-dependency-path: thyra/go.sum
+      - name: Vet
+        run: go -C thyra generate ./bootmedium && go -C thyra vet ./...
       # Same as `just thyra lint` and `just thyra vulnerabilities`.
       - name: Lint
         run: go -C thyra run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run ./...
@@ -76,7 +92,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: thyra/go.mod
-          cache-dependency-path: thyra/go.sum
+          cache: false
+      # Its own, for the same reason: it has our dependencies for each platform.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+          key: go-cli-${{ runner.os }}-${{ hashFiles('thyra/go.mod', 'thyra/go.sum') }}
       - name: Build
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then version=${GITHUB_REF_NAME#thyra/}; else version=dev-${GITHUB_SHA:0:12}; fi
@@ -95,6 +118,14 @@ jobs:
           "$dist/thyra-linux-amd64" version | tee /dev/stderr | grep -qF "thyra $version ("
           if "$dist/thyra-linux-amd64" version | grep -q 'local changes'; then exit 1; fi
           file "$dist"/thyra-* | tee /dev/stderr | grep -c 'statically linked\|Mach-O' | grep -qx 4
+      # What thyra init writes for a new cluster, Flux included, must render and validate
+      # with throwaway secrets. Same check as `just thyra check`.
+      - name: thyra init check
+        run: |
+          thyra=$RUNNER_TEMP/dist/thyra-linux-amd64
+          "$thyra" init "$RUNNER_TEMP/cluster" --yes --thyra-url https://192.0.2.5:8443 \
+            --flux-operator --repo-url https://git.example.com/cluster.git
+          cd "$RUNNER_TEMP/cluster" && "$thyra" render --check --throwaway-secrets --all
       - uses: actions/upload-artifact@v7
         with:
           name: thyra-cli
@@ -103,7 +134,7 @@ jobs:
   # Thyra's container image, which a cluster that builds its own installers runs: the release's version
   # for a thyra/v* tag, and main for the head of main. Elsewhere it's built, but not pushed.
   image:
-    needs: [build, cli]
+    needs: [test, cli]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -137,7 +168,7 @@ jobs:
   # notes `just release` wrote in the tag's message, how to install it, and the binaries
   # with SHA256SUMS. A run started again brings the release up to date.
   release:
-    needs: [build, cli, image]
+    needs: [test, cli, image]
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'thyra/v')
     runs-on: ubuntu-latest
     permissions:
