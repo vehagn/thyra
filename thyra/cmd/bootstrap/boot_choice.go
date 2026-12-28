@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
-	"github.com/vehagn/thyra/thyra/cmd/flash"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/ui"
 )
@@ -17,7 +16,7 @@ func describeInstalled(disks []protocol.Disk) string {
 	s := make([]string, len(disks))
 
 	for i, d := range disks {
-		parts := slices.DeleteFunc([]string{d.Model, flash.HumanSize(int64(d.Bytes)), ui.Prefixed("serial ", d.Serial)}, func(s string) bool { return s == "" }) //nolint:gosec // disk sizes fit
+		parts := slices.DeleteFunc([]string{d.Model, ui.DiskSize(int64(d.Bytes)), ui.Prefixed("serial ", d.Serial)}, func(s string) bool { return s == "" }) //nolint:gosec // disk sizes fit
 		s[i] = fmt.Sprintf("%s (%s)", d.Name, strings.Join(parts, ", "))
 	}
 

@@ -28,16 +28,6 @@ func TestParseDisk(t *testing.T) {
 	}
 }
 
-func TestHumanSize(t *testing.T) {
-	t.Parallel()
-
-	for n, want := range map[int64]string{242528256: "243 MB", 1_500_000_000: "1.5 GB", 62_625_000_000: "63 GB"} {
-		if got := HumanSize(n); got != want {
-			t.Errorf("humanSize(%d) = %s, want %s", n, got, want)
-		}
-	}
-}
-
 // flash.sh takes its steps, and refuses what it doesn't know.
 func TestFlashScriptSteps(t *testing.T) {
 	t.Parallel()

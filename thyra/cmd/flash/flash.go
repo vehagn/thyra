@@ -1,5 +1,7 @@
 // Package flash writes boot ISOs: to a USB stick or an eMMC in this computer, or to the boot medium of a running
 // machine, over the network.
+//
+// Its command is thyra node flash. thyra node replace writes a machine's boot medium the same way.
 package flash
 
 import (
@@ -98,8 +100,8 @@ func Cmd(fs *flag.FlagSet) cli.Run {
 		}
 
 		ui.Section("Flash %s", d.name)
-		ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), image, ui.Style(ui.Dim, "("+HumanSize(st.Size())+")"))
-		ui.Say("     %s  %s, %s", ui.Style(ui.Dim, "disk"), d.name, d.label+", "+HumanSize(d.bytes))
+		ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), image, ui.Style(ui.Dim, "("+ui.DiskSize(st.Size())+")"))
+		ui.Say("     %s  %s, %s", ui.Style(ui.Dim, "disk"), d.name, d.label+", "+ui.DiskSize(d.bytes))
 
 		if !p.Interactive() {
 			return fmt.Errorf("we need your OK to erase %s. Run it on a terminal", d.name)
@@ -216,7 +218,7 @@ func pickDisk(p *ui.Prompter) (string, error) {
 
 	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if d, ok := parseDisk(line); ok {
-			options = append(options, ui.Choice{Name: d.name, About: d.label + ", " + HumanSize(d.bytes)})
+			options = append(options, ui.Choice{Name: d.name, About: d.label + ", " + ui.DiskSize(d.bytes)})
 		}
 	}
 
@@ -285,21 +287,4 @@ func fileSHA256(file string) (string, error) {
 	}
 
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-// HumanSize writes a size as people read a disk's: 62.6 GB, 243 MB.
-func HumanSize(n int64) string {
-	const (
-		mb = 1000 * 1000
-		gb = 1000 * mb
-	)
-
-	switch {
-	case n >= 10*gb:
-		return fmt.Sprintf("%d GB", (n+gb/2)/gb)
-	case n >= gb:
-		return fmt.Sprintf("%.1f GB", float64(n)/gb)
-	default:
-		return fmt.Sprintf("%d MB", (n+mb/2)/mb)
-	}
 }

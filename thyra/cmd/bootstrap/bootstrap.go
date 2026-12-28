@@ -282,7 +282,7 @@ func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, c
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
 		},
 		look: readHardware, apply: applyConfig, try: tryConfig, installed: installStatus, wipeDisk: wipeDisk, volumes: readVolumes,
-		buildISO: images.BuildISO, medium: flash.BootMedium, system: flash.SystemDisk, flash: flash.Machine,
+		buildISO: images.BuildISO, medium: flash.BootMedium, system: flash.SystemDisk, flash: flash.InPlace,
 	}
 }
 

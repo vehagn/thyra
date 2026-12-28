@@ -25,3 +25,13 @@ func TestCapitalise(t *testing.T) {
 		}
 	}
 }
+
+func TestDiskSize(t *testing.T) {
+	t.Parallel()
+
+	for n, want := range map[int64]string{242528256: "243 MB", 1_500_000_000: "1.5 GB", 62_625_000_000: "63 GB"} {
+		if got := DiskSize(n); got != want {
+			t.Errorf("DiskSize(%d) = %s, want %s", n, got, want)
+		}
+	}
+}

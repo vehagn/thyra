@@ -144,3 +144,20 @@ func SplitList(s string) []string {
 
 	return out
 }
+
+// DiskSize is a size as the label of a disk has it: 63 GB, 1.5 GB, 243 MB.
+func DiskSize(n int64) string {
+	const (
+		mb = 1000 * 1000
+		gb = 1000 * mb
+	)
+
+	switch {
+	case n >= 10*gb:
+		return fmt.Sprintf("%d GB", (n+gb/2)/gb)
+	case n >= gb:
+		return fmt.Sprintf("%.1f GB", float64(n)/gb)
+	default:
+		return fmt.Sprintf("%d MB", (n+mb/2)/mb)
+	}
+}

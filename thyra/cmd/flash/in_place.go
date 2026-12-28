@@ -59,13 +59,18 @@ var mediumFS = []string{"iso9660", "vfat", "gpt", "dos"}
 
 // Medium is a disk of a running machine that may take its boot ISO.
 type Medium struct {
-	ID, devPath, model, transport, link string
-	bytes                               uint64
-	ISO                                 bool     // it holds an ISO already: the boot medium
-	refused                             string   // why it can't be written, if it can't
-	holds                               []string // what is on it, for people
+	// ID is the disk's name on the machine, e.g. mmcblk0.
+	ID string
+	// ISO: it holds an ISO already, so it is the boot medium.
+	ISO bool
+
+	devPath, model, transport, link string
+	bytes                           uint64
+	refused                         string   // why it can't be written, if it can't
+	holds                           []string // what is on it, for people
 }
 
+// Describe is what people know the disk by, and what is on it.
 func (m Medium) Describe() string {
 	parts := diskWords(m.transport, m.model, m.bytes)
 
@@ -80,7 +85,7 @@ func (m Medium) Describe() string {
 
 // diskWords are what people know a disk by.
 func diskWords(transport, model string, bytes uint64) []string {
-	return slices.DeleteFunc([]string{transport, model, HumanSize(int64(bytes))}, func(s string) bool { return s == "" }) //nolint:gosec // disk sizes fit
+	return slices.DeleteFunc([]string{transport, model, ui.DiskSize(int64(bytes))}, func(s string) bool { return s == "" }) //nolint:gosec // disk sizes fit
 }
 
 // SystemDisk is the disk that a running machine has Talos on: its name, and what people know it by. Both are
@@ -333,7 +338,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 	}
 
 	ui.Section("Flash %s's boot medium in place", name)
-	ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), iso, ui.Style(ui.Dim, "("+HumanSize(st.Size())+")"))
+	ui.Say("     %s %s %s", ui.Style(ui.Dim, "image"), iso, ui.Style(ui.Dim, "("+ui.DiskSize(st.Size())+")"))
 	ui.Say("     %s  %s, %s", ui.Style(ui.Dim, "disk"), med.devPath, med.Describe())
 
 	if med.link != "" {
@@ -407,8 +412,8 @@ func BootMedium(ctx context.Context, bundle *secrets.Bundle, m render.Machine, i
 	return pickMedium(media, "")
 }
 
-// Machine writes an ISO to the boot medium of a running machine.
-func Machine(ctx context.Context, bundle *secrets.Bundle, endpoint string, m render.Machine, iso string) error {
+// InPlace writes an ISO to the boot medium of a running machine.
+func InPlace(ctx context.Context, bundle *secrets.Bundle, endpoint string, m render.Machine, iso string) error {
 	st, err := os.Stat(iso)
 	if err != nil {
 		return err
@@ -543,7 +548,7 @@ func (n *flashNode) flash(ctx context.Context, med Medium, machine, iso string) 
 
 	s.Succeed("The job %s is running on %s", job.Name, node)
 
-	s = ui.Begin("Writing %s to %s on %s", HumanSize(isoBytes), med.ID, node)
+	s = ui.Begin("Writing %s to %s on %s", ui.DiskSize(isoBytes), med.ID, node)
 
 	var sent atomic.Int64
 
@@ -561,7 +566,7 @@ func (n *flashNode) flash(ctx context.Context, med Medium, machine, iso string) 
 			case <-t.C:
 				n := sent.Load()
 				if n < isoBytes {
-					s.Update("Writing %s to %s on %s, %d%% done", HumanSize(isoBytes), med.ID, node, n*100/isoBytes)
+					s.Update("Writing %s to %s on %s, %d%% done", ui.DiskSize(isoBytes), med.ID, node, n*100/isoBytes)
 				} else {
 					s.Update("Reading it back from %s on %s", med.ID, node)
 				}
