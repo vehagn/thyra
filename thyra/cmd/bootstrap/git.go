@@ -26,7 +26,7 @@ func (b *bootstrapper) commitCluster() error {
 // it. It shows what the commit holds first and, on a terminal without --yes, asks for its
 // message: Enter takes the one given here.
 func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
-	list, err := setup.ListMachines(b.w)
+	list, err := setup.WriteMachineList(b.w)
 	if err != nil {
 		return err
 	}

@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"go.yaml.in/yaml/v4"
@@ -61,6 +60,7 @@ func ReadMachine(file string) (*v1alpha1.Machine, error) {
 	return docs[0], nil
 }
 
+// MachineFile is the file of a machine in the cluster's folder dir.
 func MachineFile(dir, name string) string {
 	return filepath.Join(dir, render.MachinesFolder, name+".yaml")
 }
@@ -80,35 +80,4 @@ func ClusterName(w *workspace.Workspace) string {
 	}
 
 	return strings.ToLower(filepath.Base(w.Root))
-}
-
-// EditList adds and removes scalars in the list at path in the spec of a file, making the path
-// when it isn't there, and dropping what ends up empty.
-func EditList(file string, path, add, remove []string) error {
-	return yamldoc.Edit(file, func(spec *yaml.Node) {
-		at := []*yaml.Node{spec}
-
-		for i, key := range path {
-			kind := yaml.MappingNode
-			if i == len(path)-1 {
-				kind = yaml.SequenceNode
-			}
-
-			at = append(at, yamldoc.Child(at[i], key, kind))
-		}
-
-		list := at[len(path)]
-
-		for _, e := range add {
-			if !slices.ContainsFunc(list.Content, func(n *yaml.Node) bool { return n.Value == e }) {
-				list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: e})
-			}
-		}
-
-		list.Content = slices.DeleteFunc(list.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
-
-		for i := len(path); i > 0 && len(at[i].Content) == 0; i-- {
-			yamldoc.Delete(at[i-1], path[i-1])
-		}
-	})
 }

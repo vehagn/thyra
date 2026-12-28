@@ -20,11 +20,10 @@ func (l *lab) askSync(yes, rewritten bool, answers string, machines ...string) (
 	l.t.Helper()
 
 	out := testkit.CaptureUI(l.t)
-	opts := l.bootstrapper("thyra sync").opts
-	q := &cluster.SyncQuestion{Prompter: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true, Yes: yes},
-		Checkout: opts, Rewritten: rewritten, Wait: ui.Begin("Asking")}
-
-	ro, err := cluster.SyncHead(context.Background(), opts, cluster.SyncOptions{Machines: machines, Approve: q.Approve, Log: slog.New(slog.DiscardHandler)})
+	ro, err := l.bootstrapper("thyra sync").checkout.Sync(context.Background(), cluster.SyncOptions{
+		Machines: machines, Rewritten: rewritten, Log: slog.New(slog.DiscardHandler),
+		Ask: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true, Yes: yes},
+	})
 
 	return ro, out.String(), err
 }
@@ -153,9 +152,9 @@ func TestStatus(t *testing.T) {
 	l := newRunningCluster(t, false, 2, 1)
 	l.machines[1].off, l.broken = true, "nodes"
 
-	opts := l.bootstrapper("thyra status").opts
+	c := l.bootstrapper("thyra status").checkout
 
-	k, err := opts.Look(context.Background())
+	k, err := c.Look(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,8 +167,8 @@ func TestStatus(t *testing.T) {
 
 	var out, planned strings.Builder
 
-	cluster.PrintStatus(&out, k, st, k.Nodes(context.Background()))
-	cluster.PrintPlan(&planned, k.Result.Plan, false)
+	cluster.WriteStatus(&out, k, st, k.Nodes(context.Background()))
+	cluster.WritePlan(&planned, k.Result.Plan, false)
 	l.wantHolds("status", out.String(), "last commit  ", "last sync    ", "node-2   worker         192.0.2.102  no answer", "nodes  no   broken", "All the machines that answer are in sync")
 	l.wantHolds("plan", planned.String(), "node-2   worker         nothing?  doesn't answer: ")
 }
@@ -184,8 +183,7 @@ func TestSyncProgress(t *testing.T) {
 	l.git("commit", "-qm", "less swapping")
 	out.Reset()
 
-	p := &cluster.SyncProgress{}
-	if _, err := cluster.SyncHead(context.Background(), l.bootstrapper("thyra sync").opts, cluster.SyncOptions{Watch: p.Watch}); err != nil {
+	if _, err := l.bootstrapper("thyra sync").checkout.Sync(context.Background(), cluster.SyncOptions{Progress: true}); err != nil {
 		t.Fatal(err)
 	}
 

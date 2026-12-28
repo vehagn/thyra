@@ -81,7 +81,7 @@ func readFile(t *testing.T, elem ...string) string {
 // The Secret has to be a .thyra/ that thyra talos installer can use, from files alone.
 func TestBuildInCluster(t *testing.T) {
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
-	if !images.ClusterBuilds(w) || !TupprUpgradesTalos(w) || !Installed(w).has(installer.Name) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).has(installer.Name) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -183,7 +183,7 @@ func TestBuildInClusterWithZot(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !images.ClusterBuilds(w) || !TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -227,7 +227,7 @@ func TestListMachines(t *testing.T) {
 
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
 	list := func() string {
-		if _, err := ListMachines(w); err != nil {
+		if _, err := WriteMachineList(w); err != nil {
 			t.Fatal(err)
 		}
 
@@ -258,7 +258,7 @@ func TestListMachines(t *testing.T) {
 
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := ListMachines(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
+	if file, err := WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -353,7 +353,7 @@ func TestBuildInClusterKeepsTuppr(t *testing.T) {
 		return said.String()
 	}
 
-	if got := run(); !TupprUpgradesTalos(w) || readFile(t, chart) != before || !strings.Contains(got, "delete the file") {
+	if got := run(); !images.TupprUpgradesTalos(w) || readFile(t, chart) != before || !strings.Contains(got, "delete the file") {
 		t.Errorf("tuppr upgrades Talos with a file that's\n%s\nand Thyra said\n%s", readFile(t, chart), got)
 	}
 
@@ -442,7 +442,7 @@ func TestFolderPerTool(t *testing.T) {
 	t.Parallel()
 
 	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--path", "thyra/machineconfig", "--flux-path", "flux/clusters/home")
-	if !images.ClusterBuilds(w) || !TupprUpgradesTalos(w) || !Installed(w).has("flux") {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).has("flux") {
 		t.Fatal("Thyra doesn't find its own files")
 	}
 
@@ -450,7 +450,7 @@ func TestFolderPerTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := ListMachines(w); err != nil {
+	if _, err := WriteMachineList(w); err != nil {
 		t.Fatal(err)
 	}
 

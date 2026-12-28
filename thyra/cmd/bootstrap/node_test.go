@@ -584,7 +584,7 @@ func TestNodeList(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	got, err := cluster.ListNodes(context.Background(), l.bootstrapper("thyra node list").opts)
+	got, err := l.bootstrapper("thyra node list").checkout.Nodes(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}

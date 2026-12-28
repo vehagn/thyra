@@ -35,27 +35,28 @@ type Checkout struct {
 }
 
 // Planner plans the head of the branch.
-func (o *Checkout) Planner() (*plan.Planner, error) {
-	dir, err := o.State()
+func (c *Checkout) Planner() (*plan.Planner, error) {
+	dir, err := c.State()
 	if err != nil {
 		return nil, err
 	}
 
-	return &plan.Planner{Source: &source.Source{Dir: o.Workspace.Root, Branch: o.Workspace.Branch()}, Path: o.Workspace.Path(), State: dir}, nil
+	return &plan.Planner{Source: &source.Source{Dir: c.Workspace.Root, Branch: c.Workspace.Branch()}, Path: c.Workspace.Path(), State: dir}, nil
 }
 
-func (o *Checkout) State() (state.Dir, error) {
-	return state.Open(o.Workspace.File(workspace.StateDir))
+// State is the folder with what Thyra remembers of the cluster between its runs.
+func (c *Checkout) State() (state.Dir, error) {
+	return state.Open(c.Workspace.File(workspace.StateDir))
 }
 
 // Lock keeps other commands from changing the cluster until unlock: two of them at once could take
 // down one control plane too many.
-func (o *Checkout) Lock() (unlock func(), err error) {
-	if o.locked {
+func (c *Checkout) Lock() (unlock func(), err error) {
+	if c.locked {
 		return func() {}, nil
 	}
 
-	dir, err := o.State()
+	dir, err := c.State()
 	if err != nil {
 		return nil, err
 	}
@@ -65,10 +66,10 @@ func (o *Checkout) Lock() (unlock func(), err error) {
 		return nil, err
 	}
 
-	o.locked = true
+	c.locked = true
 
 	return func() {
-		o.locked = false
+		c.locked = false
 
 		release()
 	}, nil
@@ -76,20 +77,20 @@ func (o *Checkout) Lock() (unlock func(), err error) {
 
 // Bundle is the cluster's keys. We mint our access to the cluster from them when we need it, and
 // for no longer. We never use the KUBECONFIG or TALOSCONFIG of your shell.
-func (o *Checkout) Bundle() (*secrets.Bundle, error) {
-	if err := needSecrets(o.Workspace); err != nil {
+func (c *Checkout) Bundle() (*secrets.Bundle, error) {
+	if err := needSecrets(c.Workspace); err != nil {
 		return nil, err
 	}
 
-	return o.Workspace.Bundle()
+	return c.Workspace.Bundle()
 }
 
-// SyncTargets is a runner with admin access minted from the bundle, for as long as the
+// Runner is a runner with admin access minted from the bundle, for as long as the
 // sync may take: Talos for every machine, and Kubernetes for the gates and drains. The caller
 // sets Planner and Log, and calls cleanup when the sync is over.
-func (o *Checkout) SyncTargets(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
-	if o.Reach != nil {
-		return o.Reach(inv), func() {}, nil
+func (c *Checkout) Runner(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory) (*rollout.Runner, func(), error) {
+	if c.Reach != nil {
+		return c.Reach(inv), func() {}, nil
 	}
 
 	cps := inv.ControlPlaneAddresses()
@@ -120,12 +121,12 @@ func (o *Checkout) SyncTargets(ctx context.Context, bundle *secrets.Bundle, inv 
 	}
 
 	if len(cps) > 0 {
-		c, err := talosclient.New(ctx, talosclient.WithConfig(talosCfg))
+		talos, err := talosclient.New(ctx, talosclient.WithConfig(talosCfg))
 		if err != nil {
 			return nil, nil, err
 		}
 
-		checker.Talos, cleanup = c, func() { c.Close() }
+		checker.Talos, cleanup = talos, func() { talos.Close() }
 	}
 
 	return &rollout.Runner{Machines: &rollout.TalosMachines{Config: talosCfg}, Gates: checker, Kube: checker.Kube}, cleanup, nil

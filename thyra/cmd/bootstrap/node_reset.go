@@ -20,6 +20,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeResetUsage is the help of thyra node reset.
 const NodeResetUsage = `usage: thyra node reset <name> [--wipe-mode all|system-disk|user-disks]
        [--system-labels-to-wipe STATE,EPHEMERAL] [--user-disks-to-wipe /dev/sdb]
        [--graceful=false] [--reboot] [--wait] [--yes]
@@ -68,7 +69,7 @@ func CmdNodeReset(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		o := rollout.ResetOptions{
-			WipeMode: *wipeMode, SystemLabels: cli.SplitList(*labels), UserDisks: cli.SplitList(*disks),
+			WipeMode: *wipeMode, SystemLabels: ui.SplitList(*labels), UserDisks: ui.SplitList(*disks),
 			Graceful: *graceful, Reboot: *reboot,
 		}
 
@@ -76,20 +77,20 @@ func CmdNodeReset(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		opts := &cluster.Checkout{Workspace: w}
+		c := &cluster.Checkout{Workspace: w}
 
-		bundle, err := opts.Bundle()
+		bundle, err := c.Bundle()
 		if err != nil {
 			return err
 		}
 
-		unlock, err := opts.Lock()
+		unlock, err := c.Lock()
 		if err != nil {
 			return err
 		}
 		defer unlock()
 
-		l, err := opts.LookAway(ctx)
+		l, err := c.LookAway(ctx)
 		if err != nil {
 			return err
 		}

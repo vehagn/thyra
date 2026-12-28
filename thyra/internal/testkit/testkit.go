@@ -124,6 +124,7 @@ func CaptureUI(t *testing.T) *bytes.Buffer {
 	return &out
 }
 
+// NewWorkspace is a workspace for the repository at root, which follows branch. Nothing is written.
 func NewWorkspace(t *testing.T, root, branch string) *workspace.Workspace {
 	t.Helper()
 

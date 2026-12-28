@@ -15,6 +15,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/vehagn/thyra/thyra/cmd/cli"
+	"github.com/vehagn/thyra/thyra/cmd/cluster"
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/enrol"
@@ -28,6 +29,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeAddUsage is the help of thyra node add.
 const NodeAddUsage = `usage: thyra node add <name>... [flags]
 
 Add machines to a running cluster. We first list the settings that every machine gets. Next, we
@@ -40,6 +42,7 @@ configs. Once it's done, they should all be Ready, with any new control planes i
 The other machines are left alone, though changes you've committed for them still wait for
 thyra sync. If it's interrupted, you can run it again to continue.`
 
+// CmdNodeAdd adds machines to a running cluster.
 func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
@@ -90,7 +93,7 @@ func onCluster(ctx context.Context, o *setup.Options, cmd string, args []string,
 	b := newBootstrapper(w, ui.NewPrompter(o.Yes), o, cmd, args...)
 	defer func() { b.stopThyra() }()
 
-	unlock, err := b.opts.Lock()
+	unlock, err := b.checkout.Lock()
 	if err != nil {
 		return err
 	}
@@ -304,7 +307,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 
 	ui.Section("Joining the cluster")
 
-	runner, done, err := b.opts.SyncTargets(ctx, bundle, b.inv)
+	runner, done, err := b.checkout.Runner(ctx, bundle, b.inv)
 	if err != nil {
 		return err
 	}
@@ -319,7 +322,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 			return err
 		}
 
-		if err := b.accessFiles(); err != nil {
+		if err := cluster.WriteAccess(b.w); err != nil {
 			return err
 		}
 	}
@@ -340,7 +343,7 @@ func (b *bootstrapper) join(ctx context.Context, names []string) error {
 // canJoin checks, before anything slow, that there is a cluster to join: Kubernetes
 // answers, and etcd is healthy if one of the new machines is to run it.
 func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, names []string) error {
-	runner, done, err := b.opts.SyncTargets(ctx, bundle, without(b.inv, names...))
+	runner, done, err := b.checkout.Runner(ctx, bundle, without(b.inv, names...))
 	if err != nil {
 		return err
 	}
@@ -383,7 +386,7 @@ func (b *bootstrapper) askKubernetes(ctx context.Context, names []string) error 
 		return err
 	}
 
-	runner, done, err := b.opts.SyncTargets(ctx, bundle, b.inv)
+	runner, done, err := b.checkout.Runner(ctx, bundle, b.inv)
 	if err != nil {
 		return err
 	}

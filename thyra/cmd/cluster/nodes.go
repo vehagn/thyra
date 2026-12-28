@@ -20,6 +20,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeListUsage is the help of thyra node list.
 const NodeListUsage = `usage: thyra node list [--output text|json]
 
 List the machines in git as they are right now, with the Talos version each one runs, its
@@ -42,6 +43,7 @@ type Node struct {
 	Plan string `json:"plan,omitempty"`
 }
 
+// CmdNodeList lists the cluster's machines.
 func CmdNodeList(fs *flag.FlagSet) cli.RunIn {
 	output := cli.OutputFlag(fs)
 
@@ -55,7 +57,7 @@ func CmdNodeList(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		s := ui.Begin("Asking the machines, and Kubernetes")
-		nodes, err := ListNodes(ctx, &Checkout{Workspace: w})
+		nodes, err := (&Checkout{Workspace: w}).Nodes(ctx)
 		s.End()
 
 		if err != nil {
@@ -72,6 +74,7 @@ func CmdNodeList(fs *flag.FlagSet) cli.RunIn {
 	}
 }
 
+// WriteNodes writes the machines as a table, one in each row.
 func WriteNodes(w io.Writer, nodes []Node) {
 	rows := [][]ui.Cell{{{Text: "MACHINE", Style: ui.Dim}, {Text: "ROLE", Style: ui.Dim}, {Text: "ADDRESS", Style: ui.Dim}, {Text: "TALOS", Style: ui.Dim}, {Text: "KUBERNETES", Style: ui.Dim}, {Text: "NODE", Style: ui.Dim}, {Text: "SYNC", Style: ui.Dim}}}
 
@@ -95,14 +98,14 @@ func WriteNodes(w io.Writer, nodes []Node) {
 	ui.Table(w, ui.For(w), rows)
 }
 
-// ListNodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
+// Nodes asks git, each machine and Kubernetes. Who doesn't answer is left out of the
 // answer, since that is when a list is wanted most.
-func ListNodes(ctx context.Context, opts *Checkout) ([]Node, error) {
-	if err := needSecrets(opts.Workspace); err != nil {
+func (c *Checkout) Nodes(ctx context.Context) ([]Node, error) {
+	if err := needSecrets(c.Workspace); err != nil {
 		return nil, err
 	}
 
-	l, err := opts.Look(ctx)
+	l, err := c.Look(ctx)
 	if err != nil {
 		return nil, err
 	}

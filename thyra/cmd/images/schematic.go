@@ -23,8 +23,14 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// The Image Factory, for thyra talos schematic --register.
-const DefaultFactory = "https://factory.talos.dev"
+// defaultFactory is Sidero's Image Factory.
+const defaultFactory = "https://factory.talos.dev"
+
+// FactoryURL is the Image Factory that we register schematics with: the one in TALOS_FACTORY_URL,
+// or else Sidero's.
+func FactoryURL() string {
+	return cmp.Or(os.Getenv("TALOS_FACTORY_URL"), defaultFactory)
+}
 
 // CmdTalosKeys makes the Secure Boot signing keys, once.
 func CmdTalosKeys(fs *flag.FlagSet) cli.RunIn {
@@ -52,7 +58,7 @@ func CmdTalosKeys(fs *flag.FlagSet) cli.RunIn {
 func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 	id := fs.Bool("id", false, "print the schematic's ID")
 	register := fs.Bool("register", false, "register it with the Image Factory (--factory), so that it builds the installer")
-	factory := fs.String("factory", cmp.Or(os.Getenv("TALOS_FACTORY_URL"), DefaultFactory), "the Image Factory (TALOS_FACTORY_URL)")
+	factory := fs.String("factory", FactoryURL(), "the Image Factory (TALOS_FACTORY_URL)")
 
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
 		inv, err := render.LoadInventory(w.ClusterDir())
@@ -67,7 +73,7 @@ func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 
 		if *register {
 			// HeimdallOS has no Image Factory: one of your own still takes --factory.
-			if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == DefaultFactory {
+			if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
 				return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.talos.installer instead, "+
 					"which you can build with thyra talos installer. If you run your own Factory, you can point to it with --factory", d.Title)
 			}
@@ -78,7 +84,7 @@ func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 			}
 
 			for _, t := range targets {
-				if err := RegisterTarget(ctx, *factory, inv, t); err != nil {
+				if err := t.Register(ctx, *factory); err != nil {
 					return err
 				}
 			}
@@ -156,9 +162,9 @@ func CmdInstaller(fs *flag.FlagSet) cli.RunIn {
 	}
 }
 
-// RegisterTarget registers one schematic with the Image Factory, which then serves its
+// Register registers the target's schematic with an Image Factory, which then serves its
 // installer. A vanilla schematic needs no registering.
-func RegisterTarget(ctx context.Context, factory string, inv *render.Inventory, t installerTarget) error {
+func (t InstallerTarget) Register(ctx context.Context, factory string) error {
 	c := t.schematic.Customization
 	if len(c.SystemExtensions.OfficialExtensions) == 0 && len(c.ExtraKernelArgs) == 0 {
 		return nil

@@ -15,7 +15,6 @@ import (
 
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/images"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
@@ -26,6 +25,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// SyncUsage is the help of thyra sync.
 const SyncUsage = `usage: thyra sync [machine...] [--yes] [--skip-gate <name>]
 
 Apply the last commit to the machines, either all of them or only the ones you name. We first show
@@ -44,13 +44,18 @@ that fails, e.g. with --skip-gate nodes. If the sync is interrupted, you can run
 // SyncOptions say what a sync is for, and who follows it.
 type SyncOptions struct {
 	// Machines are the ones to sync, by name; empty is all of them.
-	Machines  []string
-	skipGates []string
-	Log       *slog.Logger
-	// Approve is asked before anything changes, and watch told of every step. Nil: a sync in the
-	// background, for machines that have just been installed.
-	Approve func(ctx context.Context, l *Look, part *plan.Plan) error
-	Watch   func(state.Rollout)
+	Machines []string
+	// SkipGates are the gates to leave out this time, by name.
+	SkipGates []string
+	// Ask is who gets to see the changes, and has to say yes before any of them is made. Nil: a
+	// sync in the background, for machines that have just been installed.
+	Ask *ui.Prompter
+	// Rewritten lets a yes in advance stand when the last synced commit is no longer in the branch.
+	Rewritten bool
+	// Log gets what happens. With Progress, each step is shown on the terminal instead, and why
+	// it waits.
+	Log      *slog.Logger
+	Progress bool
 }
 
 // CmdSync applies the head of the branch in the foreground: one machine at a time, behind the
@@ -66,23 +71,12 @@ func CmdSync(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		opts := &Checkout{Workspace: w}
-		o := SyncOptions{Machines: machines, skipGates: cli.SplitList(*skip), Log: slog.New(ui.LogHandler())}
-
-		if ui.Stderr.Live {
-			p := &SyncProgress{}
-			o.Log, o.Watch = slog.New(p), p.Watch
-		}
-
-		ask := &SyncQuestion{Prompter: ui.NewPrompter(*yes), Checkout: opts, Rewritten: *rewritten, machines: machines, skipped: o.skipGates}
-		ask.Wait = ui.Begin("Asking the machines what they're running")
-		o.Approve = ask.Approve
-
 		host.StayAwake()
 
-		ro, err := SyncHead(ctx, opts, o)
-		ask.Wait.End()
-
+		ro, err := (&Checkout{Workspace: w}).Sync(ctx, SyncOptions{
+			Machines: machines, SkipGates: ui.SplitList(*skip), Ask: ui.NewPrompter(*yes), Rewritten: *rewritten,
+			Log: slog.New(ui.LogHandler()), Progress: ui.Stderr.Live,
+		})
 		if ro == nil {
 			return err
 		}
@@ -135,20 +129,37 @@ func leftBehind(ro *state.Rollout, interrupted bool) {
 	}
 }
 
-// SyncHead applies the head of the branch. The rollout it returns is nil when it didn't get as
-// far as one.
-func SyncHead(ctx context.Context, opts *Checkout, o SyncOptions) (*state.Rollout, error) {
-	if err := needSecrets(opts.Workspace); err != nil {
+// Sync applies the head of the branch: one machine at a time, behind the gates. The rollout it
+// returns is nil when it didn't get as far as one.
+func (c *Checkout) Sync(ctx context.Context, o SyncOptions) (*state.Rollout, error) {
+	var (
+		ask   *syncQuestion
+		watch func(state.Rollout)
+	)
+
+	if o.Ask != nil {
+		ask = &syncQuestion{p: o.Ask, checkout: c, rewritten: o.Rewritten, skipped: o.SkipGates}
+		ask.wait = ui.Begin("Asking the machines what they're running")
+
+		defer ask.wait.End()
+	}
+
+	if o.Progress {
+		p := &syncProgress{}
+		o.Log, watch = slog.New(p), p.watch
+	}
+
+	if err := needSecrets(c.Workspace); err != nil {
 		return nil, err
 	}
 
-	unlock, err := opts.Lock()
+	unlock, err := c.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
 
-	l, err := opts.Look(ctx)
+	l, err := c.Look(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -159,29 +170,29 @@ func SyncHead(ctx context.Context, opts *Checkout, o SyncOptions) (*state.Rollou
 		return nil, err
 	}
 
-	if err := knownGates(l.Result.Rollout, o.skipGates); err != nil {
+	if err := knownGates(l.Result.Rollout, o.SkipGates); err != nil {
 		return nil, err
 	}
 
 	if part.Phase == state.PhaseWaitingForSync {
-		if err := canSync(ctx, opts.Workspace, l, part); err != nil {
+		if err := canSync(ctx, c.Workspace, l, part); err != nil {
 			return nil, err
 		}
 
-		if i := slices.IndexFunc(part.Machines, plan.Machine.Installs); i >= 0 && o.Approve == nil {
+		if i := slices.IndexFunc(part.Machines, plan.Machine.Installs); i >= 0 && ask == nil {
 			m := part.Machines[i]
 
 			return nil, fmt.Errorf("%s needs a new install of Talos (%s), and we don't do that without your OK", m.Name, strings.Join(m.Reasons, ". "))
 		}
 
-		if o.Approve != nil && touched(part.Machines) {
-			if err := o.Approve(ctx, l, part); err != nil {
+		if ask != nil && touched(part.Machines) {
+			if err := ask.approve(ctx, l, part); err != nil {
 				return nil, err
 			}
 		}
 	}
 
-	l.runner.Log, l.runner.Only, l.runner.SkipGates, l.runner.Watch = o.Log, o.Machines, o.skipGates, o.Watch
+	l.runner.Log, l.runner.Only, l.runner.SkipGates, l.runner.Watch = o.Log, o.Machines, o.SkipGates, watch
 
 	return l.runner.Run(ctx, l.Result, l.configs)
 }
@@ -272,7 +283,7 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *Look, part *plan.Pl
 	}
 
 	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
-		if setup.TupprUpgradesTalos(w) {
+		if images.TupprUpgradesTalos(w) {
 			return errors.New("the cluster upgrades Talos by itself: once you've pushed the commit, it builds the installer, and tuppr upgrades the machines one at a time. " +
 				"You can follow it with kubectl get talosupgrade. Once it's done, run thyra sync if there's anything else to apply")
 		}
@@ -316,22 +327,21 @@ func WarnBare(ctx context.Context, r *rollout.Runner, machine string) {
 	}
 }
 
-// SyncQuestion shows what a sync does, and asks.
-type SyncQuestion struct {
-	Prompter  *ui.Prompter
-	Checkout  *Checkout
-	Rewritten bool
-	machines  []string
+// syncQuestion shows what a sync does, and asks.
+type syncQuestion struct {
+	p         *ui.Prompter
+	checkout  *Checkout
+	rewritten bool
 	skipped   []string
-	// Wait is the spinner of the time before the question.
-	Wait *ui.Spinner
+	// wait is the spinner of the time before the question.
+	wait *ui.Spinner
 }
 
-func (q *SyncQuestion) Approve(ctx context.Context, l *Look, part *plan.Plan) error {
-	q.Wait.End()
+func (q *syncQuestion) approve(ctx context.Context, l *Look, part *plan.Plan) error {
+	q.wait.End()
 	ui.Section("Sync %s with %s %s", l.Result.Inventory.Cluster.Name, shortHash(part.Hash), ui.Style(ui.Dim, part.Subject))
 	ui.Indented(func(w io.Writer) { writeChanges(w, ui.Stderr, part.Machines) })
-	q.Checkout.warnings(part)
+	q.checkout.warnings(part)
 
 	failing := slices.DeleteFunc(slices.Clone(part.Gates), func(g state.GateResult) bool { return g.OK || slices.Contains(q.skipped, g.Name) })
 	if len(failing) > 0 {
@@ -351,11 +361,11 @@ func (q *SyncQuestion) Approve(ctx context.Context, l *Look, part *plan.Plan) er
 	}
 
 	switch {
-	case q.Prompter.Yes && part.Rewritten != "" && !q.Rewritten:
+	case q.p.Yes && part.Rewritten != "" && !q.rewritten:
 		return errors.New("the last synced commit is no longer in the branch, so --yes isn't enough. Take a look at the changes with thyra plan --diff, and add --rewritten if they're what you want")
-	case q.Prompter.Yes:
+	case q.p.Yes:
 		return nil
-	case !q.Prompter.Interactive():
+	case !q.p.Interactive():
 		return errors.New("we need your OK to sync. Run it on a terminal, or pass --yes")
 	}
 
@@ -365,9 +375,9 @@ func (q *SyncQuestion) Approve(ctx context.Context, l *Look, part *plan.Plan) er
 	}
 
 	for {
-		q.Prompter.ForgetTyped()
+		q.p.ForgetTyped()
 
-		answer, err := q.Prompter.Letter("Apply these changes? (d: show the diff)", letters)
+		answer, err := q.p.Letter("Apply these changes? (d: show the diff)", letters)
 		if err != nil {
 			return err
 		}
@@ -387,8 +397,8 @@ func (q *SyncQuestion) Approve(ctx context.Context, l *Look, part *plan.Plan) er
 	}
 }
 
-// SyncProgress shows a sync on a terminal: a line per step, and why it waits.
-type SyncProgress struct {
+// syncProgress shows a sync on a terminal: a line per step, and why it waits.
+type syncProgress struct {
 	at   state.Rollout
 	step *ui.Spinner
 	msg  string
@@ -407,7 +417,7 @@ var syncSteps = map[string][2]string{
 	state.StepGateAfter:  {"Checking the cluster after the change to %s", ""},
 }
 
-func (p *SyncProgress) Watch(ro state.Rollout) {
+func (p *syncProgress) watch(ro state.Rollout) {
 	if ro.Node == p.at.Node && ro.Step == p.at.Step && ro.Phase != state.PhaseFailed {
 		return
 	}
@@ -432,20 +442,20 @@ func (p *SyncProgress) Watch(ro state.Rollout) {
 
 // Enabled and the rest make it the sync's log as well: why it waits is shown beside the step,
 // and a warning on a line of its own.
-func (p *SyncProgress) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
+func (p *syncProgress) Enabled(_ context.Context, l slog.Level) bool { return l >= slog.LevelInfo }
 
-func (p *SyncProgress) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &syncLog{SyncProgress: p, attrs: attrs}
+func (p *syncProgress) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &syncLog{syncProgress: p, attrs: attrs}
 }
 
-func (p *SyncProgress) WithGroup(string) slog.Handler { return p }
+func (p *syncProgress) WithGroup(string) slog.Handler { return p }
 
-func (p *SyncProgress) Handle(ctx context.Context, r slog.Record) error {
-	return (&syncLog{SyncProgress: p}).Handle(ctx, r)
+func (p *syncProgress) Handle(ctx context.Context, r slog.Record) error {
+	return (&syncLog{syncProgress: p}).Handle(ctx, r)
 }
 
 type syncLog struct {
-	*SyncProgress
+	*syncProgress
 	attrs []slog.Attr
 }
 

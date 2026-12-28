@@ -19,6 +19,7 @@ import (
 
 // Options are the flags of thyra init and thyra bootstrap.
 type Options struct {
+	// Folder is the repository, and Path the cluster's folder in it.
 	Folder       string
 	clone        string
 	branch       string
@@ -38,9 +39,10 @@ type Options struct {
 	kubeVersion  string
 	zot          string // here, or an address
 	zotHere      string // the address of the one here, once it was needed
-	Yes          bool
-	set          map[string]bool // the flags given, or set by ~/.config/thyra
-	explicit     map[string]bool // the flags given on the command line
+	// Yes answers every question with its default.
+	Yes      bool
+	set      map[string]bool // the flags given, or set by ~/.config/thyra
+	explicit map[string]bool // the flags given on the command line
 
 	// Advanced asks, too, what init otherwise writes with defaults.
 	Advanced    bool
@@ -68,6 +70,7 @@ type Options struct {
 	Reboot bool
 }
 
+// Flags adds the flags of thyra init to fs, and with full those of thyra bootstrap as well.
 func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	fs.StringVar(&o.clone, "clone", "", "clone this repository into the folder first (it may be empty)")
 	fs.StringVar(&o.branch, "branch", "", "the branch Thyra uses (default: the checked-out one, or main)")
@@ -114,6 +117,7 @@ func EnrolFlags(fs *flag.FlagSet, o *Options) {
 	fs.DurationVar(&o.Timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
 }
 
+// ControlPlanesFlag adds --controlplanes, for the commands that settle roles.
 func ControlPlanesFlag(fs *flag.FlagSet, o *Options) {
 	fs.IntVar(&o.ControlPlanes, "controlplanes", 0, "how many control planes the cluster should have in total, counting the machines you'll add later. The rest become workers (we ask if you leave this out, and with --yes it's 3 once there are three machines, or else 1)")
 }

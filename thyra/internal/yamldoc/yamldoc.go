@@ -84,6 +84,37 @@ func Edit(file string, edit func(spec *yaml.Node)) error {
 	return os.WriteFile(file, out, 0o644)
 }
 
+// EditList adds and removes scalars in the list at path in the spec of a file, making the path
+// when it isn't there, and dropping what ends up empty.
+func EditList(file string, path, add, remove []string) error {
+	return Edit(file, func(spec *yaml.Node) {
+		at := []*yaml.Node{spec}
+
+		for i, key := range path {
+			kind := yaml.MappingNode
+			if i == len(path)-1 {
+				kind = yaml.SequenceNode
+			}
+
+			at = append(at, Child(at[i], key, kind))
+		}
+
+		list := at[len(path)]
+
+		for _, e := range add {
+			if !slices.ContainsFunc(list.Content, func(n *yaml.Node) bool { return n.Value == e }) {
+				list.Content = append(list.Content, &yaml.Node{Kind: yaml.ScalarNode, Value: e})
+			}
+		}
+
+		list.Content = slices.DeleteFunc(list.Content, func(n *yaml.Node) bool { return slices.Contains(remove, n.Value) })
+
+		for i := len(path); i > 0 && len(at[i].Content) == 0; i-- {
+			Delete(at[i-1], path[i-1])
+		}
+	})
+}
+
 // Get is what m has at key, or nil.
 func Get(m *yaml.Node, key string) *yaml.Node {
 	if i := index(m, key); i >= 0 {

@@ -17,6 +17,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
+// NodeAddressUsage is the help of thyra node address.
 const NodeAddressUsage = `usage: thyra node address <name> [--gateway <ip>] [--dns <ip,...>]
 
 Make the address that a machine in the cluster has a static one. We write it into the machine's
@@ -73,7 +74,7 @@ func CmdNodeAddress(fs *flag.FlagSet) cli.RunIn {
 			}
 
 			l.DNS = nil
-			for _, v := range cli.SplitList(*dns) {
+			for _, v := range ui.SplitList(*dns) {
 				l.DNS = append(l.DNS, netip.MustParseAddr(v))
 			}
 		}

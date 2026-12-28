@@ -3,7 +3,6 @@
 package images
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -21,6 +20,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/state"
@@ -28,10 +28,10 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// installerTarget is one installer the machines install from: the Cluster's schematic,
+// InstallerTarget is one installer the machines install from: the Cluster's schematic,
 // or the Cluster's with a machine's own extensions. Own installers live one repository per
 // schematic, <installer>/<schematic id>, as the Image Factory lays them out.
-type installerTarget struct {
+type InstallerTarget struct {
 	id        string
 	schematic schematic.Schematic
 	// extensions are the machines' own, on top of the Cluster's.
@@ -42,7 +42,7 @@ type installerTarget struct {
 }
 
 // whose names the target for people: the cluster's, or the machines' that have it.
-func (t installerTarget) whose() string {
+func (t InstallerTarget) whose() string {
 	if len(t.extensions) == 0 {
 		return "the cluster's"
 	}
@@ -52,19 +52,19 @@ func (t installerTarget) whose() string {
 
 // InstallerTargets are the installers the Cluster's machines install from, the Cluster's
 // first.
-func InstallerTargets(inv *render.Inventory) ([]installerTarget, error) {
+func InstallerTargets(inv *render.Inventory) ([]InstallerTarget, error) {
 	schematics, err := inv.Schematics()
 	if err != nil {
 		return nil, err
 	}
 
-	out := make([]installerTarget, 0, len(schematics))
+	out := make([]InstallerTarget, 0, len(schematics))
 
 	for _, s := range schematics {
 		vars := map[string]string{
 			render.VarInstaller: inv.Spec.Talos.Installer, render.VarSchematicID: s.ID, render.VarTalosVersion: inv.Spec.Talos.Version,
 		}
-		out = append(out, installerTarget{
+		out = append(out, InstallerTarget{
 			id: s.ID, schematic: inv.Spec.Talos.SchematicWith(s.Extensions), extensions: s.Extensions,
 			machines: s.Machines, ref: render.InstallerImage(vars),
 		})
@@ -98,7 +98,7 @@ func EnsureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 	}
 
 	if o.only != "" {
-		targets = slices.DeleteFunc(targets, func(t installerTarget) bool { return !slices.Contains(t.machines, o.only) })
+		targets = slices.DeleteFunc(targets, func(t InstallerTarget) bool { return !slices.Contains(t.machines, o.only) })
 		if len(targets) == 0 {
 			return cli.UnknownMachine(o.only, "git", cli.MachineNames())
 		}
@@ -112,7 +112,7 @@ func EnsureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 		}
 
 		for _, t := range targets {
-			if err := RegisterTarget(ctx, cmp.Or(os.Getenv("TALOS_FACTORY_URL"), DefaultFactory), inv, t); err != nil {
+			if err := t.Register(ctx, FactoryURL()); err != nil {
 				return err
 			}
 		}
@@ -131,7 +131,7 @@ func EnsureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 
 // ensureInstaller builds and pushes one installer of your own, unless the registry has it
 // and rebuild is off.
-func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t installerTarget, o InstallerOptions) error {
+func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t InstallerTarget, o InstallerOptions) error {
 	if len(t.extensions) == 0 {
 		ui.Section("Installer")
 	} else {
@@ -250,30 +250,32 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	return nil
 }
 
-// installerCheck is whether the registry has an installer a plan needs.
-type installerCheck struct {
+// InstallerCheck is whether the registry has an installer a plan needs.
+type InstallerCheck struct {
+	// Ref is the installer, and Machines the ones that install from it.
 	Ref      string
 	Machines []string
 	// Reinstall: a machine reinstalls from it in this rollout.
 	Reinstall bool
-	OK        bool
-	Err       error
+	// OK: the registry has it. Err is why we couldn't ask.
+	OK  bool
+	Err error
 }
 
 // CheckPlanInstallers asks the registry for each installer the plan's machines install and
 // upgrade from: the ones a sync needs now, and the ones new machines will.
 // With reinstalls, only those a sync needs.
-func CheckPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan, reinstalls bool) []installerCheck {
-	var out []installerCheck
+func CheckPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan, reinstalls bool) []InstallerCheck {
+	var out []InstallerCheck
 
 	for _, m := range p.Machines {
 		if m.Installer == "" || m.Action == plan.ActionRemove || (reinstalls && !m.Installs()) {
 			continue
 		}
 
-		i := slices.IndexFunc(out, func(c installerCheck) bool { return c.Ref == m.Installer })
+		i := slices.IndexFunc(out, func(c InstallerCheck) bool { return c.Ref == m.Installer })
 		if i < 0 {
-			out = append(out, installerCheck{Ref: m.Installer})
+			out = append(out, InstallerCheck{Ref: m.Installer})
 			i = len(out) - 1
 		}
 
@@ -328,4 +330,10 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 // ClusterBuilds reports whether the cluster builds its installers.
 func ClusterBuilds(w *workspace.Workspace) bool {
 	return workspace.Exists(filepath.Join(w.Root, installer.Job(flux.SyncPath(w))))
+}
+
+// TupprUpgradesTalos reports whether tuppr upgrades Talos to the version in git, once the cluster has
+// built its installers.
+func TupprUpgradesTalos(w *workspace.Workspace) bool {
+	return ClusterBuilds(w) && workspace.Exists(filepath.Join(w.Root, tuppr.TalosFile(flux.SyncPath(w))))
 }
