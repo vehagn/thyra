@@ -13,7 +13,8 @@ You'll find most of the code in the `thyra/` folder
 
 ```
 thyra/                Thyra (Go)
-  *.go                the commands, and the questions they ask
+  main.go, cmd.go     the list of all the commands, and their help
+  cmd/                the commands and the questions they ask, a package for each group of them
   ui/                 what you see on the screen, and how Thyra asks
   api/v1alpha1/       Thyra's own documents: Cluster, Machine, RolloutPolicy, Context
   modules/            what a cluster can have: Cilium, Flux, tuppr, and so on, a package for each
@@ -21,18 +22,22 @@ thyra/                Thyra (Go)
   workspace/          the .thyra folder
   git/                git in the cluster's repository, and that the keys stay out of it
   keys/               secrets bundle, private CA, Secure Boot keys
+  distro/             which Talos the machines run: Talos Linux or HeimdallOS
+  extensions/         the names of the Talos system extensions, and the documents some of them need
   bootmedium/         what an installed machine does when it starts from its boot ISO. go generate compiles it
-  imager/             boot ISOs and installers with the Talos imager; thyra node flash
+  imager/             boot ISOs and installers with the Talos imager, and the script behind thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
   render/             machine configs from machineconfig/
+  netdocs/            the network in a machine's documents: its links, and its address on them
   hardware/           a machine's hardware from its Talos API, and which disks its selectors match
   enrol/              what new machines talk to while Thyra waits for them
+  manifests/          applying the files in bootstrap/ to a new cluster
   source/             reading the last commit
   plan/               what a commit would change
   gates/              health gates
   rollout/            sync: dry-run, apply, drain, reinstall, bootstrap
   state/              what Thyra remembers between runs
-  internal/yamldoc/   reading, editing, and writing YAML files
+  internal/           small helpers, e.g. for YAML files, and what the tests share
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 what the README points to
 .devcontainer/        development container with every tool the recipes need
@@ -53,33 +58,34 @@ you, and in a terminal you can put `just in` in front of a recipe, e.g. `just in
 
 ### The commands
 
-All the commands are in the `thyra/` folder itself. That's a lot of files, though the first part of the name
-tells you what they're about
+`cmd.go` lists all the commands with a line of help for each, which makes it a good place to start when you're
+looking for one. The commands themselves are in `thyra/cmd/`, with a package for each group of them
 
-| Files | What they do |
+| Package | What's in it |
 |---|---|
-| `cmd.go` | the list of all the commands, and their help |
-| `cmd_*.go` | `plan`, `sync`, `status`, `render`, `kubeconfig`, `talos`, and other small ones |
-| `init*.go`, `wizard.go` | `thyra init`, and the checks of what you answer |
-| `bootstrap*.go` | `thyra bootstrap`, with a file for each thing it settles, e.g. disks and roles |
-| `network*.go` | the questions about addresses, VLANs, and bridges |
-| `node_*.go` | `thyra node`, with a file for each of its commands |
-| `boot_choice.go` | whether a machine that starts from its boot medium may be wiped |
-| `installers.go`, `image_signing.go`, `cluster_builds.go` | building and signing the Talos images |
-| `zot*.go`, `registry_auth.go` | the registry cache, and logins for registries |
-| `modules.go` | which modules there are, and the questions about them |
-| `backup.go`, `reset.go` | `thyra backup`, `thyra restore`, and `thyra reset` |
-| `checkout.go`, `cluster_look.go` | the cluster's repository, and what the machines are running |
+| `cmd/setup` | `thyra init` and `thyra reset`, the questions about modules, and the checks of what you answer |
+| `cmd/bootstrap` | `thyra bootstrap` and most of `thyra node`, with a file for each thing it settles, e.g. disks, roles, and networks |
+| `cmd/cluster` | `plan`, `sync`, `status`, `render`, `kubeconfig`, `talosconfig`, and `node list` |
+| `cmd/images` | building and signing the Talos images, their system extensions, and `thyra node iso` |
+| `cmd/registry` | the registry cache, and logins for registries |
+| `cmd/flash` | `thyra node flash` |
+| `cmd/backup` | `thyra backup` and `thyra restore` |
+| `cmd/cli` | what all the commands share, e.g. finding the `.thyra/` folder |
+
+The packages in `cmd/` can use each other, as well as everything next to `cmd/`. It doesn't work the other way
+around, i.e. nothing outside of `cmd/` knows about the commands. This means that you can read, test, and change
+e.g. `render` without having any of the commands in mind. `TestNothingBelowKnowsTheCommands` in
+`thyra/layers_test.go` fails if a package breaks this rule.
 
 As an example, we can follow `thyra sync` from start to finish
 
-1. `newRoot` in `cmd.go` has the command, and `leaf` finds the `.thyra/` folder that it should use.
-2. `cmdSync` in `cmd_sync.go` reads the last commit, and asks the machines what they're running.
+1. `newRoot` in `cmd.go` has the command, and `cli.Command` finds the `.thyra/` folder that it should use.
+2. `CmdSync` in `cmd/cluster/sync.go` reads the last commit, and asks the machines what they're running.
 3. The `render` package creates a configuration for each machine, and `plan` compares it with what's there.
 4. You get to see the plan, and are asked if you want to apply it.
 5. The `rollout` package updates one machine at a time, and uses `gates` to check the cluster in between.
 
-To add a command, write a function similar to `cmdSync` that adds the flags and returns what the command does.
+To add a command, write a function similar to `CmdSync` that adds the flags and returns what the command does.
 You then add it to `newRoot`, along with a line of help.
 
 ## Adding a module
@@ -132,7 +138,7 @@ func New() *modules.Module {
 }
 ```
 
-Lastly, we add `argocd.New()` to `newModules` in `thyra/modules.go`, and that's it!
+Lastly, we add `argocd.New()` to `NewModules` in `thyra/cmd/setup/modules.go`, and that's it!
 
 `thyra init` should now ask if you want to add Argo CD, or you can answer in advance with `--argocd`. If you say
 yes, `thyra bootstrap` applies the manifest once Kubernetes is up and running.
@@ -184,14 +190,15 @@ just thyra test
 ```
 
 which should take a couple of minutes. While you're working on something, it's quicker to only run the ones you
-need, e.g. `go -C thyra test -run TestNodeAdd .`
+need, e.g. `go -C thyra test -run TestNodeAdd ./cmd/bootstrap`
 
 The tests need `git`, but no machines, no cluster, and no network. A test that needs a cluster can make one with
-`newCluster` in `thyra/lab_test.go`. This runs the real `thyra bootstrap` with answers from the test, and with
-made-up machines that behave the way Talos does. `TestNodeAdd` in `thyra/node_test.go` is a good example.
+`newCluster` in `thyra/cmd/bootstrap/lab_test.go`. This runs the real `thyra bootstrap` with answers from the
+test, and with made-up machines that behave the way Talos does. `TestNodeAdd` in
+`thyra/cmd/bootstrap/node_test.go` is a good example.
 
-Start the test with `t.Parallel()` if you can. One that reads what Thyra prints with `captureUI`, or changes an
-environment variable or the working directory, has to run by itself.
+Start the test with `t.Parallel()` if you can. One that reads what Thyra prints with `testkit.CaptureUI`, or
+changes an environment variable or the working directory, has to run by itself.
 
 Lastly, there's a linter, and a check that the files from `thyra init` are valid. CI runs these as well
 
