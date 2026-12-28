@@ -34,14 +34,15 @@ adapter, and read it back to make sure it's all there.
     it yourself, e.g. disk4 on macOS (diskutil list external), or /dev/sdb or
     /dev/disk/by-id/usb-... on Linux
   · --in-place writes to the boot medium inside a machine in the running cluster, through a
-    privileged pod on its node. --disk is then a disk on that machine`
+    privileged job on its node, and the log of it stays for a week. --disk is
+    then a disk on that machine`
 
 // cmdFlash writes a machine's ISO (or any image file) to a boot medium and reads it back,
 // refusing internal, mounted and oversized disks and asking before it erases. Without a
 // disk it offers the external ones. The checks and the writing are imager/flash.sh's.
 // With --in-place the medium stays in the machine (cmdFlashInPlace).
 func cmdFlash(fs *flag.FlagSet) run {
-	inPlace := fs.Bool("in-place", false, "write to the boot medium inside a machine in the running cluster, through a privileged pod on its node")
+	inPlace := fs.Bool("in-place", false, "write to the boot medium inside a machine in the running cluster, through a privileged job on its node")
 	onDisk := fs.String("disk", "", "with --in-place, the disk on the machine, e.g. mmcblk0, /dev/sda, or a /dev/disk/by-id name (default: the one that holds a boot ISO)")
 	confirm := fs.String("confirm", "", "with --in-place, the name of the disk to erase, so that you don't have to type it (for scripts)")
 

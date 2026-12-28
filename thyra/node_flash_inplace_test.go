@@ -2,12 +2,17 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 // installedMachine is a machine in the cluster as Talos shows it: Talos installed on one
@@ -172,18 +177,39 @@ func TestPickMediumSystemDiskWithoutPartitions(t *testing.T) {
 	}
 }
 
-func TestFlashPodIsPinnedAndPrivileged(t *testing.T) {
+func TestFlashJobIsPinnedAndPrivileged(t *testing.T) {
 	t.Parallel()
 
-	p := flashPod("node-1", "thyra-flash-abc")
+	j := flashJob("node-1.example.com", "node-1", medium{id: "mmcblk0", bytes: 58 << 30}, 300<<20, "abc")
+	p := j.Spec.Template.Spec
 
-	if p.Namespace != "kube-system" || p.Spec.NodeName != "node-1" || p.Spec.RestartPolicy != "Never" {
-		t.Errorf("pod %s/%s on %q, restart %s", p.Namespace, p.Name, p.Spec.NodeName, p.Spec.RestartPolicy)
+	if j.Namespace != "kube-system" || j.GenerateName != "thyra-flash-node-1-" || p.NodeName != "node-1.example.com" || p.RestartPolicy != "Never" {
+		t.Errorf("job %s/%s on %q, restart %s", j.Namespace, j.GenerateName, p.NodeName, p.RestartPolicy)
 	}
 
-	c := p.Spec.Containers[0]
+	if j.Spec.BackoffLimit == nil || *j.Spec.BackoffLimit != 0 {
+		t.Error("a second pod would wait for an ISO that doesn't come")
+	}
+
+	if j.Spec.TTLSecondsAfterFinished == nil || *j.Spec.TTLSecondsAfterFinished != 7*24*3600 {
+		t.Error("the job has to go by itself, though not before a week has passed")
+	}
+
+	if j.Spec.ActiveDeadlineSeconds != nil || p.ActiveDeadlineSeconds == nil {
+		t.Error("the deadline has to be the pod's: the job's own removes the log")
+	}
+
+	c := p.Containers[0]
 	if c.SecurityContext == nil || c.SecurityContext.Privileged == nil || !*c.SecurityContext.Privileged {
 		t.Error("not privileged: it can't open the disk")
+	}
+
+	if !c.Stdin || !c.StdinOnce {
+		t.Error("the ISO comes on stdin, which has to end when we're gone")
+	}
+
+	if want := []string{"mmcblk0", "62277025792", "314572800", "abc"}; !slices.Equal(c.Command[len(c.Command)-4:], want) {
+		t.Errorf("arguments %q, want %q", c.Command[len(c.Command)-4:], want)
 	}
 
 	if c.Resources.Limits.Memory().IsZero() {
@@ -194,7 +220,41 @@ func TestFlashPodIsPinnedAndPrivileged(t *testing.T) {
 		t.Errorf("image %s is not pinned by digest", c.Image)
 	}
 
-	if p.Spec.AutomountServiceAccountToken == nil || *p.Spec.AutomountServiceAccountToken {
+	if p.AutomountServiceAccountToken == nil || *p.AutomountServiceAccountToken {
 		t.Error("the pod needs no Kubernetes token")
+	}
+}
+
+func TestWaitFlashPod(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		status corev1.PodStatus
+		err    string
+	}{
+		"running": {status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{{State: corev1.ContainerState{Running: &corev1.ContainerStateRunning{}}}}}},
+		"ended already": {status: corev1.PodStatus{Phase: corev1.PodFailed, ContainerStatuses: []corev1.ContainerStatus{
+			{State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1}}},
+		}}},
+		"no image": {status: corev1.PodStatus{ContainerStatuses: []corev1.ContainerStatus{
+			{State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ErrImagePull", Message: "no route to host"}}},
+		}}, err: "no route to host"},
+		"refused": {status: corev1.PodStatus{Phase: corev1.PodFailed, Reason: "OutOfmemory"}, err: "OutOfmemory"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			pod, err := waitFlashPod(t.Context(), fake.NewClientset(&corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: "flash-1", Namespace: flashNamespace, Labels: map[string]string{"batch.kubernetes.io/job-name": "flash"}},
+				Status:     tc.status,
+			}), "flash", time.Second)
+
+			switch {
+			case tc.err == "" && (err != nil || pod != "flash-1"):
+				t.Errorf("%q, %v", pod, err)
+			case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+				t.Errorf("%v, want %q", err, tc.err)
+			}
+		})
 	}
 }

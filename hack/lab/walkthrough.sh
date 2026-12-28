@@ -962,8 +962,12 @@ mmc=$(mmc_of "$a1")
 vols=$(talosctl -n "$a1" -e "$a1" get discoveredvolumes -o json)
 jq -e --arg d "/dev/$mmc" 'select(.spec.dev_path == $d and .spec.name == "iso9660")' <<<"$vols" > /dev/null \
   || die "node-1's $mmc holds no ISO after thyra node flash --in-place"
-! kubectl -n kube-system get pods -l app.kubernetes.io/name=thyra-flash -o name | grep -q . \
-  || die "thyra node flash left its pod behind"
+flashes=$(kubectl -n kube-system get jobs -l app.kubernetes.io/name=thyra-flash -o name | grep -- '-node-1-' || true)
+[ "$(wc -l <<<"$flashes")" -eq 2 ] || die "thyra node flash didn't leave its two jobs: $flashes"
+for job in $flashes; do
+  kubectl -n kube-system wait --for=condition=complete --timeout=1m "$job"
+  [[ "$(kubectl -n kube-system logs "$job")" == *"$mmc holds the image"* ]] || die "the log of $job doesn't say that it went well"
+done
 # It refuses the system disk.
 sys=$(talosctl -n "$a1" -e "$a1" get systemdisk -o json | jq -r '.spec.diskID')
 if (cd "$repo" && thyra node flash node-1 --in-place --disk "$sys" --confirm "$sys" > "$WALK_DIR/flash-refused.log" 2>&1); then

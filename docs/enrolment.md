@@ -189,8 +189,18 @@ thyra node flash node-1 --in-place
 Thyra looks for the disk that already has a boot ISO on it. If it can't find one, or finds several, you can
 point it out with e.g. `--disk mmcblk0`.
 
-The writing is done by a privileged *Pod* in the `kube-system` namespace, which is removed again afterwards. It
-refuses to touch a disk that Talos is using, or one that contains something else.
+The writing is done by a *Job* with a privileged *Pod* in the `kube-system` namespace. It refuses to touch a disk that
+Talos is using, or one that contains something else.
+
+The *Job* stays for a week, so you can look at what it wrote and how it went by running
+
+```sh
+kubectl -n kube-system get jobs -l app.kubernetes.io/name=thyra-flash
+kubectl -n kube-system logs job/<name>
+```
+
+The log is kept on the machine itself. If you wipe the machine, e.g. by replacing it, the log is gone, though the *Job*
+still says which disk it wrote to and if it went well.
 
 The machine carries on as before, and only uses the new ISO the next time it starts from it, e.g. when you
 [replace the machine](machines.md#replacing-a-machine).

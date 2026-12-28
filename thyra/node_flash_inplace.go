@@ -1,10 +1,8 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +18,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/state"
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -37,13 +36,16 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// flashPodImage runs the write on the node: dd, blockdev, sha256sum and nothing else.
+// flashJobImage runs the write on the node: dd, blockdev, sha256sum and nothing else.
 // renovate: datasource=docker depName=docker.io/library/busybox
-const flashPodImage = "docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+const flashJobImage = "docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
 
-// flashPodNamespace is where the pod runs: Talos exempts kube-system from Pod Security,
+// flashNamespace is where the Job runs: Talos exempts kube-system from Pod Security,
 // and writing a raw disk needs a privileged pod.
-const flashPodNamespace = "kube-system"
+const flashNamespace = "kube-system"
+
+// flashJobTTL is how long a finished Job stays, with its log.
+const flashJobTTL = 7 * 24 * time.Hour
 
 // talosSystemLabels are the partitions of an installed Talos. A disk with any of them is
 // a machine's system disk, wherever Talos says it booted from.
@@ -270,9 +272,9 @@ func mediaList(media []medium) string {
 }
 
 // cmdFlashInPlace rewrites the boot medium of a machine that runs in the cluster, from
-// this laptop: Talos says which disk it is, a privileged pod pinned to the node writes the
-// ISO streamed to it, and reads it back. The token stays here: the ISO only goes through
-// the Kubernetes API's exec stream.
+// this laptop: Talos says which disk it is, a Job with a privileged pod pinned to the node writes
+// the ISO streamed to it, and reads it back. The token stays here: the ISO only goes through
+// the Kubernetes API's attach stream.
 func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 	w, err := workspace.Find(".")
 	if err != nil {
@@ -336,7 +338,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		ui.Say("     %s    %s", ui.Style(ui.Dim, "id"), med.link)
 	}
 
-	ui.Say("     %s  %s, through a privileged pod in %s", ui.Style(ui.Dim, "node"), n.name, flashPodNamespace)
+	ui.Say("     %s  %s, through a privileged job in %s", ui.Style(ui.Dim, "node"), n.name, flashNamespace)
 
 	switch {
 	case confirm != "" && strings.TrimPrefix(confirm, "/dev/") != med.id:
@@ -359,7 +361,15 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		}
 	}
 
-	return n.flash(ctx, med, iso)
+	log, err := n.flash(ctx, med, name, iso)
+	if err != nil {
+		return err
+	}
+
+	ui.Hint("You can see its log for a week with %s", ui.Code(log))
+	ui.Hint("The machine boots this ISO the next time it can't boot from its system disk, e.g. after thyra node reset")
+
+	return nil
 }
 
 // flashNode is the Kubernetes node of a machine whose boot medium gets a new ISO.
@@ -417,7 +427,9 @@ func flashMachine(ctx context.Context, bundle *secrets.Bundle, endpoint string, 
 		return err
 	}
 
-	return n.flash(ctx, med, iso)
+	_, err = n.flash(ctx, med, m.Name, iso)
+
+	return err
 }
 
 // machineMedia reads a running machine's disks with the cluster's own certificates.
@@ -460,81 +472,74 @@ func kubeNodeFor(ctx context.Context, kube kubernetes.Interface, name string, ip
 }
 
 // flashScript runs in the pod: it checks the disk is still the one Talos named, writes
-// what comes on stdin, and compares the medium's first bytes with the ISO's hash.
+// what comes on stdin, and compares the medium's first bytes with the ISO's hash. What it
+// says ends up in the Job's log, and the reason it fails also in the pod's status.
+// It exits with 2 if the medium holds something else than the ISO.
 // $1 kernel name, $2 the disk's size, $3 the ISO's size, $4 its sha256.
 const flashScript = `set -eu
 name=$1 want_bytes=$2 iso_bytes=$3 sum=$4
 dev=/host/dev/$name
 sys=/sys/class/block/$name
-[ -b "$dev" ] || { echo "$dev isn't a disk" >&2; exit 1; }
-[ -d "$sys" ] && [ ! -e "$sys/partition" ] || { echo "$name isn't a whole disk" >&2; exit 1; }
+fail() { echo "$1" | tee /dev/termination-log >&2; exit "${2:-1}"; }
+[ -b "$dev" ] || fail "$dev isn't a disk"
+[ -d "$sys" ] && [ ! -e "$sys/partition" ] || fail "$name isn't a whole disk"
 have=$(blockdev --getsize64 "$dev")
-[ "$have" = "$want_bytes" ] || { echo "$name has $have bytes, though Talos said $want_bytes. Nothing was written" >&2; exit 1; }
+[ "$have" = "$want_bytes" ] || fail "$name has $have bytes, though Talos said $want_bytes. Nothing was written"
 for h in "$sys"/holders/* "$sys"/"$name"*/holders/*; do
-  [ -e "$h" ] && { echo "$name is in use by $(basename "$h")" >&2; exit 1; }
+  [ -e "$h" ] && fail "$name is in use by $(basename "$h")"
 done
-if grep -Eq "^/dev/${name}(p?[0-9]+)? " /proc/1/mounts; then echo "$name is mounted on the node" >&2; exit 1; fi
-dd of="$dev" bs=4M conv=fsync 2>/dev/null
+if grep -Eq "^/dev/${name}(p?[0-9]+)? " /proc/1/mounts; then fail "$name is mounted on the node"; fi
+echo "Writing $iso_bytes bytes to $name"
+dd of="$dev" bs=4M conv=fsync
 blockdev --flushbufs "$dev"
 blockdev --rereadpt "$dev" 2>/dev/null || true
+echo "Reading it back"
 got=$(head -c "$iso_bytes" "$dev" | sha256sum | cut -d' ' -f1)
-[ "$got" = "$sum" ] || { echo "what we read back from $name has the sha256 $got, and the ISO has $sum" >&2; exit 1; }
-echo "$got"
+[ "$got" = "$sum" ] || fail "what we read back from $name has the sha256 $got, and the ISO has $sum" 2
+echo "$name holds the image, sha256 $got"
 `
 
-// flash writes the ISO through a privileged pod pinned to the node, and removes the pod
-// afterwards, whatever happened.
-func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
+// flash writes the ISO through a Job with a privileged pod pinned to the node. The Job stays
+// for flashJobTTL, so that its log can be read afterwards with the command it returns, unless it never got to write.
+func (n *flashNode) flash(ctx context.Context, med medium, machine, iso string) (log string, err error) {
 	rc, kube, node := n.rc, n.kube, n.name
 
 	st, err := os.Stat(iso)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	isoBytes := st.Size()
 
 	sum, err := fileSHA256(iso)
 	if err != nil {
-		return err
+		return "", err
 	}
-
-	suffix := make([]byte, 3)
-	_, _ = rand.Read(suffix)
-
-	pod := flashPod(node, "thyra-flash-"+hex.EncodeToString(suffix))
-	pods := kube.CoreV1().Pods(flashPodNamespace)
-
-	s := ui.Begin("Starting a pod on %s", node)
-
-	if _, err := pods.Create(ctx, pod, metav1.CreateOptions{}); err != nil {
-		s.Fail("Couldn't start a pod on %s", node)
-
-		return fmt.Errorf("couldn't create the pod %s/%s: %w", flashPodNamespace, pod.Name, err)
-	}
-
-	defer func() {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-
-		if err := pods.Delete(ctx, pod.Name, metav1.DeleteOptions{GracePeriodSeconds: ptr.To[int64](0)}); err != nil && !apierrors.IsNotFound(err) {
-			ui.Warn("The pod %s/%s is still there. Remove it with kubectl -n %s delete pod %s", flashPodNamespace, pod.Name, flashPodNamespace, pod.Name)
-		}
-	}()
-
-	if err := waitPodRunning(ctx, kube, pod.Name, 3*time.Minute); err != nil {
-		s.Fail("The pod on %s didn't start", node)
-
-		return err
-	}
-
-	s.Succeed("The pod %s is running on %s", pod.Name, node)
 
 	f, err := os.Open(iso)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer f.Close()
+
+	s := ui.Begin("Starting a job on %s", node)
+
+	job, err := kube.BatchV1().Jobs(flashNamespace).Create(ctx, flashJob(node, machine, med, isoBytes, sum), metav1.CreateOptions{})
+	if err != nil {
+		s.Fail("Couldn't start a job on %s", node)
+
+		return "", fmt.Errorf("couldn't create a job in %s: %w", flashNamespace, err)
+	}
+
+	pod, err := waitFlashPod(ctx, kube, job.Name, 3*time.Minute)
+	if err != nil {
+		s.Fail("The job on %s didn't start", node)
+		deleteFlashJob(ctx, kube, job.Name)
+
+		return "", err
+	}
+
+	s.Succeed("The job %s is running on %s", job.Name, node)
 
 	s = ui.Begin("Writing %s to %s on %s", humanSize(isoBytes), med.id, node)
 
@@ -562,111 +567,184 @@ func (n *flashNode) flash(ctx context.Context, med medium, iso string) error {
 		}
 	}()
 
-	out, err := podExec(ctx, rc, pod.Name, &countingReader{r: f, n: &sent},
-		"sh", "-c", flashScript, "thyra-flash", med.id, strconv.FormatUint(med.bytes, 10), strconv.FormatInt(isoBytes, 10), sum)
-	if err != nil {
-		s.Fail("Couldn't write to %s on %s", med.id, node)
+	sendErr := podAttach(ctx, rc, pod, &countingReader{r: f, n: &sent})
 
-		return err
+	// The pod has the last word: the connection can break after it got everything, and it can stop
+	// before we've connected. Without the rest of the ISO it fails at once.
+	patience := 30 * time.Second
+	if sent.Load() == isoBytes {
+		patience = 5 * time.Minute
 	}
 
-	if strings.TrimSpace(out) != sum {
-		s.Fail("What we read back from %s on %s isn't what we wrote", med.id, node)
+	end, err := waitFlashEnd(ctx, kube, pod, patience)
+	if err != nil {
+		s.Fail("We don't know if %s on %s holds the image", med.id, node)
 
-		return fmt.Errorf("the pod read back %q, and the ISO has the sha256 %s", strings.TrimSpace(out), sum)
+		// One that got everything stops by itself.
+		if sent.Load() < isoBytes {
+			deleteFlashJob(ctx, kube, job.Name)
+		}
+
+		return "", cmp.Or(sendErr, err)
+	}
+
+	log = fmt.Sprintf("kubectl -n %s logs job/%s", flashNamespace, job.Name)
+
+	if end.ExitCode != 0 {
+		s.Fail("Couldn't write to %s on %s", med.id, node)
+		ui.Hint("You can see its log with %s", ui.Code(log))
+
+		if end.ExitCode == 2 && sendErr != nil && sent.Load() < isoBytes {
+			return "", fmt.Errorf("the connection broke, so it didn't get all of the image: %w", sendErr)
+		}
+
+		return "", errors.New(cmp.Or(strings.TrimSpace(end.Message), fmt.Sprintf("the job ended with %d (%s)", end.ExitCode, end.Reason)))
 	}
 
 	s.Succeed("%s on %s holds the image, sha256 %s", med.id, node, sum)
-	ui.Hint("The machine boots this ISO the next time it can't boot from its system disk, e.g. after thyra node reset")
 
-	return nil
+	return log, nil
 }
 
-func flashPod(node, name string) *corev1.Pod {
+func flashJob(node, machine string, med medium, isoBytes int64, sum string) *batchv1.Job {
 	hostPathDir := corev1.HostPathDirectory
+	labels := map[string]string{"app.kubernetes.io/name": "thyra-flash", "app.kubernetes.io/managed-by": "thyra"}
 
-	return &corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: name, Namespace: flashPodNamespace,
-			Labels: map[string]string{"app.kubernetes.io/name": "thyra-flash", "app.kubernetes.io/managed-by": "thyra"},
-		},
-		Spec: corev1.PodSpec{
-			NodeName:                      node, // pinned: no scheduler, no surprises
-			RestartPolicy:                 corev1.RestartPolicyNever,
-			HostPID:                       true, // to read the node's mount table
-			AutomountServiceAccountToken:  ptr.To(false),
-			ActiveDeadlineSeconds:         ptr.To[int64](3600),
-			TerminationGracePeriodSeconds: ptr.To[int64](0),
-			Tolerations:                   []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
-			Containers: []corev1.Container{{
-				Name:            "flash",
-				Image:           flashPodImage,
-				Command:         []string{"sleep", "3600"},
-				SecurityContext: &corev1.SecurityContext{Privileged: ptr.To(true)},
-				// What's written stays in memory until a slow medium has it. Without a limit, that can fill up
-				// a small machine, and Talos then kills the pod that uses the most.
-				Resources:    corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")}},
-				VolumeMounts: []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
-			}},
-			Volumes: []corev1.Volume{{
-				Name:         "dev",
-				VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/dev", Type: &hostPathDir}},
-			}},
+	return &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{GenerateName: "thyra-flash-" + machine + "-", Namespace: flashNamespace, Labels: labels},
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            ptr.To[int32](0), // a second pod would get no ISO
+			TTLSecondsAfterFinished: ptr.To(int32(flashJobTTL.Seconds())),
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					NodeName:                     node, // pinned: no scheduler, no surprises
+					RestartPolicy:                corev1.RestartPolicyNever,
+					HostPID:                      true, // to read the node's mount table
+					AutomountServiceAccountToken: ptr.To(false),
+					// Not the Job's own deadline, which removes the pod, and its log with it.
+					ActiveDeadlineSeconds:         ptr.To[int64](3600),
+					TerminationGracePeriodSeconds: ptr.To[int64](0),
+					Tolerations:                   []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+					Containers: []corev1.Container{{
+						Name:  "flash",
+						Image: flashJobImage,
+						Command: []string{"sh", "-c", flashScript, "thyra-flash",
+							med.id, strconv.FormatUint(med.bytes, 10), strconv.FormatInt(isoBytes, 10), sum},
+						// The ISO comes on stdin, which ends with our connection.
+						Stdin:                    true,
+						StdinOnce:                true,
+						TerminationMessagePolicy: corev1.TerminationMessageFallbackToLogsOnError,
+						SecurityContext:          &corev1.SecurityContext{Privileged: ptr.To(true)},
+						// What's written stays in memory until a slow medium has it. Without a limit, that can fill up
+						// a small machine, and Talos then kills the pod that uses the most.
+						Resources:    corev1.ResourceRequirements{Limits: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("128Mi")}},
+						VolumeMounts: []corev1.VolumeMount{{Name: "dev", MountPath: "/host/dev"}},
+					}},
+					Volumes: []corev1.Volume{{
+						Name:         "dev",
+						VolumeSource: corev1.VolumeSource{HostPath: &corev1.HostPathVolumeSource{Path: "/dev", Type: &hostPathDir}},
+					}},
+				},
+			},
 		},
 	}
 }
 
-func waitPodRunning(ctx context.Context, kube kubernetes.Interface, name string, timeout time.Duration) error {
+// deleteFlashJob removes a Job that has no log worth keeping, and its pod, which may still be waiting for the ISO.
+func deleteFlashJob(ctx context.Context, kube kubernetes.Interface, name string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+
+	err := kube.BatchV1().Jobs(flashNamespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: ptr.To(metav1.DeletePropagationBackground)})
+	if err != nil && !apierrors.IsNotFound(err) {
+		ui.Warn("The job %s/%s is still there. Remove it with kubectl -n %s delete job %s", flashNamespace, name, flashNamespace, name)
+	}
+}
+
+// waitFlashPod waits until a Job's pod has started, and is its name.
+func waitFlashPod(ctx context.Context, kube kubernetes.Interface, job string, timeout time.Duration) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	for {
-		p, err := kube.CoreV1().Pods(flashPodNamespace).Get(ctx, name, metav1.GetOptions{})
-		if err == nil {
-			switch p.Status.Phase {
-			case corev1.PodRunning:
-				return nil
-			case corev1.PodFailed, corev1.PodSucceeded:
-				return fmt.Errorf("the pod %s ended (%s) before it could write: %s", name, p.Status.Phase, p.Status.Message)
-			}
+		pods, err := kube.CoreV1().Pods(flashNamespace).List(ctx, metav1.ListOptions{LabelSelector: batchv1.JobNameLabel + "=" + job})
+		if err == nil && len(pods.Items) > 0 {
+			p := pods.Items[0]
 
 			for _, c := range p.Status.ContainerStatuses {
+				// One that has ended already says why itself.
+				if c.State.Running != nil || c.State.Terminated != nil {
+					return p.Name, nil
+				}
+
 				if w := c.State.Waiting; w != nil && (w.Reason == "ErrImagePull" || w.Reason == "ImagePullBackOff" || w.Reason == "InvalidImageName") {
-					return fmt.Errorf("the node can't pull %s: %s", flashPodImage, w.Message)
+					return "", fmt.Errorf("the node can't pull %s: %s", flashJobImage, w.Message)
+				}
+			}
+
+			if p.Status.Phase == corev1.PodFailed {
+				return "", fmt.Errorf("the pod %s ended before it could write: %s", p.Name, cmp.Or(p.Status.Message, p.Status.Reason))
+			}
+		}
+
+		select {
+		case <-ctx.Done():
+			return "", fmt.Errorf("the job %s/%s isn't running after %s", flashNamespace, job, timeout)
+		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// waitFlashEnd waits until the pod is done, and is how it went.
+func waitFlashEnd(ctx context.Context, kube kubernetes.Interface, pod string, timeout time.Duration) (*corev1.ContainerStateTerminated, error) {
+	// After Ctrl-C as well: the pod then stops by itself, and we can say where its log is.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+
+	for {
+		p, err := kube.CoreV1().Pods(flashNamespace).Get(ctx, pod, metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			return nil, fmt.Errorf("the pod %s/%s was removed before it was done", flashNamespace, pod)
+		}
+
+		if err == nil {
+			for _, c := range p.Status.ContainerStatuses {
+				if c.State.Terminated != nil {
+					return c.State.Terminated, nil
 				}
 			}
 		}
 
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("the pod %s/%s isn't running after %s", flashPodNamespace, name, timeout)
-		case <-time.After(2 * time.Second):
+			return nil, fmt.Errorf("the pod %s/%s isn't done after %s", flashNamespace, pod, timeout)
+		case <-time.After(time.Second):
 		}
 	}
 }
 
-// podExec runs a command in the pod's container with stdin, and returns its stdout; its
-// stderr is the error.
-func podExec(ctx context.Context, rc *rest.Config, pod string, stdin io.Reader, command ...string) (string, error) {
+// podAttach sends stdin to the pod's container, until that has ended.
+func podAttach(ctx context.Context, rc *rest.Config, pod string, stdin io.Reader) error {
 	rc = rest.CopyConfig(rc)
 	rc.Timeout = 0 // the stream lasts as long as the write
 
 	kube, err := kubernetes.NewForConfig(rc)
 	if err != nil {
-		return "", err
+		return err
 	}
 
-	req := kube.CoreV1().RESTClient().Post().Resource("pods").Namespace(flashPodNamespace).Name(pod).SubResource("exec").
-		VersionedParams(&corev1.PodExecOptions{Container: "flash", Command: command, Stdin: true, Stdout: true, Stderr: true}, scheme.ParameterCodec)
+	req := kube.CoreV1().RESTClient().Post().Resource("pods").Namespace(flashNamespace).Name(pod).SubResource("attach").
+		VersionedParams(&corev1.PodAttachOptions{Container: "flash", Stdin: true, Stdout: true, Stderr: true}, scheme.ParameterCodec)
 
 	ws, err := remotecommand.NewWebSocketExecutor(rc, "GET", req.URL().String())
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	spdy, err := remotecommand.NewSPDYExecutor(rc, "POST", req.URL())
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	// Only if it can't start: one that breaks off has read some of stdin already.
@@ -674,21 +752,11 @@ func podExec(ctx context.Context, rc *rest.Config, pod string, stdin io.Reader, 
 		return httpstream.IsUpgradeFailure(err) || httpstream.IsHTTPSProxyError(err)
 	})
 	if err != nil {
-		return "", err
+		return err
 	}
 
-	var stdout, stderr bytes.Buffer
-
-	err = exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: &stdout, Stderr: &stderr})
-	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return "", errors.New(msg)
-		}
-
-		return "", err
-	}
-
-	return stdout.String(), nil
+	// What it prints is in its log.
+	return exec.StreamWithContext(ctx, remotecommand.StreamOptions{Stdin: stdin, Stdout: io.Discard, Stderr: io.Discard})
 }
 
 type countingReader struct {
