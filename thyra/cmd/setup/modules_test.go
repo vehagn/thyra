@@ -18,6 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
+	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flux"
@@ -531,6 +532,42 @@ func TestEncryptDisks(t *testing.T) {
 	w := &workspace.Workspace{Root: o.Folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
 	if _, err := askSettings(&ui.Prompter{Yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), "--encrypt-disks needs Secure Boot") {
 		t.Errorf("without Secure Boot: %v", err)
+	}
+}
+
+// Secure Boot is the default where you've kept its keys, and you can still say no. Without a
+// terminal, it's only on if you ask for it.
+func TestSecureBootWithKeptKeys(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		want, tty bool
+		answers   string
+	}{
+		{true, true, "home\n" + strings.Repeat(enter, 10)},
+		{false, true, "home\n\n\n\n\nn\n" + strings.Repeat(enter, 4)},
+		{false, false, ""},
+	} {
+		o, _, err := initOptions(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w := &workspace.Workspace{Root: o.Folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
+		if err := workspace.WritePrivate(w.File(workspace.SecureBootDir, keys.UKISigningKey), []byte("old\n")); err != nil {
+			t.Fatal(err)
+		}
+
+		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(tc.answers)), Out: io.Discard, TTY: tc.tty}
+
+		c, err := askSettings(p, w, o, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if left, _ := io.ReadAll(p.In); c.SecureBoot != tc.want || len(left) > 0 {
+			t.Errorf("%q: Secure Boot %t, want %t, and not asked for %q", tc.answers, c.SecureBoot, tc.want, left)
+		}
 	}
 }
 

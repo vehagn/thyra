@@ -270,7 +270,16 @@ func (a *asker) security() (err error) {
 	o, p := a.o, a.p
 
 	if !o.set["secure-boot"] {
-		if o.secureBoot, err = p.YesNo("Use Secure Boot with your own keys? (The machines then only boot what you've signed)", o.secureBoot); err != nil {
+		yes := o.secureBoot
+
+		// They were kept when you started over, and an unsigned ISO doesn't boot where they're enrolled.
+		if p.Interactive() && !a.again && a.w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
+			ui.Hint("You already have Secure Boot keys in .thyra/%s/. Machines that have enrolled them only boot what they've signed", workspace.SecureBootDir)
+
+			yes = true
+		}
+
+		if o.secureBoot, err = p.YesNo("Use Secure Boot with your own keys? (The machines then only boot what you've signed)", yes); err != nil {
 			return err
 		}
 	}

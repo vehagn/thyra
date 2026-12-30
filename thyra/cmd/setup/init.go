@@ -354,7 +354,7 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
 		ui.Warn("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
 	} else if has && !keys.PQCSupported(spec.Talos.Version) {
-		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys=false",
+		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys none",
 			spec.Talos.Version, w.Path())
 	}
 

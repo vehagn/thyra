@@ -29,15 +29,17 @@ import (
 )
 
 // ResetUsage is the help of thyra reset.
-const ResetUsage = `usage: thyra reset [--scaffold] [--keep-keys=false] [--yes]
+const ResetUsage = `usage: thyra reset [--scaffold] [--keep-keys all|secure-boot|none] [--yes]
 
 Start over in this repository, so that thyra init and thyra bootstrap begin from scratch. What
 they left here is moved to .thyra.reset-<time>/, which git ignores. Nothing is deleted, so you can
 do that yourself once you don't need it any more. The machines aren't touched.
 
   · The keys in .thyra/ are kept, as well as the boot media and images made with them, unless you
-    say no when we ask, or use --keep-keys=false. We first tell you what new keys mean for
-    machines that have the old ones
+    pick something else when we ask, or with --keep-keys. We first tell you what new keys mean
+    for machines that have the old ones
+  · With --keep-keys secure-boot, only the Secure Boot keys are kept. You then don't have to enrol
+    new ones on your machines, though you need new boot media
   · zot is stopped if it runs on this machine
   · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
     Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
@@ -45,7 +47,7 @@ do that yourself once you don't need it any more. The machines aren't touched.
 // CmdReset moves the old files aside, so that thyra init starts from nothing.
 func CmdReset(fs *flag.FlagSet) cli.RunIn {
 	documents := fs.Bool("scaffold", false, "also move the Talos documents (machineconfig/), bootstrap/, and what init wrote for Flux")
-	keepKeys := fs.Bool("keep-keys", true, "keep the keys in .thyra/ (we ask if you leave this out, and with --yes they're kept)")
+	keepKeys := fs.String("keep-keys", keepAll, "which keys in .thyra/ to keep, either all, secure-boot (only the Secure Boot keys), or none (we ask if you leave this out, and with --yes they're all kept)")
 	yes := fs.Bool("yes", false, "don't ask")
 
 	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
@@ -56,11 +58,12 @@ func CmdReset(fs *flag.FlagSet) cli.RunIn {
 
 		r := restart{documents: *documents, ask: true}
 
-		fs.Visit(func(f *flag.Flag) {
-			if f.Name == "keep-keys" {
-				r.keepKeys = keepKeys
+		if fs.Changed("keep-keys") {
+			var err error
+			if r.keepKeys, err = parseKeepKeys(*keepKeys); err != nil {
+				return err
 			}
-		})
+		}
 
 		ui.Section("Reset %s", w.Root)
 
@@ -125,13 +128,34 @@ func keepOrRestart(p *ui.Prompter, g git.Repo, o *Options) error {
 	return restart{documents: true}.run(p, w)
 }
 
+// Which keys stay when you start over.
+const (
+	keepAll        = "all"
+	keepSecureBoot = "secure-boot"
+	keepNone       = "none"
+)
+
+// parseKeepKeys reads --keep-keys, which was true or false before it had names.
+func parseKeepKeys(s string) (string, error) {
+	switch s {
+	case keepAll, keepSecureBoot, keepNone:
+		return s, nil
+	case "true":
+		return keepAll, nil
+	case "false":
+		return keepNone, nil
+	}
+
+	return "", fmt.Errorf("--keep-keys has to be %s, %s, or %s, not %q", keepAll, keepSecureBoot, keepNone, s)
+}
+
 // restart moves what init and bootstrap left in a repository aside, so that they begin from
 // nothing again: what .thyra/ knows of the cluster, but for the keys.
 type restart struct {
 	// documents says that what init wrote outside .thyra/ goes too.
 	documents bool
-	// keepKeys says whether the keys stay; nil asks.
-	keepKeys *bool
+	// keepKeys says which keys stay, keepAll say; empty asks.
+	keepKeys string
 	// ask asks before anything moves. Where machines may run the cluster, it always does.
 	ask bool
 }
@@ -150,11 +174,25 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 
 	what, goes := workspace.DirName+"/ with the keys", []string{workspace.DirName}
 
-	if keep {
+	switch keep {
+	case keepAll:
 		what, goes = workspace.DirName+"/ without the keys", nil
 
 		for _, f := range notKeys {
 			goes = append(goes, path.Join(workspace.DirName, f))
+		}
+	case keepSecureBoot:
+		what, goes = workspace.DirName+"/ without the Secure Boot keys", nil
+
+		files, err := os.ReadDir(w.Dir())
+		if err != nil {
+			return err
+		}
+
+		for _, f := range files {
+			if f.Name() != workspace.SecureBootDir {
+				goes = append(goes, path.Join(workspace.DirName, f.Name()))
+			}
 		}
 	}
 
@@ -173,7 +211,7 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 	ui.Info("These files will be moved to %s/, which git ignores: %s", aside, what)
 
 	machines := enrolledMachines(w)
-	forgets := len(machines) > 0 && (r.documents || !keep)
+	forgets := len(machines) > 0 && (r.documents || keep != keepAll)
 
 	if forgets {
 		ui.Warn("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
@@ -225,10 +263,15 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 	return nil
 }
 
-// keys settles whether the keys stay, and says what new ones mean if they may not.
-func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (bool, error) {
-	if r.keepKeys != nil && *r.keepKeys {
-		return true, nil
+// keys settles which keys stay, and says what new ones mean for those that may not.
+func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (string, error) {
+	secureBoot := w.Has(workspace.SecureBootDir)
+
+	switch {
+	case r.keepKeys == keepAll:
+		return keepAll, nil
+	case r.keepKeys == keepSecureBoot && !secureBoot:
+		return "", fmt.Errorf("there are no Secure Boot keys to keep in %s/%s, so nothing has changed", workspace.DirName, workspace.SecureBootDir)
 	}
 
 	var lost []string
@@ -238,26 +281,40 @@ func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (bool, error) {
 		{workspace.SecureBootDir, "The Secure Boot keys: a machine with the old ones doesn't boot anything new until you enrol the new ones there, and can't read what it has encrypted"},
 		{workspace.NodesDir, "The private CA and the tokens: your boot media stop working, so we build new ISOs for you to write"},
 	} {
-		if w.Has(k[0]) {
+		if w.Has(k[0]) && (k[0] != workspace.SecureBootDir || r.keepKeys != keepSecureBoot) {
 			lost = append(lost, k[1])
 		}
 	}
 
-	if len(lost) == 0 {
-		return true, nil
+	if len(lost) > 0 {
+		ui.Warn("If you replace the keys:")
+
+		for _, l := range lost {
+			ui.Say("     · %s", l)
+		}
 	}
 
-	ui.Warn("If you replace the keys:")
-
-	for _, l := range lost {
-		ui.Say("     · %s", l)
+	switch {
+	case r.keepKeys == keepSecureBoot:
+		return keepSecureBoot, nil
+	case len(lost) == 0:
+		return keepAll, nil
+	case r.keepKeys != "":
+		return r.keepKeys, nil
+	case secureBoot && len(lost) > 1:
+		return p.Choose("Which keys do you want to keep?", []ui.Choice{
+			{Name: keepAll, About: "use all of them again, as well as the boot media you have"},
+			{Name: keepSecureBoot, About: "only the Secure Boot keys, so that you don't have to enrol new ones. We replace the others"},
+			{Name: keepNone, About: "replace all of them"},
+		}, keepAll)
 	}
 
-	if r.keepKeys != nil {
-		return false, nil
+	yes, err := p.YesNo("Keep the keys in .thyra/?", true)
+	if err != nil || yes {
+		return keepAll, err
 	}
 
-	return p.YesNo("Keep the keys in .thyra/?", true)
+	return keepNone, nil
 }
 
 // initDocuments are the paths of what init wrote outside .thyra/: the cluster's folder and

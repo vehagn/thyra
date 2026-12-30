@@ -320,9 +320,19 @@ Nothing is deleted. The files that Thyra created are moved to a folder called `.
 can move them back if you change your mind. Remember to delete the folder at some point, since it contains the
 old keys.
 
-You're also asked if you want to keep the keys, which we recommend. With new keys you can't reach the machines
-from the old cluster any more, and the boot media you've already made stop working. If you use Secure Boot, you
-also have to enrol the new keys on every machine.
+You're also asked which keys you want to keep, and we recommend keeping all of them. With new keys you can't
+reach the machines from the old cluster any more, and the boot media you've already made stop working. If you use
+Secure Boot, you also have to enrol the new keys on every machine.
+
+If you want a fresh start without having to enrol new keys, you can keep only the Secure Boot keys by running
+
+```sh
+thyra reset --scaffold --keep-keys secure-boot
+```
+
+Everything else in `.thyra/` is then replaced. You still need to write new boot media, though the machines start
+from them right away, since they're signed with the keys that the machines already trust. Remember to answer yes
+to Secure Boot when you set up the new cluster.
 
 Note that this only affects the files on your computer. If the old cluster is still running, make sure to
 [wipe the machines](machines.md#resetting-a-machine) first, while Thyra still knows about them.

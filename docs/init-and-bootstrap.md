@@ -105,7 +105,7 @@ flowchart TD
   here -- "yes, but it's invalid" --> broken("Stop, or start over?"):::ask
   broken -- stop --> fix([Error: fix cluster.yaml]):::stop
   broken -- start over --> keys
-  keep -- start over --> keys("Keep the keys?"):::ask
+  keep -- start over --> keys("Which keys do you want to keep?"):::ask
   keep -- keep --> has{{Are the keys in .thyra/?}}
   keys --> known{{Are there any machines in git?}}
   known -- no --> aside
@@ -126,8 +126,9 @@ If you keep the settings, there's nothing more to ask, and we skip ahead to [sta
 like `--name` don't have any effect then. To change a setting you have to edit the file instead.
 
 If you start over, the old files are moved to a folder called `.thyra.reset-<time>/`, so you can still get them
-back. You're also asked if you want to keep the keys, which is usually what you want. With new keys you can't
-reach the machines that are still running, and you have to create new boot media for all of them.
+back. You're also asked which keys to keep, and keeping all of them is usually what you want. With new keys you
+can't reach the machines that are still running, and you have to create new boot media for all of them. If you
+use Secure Boot, you can also keep only those keys, so that you don't have to enrol new ones.
 
 Note that starting over doesn't wipe any machines. If you want to do that as well, run `thyra node reset` first,
 while Thyra still knows about them.
@@ -185,7 +186,7 @@ You can add `--advanced` to get even more questions, which are marked in the sec
 | CNI, either [`cilium`](https://cilium.io) or [`flannel`](https://github.com/flannel-io/flannel) | | `cilium` |
 | [Encryption between pods](networks-and-disks.md#encryption-between-pods) on different machines, if the CNI is Cilium | yes | no |
 | **Security** | | |
-| Secure Boot with your own keys | | no |
+| Secure Boot with your own keys | | no, or yes if you already have the keys |
 | [Encrypted disks](secure-boot.md#encrypting-the-disks), if you've said yes to Secure Boot | | yes |
 | Post-quantum certificates for the Talos API | yes | yes, from Talos 1.15 |
 | Key type of the private CA | yes | `ecdsa-p384` |

@@ -13,6 +13,7 @@ import (
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
@@ -104,8 +105,8 @@ func there(t *testing.T, root string) []string {
 }
 
 // Starting over moves what init and bootstrap made aside, and nothing else: your own files
-// stay where they are, and so do the keys unless you want new ones. A cluster's folder that
-// is the repository itself is no exception.
+// stay where they are, and so do the keys, or only those for Secure Boot, unless you want new
+// ones. A cluster's folder that is the repository itself is no exception.
 func TestRestart(t *testing.T) {
 	t.Parallel()
 
@@ -116,11 +117,11 @@ func TestRestart(t *testing.T) {
 	}
 
 	for _, folder := range []string{"machineconfig", "."} {
-		for _, keep := range []bool{true, false} {
+		for _, keep := range []string{keepAll, keepSecureBoot, keepNone} {
 			w := setUp(t, folder)
 			before := there(t, w.Root)
 
-			if err := (restart{documents: true, keepKeys: &keep}).run(&ui.Prompter{Yes: true}, w); err != nil {
+			if err := (restart{documents: true, keepKeys: keep}).run(&ui.Prompter{Yes: true}, w); err != nil {
 				t.Fatal(err)
 			}
 
@@ -139,15 +140,18 @@ func TestRestart(t *testing.T) {
 			}
 
 			want := slices.Clone(yours)
-			if keep {
-				want = append(slices.Clone(keys), yours...)
+			switch keep {
+			case keepAll:
+				want = append(want, keys...)
+			case keepSecureBoot:
+				want = append(want, ".thyra/secureboot/uki-signing.key")
 			}
 
 			slices.Sort(want)
 
 			left := there(t, w.Root)
 			if slices.Sort(left); !slices.Equal(left, want) {
-				t.Errorf("%s, keep the keys %v: left %v, want %v", folder, keep, left, want)
+				t.Errorf("%s, keep %s: left %v, want %v", folder, keep, left, want)
 			}
 
 			// Each file is in one of the two, where it was.
@@ -155,14 +159,14 @@ func TestRestart(t *testing.T) {
 			slices.Sort(all)
 
 			if slices.Sort(before); !slices.Equal(all, before) {
-				t.Errorf("%s, keep the keys %v: %v and %v, want together %v", folder, keep, moved, left, before)
+				t.Errorf("%s, keep %s: %v and %v, want together %v", folder, keep, moved, left, before)
 			}
 		}
 	}
 }
 
 // What init asks where a cluster is set up already: Enter keeps it. Starting over keeps the
-// keys unless you say no, and asks once more where a machine may still run the cluster.
+// keys unless you pick something else, and asks once more where a machine may still run the cluster.
 func TestKeepOrRestart(t *testing.T) {
 	t.Parallel()
 
@@ -171,16 +175,19 @@ func TestKeepOrRestart(t *testing.T) {
 	)
 
 	for _, c := range []struct {
-		answers          string
-		machine, broken  bool
-		cluster, secrets string
+		answers                      string
+		machine, broken              bool
+		cluster, secrets, secureBoot string
 	}{
 		{answers: "\n", cluster: stays, secrets: stays},
 		{answers: "keep\n", machine: true, cluster: stays, secrets: stays},
 		{answers: "2\n\n", cluster: goes, secrets: stays},
-		{answers: "restart\nn\n", cluster: goes, secrets: goes},
+		{answers: "restart\n3\n", cluster: goes, secrets: goes, secureBoot: goes},
 		{answers: "2\n\n\n", machine: true, cluster: fails, secrets: stays},
-		{answers: "2\nn\ny\n", machine: true, cluster: goes, secrets: goes},
+		{answers: "2\nnone\ny\n", machine: true, cluster: goes, secrets: goes, secureBoot: goes},
+		{answers: "2\nsecure-boot\n", cluster: goes, secrets: goes},
+		{answers: "2\n2\ny\n", machine: true, cluster: goes, secrets: goes},
+		{answers: "2\n2\n\n", machine: true, cluster: fails, secrets: stays},
 		{answers: "\n", broken: true, cluster: fails, secrets: stays},
 		{answers: "2\n\n", broken: true, cluster: goes, secrets: stays},
 	} {
@@ -225,6 +232,10 @@ func TestKeepOrRestart(t *testing.T) {
 			t.Errorf("%q: the Talos secrets there: %v", c.answers, got)
 		}
 
+		if got := w.Has(workspace.SecureBootDir); got != (c.secureBoot != goes) {
+			t.Errorf("%q: the Secure Boot keys there: %v", c.answers, got)
+		}
+
 		// It starts over in the folder it was in.
 		if c.cluster == goes && o.Path != "talos" {
 			t.Errorf("%q: the new one goes to %s", c.answers, o.Path)
@@ -232,6 +243,74 @@ func TestKeepOrRestart(t *testing.T) {
 
 		if left, _ := io.ReadAll(p.In); len(left) > 0 {
 			t.Errorf("%q: not asked for %q", c.answers, left)
+		}
+	}
+}
+
+// Only the Secure Boot keys are kept, and the next cluster is set up with them: nothing new to
+// enrol on the machines, and everything else is new.
+func TestResetKeepsSecureBoot(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	initialise := func(args ...string) *workspace.Workspace {
+		t.Helper()
+
+		o, _, err := initOptions(append(args, "--yes", "--name", "home", "--secure-boot", "--thyra-url", "https://192.0.2.5:8443", dir)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		w, _, err := InitWorkspace(&ui.Prompter{Yes: true}, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return w
+	}
+
+	w := initialise()
+	secureBoot, secrets, ca := there(t, w.File(workspace.SecureBootDir)), readFile(t, w.File(workspace.SecretsBundle)), readFile(t, w.File(workspace.CADir, keys.CACert))
+
+	before := map[string]string{}
+	for _, f := range secureBoot {
+		before[f] = readFile(t, w.File(workspace.SecureBootDir, f))
+	}
+
+	if err := (restart{documents: true, keepKeys: keepSecureBoot}).run(&ui.Prompter{Yes: true}, w); err != nil {
+		t.Fatal(err)
+	}
+
+	w = initialise()
+
+	for f, data := range before {
+		if readFile(t, w.File(workspace.SecureBootDir, f)) != data {
+			t.Errorf("%s isn't the one from before", f)
+		}
+	}
+
+	if len(before) == 0 || readFile(t, w.File(workspace.SecretsBundle)) == secrets || readFile(t, w.File(workspace.CADir, keys.CACert)) == ca {
+		t.Errorf("kept %v, and the cluster's keys or the CA are still the old ones", secureBoot)
+	}
+
+	// With those gone, there is nothing it could keep, and it says so before it moves anything.
+	if err := os.RemoveAll(w.File(workspace.SecureBootDir)); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (restart{documents: true, keepKeys: keepSecureBoot}).run(&ui.Prompter{Yes: true}, w); err == nil || !w.Has(workspace.SecretsBundle) {
+		t.Errorf("without Secure Boot keys: %v", err)
+	}
+}
+
+func TestParseKeepKeys(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{
+		"all": keepAll, "secure-boot": keepSecureBoot, "none": keepNone, "true": keepAll, "false": keepNone, "": "", "secureboot": "",
+	} {
+		if got, err := parseKeepKeys(in); got != want || (err != nil) != (want == "") {
+			t.Errorf("%q: %q, %v", in, got, err)
 		}
 	}
 }
