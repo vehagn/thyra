@@ -560,7 +560,7 @@ func (n *networks) common() []byte {
 
 	if n.v6 != nil {
 		nodes, pods, services = nodes+", "+hosts(n.v6.machines).String(), pods+", "+n.v6.pods.String(), services+", "+n.v6.services.String()
-		uses = "the machine's addresses on " + n.kube.name + ". The end of the IPv6 subnet leaves out\n# the address that a machine makes up itself if your router announces the subnet"
+		uses = "the machine's addresses on " + n.kube.name + ". For IPv6 this is only the start of the subnet,\n# to leave out the address that a machine makes up itself if your router announces it"
 	}
 
 	if n.several() || n.v6 != nil {
