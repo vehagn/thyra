@@ -1,19 +1,20 @@
 name: e2e
 
-# What talos.yaml and heimdallos.yaml run: Thyra on VMs with KVM on the runner, no nesting (hack/lab/,
+# What talos.yaml and heimdallos.yaml run, and thyra.yaml before a release: Thyra on VMs with KVM on the runner, no nesting (hack/lab/,
 # docs/developing.md, "Test lab"). `lab` does a quick round on Talos Linux. `walkthrough` does most of what
-# thyra can as a new user would, with Secure Boot on, in three parts side by side. In `cluster-builds` a
-# cluster on HeimdallOS builds its own installers. `quick` needs no VMs. A push to main doesn't start the
-# VMs for a commit that they've been through on its branch.
+# thyra can as a new user would, with Secure Boot on, in three parts side by side, or only the start
+# that they share (short). In `cluster-builds` a cluster on HeimdallOS builds its own installers. `quick`
+# needs no VMs. Neither a push to main nor a release starts the VMs for a commit that has been through the
+# same before.
 on:
   workflow_call:
     inputs:
       distribution:
-        description: talos or heimdallos, which is also the name of the workflow that calls this one
+        description: talos or heimdallos, which also has a workflow by that name
         type: string
         required: true
       run:
-        description: everything, or only lab, cluster-builds, or a part of the walkthrough
+        description: everything, or only short, lab, cluster-builds, or a part of the walkthrough
         type: string
         default: everything
       nodes:
@@ -54,17 +55,18 @@ jobs:
           git checkout -q FETCH_HEAD
       - name: Lint the lab scripts
         run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh
-      # A branch is tested before it goes to main, and main then gets that very commit.
+      # On its branch before it went to main, or on main before the release. Everything covers short as well.
       - name: Has this commit been tested already?
         id: tested
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW: ${{ inputs.distribution }}.yaml
+          PASSED: ${{ inputs.run == 'short' && 'everything$|\(short\)$' || 'everything$' }}
         run: |
           runs=repos/$GITHUB_REPOSITORY/actions
           for run in $(gh api "$runs/workflows/$WORKFLOW/runs?head_sha=$GITHUB_SHA&status=success" --jq '.workflow_runs[].id'); do
-            passed=$(gh api "$runs/runs/$run/jobs?per_page=100" --jq 'any(.jobs[]; .conclusion == "success" and (.name | endswith("everything")))') || continue
+            passed=$(gh api "$runs/runs/$run/jobs?per_page=100" --jq 'any(.jobs[]; .conclusion == "success" and (.name | test(env.PASSED)))') || continue
             if [ "$passed" = true ]; then
               echo "run=$run" >> "$GITHUB_OUTPUT"
               echo "Tested in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -137,7 +139,7 @@ jobs:
 
   walkthrough:
     needs: quick
-    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "networks", "upgrades", "machines"]'), inputs.run) }}
+    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "short", "networks", "upgrades", "machines"]'), inputs.run) }}
     name: walkthrough (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -259,7 +261,7 @@ jobs:
         if: always()
         run: just lab cluster-builds destroy || true
 
-  # One check that says it all, and what a push to main looks for.
+  # One check that says it all, and what `quick` looks for.
   everything:
     needs: [lab, walkthrough, cluster-builds]
     if: ${{ inputs.run == 'everything' && needs.walkthrough.result == 'success' && !failure() && !cancelled() }}

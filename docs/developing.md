@@ -315,10 +315,11 @@ settings are explained at the top of `hack/lab/walkthrough.sh`.
 
 If you've only changed something that a part of the walkthrough gets to, you can go straight there by setting
 `WALK_PART`. Each part still has to set up a cluster of three machines first, so expect it to take about half an
-hour
+hour, or a quarter of an hour for `short`
 
 | `WALK_PART` | Tests |
 |---|---|
+| `short` | only the start that the others share: setting up a cluster, adding a machine, and changing a setting |
 | `networks` | networks, removing a machine, and restoring the cluster from a backup |
 | `upgrades` | upgrading Talos and Kubernetes, and a system extension for one machine |
 | `machines` | replacing and removing a machine, boot media, and an old install on another disk |
@@ -332,20 +333,22 @@ just lab cluster-builds
 It sets up two machines with Flux and tuppr, and changes nothing but the version of Talos in git. The cluster
 should then build the installer and upgrade itself.
 
-If all of this sounds like a lot of work, you can also leave it to CI. It runs the tests, the lab, and all of the
-above on changes to `main` and on pull requests, as long as the code they test has changed. They also
-run every night. There's one workflow for Talos Linux and one for HeimdallOS, and each of them runs the three
-parts of the walkthrough side by side.
+If all of this sounds like a lot of work, you can also leave it to CI. There's one workflow for Talos Linux and one for HeimdallOS, and each of them runs the three
+parts of the walkthrough side by side. This takes about 40 minutes.
 
-To test a branch without a pull request, start the workflows by hand
+A push to `main` should be quicker than that, so it only runs the tests and the `short` part of the walkthrough.
+This means that e.g. a broken upgrade can go unnoticed for a while. Everything runs on pull requests, before a
+release, and every Monday.
+
+To test a branch without a pull request, or `main` before Monday, start the workflows by hand
 
 ```sh
 gh workflow run talos.yaml --ref my-branch
 gh workflow run heimdallos.yaml --ref my-branch
 ```
 
-If everything passes, `main` doesn't test the same commit again. To only run a part of it, add e.g.
-`-f run=networks`.
+If everything passes, neither `main` nor a release tests the same commit on virtual machines again. To only run a
+part of it, add e.g. `-f run=networks`.
 
 ## Releasing Thyra
 
@@ -360,7 +363,11 @@ on an up-to-date `main` branch.
 This collects the commits since the last release, and lets you edit them into something readable. The result is
 saved in a tag signed with your git key, and you're asked if you want to push it.
 
-CI then builds Thyra for Linux and macOS, as well as the container image that a cluster builds its installers
+CI then runs everything on virtual machines, unless it already has for the same commit. If something fails that has
+nothing to do with Thyra, e.g. a virtual machine that doesn't start, you can re-run the failed jobs from the run's
+page on GitHub.
+
+When everything has passed, CI builds Thyra for Linux and macOS, as well as the container image that a cluster builds its installers
 with, and creates the release on GitHub. If the version has a suffix, e.g. `0.2.0-rc.1`, it's marked as a
 pre-release.
 

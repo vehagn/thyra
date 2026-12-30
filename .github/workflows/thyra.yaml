@@ -131,10 +131,27 @@ jobs:
           name: thyra-cli
           path: ${{ runner.temp }}/dist/
 
+  # A release has to pass everything on VMs too. If main's head already has, this is done at once. Otherwise it
+  # takes about 40 minutes.
+  vms:
+    name: vms (${{ matrix.distribution }})
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: [talos, heimdallos]
+    uses: ./.github/workflows/e2e.yaml
+    with:
+      distribution: ${{ matrix.distribution }}
+
   # Thyra's container image, which a cluster that builds its own installers runs: the release's version
   # for a thyra/v* tag, and main for the head of main. Elsewhere it's built, but not pushed.
   image:
-    needs: [test, cli]
+    needs: [test, cli, vms]
+    if: ${{ !failure() && !cancelled() }} # vms is skipped for all but a tag
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -164,12 +181,14 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --file thyra/Containerfile \
             --tag "ghcr.io/$GITHUB_REPOSITORY/thyra:$tag" "${output[@]}" dist
 
-  # The GitHub release for a thyra/v* tag, once the tests and the build have passed: the
+  # The GitHub release for a thyra/v* tag, once the tests, the VMs, and the build have passed: the
   # notes `just release` wrote in the tag's message, how to install it, and the binaries
   # with SHA256SUMS. A run started again brings the release up to date.
   release:
-    needs: [test, cli, image]
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'thyra/v')
+    needs: [test, cli, vms, image]
+    if: >-
+      ${{ !failure() && !cancelled() && needs.vms.result == 'success'
+      && github.ref_type == 'tag' && startsWith(github.ref_name, 'thyra/v') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -4,7 +4,7 @@
 # It tags main's head thyra/v<version>, signed with your git signing key (GnuPG or SSH,
 # as git is set up), and pushes main and the tag. The tag's message holds the release
 # notes: the commits since the last release, grouped by their conventional-commit type,
-# opened in your editor to tidy first. CI (.github/workflows/thyra.yaml) then tests and
+# opened in your editor to tidy first. CI (.github/workflows/thyra.yaml) then tests it, on VMs too, and
 # builds the binaries for Linux and macOS, and makes the GitHub release from the notes,
 # with the binaries and their SHA256SUMS attached.
 #
@@ -87,7 +87,8 @@ read -rp "Push main and $tag to origin? [y/N] " answer
 repo=$(git remote get-url origin | sed -E 's#^(ssh://)?(git@github\.com[:/]|https://github\.com/)##; s#\.git$##')
 if [[ "$answer" == [yY] ]]; then
   git push --atomic origin main "$tag"
-  echo "CI now tests and builds it, and publishes the release with the binaries:"
+  echo "CI now tests and builds it, and publishes the release with the binaries. That takes about 40 minutes,"
+  echo "unless this commit has already passed everything on VMs:"
   echo "  https://github.com/$repo/actions/workflows/thyra.yaml"
   echo "  https://github.com/$repo/releases/tag/$tag (once CI is done)"
 else

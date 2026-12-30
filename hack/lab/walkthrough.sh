@@ -14,7 +14,7 @@
 #
 # WALK_PART picks a part of all this, so that CI can go through them side by side. All of them start with steps
 # 1 to 8. networks goes on with 9, 10, 14 and 17, upgrades with 11 and 12, and machines with 13 to 16.
-# Without the upgrades, the machines start on the newest versions.
+# short stops after step 8. Without the upgrades, the machines start on the newest versions.
 #
 # This uses nothing but the CLI as a user runs it, in a repository of its own. The only things a
 # user would do by hand and this does for them are editing files, powering machines on,
@@ -26,7 +26,7 @@
 # we look for a secret on them the way someone who took them out would.
 #
 # Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
-# openssl, kubectl and a container engine. Settings: WALK_PART (all, networks, upgrades, or machines),
+# openssl, kubectl and a container engine. Settings: WALK_PART (all, short, networks, upgrades, or machines),
 # WALK_NODES (3; the last one is the one that joins later, so at least 2), WALK_SECUREBOOT (true),
 # WALK_UPGRADE (true, unless the installer is the Image Factory's: start on older versions,
 # WALK_FROM and Kubernetes WALK_KUBERNETES, and upgrade from them; one machine then gets an extension
@@ -53,8 +53,8 @@ WALK_NAME=${WALK_NAME:-walk}
 WALK_PART=${WALK_PART:-all}
 case $WALK_PART in
   all | upgrades) ;;
-  networks | machines) WALK_UPGRADE=false ;;
-  *) die "WALK_PART is $WALK_PART: want all, networks, upgrades, or machines" ;;
+  short | networks | machines) WALK_UPGRADE=false ;;
+  *) die "WALK_PART is $WALK_PART: want all, short, networks, upgrades, or machines" ;;
 esac
 # part <name...>: we go through one of these parts.
 part() { [ "$WALK_PART" = all ] || [[ " $* " == *" $WALK_PART "* ]]; }

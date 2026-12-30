@@ -1,7 +1,9 @@
 name: talos
 
 # The test lab and the walkthrough on Talos Linux (docs/developing.md, "Test lab"),
-# on changes to them or Thyra, every night, and by hand. The jobs are in e2e.yaml.
+# on changes to them or Thyra. A push to main only sets up a cluster, adds a machine, and changes a setting.
+# All of it runs every week, on pull requests, before a release (thyra.yaml), and by hand. The jobs are in
+# e2e.yaml.
 on:
   push:
     branches: [main]
@@ -15,13 +17,13 @@ on:
   pull_request:
     paths: *paths
   schedule:
-    - cron: "17 3 * * *"
+    - cron: "17 3 * * 1"
   workflow_dispatch:
     inputs:
       run:
         description: What to run
         type: choice
-        options: [everything, lab, networks, upgrades, machines]
+        options: [everything, short, lab, networks, upgrades, machines]
       nodes:
         description: Number of VMs
         default: "3"
@@ -30,10 +32,9 @@ permissions:
   contents: read
   actions: read
 
-# Pushes to main come often and from several hands: let each run finish, one at a time,
-# rather than cancel a lab half way. A pull request only needs its latest run.
+# A pull request only needs its latest run. The others don't wait for each other.
 concurrency:
-  group: talos-${{ github.ref }}
+  group: talos-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -41,5 +42,5 @@ jobs:
     uses: ./.github/workflows/e2e.yaml
     with:
       distribution: talos
-      run: ${{ inputs.run || 'everything' }}
+      run: ${{ inputs.run || (github.event_name == 'push' && 'short') || 'everything' }}
       nodes: ${{ inputs.nodes || '3' }}
