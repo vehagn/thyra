@@ -247,7 +247,7 @@ func TestModules(t *testing.T) {
 			files[f] = m.Name
 		}
 
-		if m.Ready != nil && m.BootstrapFile() == "" {
+		if m.Ready != nil && m.BootstrapFile("machineconfig") == "" {
 			t.Errorf("%s: Ready is about its file in bootstrap/, and it has none", m.Name)
 		}
 	}

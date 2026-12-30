@@ -101,6 +101,27 @@ func TestIPv6(t *testing.T) {
 	}
 }
 
+// The values also find Cilium's file in a repository that has Thyra's folders somewhere else.
+func TestValuesInAnotherFolder(t *testing.T) {
+	t.Parallel()
+
+	w := testkit.NewWorkspace(t, t.TempDir(), "main")
+	w.Context.Spec.Repository.Path = "thyra/machineconfig"
+
+	if _, err := scaffold.Write(w.Root, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: w.Path()}, cilium.New().Part()); err != nil {
+		t.Fatal(err)
+	}
+
+	n := &networks{list: []*clusterNetwork{{name: "lan"}}, v6: &ipv6{}}
+	if err := n.setValues(&bootstrapper{w: w}); err != nil {
+		t.Fatal(err)
+	}
+
+	if values := testkit.CiliumValues(t, filepath.Join(w.Root, "thyra")); fmt.Sprint(values["ipv6"]) != "map[enabled:true]" {
+		t.Errorf("Cilium's ipv6 is %v", values["ipv6"])
+	}
+}
+
 // six is the IPv6 address that goes with an IPv4 one.
 func six(address string) string {
 	return "fd12:3456:789a:110::" + address[strings.LastIndex(address, ".")+1:] + "/64"

@@ -712,7 +712,7 @@ func (n *networks) setValues(b *bootstrapper) error {
 			continue
 		}
 
-		file := x.of.BootstrapFile()
+		file := x.of.BootstrapFile(b.w.Path())
 		data, err := os.ReadFile(filepath.Join(b.w.Root, file))
 
 		if err != nil || strings.Count(string(data), at) != 1 || slices.ContainsFunc(topKeys.FindAllStringSubmatch(x.Values, -1), func(key []string) bool {

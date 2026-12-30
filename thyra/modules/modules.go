@@ -178,7 +178,7 @@ func (m *Module) File(root, folder string) string {
 }
 
 // BootstrapFile is its file in bootstrap/, if it has one.
-func (m *Module) BootstrapFile() string {
+func (m *Module) BootstrapFile(talosPath string) string {
 	if m.Files == nil {
 		return ""
 	}
@@ -193,7 +193,7 @@ func (m *Module) BootstrapFile() string {
 		return ""
 	}
 
-	return scaffold.Part{Files: m.Files}.Paths(scaffold.Values{TalosPath: "-"})[0]
+	return scaffold.Part{Files: m.Files}.Paths(scaffold.Values{TalosPath: talosPath})[0]
 }
 
 // FlagNames are the names of the module's flags.

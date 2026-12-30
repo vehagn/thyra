@@ -48,7 +48,7 @@ func (r moduleRun) kubernetes(ctx context.Context) error {
 // ready says if a file in bootstrap/ can be applied now. One that no module has is yours, and can.
 func (r moduleRun) ready(name string) (bool, error) {
 	for _, m := range setup.Installed(r.b.w) {
-		if m.Ready != nil && filepath.Base(m.BootstrapFile()) == name {
+		if m.Ready != nil && filepath.Base(m.BootstrapFile(r.b.w.Path())) == name {
 			return m.Ready(r)
 		}
 	}
