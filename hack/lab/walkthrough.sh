@@ -998,6 +998,7 @@ if part machines; then
     (cd "$repo" && thyra node list --output json) | jq -e --arg v "$WALK_VERSION" 'all(.[]; .state == "Ready" and .plan == "none" and .talos == $v)' > /dev/null
   }
   starts=$(console "Thyra doesn't answer, so we start the disk")
+  lab_sudo cp "$firmware" "$firmware.keys"
   # Without powercycle, Talos may start itself again without the firmware.
   talosctl -n "$at" -e "$at" reboot --mode powercycle --wait --timeout 5m > "$WALK_DIR/reboot.log" 2>&1 || tail -5 "$WALK_DIR/reboot.log"
   # On a busy host, a VM's firmware now and then doesn't see the mmc disk. It then forgets it, and puts it last
@@ -1009,13 +1010,23 @@ if part machines; then
     lab_sudo cp "$1" "$firmware"
     vm "$at" poweron
   }
+  # locked: how often its TPM has kept the key to its disk. It should do that without our Secure Boot
+  # keys, which firmware as good as new only gets from the ISO. If it starts the disk instead, we give it the
+  # firmware from before all this, which has them.
+  locked() { lab_sudo grep -acF "sealing policy digest does not match" "$vms/$(vm_name "$at").log" || true; }
+  back_or_locked() { [ "$(locked)" -gt "$locks" ] || back; }
   # Not ours to fix, as long as the ISO never started.
   never_started() { [ "$(called)" = "$isos" ] || die "$last started from its boot medium, and didn't ask Thyra what to do"; }
   for _ in 1 2 3; do
     ! asked || break
     never_started
     note "$last's VM didn't start from its boot medium, so we try again"
+    locks=$(locked)
     afresh "$firmware.new"
+    wait_for "$last is back, or can't unlock its disk" 600 back_or_locked
+    [ "$(locked)" -gt "$locks" ] || continue
+    note "$last started from its disk without our Secure Boot keys, so it can't unlock it: it gets them back"
+    afresh "$firmware.keys"
     wait_for "$last is back" 600 back
   done
   if asked; then
