@@ -307,7 +307,7 @@ There are two versions of the walkthrough, so that we get to test different choi
 | Control planes | three | one, and two workers |
 | CNI | Flannel | Cilium, with encryption between pods |
 | Addresses | DHCP | static |
-| Partitions and networks | from the start | added to the running cluster |
+| Partitions and networks | from the start, with IPv6 | added to the running cluster, except in the part `ipv6` |
 | Kubernetes upgrade | `talosctl` | tuppr |
 
 The first one is the default, and you can pick the other one with `WALK_DISTRIBUTION=heimdallos`. The other
@@ -321,6 +321,7 @@ hour, or a quarter of an hour for `short`
 |---|---|
 | `short` | only the start that the others share: setting up a cluster, adding a machine, and changing a setting |
 | `networks` | networks, removing a machine, and restoring the cluster from a backup |
+| `ipv6` | IPv6 alongside IPv4 from the start, with a router that announces it. This needs `radvd` |
 | `upgrades` | upgrading Talos and Kubernetes, and a system extension for one machine |
 | `machines` | replacing and removing a machine, boot media, and an old install on another disk |
 
@@ -333,8 +334,8 @@ just lab cluster-builds
 It sets up two machines with Flux and tuppr, and changes nothing but the version of Talos in git. The cluster
 should then build the installer and upgrade itself.
 
-If all of this sounds like a lot of work, you can also leave it to CI. There's one workflow for Talos Linux and one for HeimdallOS, and each of them runs the three
-parts of the walkthrough side by side. This takes about 40 minutes.
+If all of this sounds like a lot of work, you can also leave it to CI. There's one workflow for Talos Linux and
+one for HeimdallOS, and each of them runs the parts of the walkthrough side by side. This takes about 40 minutes.
 
 A push to `main` should be quicker than that, so it only runs the tests and the `short` part of the walkthrough.
 This means that e.g. a broken upgrade can go unnoticed for a while. Everything runs on pull requests, before a

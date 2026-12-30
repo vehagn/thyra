@@ -120,6 +120,45 @@ of them answers on it at a time, and another one takes over if that machine goes
 
 Make sure to pick an address that nobody else uses, on the same subnet as the machines.
 
+### IPv6
+
+A new cluster can use IPv6 alongside IPv4, which is called
+[dual-stack](https://kubernetes.io/docs/concepts/services-networking/dual-stack/). Every machine and pod then
+gets an address of each kind. You don't need IPv6 from your internet provider for this, since we can use private
+addresses, also known as unique local addresses (ULA).
+
+If you answer yes to using IPv6, you're asked for three subnets
+
+| Subnet for | Prefix length | Suggestion |
+|---|---|---|
+| the machines | `/64` | `fd…:1::/64` |
+| pods | `/48` to `/62` | `fd…:f000::/56` |
+| services | `/108` to `/120` | `fd…:ff00::/112` |
+
+The suggestions start with the same random prefix, so that they won't collide with other networks. If your router
+already has an IPv6 subnet for the machines, use that one for them instead. Each machine gets a `/64` of the pods'
+subnet, so a `/56` is enough for 256 machines.
+
+You can also give the machines an IPv6 gateway, which they need to reach other networks over IPv6.
+
+Next, each machine is asked for its own IPv6 address. The suggestion ends in the same number as its IPv4 address,
+e.g. `fd…:1::11` for `192.0.2.11`. It's always a static address, even if the machine gets its IPv4 address from
+DHCP.
+
+IPv4 comes first everywhere. This means that Thyra, etcd, and the Kubernetes API still use IPv4, and so does the
+shared address. A *Service* only gets an IPv6 address as well if you ask for it with
+
+```yaml
+spec:
+  ipFamilyPolicy: PreferDualStack
+```
+
+If your router announces the machines' subnet, each machine also makes up an IPv6 address of its own. Kubernetes
+ignores these, since it only looks for addresses at the start of the subnet, i.e. in the first `/96`.
+
+There are no questions about this in a cluster that's already running. It's possible to add IPv6 by hand, though
+each machine then has to leave Kubernetes and join again to get a subnet for its pods.
+
 ### The files
 
 The answers end up as Talos documents in `machineconfig/`, so you can change them later in the same way as
@@ -127,8 +166,9 @@ The answers end up as Talos documents in `machineconfig/`, so you can change the
 
 | File | Contains |
 |---|---|
-| `common/networks.yaml` | VLANs, bridges, and subnets |
+| `common/networks.yaml` | VLANs, bridges, subnets, and the IPv6 gateway |
 | `controlplane/etcd.yaml` | the subnet that etcd uses |
+| `controlplane/flannel.yaml` | the port that Flannel uses, if you have both Flannel and IPv6 |
 | `controlplane/vip.yaml` | the shared address |
 | `controlplane/issuer.yaml` | the old endpoint, if it has changed |
 | `machines/<name>.yaml` | the addresses of each machine |
@@ -182,8 +222,8 @@ for its own address there.
 ### Existing clusters
 
 You can also run `thyra bootstrap --advanced` in a cluster that's already up and running. The questions are the
-same, except for the ones about pods, services, and the network that Kubernetes and etcd use, since those can't
-be changed any more.
+same, except for the ones about pods, services, IPv6, and the network that Kubernetes and etcd use, since those
+can't be changed any more.
 
 All the machines have to be turned on for this. Nothing happens to them yet, though, as Thyra only commits the
 new configuration and tells you what to do next.

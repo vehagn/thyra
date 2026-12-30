@@ -317,7 +317,7 @@ flowchart TD
 ```
 
 Some things can't be changed in a running cluster, so there are no questions about those. This includes the
-subnets for pods and services, as well as the network that Kubernetes and etcd use.
+subnets for pods and services, IPv6, and the network that Kubernetes and etcd use.
 
 Nothing happens to the machines yet. Thyra lists the steps that remain, and you can read more about them in
 [Networks and disks](networks-and-disks.md#existing-clusters).
@@ -439,7 +439,8 @@ If you're not in the same room as the machine, type `n` to name them from the li
 The port that reached Thyra is called `lan` by default. Just like with the disks, you only have to do this once
 for machines with the same hardware.
 
-With `--advanced` you're also asked about VLANs and other [networks](networks-and-disks.md#networks).
+With `--advanced` you're also asked about VLANs and other [networks](networks-and-disks.md#networks), and if you
+want to use [IPv6](networks-and-disks.md#ipv6) as well.
 
 The machine then tries out its new network for a minute. If Thyra loses contact, the machine goes back to what
 it had and you can try again. If it only uses DHCP there's nothing to try, so this is skipped.
