@@ -303,8 +303,10 @@ func (m *bootedMachine) lan(cfg config.Provider) (link, address string) {
 	}
 
 	for _, d := range links {
-		if d.Name() == link && len(d.Addresses()) > 0 {
-			address = d.Addresses()[0].Address().Addr().String()
+		for _, a := range d.Addresses() {
+			if d.Name() == link && a.Address().Addr().Is4() {
+				address = a.Address().Addr().String()
+			}
 		}
 	}
 

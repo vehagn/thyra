@@ -29,6 +29,7 @@ var theNetworks = []string{
 	"",
 	"192.0.2.9",
 	"", "10.43.0.0/16",
+	"", // no IPv6
 }
 
 // networksOf are the links that a machine's config sets up.
@@ -191,7 +192,7 @@ func TestNetworksAreTried(t *testing.T) {
 
 	b := l.bootstrapper("thyra bootstrap --advanced", slices.Concat(
 		[]string{commitCluster, theKingston, allForTalos, noVolume, fromTheList, nameLAN, nameCeph},
-		[]string{"198.51.100.11/24", "", ""}, []string{"", "nobody", "7", "guests", "", "", "", "", "", ""}, // Thyra can't reach that subnet
+		[]string{"198.51.100.11/24", "", ""}, []string{"", "nobody", "7", "guests", "", "", "", "", "", "", ""}, // Thyra can't reach that subnet
 		[]string{"192.0.2.11/24", "", ""}, theNetworks, []string{""},
 		[]string{noExtension, noWatchdog, "n"})...)
 	b.o.Advanced = true

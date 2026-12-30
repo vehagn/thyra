@@ -3,6 +3,7 @@ package netdocs
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"io"
 	"net"
 	"net/netip"
@@ -16,6 +17,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	"github.com/siderolabs/talos/pkg/machinery/nethelpers"
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
+	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -272,6 +274,53 @@ func TestStaticMachineRenders(t *testing.T) {
 	for _, want := range []string{"kind: LinkAliasConfig", `mac(link.permanent_addr) == "00:1e:06:00:00:02"`, "address: 192.168.1.10/24", "gateway: 192.168.1.1", "kind: ResolverConfig"} {
 		if !strings.Contains(string(res.Config), want) {
 			t.Errorf("rendered config has no %q", want)
+		}
+	}
+}
+
+// A machine's IPv6 address is in a document of its own, and stays when it gets another IPv4 one.
+func TestReplacesLeavesIPv6(t *testing.T) {
+	t.Parallel()
+
+	s := Static{Alias: "lan", Address: netip.MustParsePrefix("192.0.2.11/24")}
+
+	for doc, want := range map[string]bool{
+		"{kind: LinkConfig, name: lan, addresses: [{address: 192.0.2.10/24}]}":                                      true,
+		"{kind: BridgeConfig, name: lan, hardwareAddr: 'aa:bb:cc:dd:ee:ff'}":                                        true,
+		"{kind: LinkConfig, name: lan, addresses: [{address: 'fd00::11/64'}]}":                                      false,
+		"{kind: BridgeConfig, name: lan, hardwareAddr: 'aa:bb:cc:dd:ee:ff', addresses: [{address: 'fd00::11/64'}]}": false,
+		"{kind: LinkConfig, name: ceph, addresses: [{address: 192.0.2.10/24}]}":                                     false,
+	} {
+		var n yaml.Node
+		if err := yaml.Unmarshal([]byte(doc), &n); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := s.Replaces(n.Content[0]); got != want {
+			t.Errorf("%s: %v, want %v", doc, got, want)
+		}
+	}
+}
+
+func TestNodeSubnets(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "common"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	const doc = "kind: KubeNodeConfig\nnodeIP:\n  validSubnets: ['192.0.2.0/24', '!192.0.2.9/32', 'fd00::/96']\n"
+	if err := os.WriteFile(filepath.Join(dir, "common", "networks.yaml"), []byte("kind: LinkConfig\nname: lan\n---\n"+doc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	for more, want := range map[string]string{
+		"": "[192.0.2.0/24 fd00::/96]",
+		"kind: KubeNodeConfig\nnodeIP:\n  validSubnets: [198.51.100.0/24]\n": "[198.51.100.0/24]",
+	} {
+		if got, err := NodeSubnets(dir, []byte(more)); err != nil || fmt.Sprint(got) != want {
+			t.Errorf("with %q: %v, %v, want %s", more, got, err, want)
 		}
 	}
 }

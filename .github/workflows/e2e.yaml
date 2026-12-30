@@ -2,7 +2,7 @@ name: e2e
 
 # What talos.yaml and heimdallos.yaml run, and thyra.yaml before a release: Thyra on VMs with KVM on the runner, no nesting (hack/lab/,
 # docs/developing.md, "Test lab"). `lab` does a quick round on Talos Linux. `walkthrough` does most of what
-# thyra can as a new user would, with Secure Boot on, in three parts side by side, or only the start
+# thyra can as a new user would, with Secure Boot on, in parts side by side, or only the start
 # that they share (short). In `cluster-builds` a cluster on HeimdallOS builds its own installers. `quick`
 # needs no VMs. Neither a push to main nor a release starts the VMs for a commit that has been through the
 # same before.
@@ -139,14 +139,14 @@ jobs:
 
   walkthrough:
     needs: quick
-    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "short", "networks", "upgrades", "machines"]'), inputs.run) }}
+    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "short", "networks", "ipv6", "upgrades", "machines"]'), inputs.run) }}
     name: walkthrough (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.run == 'everything' && '["networks", "upgrades", "machines"]' || format('["{0}"]', inputs.run)) }}
+        part: ${{ fromJSON(inputs.run == 'everything' && (inputs.distribution == 'talos' && '["networks", "upgrades", "machines"]' || '["networks", "ipv6", "upgrades", "machines"]') || format('["{0}"]', inputs.run)) }}
     env:
       # The imager needs a privileged container with loop devices: the runner's Docker.
       CONTAINER_CLI: docker
@@ -171,7 +171,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Install QEMU, swtpm, talosctl, just, yq and crane
         run: |
-          hack/lab/apt-install.sh qemu-system-x86 qemu-utils ovmf swtpm tcpdump zstd
+          hack/lab/apt-install.sh qemu-system-x86 qemu-utils ovmf swtpm tcpdump radvd zstd
           fetch() { curl -fsSL "$1" -o "$3" && echo "$2  $3" | sha256sum -c -; }
           gh=https://github.com
           fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl

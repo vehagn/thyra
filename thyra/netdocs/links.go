@@ -2,10 +2,12 @@ package netdocs
 
 import (
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/types/k8s"
 	netconfig "github.com/siderolabs/talos/pkg/machinery/config/types/network"
 
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
@@ -52,6 +54,54 @@ func DecodeLinks(data []byte) (docs Links, err error) {
 	}
 
 	return docs, err
+}
+
+// NodeSubnets are the ones that Kubernetes looks for a machine's addresses in: those of a
+// KubeNodeConfig in common/, or in more, which isn't a file there yet and goes first.
+func NodeSubnets(dir string, more []byte) ([]netip.Prefix, error) {
+	files, err := filepath.Glob(filepath.Join(dir, "common", "*.yaml"))
+	if err != nil {
+		return nil, err
+	}
+
+	for _, f := range append([]string{""}, files...) {
+		data := more
+		if f != "" {
+			if data, err = os.ReadFile(f); err != nil {
+				return nil, err
+			}
+		}
+
+		nodes, err := yamldoc.Nodes(data)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", f, err)
+		}
+
+		for _, n := range nodes {
+			var d struct {
+				Kind   string `yaml:"kind"`
+				NodeIP struct {
+					ValidSubnets []string `yaml:"validSubnets"`
+				} `yaml:"nodeIP"`
+			}
+
+			if n.Decode(&d) != nil || d.Kind != k8s.KubeNodeConfig || len(d.NodeIP.ValidSubnets) == 0 {
+				continue
+			}
+
+			var subnets []netip.Prefix
+
+			for _, v := range d.NodeIP.ValidSubnets {
+				if s, err := netip.ParsePrefix(v); err == nil { // it can also leave some out, with a !
+					subnets = append(subnets, s)
+				}
+			}
+
+			return subnets, nil
+		}
+	}
+
+	return nil, nil
 }
 
 // Find is the document that a link's addresses go into, or nil.

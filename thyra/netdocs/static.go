@@ -284,6 +284,28 @@ type linkRoute struct {
 	Gateway string `yaml:"gateway"`
 }
 
+// Families reports which kinds of address the link has here.
+func (p *LinkPatch) Families() (four, six bool) {
+	for _, a := range p.Addresses {
+		if x, err := netip.ParsePrefix(a.Address); err == nil {
+			four, six = four || x.Addr().Is4(), six || x.Addr().Is6()
+		}
+	}
+
+	return four, six
+}
+
+// Gateways are those that the link's routes go through.
+func (p *LinkPatch) Gateways() (out []netip.Addr) {
+	for _, r := range p.Routes {
+		if a, err := netip.ParseAddr(r.Gateway); err == nil {
+			out = append(out, a)
+		}
+	}
+
+	return out
+}
+
 // StaticPatches are the Talos documents for a static address: the link named by its MAC
 // (link names differ between kernels and boards; the MAC doesn't), the address and
 // default route on it, and the DNS servers. With any LinkConfig, Talos runs DHCP only on
@@ -386,7 +408,8 @@ func ReadDoc(n *yaml.Node) Doc {
 }
 
 // Replaces says whether a patch makes way for this static address: an earlier address on the
-// same link, that link's name by MAC where the address brings its own, and the resolvers.
+// same link, that link's name by MAC where the address brings its own, and the resolvers. An
+// IPv6 address that the machine has as well stays.
 func (s *Static) Replaces(n *yaml.Node) bool {
 	d := ReadDoc(n)
 
@@ -394,7 +417,9 @@ func (s *Static) Replaces(n *yaml.Node) bool {
 	case d.Kind == netconfig.LinkAliasKind:
 		return s.Alias == "" && d.Name == s.LinkName() && strings.HasPrefix(d.Selector.Match, "mac(")
 	case d.IsLink():
-		return d.Name == s.LinkName() && (len(d.Addresses) > 0 || d.HardwareAddr != "")
+		four, six := d.Families()
+
+		return d.Name == s.LinkName() && (four || !six && (len(d.Addresses) > 0 || d.HardwareAddr != ""))
 	case d.Kind == netconfig.DHCPv4Kind:
 		return d.Name == s.LinkName() && d.Patch == "delete"
 	}
@@ -438,8 +463,8 @@ func StaticOf(m *v1alpha1.Machine) *Static {
 		}
 
 		if s != nil && d.Name == s.AliasName {
-			for _, r := range d.Routes {
-				if gw, err := netip.ParseAddr(r.Gateway); err == nil && !s.Gateway.IsValid() {
+			for _, gw := range d.Gateways() {
+				if !s.Gateway.IsValid() && gw.Is4() == s.Address.Addr().Is4() {
 					s.Gateway = gw
 				}
 			}

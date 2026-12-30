@@ -14,7 +14,7 @@
 #
 # WALK_PART picks a part of all this, so that CI can go through them side by side. All of them start with steps
 # 1 to 8. networks goes on with 9, 10, 14 and 17, upgrades with 11 and 12, and machines with 13 to 16.
-# short stops after step 8. Without the upgrades, the machines start on the newest versions.
+# short stops after step 8, and ipv6 after step 10. Without the upgrades, the machines start on the newest versions.
 #
 # This uses nothing but the CLI as a user runs it, in a repository of its own. The only things a
 # user would do by hand and this does for them are editing files, powering machines on,
@@ -26,7 +26,7 @@
 # we look for a secret on them the way someone who took them out would.
 #
 # Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
-# openssl, kubectl and a container engine. Settings: WALK_PART (all, short, networks, upgrades, or machines),
+# openssl, kubectl and a container engine. Settings: WALK_PART (all, short, networks, ipv6, upgrades, or machines),
 # WALK_NODES (3; the last one is the one that joins later, so at least 2), WALK_SECUREBOOT (true),
 # WALK_UPGRADE (true, unless the installer is the Image Factory's: start on older versions,
 # WALK_FROM and Kubernetes WALK_KUBERNETES, and upgrade from them; one machine then gets an extension
@@ -40,9 +40,10 @@
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
 # others being workers, or 3: thyra bootstrap --controlplanes), WALK_CABLE (the one to
 # pull: net0, which a machine reaches Thyra by, or net1, its other link's) and WALK_ADVANCED
-# (start: the first thyra bootstrap has --advanced, and asks about partitions, VLANs, bridges and a
-# shared address for the Kubernetes API. later: it asks about the networks once the cluster runs,
-# and a volume is written by hand).
+# (start: the first thyra bootstrap has --advanced, and asks about partitions, VLANs, bridges, a
+# shared address for the Kubernetes API, and IPv6. later: it asks about the networks once the cluster runs,
+# and a volume is written by hand). The part ipv6 is always start, with a router that announces the
+# machines' IPv6 subnet, which needs radvd.
 source hack/lab/lib.sh
 
 WALK_NODES=${WALK_NODES:-3}
@@ -54,7 +55,8 @@ WALK_PART=${WALK_PART:-all}
 case $WALK_PART in
   all | upgrades) ;;
   short | networks | machines) WALK_UPGRADE=false ;;
-  *) die "WALK_PART is $WALK_PART: want all, short, networks, upgrades, or machines" ;;
+  ipv6) WALK_UPGRADE=false WALK_ADVANCED=start ;;
+  *) die "WALK_PART is $WALK_PART: want all, short, networks, ipv6, upgrades, or machines" ;;
 esac
 # part <name...>: we go through one of these parts.
 part() { [ "$WALK_PART" = all ] || [[ " $* " == *" $WALK_PART "* ]]; }
@@ -101,6 +103,8 @@ zot_port=5443
 # On the lab's network: the address that the control planes share, and the one of the pod in place
 # of a VM. That pod is on VLAN 30 as well, where this machine has 10.30.0.1.
 shared=${LAB_GATEWAY%.*}.50 guest=${LAB_GATEWAY%.*}.60
+# The machines' IPv6 subnet, where this machine has ::1.
+six=fd10:5:0:110
 MULTUS_VERSION=${MULTUS_VERSION:-v4.3.2}
 
 step() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -169,6 +173,10 @@ reply() {
     "Which subnet should the machines have on storage?"*) answer=10.6.0.0/24 ;;
     "Add a VLAN?"*) answer=$vlan vlan="" ;;
     "Which address should the Kubernetes API have?"*) answer=$shared ;;
+    "Use IPv6 as well?"*) answer=y ;;
+    "Which IPv6 subnet should the machines "*) answer=$six::/64 ;;
+    # A router that announces the subnet is their gateway already.
+    "Which IPv6 "*) ;;
     "Set up VLANs"* | "Which port should carry "* | "Who should use iot?"* | "Which network should "* | "Which subnet should "*) ;;
     # Only once, since it asks again when the machine doesn't answer there.
     "Which address should node-1 have? "*) answer=$mistake mistake="" ;;
@@ -269,7 +277,7 @@ wait_for() {
 }
 # start_registry: an empty registry, since it keeps its images in memory.
 start_registry() {
-  nohup crane registry serve --address "0.0.0.0:$registry_port" >> "$WALK_DIR/registry.log" 2>&1 &
+  nohup crane registry serve --address ":$registry_port" >> "$WALK_DIR/registry.log" 2>&1 &
   echo $! > "$WALK_DIR/registry.pid"
   wait_for "the registry answers" 30 curl -fs "http://127.0.0.1:$registry_port/v2/"
 }
@@ -283,6 +291,7 @@ if [ "${1:-}" = destroy ]; then
   for p in "$WALK_DIR"/*.pid; do
     [ ! -f "$p" ] || kill "$(cat "$p")" 2> /dev/null || true
   done
+  [ ! -f "$WALK_DIR/radvd.pid" ] || lab_sudo pkill -F "$WALK_DIR/radvd.pid" 2> /dev/null || true
   lab_address remove 2> /dev/null || true # if it stopped before the VMs started
   if [ -d "$WALK_STATE/$WALK_NAME" ]; then
     lab_sudo talosctl cluster destroy --name "$WALK_NAME" --state "$WALK_STATE"
@@ -297,6 +306,7 @@ fi
 for t in talosctl go crane yq jq git openssl kubectl curl perl script ip; do require_tool "$t" "see docs/developing.md, Test lab"; done
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 [ "$WALK_SECUREBOOT" != true ] || require_tool swtpm "install swtpm: the VMs need a TPM to keep their Secure Boot state"
+[ "$WALK_PART" != ipv6 ] || require_tool radvd "install radvd: it announces the machines' IPv6 subnet, as a router does"
 [ "$WALK_ENCRYPTION" != true ] || require_tool tcpdump "install tcpdump: it shows whether the traffic between pods is encrypted"
 [ "$WALK_UPGRADE $WALK_TUPPR" != "true true" ] || require_tool helm "install Helm: it installs tuppr, in place of Flux"
 require_container_cli
@@ -392,7 +402,8 @@ note "(in the background here, so that this script can power the VMs on when the
 advanced=()
 [ "$WALK_ADVANCED" != start ] || advanced=(--advanced)
 mistake=""
-[ "$WALK_ADDRESSES" != static ] || mistake=10.6.0.2/24
+# It asks about the networks again after that, which reply only answers once.
+[ "$WALK_ADDRESSES $WALK_ADVANCED" != "static later" ] || mistake=10.6.0.2/24
 lab_address add
 start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m "${advanced[@]}"
 until_it bootstrap "== Boot $first machine"
@@ -425,9 +436,20 @@ if [ "$WALK_ADVANCED" = start ]; then
   for n in $(lab_sudo cat "$vms/state.yaml" | yq '.clusterinfo.nodes[:-1][].name'); do lab_sudo mkfs.ext4 -qF "$vms/$n-2.disk"; done
 fi
 # This machine is on VLAN 30 too. It goes with the lab's bridge.
-lab_sudo ip link add link "$(lab_sudo cat "$vms/state.yaml" | yq .bridgename)" name walk-iot type vlan id 30
+bridge=$(lab_sudo cat "$vms/state.yaml" | yq .bridgename)
+lab_sudo ip link add link "$bridge" name walk-iot type vlan id 30
 lab_sudo ip address add 10.30.0.1/24 dev walk-iot
 lab_sudo ip link set walk-iot up
+if [ "$WALK_ADVANCED" = start ]; then
+  lab_sudo sysctl -q -w "net.ipv6.conf.$bridge.disable_ipv6=0"
+  lab_sudo ip address add "$six::1/64" dev "$bridge" nodad
+fi
+if [ "$WALK_PART" = ipv6 ]; then
+  # Like a router with an IPv6 subnet of its own and no IPv6 to the internet. The machines then make up an
+  # address there as well (SLAAC), and send what isn't on their network to this machine.
+  printf 'interface %s {\n  AdvSendAdvert on;\n  MaxRtrAdvInterval 10;\n  prefix %s::/64 { };\n};\n' "$bridge" "$six" > "$WALK_DIR/radvd.conf"
+  lab_sudo radvd -C "$WALK_DIR/radvd.conf" -p "$WALK_DIR/radvd.pid" -m logfile -l "$WALK_DIR/radvd.log" -u root
+fi
 
 note "waiting for thyra bootstrap to finish (it enrols, installs, starts etcd and waits for Kubernetes)"
 finish bootstrap
@@ -463,6 +485,18 @@ in_cluster() {
   members=$(talosctl -n "$(address node-1)" etcd members | tail -n +2 | wc -l)
   [ "$members" = "$(jq '[.[] | select(.role == "controlplane")] | length' <<< "$list")" ] \
     || die "etcd has $members members, and the cluster other control planes: $list"
+  [ "$WALK_ADVANCED" != start ] || in_kubernetes
+}
+# in_kubernetes: with IPv6, Kubernetes has both of the addresses that we gave each machine, IPv4 first.
+in_kubernetes() {
+  local f a want has
+  for f in "$machines"/*.yaml; do
+    a=$(yq .spec.address "$f")
+    want="$a $(yq '.spec.patches[].addresses[].address | select(test("^'"$six"'"))' "$f" | sed 's|/64$||')"
+    has=$(kubectl get node "$(basename "$f" .yaml)" -o json | jq -r '[.status.addresses[] | select(.type == "InternalIP").address] | join(" ")')
+    [ "$has" = "$want" ] || die "Kubernetes has $has for $(basename "$f" .yaml), not $want"
+    [ "$(kubectl get node "$(basename "$f" .yaml)" -o json | jq '.spec.podCIDRs | length')" = 2 ] || die "$(basename "$f" .yaml) doesn't have two subnets for its pods"
+  done
 }
 mapfile -t names < <(seq -f 'node-%g' "$first")
 settled bootstrap "${names[@]}"
@@ -474,7 +508,7 @@ said bootstrap "at switch.example.com (Ethernet test port)"
 # talosctl gives its VMs an i6300ESB, and the chipset has an iTCO. The first one that Linux finds is watchdog0.
 said bootstrap 'node-1 has one (\(i6300ESB timer\|iTCO_wdt\))'
 if [ "$WALK_CABLE" = net0 ]; then said bootstrap "node-1 answers again. It reaches Thyra through"; else said bootstrap "has lost its cable"; fi
-[ "$WALK_ADDRESSES" != static ] || said bootstrap "node-1 didn't answer at 10.6.0.2 with its new network, so it went back to the old one"
+[ "$WALK_ADDRESSES $WALK_ADVANCED" != "static later" ] || said bootstrap "node-1 didn't answer at 10.6.0.2 with its new network, so it went back to the old one"
 if [ "$WALK_ADVANCED" = start ]; then
   for n in "${names[@]}"; do
     said bootstrap "sda on $n is wiped, and has room for osd"
@@ -682,7 +716,7 @@ if [ "$WALK_ADVANCED" = start ]; then
   [ "$size" -le 10000000000 ] || die "Talos took $size bytes of node-1's disk, not 10 GB"
 fi
 
-if part networks; then
+if part networks ipv6; then
   step "9. A change to $last's network, with a mistake first: it goes back by itself"
   # patch <document>: one more in its Machine.
   patch() { DOC=$1 yq -i '.spec.patches += [env(DOC)]' "$machines/$last.yaml"; }
@@ -702,6 +736,13 @@ if part networks; then
   in_cluster "$WALK_NODES"
 
   step "10. Networks: VMs on lan and on VLAN 30, a shared address for the Kubernetes API, and Multus"
+  # addresses <pods|services> <field>: what those that are called reach have, as they go in a URL.
+  addresses() {
+    local selector=()
+    [ "$1" != pods ] || selector=(-l app=reach)
+    kubectl get "$1" "${selector[@]}" -o json \
+      | jq -r "[.items[] | select(.metadata.name | startswith(\"reach\")) | $2 | if test(\":\") then \"[\(.)]\" else . end] | join(\" \")"
+  }
   # reach: the pod on each machine reaches those on the others, a Service by its name, and this machine.
   # The one on a machine's own network reaches the Kubernetes API's Service.
   reach() {
@@ -710,29 +751,30 @@ if part networks; then
     for pod in $(kubectl -n kube-system get pods -l app=reach-host -o name); do
       kubectl -n kube-system exec "$pod" -- nc -z -w 5 "$api" 443 || return 1
     done
-    ips=$(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}')
+    # With IPv6, those are both of a pod's addresses, and both of the Service's.
+    ips="$(addresses pods '.status.podIPs[].ip') $(addresses services '.spec.clusterIPs[]')"
     for pod in $(kubectl get pods -l app=reach -o name); do
       for to in $ips reach; do
         kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname" || return 1
       done
       [ "$own_installer" != true ] || kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$LAB_GATEWAY:$registry_port/v2/" || return 1
+      [ "$own_installer $WALK_ADVANCED" != "true start" ] || kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://[$six::1]:$registry_port/v2/" || return 1
     done
   }
   # encrypted: with --pod-encryption, what a pod asks a pod on another machine can't be read on the
   # lab's network. What it asks a machine itself can, which shows that we'd have seen the other.
   encrypted() {
     [ "$WALK_ENCRYPTION" = true ] || return 0
-    local pod to peers bridge capture="$WALK_DIR/pods.pcap"
+    local pod to peers capture="$WALK_DIR/pods.pcap"
     for pod in $(kubectl -n kube-system get pods -l k8s-app=cilium -o name); do
       peers=$(kubectl -n kube-system exec "$pod" -c cilium-agent -- cilium-dbg encrypt status -o json | jq '[.wireguard.interfaces[]."peer-count"] | add')
       [ "$peers" = $((WALK_NODES - 1)) ] || die "Cilium in $pod encrypts traffic to ${peers:-no} machines"
     done
-    bridge=$(ip -o -4 addr show to "$LAB_GATEWAY" | awk '{print $2; exit}')
     lab_sudo timeout 45 tcpdump -i "$bridge" -Z root -U -w - "udp or tcp port 8080 or tcp port 8081" > "$capture" 2> "$capture.log" &
     local tcpdump=$!
     wait_for "tcpdump listens on $bridge" 10 grep -q "listening on" "$capture.log"
     for pod in $(kubectl get pods -l app=reach -o name); do
-      for to in $(kubectl get pods -l app=reach -o jsonpath='{.items[*].status.podIP}'); do
+      for to in $(addresses pods '.status.podIPs[].ip'); do
         kubectl exec "$pod" -- wget -q -T 5 -O /dev/null "http://$to:8080/hostname?asked-of-a-pod" || die "$pod doesn't reach $to"
       done
       for to in $(kubectl -n kube-system get pods -l app=reach-host -o jsonpath='{.items[*].status.podIP}'); do
@@ -751,6 +793,24 @@ if part networks; then
   kubectl -n kube-system rollout status daemonset/reach-host --timeout=5m
   wait_for "pods reach each other, a Service, and this machine" 120 reach
   encrypted
+  if [ "$WALK_ADVANCED" = start ]; then
+    kubectl get pods -l app=reach -o json | jq -r '.items[] | "   \(.spec.nodeName): \([.status.podIPs[].ip] | join(" "))"'
+    [ "$(kubectl get pods -l app=reach -o json | jq '[.items[].status.podIPs | length] | unique | join(" ")' -r)" = 2 ] || die "the pods don't have both an IPv4 and an IPv6 address"
+    [ "$(kubectl get service reach -o json | jq '.spec.clusterIPs | length')" = 2 ] || die "the Service doesn't have both an IPv4 and an IPv6 address"
+    kubectl exec daemonset/reach -- nslookup -type=aaaa reach.default.svc.cluster.local. | grep -F "$(kubectl get service reach -o jsonpath='{.spec.clusterIPs[1]}')" \
+      || die "the Service has no IPv6 address in DNS"
+    in_kubernetes
+    note "machines, pods, and Services have both an IPv4 and an IPv6 address"
+  fi
+  if [ "$WALK_PART" = ipv6 ]; then
+    for a in "${addrs[@]}"; do
+      has=$(talosctl -n "$a" -e "$a" get addresses -o json | jq -rs '[.[].spec.address | select(test("^'"$six"'"))] | sort | join(" ")')
+      note "$a: $has"
+      [ "$(wc -w <<< "$has")" -ge 2 ] || die "$a hasn't made up an address from what the router announces, so this doesn't show that Kubernetes leaves it out"
+    done
+    # A name with both kinds of address on the internet, which we only reach over IPv4.
+    kubectl exec daemonset/reach -- wget -q -T 10 -O /dev/null http://dl-cdn.alpinelinux.org/alpine/ || die "a pod doesn't get to the internet over IPv4 when there's no IPv6 there"
+  fi
 
   if [ "$WALK_ADVANCED" = later ]; then
     names+=("$last")
@@ -803,7 +863,7 @@ if part networks; then
     [[ " $has " == *" br-lan/$a/24 "* && "$has" == */10.6.0.* ]] || die "$a isn't on br-lan and storage: $has"
   done
   # With addresses on two networks, both would take whichever comes first.
-  nodes=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select(.type == "InternalIP").address] | sort | join(" ")')
+  nodes=$(kubectl get nodes -o json | jq -r '[.items[].status.addresses[] | select(.type == "InternalIP").address | select(test(":") | not)] | sort | join(" ")')
   [ "$nodes" = "$(printf '%s\n' "${addrs[@]}" | sort | xargs)" ] || die "Kubernetes has other addresses for the machines: $nodes"
   ! talosctl -n "$(address node-1)" etcd members | grep -F 10.6.0. || die "etcd uses storage"
 
@@ -1199,7 +1259,7 @@ if part networks; then
 fi
 
 step "Done"
-if part networks; then
+if part networks ipv6; then
   wait_for "the pods still reach each other, a Service, and this machine" 120 reach
   wait_for "the pod in place of a VM still answers on lan and on VLAN 30" 120 guest_answers
 fi

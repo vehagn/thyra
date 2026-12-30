@@ -10,6 +10,7 @@ package modules
 import (
 	"context"
 	"io/fs"
+	"net/netip"
 	"path/filepath"
 
 	flag "github.com/spf13/pflag"
@@ -139,6 +140,11 @@ type Networks struct {
 	VMsOnMain bool
 	// Bridges are the bridges that the machines themselves have an address on.
 	Bridges []string
+	// IPv6 says that the cluster uses it alongside IPv4.
+	IPv6 bool
+	// Beside is an IPv4 address that isn't a machine's, on the network they reach Kubernetes on. It's
+	// only there with IPv6.
+	Beside netip.Addr
 }
 
 // NetworkChange is what a module needs for the networks.
@@ -146,6 +152,8 @@ type NetworkChange struct {
 	// Values are Helm values, in YAML. A new cluster gets them in the module's file in bootstrap/,
 	// in the ConfigMap with values.yaml.
 	Values string
+	// ControlPlane are Talos documents for the control planes, in a file named after the module.
+	ControlPlane string
 	// Upgrade and Restart are the commands that a running cluster needs after that.
 	Upgrade, Restart string
 	// Until is what doesn't work before the restart.

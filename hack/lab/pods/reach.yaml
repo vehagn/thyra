@@ -27,6 +27,7 @@ kind: Service
 metadata:
   name: reach
 spec:
+  ipFamilyPolicy: PreferDualStack # an IPv6 address as well, if the cluster has them
   selector:
     app: reach
   ports:

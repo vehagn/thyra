@@ -84,6 +84,10 @@ socketLB:
 		s += "devices: " + strings.Join(n.Bridges, ",") + " # Cilium skips bridges otherwise\nforceDeviceDetection: true # still finds the other ports\n"
 	}
 
+	if n.IPv6 {
+		s += "ipv6:\n  enabled: true\n"
+	}
+
 	if s == "" {
 		return modules.NetworkChange{}
 	}

@@ -36,9 +36,12 @@ type networks struct {
 	kube           *clusterNetwork   // the one that Kubernetes and etcd use
 	pods, services netip.Prefix
 	vip            netip.Addr // the Kubernetes API's, if the control planes share one
+	v6             *ipv6      // nil without IPv6
 
 	// running: the cluster runs already, so its pods and services stay where they are.
 	running bool
+	// beside is an address that no machine has, on the network of Kubernetes.
+	beside netip.Addr
 	// issuer is the endpoint that a running cluster's pods have tokens from.
 	issuer string
 }
@@ -185,11 +188,17 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 		}
 	}
 
-	if !n.running {
-		return n, n.askSubnets(p)
+	if n.running {
+		return n, nil
 	}
 
-	return n, nil
+	if err := n.askSubnets(p); err != nil {
+		return nil, err
+	}
+
+	n.beside = beside(machines[0], n.kube.subnet)
+
+	return n, n.askIPv6(p)
 }
 
 // now reads what the config of a machine says of the networks so far: the address that the
@@ -506,21 +515,36 @@ func (n *networks) common() []byte {
 	}
 
 	for i, x := range n.list {
-		about := "# " + x.about() + "\n"
+		about, routes := "# "+x.about()+"\n", ""
+		if x == n.kube && n.v6 != nil {
+			about = "# " + x.about() + " and " + n.v6.machines.String() + "\n"
+
+			if n.v6.gateway.IsValid() {
+				routes = fmt.Sprintf("routes:\n  - gateway: %s\n", n.v6.gateway)
+			}
+		}
+
 		add := func(format string, args ...any) {
 			docs = append(docs, about+"apiVersion: v1alpha1\nkind: "+fmt.Sprintf(format, args...))
 			about = ""
 		}
 
 		if x.vlan > 0 {
-			add("VLANConfig\nname: %s\nvlanID: %d\nparent: %s\n", x.name, x.vlan, x.parent)
+			vlan := fmt.Sprintf("VLANConfig\nname: %s\nvlanID: %d\nparent: %s\n", x.name, x.vlan, x.parent)
+			if !x.vms { // else they're the bridge's
+				vlan += routes
+			}
+
+			add("%s", vlan)
 		}
 
 		switch {
 		case x.vms:
-			add("BridgeConfig\nname: %s\nlinks: [%s]\n", x.link(), x.name)
+			add("BridgeConfig\nname: %s\nlinks: [%s]\n%s", x.link(), x.name, routes)
 		case x.vlan == 0 && i > 0 && (x.machines() || carries(x.name)):
-			add("LinkConfig\nname: %s\nup: true\n# mtu: 9000 # for jumbo frames, if your switch supports them\n", x.name)
+			add("LinkConfig\nname: %s\nup: true\n# mtu: 9000 # for jumbo frames, if your switch supports them\n%s", x.name, routes)
+		case i == 0 && routes != "":
+			add("LinkConfig\nname: %s\n%s", x.name, routes)
 		}
 
 		switch {
@@ -531,14 +555,21 @@ func (n *networks) common() []byte {
 		}
 	}
 
-	if n.several() {
-		docs = append(docs, fmt.Sprintf("# Kubernetes uses the machine's address on %s.\napiVersion: v1alpha1\nkind: KubeNodeConfig\nnodeIP:\n  validSubnets: [%s]\n",
-			n.kube.name, n.kube.subnet))
+	nodes, pods, services := n.kube.subnet.String(), n.pods.String(), n.services.String()
+	uses := "the machine's address on " + n.kube.name
+
+	if n.v6 != nil {
+		nodes, pods, services = nodes+", "+hosts(n.v6.machines).String(), pods+", "+n.v6.pods.String(), services+", "+n.v6.services.String()
+		uses = "the machine's addresses on " + n.kube.name + ". The end of the IPv6 subnet leaves out\n# the address that a machine makes up itself if your router announces the subnet"
+	}
+
+	if n.several() || n.v6 != nil {
+		docs = append(docs, fmt.Sprintf("# Kubernetes uses %s.\napiVersion: v1alpha1\nkind: KubeNodeConfig\nnodeIP:\n  validSubnets: [%s]\n", uses, nodes))
 	}
 
 	if !n.running {
 		docs = append(docs, fmt.Sprintf("# These are hard to change once the cluster is up.\napiVersion: v1alpha1\nkind: KubeNetworkConfig\npodSubnets: [%s]\nserviceSubnets: [%s]\n",
-			n.pods, n.services))
+			pods, services))
 	}
 
 	return []byte(networksHead + "---\n" + strings.Join(docs, "---\n"))
@@ -578,7 +609,7 @@ func (n *networks) keep(b *bootstrapper) error {
 		return clusterdir.WriteDoc(b.w, file, []byte(doc), what)
 	}
 
-	if n.several() {
+	if n.several() || n.v6 != nil {
 		if err := write(clusterdir.EtcdFile, fmt.Sprintf("# etcd uses the machine's address on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
 			n.kube.name, n.kube.subnet), "etcd uses "+n.kube.name); err != nil {
 			return err
@@ -611,6 +642,14 @@ func (n *networks) keep(b *bootstrapper) error {
 		}
 	}
 
+	for _, x := range n.changes(b.w) {
+		if x.ControlPlane != "" {
+			if err := write("controlplane/"+x.of.Name+".yaml", x.ControlPlane, x.of.Title+"'s settings for the networks"); err != nil {
+				return err
+			}
+		}
+	}
+
 	if err := n.setValues(b); err != nil {
 		return err
 	}
@@ -623,7 +662,10 @@ func (n *networks) endpoint() string { return fmt.Sprintf("https://%s:6443", n.v
 
 // changes are what the cluster's modules need for these networks, e.g. the values that Cilium does.
 func (n *networks) changes(w *workspace.Workspace) (out []moduleChange) {
-	about := modules.Networks{VMsOnMain: n.list[0].vms}
+	about := modules.Networks{VMsOnMain: n.list[0].vms, IPv6: n.v6 != nil}
+	if about.IPv6 {
+		about.Beside = n.beside
+	}
 
 	for _, x := range n.list {
 		about.VMs = about.VMs || x.vms

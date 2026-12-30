@@ -35,16 +35,22 @@ type others struct {
 }
 
 // subnets are the networks where the other machines have such an address, by link: those in
-// machines/, and the ones settled in this run.
-func (b *bootstrapper) subnets(settled []*waitingMachine) (map[string]*others, error) {
-	out := map[string]*others{}
+// machines/, and the ones settled in this run. six are the machines' IPv6 addresses.
+func (b *bootstrapper) subnets(settled []*waitingMachine) (out map[string]*others, six map[netip.Addr]string, err error) {
+	out, six = map[string]*others{}, map[netip.Addr]string{}
 
 	note := func(name, address string, p *yaml.Node) {
 		d := netdocs.ReadDoc(p)
 
 		for _, a := range d.Addresses {
 			x, err := netip.ParsePrefix(a.Address)
-			if err != nil || !d.IsLink() || !x.Addr().Is4() || x.Addr().String() == address {
+			if err != nil || !d.IsLink() || x.Addr().String() == address {
+				continue
+			}
+
+			if x.Addr().Is6() {
+				six[x.Addr()] = name
+
 				continue
 			}
 
@@ -60,7 +66,7 @@ func (b *bootstrapper) subnets(settled []*waitingMachine) (map[string]*others, e
 		for _, p := range m.Patches {
 			var n yaml.Node
 			if err := yaml.Unmarshal(p.Data, &n); err != nil {
-				return nil, fmt.Errorf("%s: %w", p.Name, err)
+				return nil, nil, fmt.Errorf("%s: %w", p.Name, err)
 			}
 
 			note(m.Name, m.Address, &n)
@@ -70,7 +76,7 @@ func (b *bootstrapper) subnets(settled []*waitingMachine) (map[string]*others, e
 	for _, o := range settled {
 		m, err := o.machine()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		for i := range m.Spec.Patches {
@@ -78,7 +84,7 @@ func (b *bootstrapper) subnets(settled []*waitingMachine) (map[string]*others, e
 		}
 	}
 
-	return out, nil
+	return out, six, nil
 }
 
 // ownLinks settles what a machine has to itself on the links that common/ sets up: an address
@@ -91,7 +97,12 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 		return err
 	}
 
-	subnets, err := b.subnets(settled)
+	subnets, six, err := b.subnets(settled)
+	if err != nil {
+		return err
+	}
+
+	nodes, err := netdocs.NodeSubnets(b.w.ClusterDir(), nets.common())
 	if err != nil {
 		return err
 	}
@@ -147,6 +158,16 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 
 	links = append(links, slices.Sorted(maps.Keys(subnets))...)
 
+	// The network of Kubernetes, where the machines have IPv6 addresses as well, if the cluster does.
+	kube, own6 := main, ownIPv6(nodes)
+	if own6.IsValid() && !nodes[0].Contains(w.main().Addr()) {
+		for link, o := range subnets {
+			if o.subnet.Overlaps(nodes[0]) {
+				kube = link
+			}
+		}
+	}
+
 	for i, link := range links {
 		subnet := subnets[link]
 		if slices.Index(links, link) < i || subnet == nil && link != main && !docs.DHCP(link) {
@@ -167,7 +188,8 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 			own.HardwareAddr = mac(link)
 		}
 
-		if subnet != nil && len(has.Addresses) == 0 {
+		has4, has6 := has.Families()
+		if subnet != nil && !has4 {
 			if mac(link) == "" {
 				ui.Warn("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.Under(link), subnet.subnet)
 
@@ -180,6 +202,21 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 			}
 
 			own.Addresses = []netdocs.LinkAddress{{Address: netip.PrefixFrom(a, subnet.subnet.Bits()).String()}}
+		}
+
+		if own6.IsValid() && link == kube && !has6 {
+			if d := docs.Find(link); d != nil {
+				for _, gateway := range d.Gateways() {
+					six[gateway] = "The gateway"
+				}
+			}
+
+			a, err := b.askOwnAddress(w, link, &others{subnet: own6, names: six})
+			if err != nil {
+				return err
+			}
+
+			own.Addresses = append(own.Addresses, netdocs.LinkAddress{Address: netip.PrefixFrom(a, machineBits).String()})
 		}
 
 		if own.HardwareAddr == "" && own.Addresses == nil {
@@ -195,6 +232,16 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 	}
 
 	return nil
+}
+
+// ownIPv6 is where the machines have IPv6 addresses that we give them, among the subnets that
+// Kubernetes goes by. Those of a cluster that leaves this to the router have more room.
+func ownIPv6(nodes []netip.Prefix) netip.Prefix {
+	if len(nodes) == 2 && nodes[0].Addr().Is4() && nodes[1].Addr().Is6() && nodes[1].Bits() >= hostBits {
+		return nodes[1]
+	}
+
+	return netip.Prefix{}
 }
 
 // moveLan has what a machine's own documents say of its main address written anew, where
@@ -228,11 +275,12 @@ func (w *waitingMachine) moveLan(docs netdocs.Links, main string) error {
 	for _, p := range w.patches() {
 		d := netdocs.ReadDoc(&p)
 		moves := d.Kind == netconfig.DHCPv4Kind && slices.Contains(ports, d.Name) || s != nil && s.Replaces(&p) && d.Kind != netconfig.ResolverKind
+		_, six := d.Families()
 
 		switch {
-		case !moves:
+		case !moves && !(six && slices.Contains(ports, d.Name)):
 			rest = append(rest, p)
-		case !netdocs.IsPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.Address.String():
+		case six || !netdocs.IsPlain(&p) || len(d.Addresses) > 0 && d.Addresses[0].Address != s.Address.String():
 			return fmt.Errorf("%s has a %s for %s with more in it than we know how to move. Set up the networks by hand (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#networks)", w.name(), d.Kind, d.Name)
 		}
 	}
@@ -251,12 +299,22 @@ func (w *waitingMachine) moveLan(docs netdocs.Links, main string) error {
 func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) (netip.Addr, error) {
 	check := func(v string) error { return checkHost(v, o.subnet, o.names) }
 
-	def := hostIn(o.subnet, w.main().Addr()).String()
+	kind, def := "address", ""
+	if o.subnet.Addr().Is6() {
+		kind = "IPv6 address"
+
+		if a, err := hostIn6(o.subnet, w.main()); err == nil {
+			def = a.String()
+		}
+	} else {
+		def = hostIn(o.subnet, w.main().Addr()).String()
+	}
+
 	if check(def) != nil {
 		def = ""
 	}
 
-	v, err := b.p.AskValid(fmt.Sprintf("Which address should %s have on %s?", w.name(), strings.TrimPrefix(link, bridgePrefix)), def, check)
+	v, err := b.p.AskValid(fmt.Sprintf("Which %s should %s have on %s?", kind, w.name(), strings.TrimPrefix(link, bridgePrefix)), def, check)
 	if err != nil {
 		return netip.Addr{}, err
 	}
@@ -267,13 +325,18 @@ func (b *bootstrapper) askOwnAddress(w *waitingMachine, link string, o *others) 
 // checkHost accepts an address of a host in subnet that none of taken has.
 func checkHost(v string, subnet netip.Prefix, taken map[netip.Addr]string) error {
 	a, err := netip.ParseAddr(v)
+	six := subnet.Addr().Is6()
 
 	switch {
-	case err != nil || !a.Is4():
+	case six && (err != nil || !a.Is6()):
+		return fmt.Errorf("Type an IPv6 address in %s, e.g. %s11", subnet, subnet.Masked().Addr())
+	case !six && (err != nil || !a.Is4()):
 		return fmt.Errorf("Type an address in %s, e.g. %s", subnet, hostIn(subnet, netip.MustParseAddr("0.0.0.11")))
 	case !subnet.Contains(a):
 		return fmt.Errorf("%s is outside %s", a, subnet)
-	case a == hostIn(subnet, netip.IPv4Unspecified()) || a == hostIn(subnet, netip.AddrFrom4([4]byte{255, 255, 255, 255})):
+	case six && a == subnet.Masked().Addr():
+		return fmt.Errorf("%s can't be a machine's address in %s", a, subnet)
+	case !six && (a == hostIn(subnet, netip.IPv4Unspecified()) || a == hostIn(subnet, netip.AddrFrom4([4]byte{255, 255, 255, 255}))):
 		return fmt.Errorf("%s can't be a machine's address in %s", a, subnet)
 	case taken[a] != "":
 		return fmt.Errorf("%s already has %s", taken[a], a)
