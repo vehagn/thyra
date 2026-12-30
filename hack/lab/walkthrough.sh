@@ -30,7 +30,7 @@
 # WALK_NODES (3; the last one is the one that joins later, so at least 2), WALK_SECUREBOOT (true),
 # WALK_UPGRADE (true, unless the installer is the Image Factory's: start on older versions,
 # WALK_FROM and Kubernetes WALK_KUBERNETES, and upgrade from them; one machine then gets an extension
-# of its own), WALK_DISTRIBUTION
+# of its own), WALK_FROM_EXTENSIONS (the extensions that go with WALK_FROM, for HeimdallOS), WALK_DISTRIBUTION
 # (talos, or heimdallos: HeimdallOS at HEIMDALLOS_VERSION, extensions from
 # HEIMDALLOS_EXTENSIONS, from an installer thyra builds), and the lab's LAB_MEMORY,
 # LAB_CPUS, LAB_CIDR and LAB_GATEWAY. What differs between the two, so that both ways are
@@ -72,14 +72,21 @@ WALK_KUBERNETES=${WALK_KUBERNETES:-v1.37.3}
 # HeimdallOS keeps its API for. newest is the one that they're upgraded to.
 case $WALK_DISTRIBUTION in
   talos) newest=$TALOS_VERSION WALK_FROM=${WALK_FROM:-v1.15.0-rc.0} ;;
-  heimdallos) newest=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.3} WALK_FROM=${WALK_FROM:-v1.15.0-heimdall.2} ;;
+  heimdallos)
+    newest=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.4} newest_extensions=${HEIMDALLOS_EXTENSIONS:-v1.15.0}
+    WALK_FROM=${WALK_FROM:-v1.15.0-heimdall.3} WALK_FROM_EXTENSIONS=${WALK_FROM_EXTENSIONS:-v1.15.0-rc.0}
+    ;;
   *) die "WALK_DISTRIBUTION is $WALK_DISTRIBUTION: want talos or heimdallos" ;;
 esac
 # An installer of our own: for Secure Boot, and for HeimdallOS, which has no Image Factory.
 own_installer=false
 if [ "$WALK_SECUREBOOT" = true ] || [ "$WALK_DISTRIBUTION" != talos ]; then own_installer=true; fi
 [ "$own_installer" = true ] || WALK_UPGRADE=false
-if [ "$WALK_UPGRADE" = true ]; then WALK_VERSION=$WALK_FROM; else WALK_VERSION=$newest; fi
+if [ "$WALK_UPGRADE" = true ]; then
+  WALK_VERSION=$WALK_FROM extensions=${WALK_FROM_EXTENSIONS:-}
+else
+  WALK_VERSION=$newest extensions=${newest_extensions:-}
+fi
 first=$((WALK_NODES - 1)) last=node-$WALK_NODES
 [ "$first" -ge 1 ] || die "WALK_NODES is $WALK_NODES: want 2 at least, since the last one joins later"
 WALK_DIR="$PWD/build/walkthrough"
@@ -331,7 +338,7 @@ installer="$LAB_GATEWAY:$registry_port/talos/installer"
 [ "$own_installer" != true ] || sbflags=(--installer "$installer")
 [ "$WALK_SECUREBOOT" != true ] || sbflags+=(--secure-boot)
 distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI" --addresses "$WALK_ADDRESSES")
-[ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
+[ "$WALK_DISTRIBUTION" = talos ] || distflags+=(--extensions-version "$extensions")
 [ "$WALK_ENCRYPTION" != true ] || distflags+=(--pod-encryption)
 [ "$WALK_TUPPR" != true ] || distflags+=(--tuppr)
 [ "$WALK_UPGRADE" != true ] || distflags+=(--kubernetes-version "$WALK_KUBERNETES")
@@ -831,6 +838,8 @@ if [ "$WALK_UPGRADE" = true ]; then
   VERSION=$newest INSTALLER="$LAB_GATEWAY:$zot_port/talos/installer-2" yq -i '.spec.talos.version = strenv(VERSION) |
     .spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
     .spec.talos.installer = strenv(INSTALLER)' "$cluster"
+  # The kernel may be another one, and the extensions have to be built for it.
+  [ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$cluster"
   run talos installer
   commit "walkthrough: upgrade to $newest"
   run plan
@@ -901,6 +910,8 @@ if [ "$WALK_UPGRADE" = true ]; then
   [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
   commit "walkthrough: binfmt-misc for $last alone"
+  # module_loaded <address> <module>
+  module_loaded() { talosctl -n "$1" -e "$1" read /proc/modules | grep "^$2 "; }
   run plan
   run sync --yes
   for f in "$machines"/*.yaml; do
@@ -910,6 +921,8 @@ if [ "$WALK_UPGRADE" = true ]; then
     if [ "$n" = "$last" ]; then
       [[ ",$ext," == *,binfmt-misc,* ]] || die "$n doesn't run binfmt-misc: $ext"
       [[ ",$ext," == *,util-linux-tools,* ]] || die "$n lost the cluster's extension: $ext"
+      # Its kernel module only loads if it was built for the kernel that the machine runs.
+      wait_for "$n's kernel has loaded the module of binfmt-misc" 60 module_loaded "$a" binfmt_misc
     else
       [[ ",$ext," != *,binfmt-misc,* ]] || die "$n runs binfmt-misc, which only $last should: $ext"
     fi

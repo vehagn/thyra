@@ -23,11 +23,11 @@ const (
 // release built against that kernel load on it.
 const (
 	// renovate: datasource=github-releases depName=HeimdallOS/heimdall
-	DefaultHeimdallOSVersion = "v1.15.0-heimdall.3"
+	DefaultHeimdallOSVersion = "v1.15.0-heimdall.4"
 	// DefaultHeimdallOSExtensions is the siderolabs/extensions release built against the
-	// pkgs (and so the kernel) DefaultHeimdallOSVersion carries: v1.15.0, as in its
-	// Makefile's PKGS. Move the two together, by hand.
-	DefaultHeimdallOSExtensions = "v1.15.0-rc.0"
+	// pkgs (and so the kernel) DefaultHeimdallOSVersion carries: v1.15.0-11-g5d965ca, as
+	// PKGS says in the Makefiles of both. Move the two together, by hand.
+	DefaultHeimdallOSExtensions = "v1.15.0"
 )
 
 // Distribution is where a Talos distribution's images come from.

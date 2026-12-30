@@ -142,6 +142,10 @@ spec:
     version: v1.15.1
 ```
 
+With HeimdallOS, change `extensionsVersion` in the same commit, to the release that's built for the same kernel.
+Otherwise, extensions with kernel modules, e.g. `i915`, stop working after the upgrade. The two versions that
+`thyra init` picks for a new cluster always go together.
+
 If you use HeimdallOS or Secure Boot you have [your own installer](images.md#your-own-installer), and we have to
 build it again for the new version by running
 

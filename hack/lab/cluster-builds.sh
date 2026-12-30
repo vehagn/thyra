@@ -9,15 +9,18 @@
 # has a certificate from the cluster's private CA, like zot.
 #
 # Needs the same as the walkthrough. Settings: WALK_DISTRIBUTION (heimdallos, or talos), WALK_FROM (the
-# version to start with), and the lab's LAB_MEMORY (5GiB here: a build may take 3 of them),
-# LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
+# version to start with), WALK_FROM_EXTENSIONS (its extensions, for HeimdallOS), and the lab's
+# LAB_MEMORY (5GiB here: a build may take 3 of them), LAB_CPUS, LAB_CIDR and LAB_GATEWAY.
 LAB_MEMORY=${LAB_MEMORY:-5GiB}
 source hack/lab/lib.sh
 
 WALK_DISTRIBUTION=${WALK_DISTRIBUTION:-heimdallos}
 case $WALK_DISTRIBUTION in
   talos) newest=$TALOS_VERSION from=${WALK_FROM:-v1.15.0-rc.0} ;;
-  heimdallos) newest=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.3} from=${WALK_FROM:-v1.15.0-heimdall.2} ;;
+  heimdallos)
+    newest=${HEIMDALLOS_VERSION:-v1.15.0-heimdall.4} newest_extensions=${HEIMDALLOS_EXTENSIONS:-v1.15.0}
+    from=${WALK_FROM:-v1.15.0-heimdall.3} from_extensions=${WALK_FROM_EXTENSIONS:-v1.15.0-rc.0}
+    ;;
   *) die "WALK_DISTRIBUTION is $WALK_DISTRIBUTION: want talos or heimdallos" ;;
 esac
 dir="$PWD/build/cluster-builds" repo="$PWD/build/cluster-builds/cluster"
@@ -99,7 +102,7 @@ git -C "$repo" config commit.gpgsign false
 git -C "$repo" remote add origin "$dir/git/cluster.git"
 
 extensions=()
-[ "$WALK_DISTRIBUTION" = talos ] || extensions=(--extensions-version "${HEIMDALLOS_EXTENSIONS:-v1.15.0-rc.0}")
+[ "$WALK_DISTRIBUTION" = talos ] || extensions=(--extensions-version "$from_extensions")
 run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --talos-version "$from" "${extensions[@]}" --arch "$LAB_ARCH" \
   --secure-boot --installer "$registry/talos/installer" --build-in-cluster --tuppr \
   --flux-operator --repo-url "http://$services:3000/cluster.git" \
@@ -192,6 +195,7 @@ runs "$from"
 
 step "A new version in cluster.yaml, and nothing else: $from to $newest"
 VERSION=$newest yq -i '.spec.talos.version = strenv(VERSION)' "$repo/machineconfig/cluster.yaml"
+[ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$repo/machineconfig/cluster.yaml"
 git -C "$repo" commit -qam "feat: $WALK_DISTRIBUTION $newest"
 git -C "$repo" push -q origin main
 git -C "$repo" show --stat --format='   %s' HEAD

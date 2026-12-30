@@ -203,11 +203,12 @@ func README(name, version string) string {
 }
 
 // readmes are the extensions with a README, and the folder it is in, from
-// siderolabs/extensions v1.15.0-rc.0.
+// siderolabs/extensions v1.15.0.
 var readmes = map[string]string{
 	"acr-credential-provider":           "container-runtime/acr-credential-provider",
 	"amazon-ena":                        "drivers/amazon-ena",
 	"amd-npu":                           "drm/amd-npu",
+	"aws-neuron":                        "drivers/aws-neuron",
 	"binfmt-misc":                       "misc/binfmt-misc",
 	"bird2":                             "network/bird2",
 	"btrfs":                             "storage/btrfs",
