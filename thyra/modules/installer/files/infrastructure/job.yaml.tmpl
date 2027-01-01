@@ -52,8 +52,9 @@ spec:
 
       containers:
         - name: build
-          # kustomization.yaml puts the version from cluster.yaml here.
-          image: [[ .Module.Imager ]]:from-cluster-yaml
+          # The tag is only a placeholder. The replacements in kustomization.yaml put the version of Talos there,
+          # which is spec.talos.version in [[ .TalosPath ]]/cluster.yaml. Change it in that file, and not here.
+          image: [[ .Module.Imager ]]:PLACEHOLDER-from-cluster.yaml
           command: [/thyra/thyra, talos, installer, --missing, --imager, /bin/imager]
           workingDir: /cluster
 

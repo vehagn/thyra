@@ -21,7 +21,7 @@ patches:
         value:
           config.kubernetes.io/local-config: "true"
 
-# Copies the version of Talos to the TalosUpgrade
+# Replaces PLACEHOLDER-from-cluster.yaml in talos-upgrade.yaml with the version of Talos
 replacements:
   - source:
       kind: Cluster

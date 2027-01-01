@@ -11,8 +11,9 @@ metadata:
   name: talos
 spec:
   talos:
-    # kustomization.yaml puts the version from cluster.yaml here.
-    version: from-cluster-yaml
+    # This is only a placeholder. The replacements in kustomization.yaml put the version of Talos here,
+    # which is spec.talos.version in [[ .TalosPath ]]/cluster.yaml. Change it in that file, and not here.
+    version: PLACEHOLDER-from-cluster.yaml
 [[- with .Module.Talosctl ]]
 
   talosctl:
