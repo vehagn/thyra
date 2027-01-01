@@ -9,7 +9,7 @@ kind: UnattendedInstallConfig
 installer:
   # The Image Factory's installer for the Cluster's schematic, or spec.os.installer
   # (Secure Boot), tagged with spec.os.version. Upgrades use the same one.
-  image: ${TALOS_INSTALLER_IMAGE}
+  image: ${OS_INSTALLER_IMAGE}
 provisioning:
   diskSelector:
     match: disk.transport == "nvme"

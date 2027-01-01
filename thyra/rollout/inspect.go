@@ -82,7 +82,7 @@ func (r *Runner) compare(ctx context.Context, res *plan.Result, m *plan.Machine,
 
 	m.Live.Kubernetes = kube
 
-	target := res.Vars["TALOS_VERSION"]
+	target := res.Vars[render.VarVersion]
 	upgrade := m.Live.Talos != target
 
 	if upgrade {

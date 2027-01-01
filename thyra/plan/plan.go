@@ -265,12 +265,12 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 
 	res.Inventory, res.Rollout, res.Vars = inv, rollout, vars
 
-	bundle, err := p.State.PlanSecrets(func() (*secrets.Bundle, error) { return render.ThrowawaySecrets(vars["TALOS_VERSION"]) })
+	bundle, err := p.State.PlanSecrets(func() (*secrets.Bundle, error) { return render.ThrowawaySecrets(vars[render.VarVersion]) })
 	if err != nil {
 		return err
 	}
 
-	r := &render.Renderer{Dir: res.Dir, TalosVersion: vars["TALOS_VERSION"], Secrets: bundle, Vars: vars}
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: vars[render.VarVersion], Secrets: bundle, Vars: vars}
 
 	for _, m := range inv.Machines {
 		pm, err := p.machine(r, inv, m, st, vars)
@@ -315,9 +315,9 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		state: state.Machine{
 			Role:              m.Role,
 			UUID:              m.UUID,
-			TalosVersion:      vars["TALOS_VERSION"],
+			TalosVersion:      vars[render.VarVersion],
 			KubernetesVersion: inv.Cluster.EffectiveKubernetesVersion(),
-			SchematicID:       vars["SCHEMATIC_ID"],
+			SchematicID:       vars[render.VarSchematicID],
 			Extensions:        own.Customization.SystemExtensions.OfficialExtensions,
 			Installer:         render.InstallerImage(vars),
 			ConfigSHA256:      hash(out.Config),
@@ -337,7 +337,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		pm.Action, pm.Reasons = ActionUpgrade, []string{NewTalos(old.TalosVersion, pm.state.TalosVersion)}
 	}
 
-	// A new schematic, or another installer repository (TALOS_INSTALLER: one of your own, e.g. signed
+	// A new schematic, or another installer repository (OS_INSTALLER: one of your own, e.g. signed
 	// for Secure Boot).
 	switch {
 	case old.SchematicID != pm.state.SchematicID:

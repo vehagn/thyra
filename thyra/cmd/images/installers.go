@@ -65,7 +65,7 @@ func InstallerTargets(inv *render.Inventory) ([]InstallerTarget, error) {
 
 	for _, s := range schematics {
 		vars := map[string]string{
-			render.VarInstaller: inv.Spec.OS.Installer, render.VarSchematicID: s.ID, render.VarTalosVersion: inv.Spec.OS.Version,
+			render.VarInstaller: inv.Spec.OS.Installer, render.VarSchematicID: s.ID, render.VarVersion: inv.Spec.OS.Version,
 		}
 		out = append(out, InstallerTarget{
 			id: s.ID, schematic: inv.Spec.OS.SchematicWith(s.Extensions), extensions: s.Extensions,

@@ -18,7 +18,7 @@ import (
 const renderUsage = "render [flags] <machine>... | --all"
 
 // CmdRender renders configs from the cluster's folder on this machine, with the
-// variables its Cluster gives (${TALOS_VERSION} and the like).
+// variables its Cluster gives (${OS_VERSION} and the like).
 func CmdRender(fs *flag.FlagSet) cli.RunIn {
 	throwaway := fs.Bool("throwaway-secrets", false, "use made-up secrets, which is enough to check the configs, but not for real machines")
 	out := fs.String("out", "", "folder for <machine>.yaml (and talosconfig), which hold the cluster's private keys (default: .thyra/render)")

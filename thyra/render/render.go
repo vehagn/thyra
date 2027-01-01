@@ -16,6 +16,7 @@ package render
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -290,11 +291,6 @@ func (r *Renderer) render(clusterName, endpoint, kubeVersion string, machineType
 	return &Result{Config: data, TalosConfig: b.TalosConfig()}, nil
 }
 
-// InstallerImageVar names the installer image in documents, e.g. an
-// UnattendedInstallConfig's installer.image. It is InstallerImage of the other vars
-// unless set itself.
-const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
-
 // InstallerImage is the installer machines install and upgrade from, tagged with the
 // Talos version: the Image Factory's metal installer for the schematic, or one of your
 // own (spec.os.installer, a repository) as the Image Factory lays them out, one
@@ -302,7 +298,7 @@ const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
 // new image, never a tag pushed over, and an upgrade swaps only the tag. With
 // Secure Boot it must be an installer signed with the same keys as the boot media.
 func InstallerImage(vars map[string]string) string {
-	return InstallerRepository(vars["TALOS_INSTALLER"], vars["SCHEMATIC_ID"]) + ":" + vars["TALOS_VERSION"]
+	return InstallerRepository(vars[VarInstaller], vars[VarSchematicID]) + ":" + vars[VarVersion]
 }
 
 // InstallerRepository is the repository of the installer for a schematic: under
@@ -323,8 +319,10 @@ func (r *Renderer) substitute(d Document) ([]byte, error) {
 	out := varPattern.ReplaceAllFunc(d.Data, func(m []byte) []byte {
 		name := string(varPattern.FindSubmatch(m)[1])
 
-		v, ok := r.Vars[name]
-		if name == InstallerImageVar && v == "" && r.Vars["TALOS_VERSION"] != "" {
+		builtin := cmp.Or(oldVars[name], name)
+
+		v, ok := r.Vars[builtin]
+		if builtin == VarInstallerImage && v == "" && r.Vars[VarVersion] != "" {
 			v, ok = InstallerImage(r.Vars), true
 		}
 

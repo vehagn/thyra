@@ -94,7 +94,7 @@ type ClusterSpec struct {
 	// Network is how machines get their addresses.
 	Network NetworkSpec `yaml:"network,omitempty" json:"network,omitzero"`
 	// Variables fill ${NAME} in the Talos documents, besides the built-in ones
-	// (TALOS_VERSION, SCHEMATIC_ID, TALOS_INSTALLER_IMAGE, CLUSTER_NAME). Names are
+	// (OS_VERSION, SCHEMATIC_ID, OS_INSTALLER_IMAGE, CLUSTER_NAME). Names are
 	// upper case, digits and underscores, and can't replace a built-in.
 	Variables map[string]string `yaml:"variables,omitempty" json:"variables,omitempty"`
 }

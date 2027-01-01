@@ -385,7 +385,7 @@ func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	if spec.OS.SecureBoot {
 		sid, _ := spec.OS.SchematicID()
 		ui.Hint("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
-			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.OS.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.OS.Version}))
+			render.InstallerImage(map[string]string{render.VarInstaller: spec.OS.Installer, render.VarSchematicID: sid, render.VarVersion: spec.OS.Version}))
 	}
 
 	return out, nil

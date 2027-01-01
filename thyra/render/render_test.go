@@ -38,8 +38,8 @@ func newRenderer(t *testing.T, dir string) *Renderer {
 		TalosVersion: talosVersion,
 		Secrets:      sb,
 		Vars: map[string]string{
-			"TALOS_VERSION": talosVersion,
-			"SCHEMATIC_ID":  strings.Repeat("a", 64),
+			"OS_VERSION":   talosVersion,
+			"SCHEMATIC_ID": strings.Repeat("a", 64),
 		},
 	}
 }
@@ -60,7 +60,7 @@ func TestMachine(t *testing.T) {
 	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
 	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
 	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080009",
-		Patches: "# its own install disk\n- apiVersion: v1alpha1\n  kind: UnattendedInstallConfig\n  installer:\n    image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${TALOS_VERSION}\n  provisioning:\n    diskSelector:\n      match: disk.model.contains(\"DC2000B\")\n" +
+		Patches: "# its own install disk\n- apiVersion: v1alpha1\n  kind: UnattendedInstallConfig\n  installer:\n    image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${OS_VERSION}\n  provisioning:\n    diskSelector:\n      match: disk.model.contains(\"DC2000B\")\n" +
 			"- apiVersion: v1alpha1\n  kind: TimeSyncConfig\n  ntp:\n    servers: [time.example.com]\n"}))
 
 	inv, err := LoadInventory(dir)
@@ -229,14 +229,16 @@ func TestVars(t *testing.T) {
 		t.Errorf("vars: %v", vars)
 	}
 
-	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion)+"  variables:\n    TALOS_VERSION: v0.0.1\n")
+	for _, name := range []string{"OS_VERSION", "TALOS_VERSION"} {
+		write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion)+"  variables:\n    "+name+": v0.0.1\n")
 
-	if inv, err = LoadInventory(dir); err != nil {
-		t.Fatal(err)
-	}
+		if inv, err = LoadInventory(dir); err != nil {
+			t.Fatal(err)
+		}
 
-	if _, err := inv.Vars(); err == nil {
-		t.Error("a variable may not replace a built-in one")
+		if _, err := inv.Vars(); err == nil {
+			t.Errorf("a variable may not replace the built-in %s", name)
+		}
 	}
 }
 
@@ -379,7 +381,7 @@ func TestHeimdallOS(t *testing.T) {
 		t.Fatalf("render: %v", err)
 	}
 
-	// The scaffold's install.yaml takes ${TALOS_INSTALLER_IMAGE}.
+	// The scaffold's install.yaml takes ${OS_INSTALLER_IMAGE}.
 	if !strings.Contains(string(res.Config), "zot.example:5000/heimdallos/installer/"+vars[VarSchematicID]+":"+heimdallVersion) {
 		t.Errorf("the installer is not HeimdallOS's own:\n%s", res.Config)
 	}

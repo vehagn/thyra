@@ -324,9 +324,9 @@ places. The following are available
 | Variable | Description |
 |---|---|
 | `${CLUSTER_NAME}` | the name of the cluster |
-| `${TALOS_VERSION}` | the version of Talos |
-| `${TALOS_ARCH}` | the architecture |
-| `${TALOS_INSTALLER_IMAGE}` | the image to install from |
+| `${OS_VERSION}` | the version of Talos |
+| `${OS_ARCH}` | the architecture |
+| `${OS_INSTALLER_IMAGE}` | the image to install from |
 | `${SCHEMATIC_ID}` | the ID of the [schematic](images.md#schematics) |
 
 You can add your own under `spec.variables` in `cluster.yaml`. If you misspell one of them, you'll get an error

@@ -181,7 +181,7 @@ func RenderMachine(res *plan.Result, bundle *secrets.Bundle, secretDocs []render
 		cluster.KubernetesVersion = kubernetesVersion
 	}
 
-	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars["TALOS_VERSION"], Secrets: bundle, Vars: res.Vars, SecretDocs: secretDocs}
+	r := &render.Renderer{Dir: res.Dir, TalosVersion: res.Vars[render.VarVersion], Secrets: bundle, Vars: res.Vars, SecretDocs: secretDocs}
 
 	cfg, err := r.Machine(cluster, m)
 	if err != nil {
@@ -286,7 +286,7 @@ func (r *Runner) machine(ctx context.Context, res *plan.Result, ro *state.Rollou
 	defer func() { node.Close() }()
 
 	// To Talos, a reinstall at the version it has is an upgrade like any other.
-	target := res.Vars["TALOS_VERSION"]
+	target := res.Vars[render.VarVersion]
 	upgrade := m.Installs()
 
 	if m.Action == plan.ActionInstall {

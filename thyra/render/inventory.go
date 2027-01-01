@@ -367,14 +367,22 @@ func (inv *Inventory) Schematics() ([]Schematic, error) {
 
 // Built-in variables for ${NAME} in Talos documents.
 const (
-	VarTalosVersion   = "TALOS_VERSION"
+	VarVersion        = "OS_VERSION"
 	VarSchematicID    = "SCHEMATIC_ID"
-	VarInstaller      = "TALOS_INSTALLER"
-	VarInstallerImage = "TALOS_INSTALLER_IMAGE"
+	VarInstaller      = "OS_INSTALLER"
+	VarInstallerImage = "OS_INSTALLER_IMAGE"
 	VarClusterName    = "CLUSTER_NAME"
-	VarArch           = "TALOS_ARCH"
+	VarArch           = "OS_ARCH"
 	VarSecureBoot     = "SECUREBOOT"
 )
+
+// oldVars are what the built-in ones were called until Thyra 0.4, which documents can still use.
+var oldVars = map[string]string{
+	"TALOS_VERSION":         VarVersion,
+	"TALOS_INSTALLER":       VarInstaller,
+	"TALOS_INSTALLER_IMAGE": VarInstallerImage,
+	"TALOS_ARCH":            VarArch,
+}
 
 var varNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
@@ -387,17 +395,18 @@ func (inv *Inventory) Vars() (map[string]string, error) {
 	}
 
 	vars := map[string]string{
-		VarTalosVersion: inv.Spec.OS.Version,
-		VarSchematicID:  id,
-		VarInstaller:    inv.Spec.OS.Installer,
-		VarClusterName:  inv.Cluster.Name,
-		VarArch:         inv.Spec.OS.ArchOrDefault(),
-		VarSecureBoot:   strconv.FormatBool(inv.Spec.OS.SecureBoot),
+		VarVersion:     inv.Spec.OS.Version,
+		VarSchematicID: id,
+		VarInstaller:   inv.Spec.OS.Installer,
+		VarClusterName: inv.Cluster.Name,
+		VarArch:        inv.Spec.OS.ArchOrDefault(),
+		VarSecureBoot:  strconv.FormatBool(inv.Spec.OS.SecureBoot),
 	}
 	vars[VarInstallerImage] = InstallerImage(vars)
 
 	for _, k := range slices.Sorted(maps.Keys(inv.Spec.Variables)) {
-		if _, builtin := vars[k]; builtin {
+		_, builtin := vars[k]
+		if _, old := oldVars[k]; builtin || old {
 			return nil, fmt.Errorf("%s: variable %s is built in", ClusterFile, k)
 		}
 
