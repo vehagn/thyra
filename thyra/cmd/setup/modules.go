@@ -220,13 +220,17 @@ func Installed(w *workspace.Workspace) Modules {
 	return l.on()
 }
 
-// moduleFile is what a module is called, with the file that shows that a repository has it.
+// moduleFile is the file that shows that a repository has a module, after the module's name if it's one to
+// pick from.
 func moduleFile(w *workspace.Workspace, m *modules.Module) string {
 	if z := w.Context.Spec.Zot; z != nil && m.Name == "zot" {
 		return z.Address
 	}
 
-	if file := m.File(w.Root, w.Path()); file != "" {
+	switch file := m.File(w.Root, w.Path()); {
+	case file != "" && m.Choice == "":
+		return file
+	case file != "":
 		return m.Title + " (" + file + ")"
 	}
 
