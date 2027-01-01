@@ -102,7 +102,7 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 
 	wantText(t, said, "10.244.8.0/24 overlaps with the pods' subnet, 10.244.0.0/16", "10.96.4.0/22 overlaps with the services' subnet, 10.96.0.0/12",
 		"node-2 already has 192.0.2.102", "node-1 already has 10.10.10.101", "devices: br-lan", "forceDeviceDetection: true",
-		"Set endpoint: https://192.0.2.9:6443 in machineconfig/cluster.yaml")
+		"Set endpoint: https://192.0.2.9:6443 in cluster.yaml")
 	wantText(t, l.git("log", "-1", "--format=%s"), "feat(home): add networks")
 	wantText(t, l.read("machineconfig/machines/node-1.yaml"), "  # The one with the blue cable.\n", "10.10.10.101/24")
 	wantText(t, l.read("bootstrap/10-cilium.yaml"), "    devices: br-lan ")
@@ -111,7 +111,7 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 		t.Errorf("not committed:\n%s", s)
 	}
 
-	for _, file := range []string{"machineconfig/cluster.yaml", "machineconfig/common/networks.yaml"} {
+	for _, file := range []string{"cluster.yaml", "machineconfig/common/networks.yaml"} {
 		if s := l.read(file); strings.Contains(s, "192.0.2.9:") || strings.Contains(s, "podSubnets") {
 			t.Errorf("%s says\n%s", file, s)
 		}
@@ -132,7 +132,7 @@ func TestNetworksOfARunningCluster(t *testing.T) {
 		}
 	}
 
-	l.edit("machineconfig/cluster.yaml", "endpoint: https://192.0.2.101:6443", "endpoint: https://192.0.2.9:6443")
+	l.edit("cluster.yaml", "endpoint: https://192.0.2.101:6443", "endpoint: https://192.0.2.9:6443")
 	l.git("commit", "-qam", "the shared address")
 	l.sync()
 	l.wantPlan(map[string]string{"node-1": "none", "node-2": "none"})

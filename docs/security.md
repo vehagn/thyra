@@ -21,7 +21,7 @@ background with access to your cluster.
 ### Keys in the cluster
 
 If you let the [cluster build its own installers](images.md#building-in-the-cluster), it needs the keys that the
-installers are signed with. Thyra then copies these to a *Secret* in the `talos-installer` namespace, straight
+installers are signed with. Thyra then copies these to a *Secret* in the `installer-builder` namespace, straight
 from `.thyra/` and without going through git.
 
 - The [Secure Boot](secure-boot.md) keys.

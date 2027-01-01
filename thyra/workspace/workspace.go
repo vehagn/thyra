@@ -199,7 +199,8 @@ func (w *Workspace) Branch() string {
 	return cmp.Or(w.Context.Spec.Repository.Branch, DefaultBranch)
 }
 
-// Path is the folder in the repository with cluster.yaml, or a path inside it.
+// Path is the folder in the repository with the cluster's Talos documents, or a path inside it.
+// cluster.yaml is beside it.
 func (w *Workspace) Path(elem ...string) string {
 	p := cmp.Or(w.Context.Spec.Repository.Path, DefaultPath)
 	if len(elem) == 0 {
@@ -209,7 +210,7 @@ func (w *Workspace) Path(elem ...string) string {
 	return filepath.Join(append([]string{p}, elem...)...)
 }
 
-// ClusterDir is the folder with cluster.yaml in this checkout, or a path inside it.
+// ClusterDir is the same folder in this checkout, or a path inside it.
 func (w *Workspace) ClusterDir(elem ...string) string {
 	return filepath.Join(w.Root, filepath.FromSlash(w.Path(elem...)))
 }

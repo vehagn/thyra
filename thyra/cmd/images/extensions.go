@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
-	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -282,7 +280,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		}
 	}
 
-	clusterFile := filepath.Join(dir, render.ClusterFile)
+	clusterFile := clusterdir.ClusterFilePath(w)
 	message := ""
 
 	switch {
@@ -377,10 +375,15 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		ui.Hint("stays the same. If a machine comes back without its extensions, we stop there")
 	}
 
+	changed := w.Path()
+	if file := clusterdir.ClusterFile(w); o.machine == "" && !strings.HasPrefix(file, changed+"/") {
+		changed = file + " " + changed
+	}
+
 	next := []string{"Take a look at the changes, before you commit and sync them by running",
-		"  `git add " + w.Path() + " && git commit -m \"" + message + "\"`"}
+		"  `git add " + changed + " && git commit -m \"" + message + "\"`"}
 	if builds {
-		next = append(next, "  `git push`", "  `kubectl -n "+installer.Namespace+" logs -f job/"+installer.Name+"` (wait for the build)")
+		next = append(next, "  `git push`", "  `"+followBuild(w)+"` (wait for the build)")
 	}
 
 	ui.Box("Next", append(next, "  `thyra sync`")...)
@@ -409,7 +412,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 			return nil
 		}
 
-		file := filepath.Join(dir, render.ClusterFile)
+		file := clusterdir.ClusterFilePath(w)
 		if err := yamldoc.EditList(file, clusterExtensionsPath, fresh, nil); err != nil {
 			return err
 		}
@@ -633,5 +636,5 @@ func addPatches(file, docs string) (bool, error) {
 
 // AddClusterExtensions adds official extensions to cluster.yaml, for every machine.
 func AddClusterExtensions(w *workspace.Workspace, names []string) error {
-	return yamldoc.EditList(w.ClusterDir(render.ClusterFile), clusterExtensionsPath, names, nil)
+	return yamldoc.EditList(clusterdir.ClusterFilePath(w), clusterExtensionsPath, names, nil)
 }

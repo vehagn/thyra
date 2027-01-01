@@ -198,11 +198,14 @@ The *Job* runs Thyra inside the same container image that we otherwise use to bu
 builds the ones that the registry doesn't have. To see how it's doing, run
 
 ```sh
-kubectl -n talos-installer logs -f job/talos-installer
+kubectl -n installer-builder logs -f job/installer-builder
 ```
 
 The *Job* is removed five minutes after it's done. If it failed, Flux starts a new one within ten minutes or so.
 A build can use up to 3 GiB of memory on one of the machines, which has to be amd64 for HeimdallOS.
+
+If you turned this on before version 0.4.0, the *Job* and its namespace are called `talos-installer`, and keep that
+name.
 
 The very first installer is still built on your computer, since there's no cluster to build it in yet.
 

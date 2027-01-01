@@ -128,8 +128,8 @@ func TestSyncInBackground(t *testing.T) {
 // and not left to be found out.
 func TestSyncUpgrades(t *testing.T) {
 	l := newRunningCluster(t, false, 2, 1)
-	l.edit("machineconfig/cluster.yaml", "version: v1.15.0", "version: v1.15.1")
-	l.edit("machineconfig/cluster.yaml", "kubernetesVersion: v1.35.2", "kubernetesVersion: v1.36.0")
+	l.edit("cluster.yaml", "version: v1.15.0", "version: v1.15.1")
+	l.edit("cluster.yaml", "kubernetesVersion: v1.35.2", "kubernetesVersion: v1.36.0")
 	l.git("commit", "-qam", "a new Talos and Kubernetes")
 
 	ro, out, err := l.askSync(false, false, "y\n")

@@ -14,6 +14,7 @@ import (
 	"github.com/vehagn/thyra/thyra/modules/cilium"
 	"github.com/vehagn/thyra/thyra/modules/flannel"
 	"github.com/vehagn/thyra/thyra/modules/flux"
+	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -239,11 +240,12 @@ func (l Modules) has(name string) bool {
 
 // oldFluxFiles are those that earlier versions of thyra init wrote in the folder that Flux syncs, before
 // each folder in infrastructure/ had a flux-ks.yaml. oldInfrastructure are those in there, from before
-// controller/ and config/.
+// tuppr/config/ and installer-builder/.
 var (
 	oldFluxFiles      = []string{"talos-installer.yaml", "tuppr.yaml", "tuppr-talos.yaml"}
 	oldInfrastructure = []string{
-		"talos-installer/job.yaml", "talos-installer/namespace.yaml", "talos-installer/machines/kustomization.yaml",
+		"talos-installer/job.yaml", "talos-installer/namespace.yaml", "talos-installer/kustomization.yaml",
+		"talos-installer/flux-ks.yaml", "talos-installer/machines/kustomization.yaml",
 		"tuppr/upgrades/kubernetes-upgrade.yaml", "tuppr/upgrades/kustomization.yaml", "tuppr/upgrades/flux-ks.yaml",
 		"tuppr/talos/talos-upgrade.yaml", "tuppr/talos/kustomization.yaml", "tuppr/talos/flux-ks.yaml",
 	}
@@ -268,7 +270,7 @@ func fluxFiles(folder, synced string) []string {
 		out = append(out, path.Join(synced, f))
 	}
 
-	for _, f := range append([]string{"talos-installer/config/machines/kustomization.yaml"}, oldInfrastructure...) {
+	for _, f := range append([]string{installer.Name + "/machines/kustomization.yaml"}, oldInfrastructure...) {
 		out = append(out, scaffold.InfrastructurePath(synced, f))
 	}
 

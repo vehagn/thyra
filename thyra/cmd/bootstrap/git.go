@@ -6,8 +6,9 @@ import (
 
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/modules/flux"
-	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/ui"
 )
@@ -15,7 +16,7 @@ import (
 // commitCluster commits what init wrote and you changed: everything but new machines.
 func (b *bootstrapper) commitCluster() error {
 	kind, does := "feat", "add"
-	if b.g.Committed(b.w.Path() + "/" + render.ClusterFile) {
+	if b.g.Committed(clusterdir.ClusterFile(b.w)) {
 		kind, does = "chore", "update"
 	}
 
@@ -36,7 +37,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 	}
 
 	if len(paths) == 0 {
-		paths = []string{b.w.Path(), ".gitignore"}
+		paths = []string{b.w.Path(), clusterdir.ClusterFile(b.w), ".gitignore"}
 
 		// One that is gone, too: thyra init may have started over without it.
 		added := []string{scaffold.BootstrapPath(b.w.Path()), "clusters"}
@@ -49,6 +50,8 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		for _, m := range setup.NewModules(b.o) {
 			added = append(added, scaffold.InfrastructurePath(synced, m.Name))
 		}
+
+		added = append(added, scaffold.InfrastructurePath(synced, installer.OldName))
 
 		for _, f := range added {
 			if b.g.Has(f) {

@@ -99,7 +99,7 @@ If there's already a cluster in the repository, Thyra shows you its settings and
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
   this(["2. Existing cluster"]):::go --> here
-  here{{Is there a machineconfig/cluster.yaml?}}
+  here{{Is there a cluster.yaml?}}
   here -- no --> ask(["3. Settings"]):::go
   here -- yes --> keep("Keep these settings, or start over?"):::ask
   here -- "yes, but it's invalid" --> broken("Stop, or start over?"):::ask
@@ -147,7 +147,7 @@ through gives you a cluster that should work fine for most.
 flowchart TD
   this(["3. Settings"]):::go --> more("Go through the advanced settings too?"):::ask
   more --> name("What should the cluster be called?"):::ask
-  name --> folder("Which folder should machineconfig/<br/>and bootstrap/ go in?"):::ask --> dist("Which distribution?"):::ask
+  name --> folder("Which folder should cluster.yaml,<br/>machineconfig/, and bootstrap/ go in?"):::ask --> dist("Which distribution?"):::ask
   dist --> addr("How should the machines<br/>get their addresses?"):::ask
   addr --> url("Which address can the machines<br/>reach Thyra at?"):::ask
   url --> cni("Which CNI?"):::ask
@@ -181,7 +181,7 @@ can also add `--advanced` to get them right away.
 | --- | --- | --- |
 | **Cluster** | | |
 | Name | | the name of the folder |
-| Folder for `machineconfig/` and `bootstrap/` | | the top of the repository |
+| Folder for `cluster.yaml`, `machineconfig/`, and `bootstrap/` | | the top of the repository |
 | Distribution, either `heimdallos` or `talos` | | `heimdallos` |
 | Versions of the distribution, its extensions, and Kubernetes | yes | the ones this version of Thyra is made for |
 | Architecture, if the distribution has more than one | yes | `amd64` |
@@ -249,8 +249,8 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-The configuration of the machines goes in `machineconfig/`, whereas what's needed to get Kubernetes going, e.g.
-Cilium and Flux, goes in `bootstrap/`. Both are in the folder you picked.
+The settings of the cluster go in `cluster.yaml`, and the configuration of the machines in `machineconfig/`. What's
+needed to get Kubernetes going, e.g. Cilium and Flux, goes in `bootstrap/`. All of it is in the folder you picked.
 
 Everything secret goes in `.thyra/`, which git ignores. Keys that are already there are left alone.
 

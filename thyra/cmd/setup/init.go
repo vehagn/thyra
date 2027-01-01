@@ -37,13 +37,14 @@ We set up the following in the folder's git checkout. If it isn't one yet, we ru
 clone the repository you give with --clone.
 
   .thyra/               the settings for this machine and the cluster's secrets. Git ignores it
-  machineconfig/        cluster.yaml, and Talos documents in common/, controlplane/, and worker/
+  cluster.yaml          what the machines have in common, e.g. the version of Talos
+  machineconfig/        Talos documents in common/, controlplane/, and worker/, and the machines
   bootstrap/            what we install once Kubernetes answers, e.g. Cilium
   clusters/<name>/      the folder Flux syncs, and infrastructure/ with what it installs from
                         there (with --flux-operator)
 
-We ask which folder machineconfig/ and bootstrap/ should go in, and which one Flux should sync. With
-flags, --path is the one for machineconfig/ itself, and bootstrap/ goes next to it.
+We ask which folder the first three of these should go in, and which one Flux should sync. With flags,
+--path is the one for machineconfig/ itself, and cluster.yaml and bootstrap/ go next to it.
 
 The secrets are the Talos bundle, a private CA for Thyra's certificate, and the Secure Boot keys
 (with --secure-boot). Before we write anything, we show all the settings, and you can go through the
@@ -83,8 +84,8 @@ func runInit(o *Options) error {
 
 	if len(written) > 0 {
 		ui.Box("Next",
-			"Take a look at "+w.Path()+"/. If your machines need an extension to be able",
-			"to boot, e.g. firmware for a network card, add it to cluster.yaml now.",
+			"Take a look at "+clusterdir.ClusterFile(w)+" and "+w.Path()+"/. If your machines need an",
+			"extension to be able to boot, e.g. firmware for a network card, add it to cluster.yaml now.",
 			"",
 			"Next, run `thyra bootstrap`. We then commit it, build the boot ISOs, and",
 			"go through each machine once it has booted.",
@@ -139,8 +140,8 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 
 	var written []string
 
-	if workspace.Exists(w.ClusterDir(render.ClusterFile)) {
-		ignoredFlags(o, w.Path()+"/cluster.yaml is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
+	if workspace.Exists(clusterdir.ClusterFilePath(w)) {
+		ignoredFlags(o, clusterdir.ClusterFile(w)+" is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
 			"name", "distribution", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot", "encrypt-disks",
 			"installer", "ntp", "install-disk", "control-plane-workloads",
 		}, o.modules.flagNames()), func(f string) bool { return f == "zot" })...)
@@ -357,8 +358,8 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
 		ui.Warn("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
 	} else if has && !keys.PQCSupported(spec.Talos.Version) {
-		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s/cluster.yaml to 1.15 or later, or get new ones with thyra reset --keep-keys none",
-			spec.Talos.Version, w.Path())
+		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s to 1.15 or later, or get new ones with thyra reset --keep-keys none",
+			spec.Talos.Version, clusterdir.ClusterFile(w))
 	}
 
 	// From the environment once, then kept: a token in a flag would show in the process list.

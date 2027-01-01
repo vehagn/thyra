@@ -1,12 +1,14 @@
 package render
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
 	"maps"
 	"net"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -87,13 +89,66 @@ func LoadInventory(dir string) (*Inventory, error) {
 	return inv, inv.checkClasses(dir)
 }
 
-// LoadMachines reads the Cluster in cluster.yaml and every Machine in machines/*.yaml
-// from the folder Thyra follows.
+// ClusterPath is where a repository has its cluster.yaml, relative to root: beside the cluster's folder,
+// or in the folder in an older repository. Without one, it's where a new one goes.
+func ClusterPath(root, folder string) string {
+	folder = path.Clean(filepath.ToSlash(folder))
+	in, beside := path.Join(folder, ClusterFile), path.Join(path.Dir(folder), ClusterFile)
+
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(in))); err == nil {
+		return in
+	}
+
+	// Others have a cluster.yaml too, e.g. the Cluster API.
+	if notOurs(filepath.Join(root, filepath.FromSlash(beside))) {
+		return in
+	}
+
+	return beside
+}
+
+var apiVersion = regexp.MustCompile(`(?m)^apiVersion:.*`)
+
+// notOurs says if a file is another kind of manifest. One of ours that isn't valid is still ours.
+func notOurs(file string) bool {
+	data, _ := os.ReadFile(file)
+	line := apiVersion.Find(data)
+
+	return line != nil && !bytes.Contains(line, []byte(v1alpha1.Group))
+}
+
+// clusterFile is the cluster.yaml for the folder dir.
+func clusterFile(dir string) (string, error) {
+	root, folder := filepath.Dir(dir), filepath.Base(dir)
+
+	// The folder may be the repository itself, and what's above that isn't ours.
+	for _, name := range []string{".git", ".thyra"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			root, folder = dir, "."
+		}
+	}
+
+	file := filepath.Join(root, filepath.FromSlash(ClusterPath(root, folder)))
+
+	beside := filepath.Join(root, ClusterFile)
+	if _, err := os.Stat(beside); err == nil && file != beside && !notOurs(beside) {
+		return "", fmt.Errorf("there's a %s both in %s/ and next to it, and we can't tell which one you use. Remove one of them", ClusterFile, folder)
+	}
+
+	return file, nil
+}
+
+// LoadMachines reads the Cluster in cluster.yaml, and every Machine in machines/*.yaml in the folder
+// Thyra follows.
 func LoadMachines(dir string) (*Inventory, error) {
-	clusters, err := v1alpha1.DecodeFile(filepath.Join(dir, ClusterFile), v1alpha1.KindCluster,
-		func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
+	file, err := clusterFile(dir)
+	if err != nil {
+		return nil, err
+	}
+
+	clusters, err := v1alpha1.DecodeFile(file, v1alpha1.KindCluster, func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s: no %s here: is this the folder with your cluster's documents?", dir, ClusterFile)
+		return nil, fmt.Errorf("%s: no %s next to this folder, or in it: is this the one with your cluster's documents?", dir, ClusterFile)
 	}
 
 	if err != nil {

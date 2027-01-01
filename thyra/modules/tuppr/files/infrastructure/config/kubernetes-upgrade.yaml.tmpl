@@ -3,7 +3,7 @@
 # every API server first, the kubelets last, then the manifests Talos started the
 # cluster with (CoreDNS, kube-proxy). https://tuppr.home-operations.com/kubernetes-upgrades/
 #
-# Keep it the same as spec.kubernetesVersion in [[ .TalosPath ]]/cluster.yaml, which is what
+# Keep it the same as spec.kubernetesVersion in [[ .ClusterFile ]], which is what
 # new machines get. Thyra leaves running machines on the version they run.
 apiVersion: tuppr.home-operations.com/v1alpha1
 kind: KubernetesUpgrade

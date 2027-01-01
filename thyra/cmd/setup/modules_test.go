@@ -68,7 +68,7 @@ func TestModulesRender(t *testing.T) {
 
 	root, written := everyModule(t, distro.Talos)
 
-	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
+	for _, want := range []string{"cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
 		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
 		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md", "clusters/home/kustomization.yaml",
 		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "infrastructure/tuppr/controller/flux-ks.yaml",
@@ -85,7 +85,7 @@ func TestModulesRender(t *testing.T) {
 		"infrastructure/tuppr/controller/tuppr.yaml":          "tag: " + tuppr.ChartVersion,
 		"infrastructure/tuppr/config/flux-ks.yaml":            "path: ./infrastructure/tuppr/config",
 		"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n" +
-			"\n  - ../../infrastructure/talos-installer/flux-ks.yaml\n\n  - ../../infrastructure/tuppr/controller/flux-ks.yaml\n" +
+			"\n  - ../../infrastructure/installer-builder/flux-ks.yaml\n\n  - ../../infrastructure/tuppr/controller/flux-ks.yaml\n" +
 			"  - ../../infrastructure/tuppr/config/flux-ks.yaml\n",
 	} {
 		data, err := os.ReadFile(filepath.Join(root, file))
@@ -440,7 +440,7 @@ func TestAskFolders(t *testing.T) {
 
 	// A folder that has a cluster already isn't for a new one.
 	dir := t.TempDir()
-	if err := workspace.WritePrivate(filepath.Join(dir, "thyra/machineconfig/cluster.yaml"), nil); err != nil {
+	if err := workspace.WritePrivate(filepath.Join(dir, "thyra/cluster.yaml"), nil); err != nil {
 		t.Fatal(err)
 	}
 

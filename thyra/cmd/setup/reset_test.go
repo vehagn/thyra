@@ -232,7 +232,7 @@ func TestKeepOrRestart(t *testing.T) {
 			}
 
 			if err == nil {
-				err = clusterdir.SetEndpoint(w.ClusterDir(render.ClusterFile), "https://192.0.2.11:6443")
+				err = clusterdir.SetEndpoint(clusterdir.ClusterFilePath(w), "https://192.0.2.11:6443")
 			}
 
 			if err != nil {
@@ -241,7 +241,7 @@ func TestKeepOrRestart(t *testing.T) {
 		}
 
 		if c.broken {
-			if err := os.WriteFile(w.ClusterDir(render.ClusterFile), []byte("kind: Cluster\n"), 0o644); err != nil {
+			if err := os.WriteFile(clusterdir.ClusterFilePath(w), []byte("kind: Cluster\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -254,7 +254,7 @@ func TestKeepOrRestart(t *testing.T) {
 			t.Errorf("%q: %v", c.answers, err)
 		}
 
-		if got := workspace.Exists(w.ClusterDir(render.ClusterFile)); got != (c.cluster != goes) {
+		if got := workspace.Exists(clusterdir.ClusterFilePath(w)); got != (c.cluster != goes) {
 			t.Errorf("%q: cluster.yaml there: %v", c.answers, got)
 		}
 

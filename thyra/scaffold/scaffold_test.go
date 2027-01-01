@@ -61,7 +61,7 @@ func TestScaffoldHeimdallOS(t *testing.T) {
 	}
 
 	for file, wants := range map[string][]string{
-		"machineconfig/cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
+		"cluster.yaml": {"distribution: heimdallos", "version: v1.15.0-heimdall.3", "extensionsVersion: v1.15.0-rc.0",
 			"depName=HeimdallOS/heimdall", "It has no Image Factory"},
 	} {
 		data, err := os.ReadFile(filepath.Join(root, file))
@@ -96,7 +96,7 @@ func TestScaffoldTalosSaysNoDistribution(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	data, err := os.ReadFile(filepath.Join(root, "machineconfig/cluster.yaml"))
+	data, err := os.ReadFile(filepath.Join(root, "cluster.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}

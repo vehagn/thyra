@@ -275,7 +275,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 		moved := was != nil && len(b.inv.Machines) == 0 && is == api(was) && is != endpoint
 
 		if is == "" || moved {
-			if err := clusterdir.SetEndpoint(b.w.ClusterDir(render.ClusterFile), endpoint); err != nil {
+			if err := clusterdir.SetEndpoint(clusterdir.ClusterFilePath(b.w), endpoint); err != nil {
 				return err
 			}
 
@@ -389,7 +389,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 				return err
 			}
 
-			ui.Item(b.w.Path(render.ClusterFile), "extensions "+strings.Join(every, ", "))
+			ui.Item(clusterdir.ClusterFile(b.w), "extensions "+strings.Join(every, ", "))
 
 			if err := b.reload(); err != nil {
 				return err

@@ -46,9 +46,9 @@ thyra init
 which asks a few questions about the cluster, e.g. what it should be called and if you want Flux. If you're
 unsure about a question, the default should be fine.
 
-The answers end up as plain YAML in `machineconfig/`. Nothing is committed yet, so this is a good time to take a
-look at the files. Next to them you'll also find a folder called `.thyra/` with the keys to the cluster, which
-is ignored by git.
+The answers end up as plain YAML in `cluster.yaml` and `machineconfig/`. Nothing is committed yet, so this is a
+good time to take a look at the files. Next to them you'll also find a folder called `.thyra/` with the keys to
+the cluster, which is ignored by git.
 
 With the configuration in place, we can bring up the cluster by running
 
@@ -82,8 +82,8 @@ machines any more, only wipe them and start over.
 
 ## Making changes
 
-To change something we edit the files in `machineconfig/`, commit the changes, and run `thyra sync`. As an
-example, we can add a kernel setting for all the machines and take a look at what happens
+To change something we edit `cluster.yaml` or the files in `machineconfig/`, commit the changes, and run
+`thyra sync`. As an example, we can add a kernel setting for all the machines and take a look at what happens
 
 ```
 $ thyra sync
@@ -136,7 +136,7 @@ flowchart LR
   end
 
   subgraph git["git: your cluster's repository"]
-    talos["machineconfig/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
+    talos["cluster.yaml and machineconfig/<br/>Cluster, Machines,<br/>RolloutPolicy,<br/>Talos documents"]
     flux["clusters/(name)/<br/>(everything in Kubernetes)"]
   end
 

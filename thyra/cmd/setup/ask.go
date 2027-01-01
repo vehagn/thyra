@@ -165,8 +165,10 @@ func (a *asker) folder() error {
 			name = path.Base(clean)
 		}
 
-		ui.Hint("The machines' configuration goes in %s/, and what we install once Kubernetes answers in bootstrap/.", name)
-		ui.Hint("To keep them in a folder of their own, type e.g. thyra, which gives you thyra/%s/ and thyra/bootstrap/", name)
+		ui.Hint("The cluster's settings go in cluster.yaml, the machines' configuration in %s/, and what we install", name)
+		ui.Hint("once Kubernetes answers in bootstrap/.")
+		ui.Hint("To keep them in a folder of their own, type e.g. thyra. This gives you thyra/cluster.yaml, thyra/%s/,", name)
+		ui.Hint("and thyra/bootstrap/")
 
 		before := path.Dir(filepath.ToSlash(o.Path))
 		in := func(folder string) string {
@@ -187,7 +189,7 @@ func (a *asker) folder() error {
 				return err
 			}
 
-			if to := in(s); workspace.Exists(filepath.Join(a.w.Root, to, render.ClusterFile)) {
+			if to := in(s); workspace.Exists(filepath.Join(a.w.Root, render.ClusterPath(a.w.Root, to))) {
 				return fmt.Errorf("there's already a cluster in %s/. To use that one, press Ctrl-C and run thyra init --path %[1]s", to)
 			}
 

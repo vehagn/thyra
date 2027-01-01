@@ -89,7 +89,7 @@ func keepOrRestart(p *ui.Prompter, g git.Repo, o *Options) error {
 		})}, nil
 	}
 
-	if err != nil || !workspace.Exists(w.ClusterDir(render.ClusterFile)) {
+	if err != nil || !workspace.Exists(clusterdir.ClusterFilePath(w)) {
 		return err
 	}
 
@@ -335,6 +335,9 @@ func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (string, error) {
 // bootstrap/, and the files Flux applies. What is yours beside those isn't among them.
 func initDocuments(w *workspace.Workspace) (own, applied []string) {
 	own = []string{w.Path()}
+	if file := clusterdir.ClusterFile(w); !strings.HasPrefix(file, w.Path()+"/") {
+		own = append(own, file)
+	}
 
 	// The repository itself is the cluster's folder: only what Thyra reads of it.
 	if path.Clean(w.Path()) == "." {

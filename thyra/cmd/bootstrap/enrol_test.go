@@ -89,7 +89,7 @@ func TestNoWipeWithoutUs(t *testing.T) {
 	stays("stopped before anything was installed or wiped", l.replace("node-2", "n"))
 
 	l.unreached = nil
-	l.edit("machineconfig/cluster.yaml", `installer: ""`, "installer: 127.0.0.1:1/talos/installer")
+	l.edit("cluster.yaml", `installer: ""`, "installer: 127.0.0.1:1/talos/installer")
 	l.git("commit", "-qam", "an installer of our own")
 	stays("can't reach 127.0.0.1:1, which the machines install from (connection refused)", l.replace("node-2"))
 }

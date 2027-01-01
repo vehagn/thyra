@@ -370,7 +370,7 @@ step "4. Edit machineconfig/ for the hardware: schematic, serial numbers"
 # One extension and one kernel argument, so the walkthrough sees that boot media and the
 # installer carry what the schematic asks for. VMs have no serial number, and Talos would
 # wait 90 seconds for one before each ask: enrolment.serial false leaves it out.
-cluster="$repo/machineconfig/cluster.yaml"
+cluster="$repo/cluster.yaml"
 yq -i '.spec.enrolment.serial = false |
   .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
@@ -933,7 +933,7 @@ if [ "$WALK_UPGRADE" = true ]; then
   git init -q -b main "$WALK_DIR/flux"
   thyra init "$WALK_DIR/flux" --yes --distribution "$WALK_DISTRIBUTION" --installer "$installer" --thyra-url "https://$LAB_GATEWAY:8443" \
     --flux-operator --repo-url https://git.example.com/walkthrough.git > "$WALK_DIR/flux.log" 2>&1 || { cat "$WALK_DIR/flux.log"; die "thyra init failed"; }
-  kubernetes=$(yq .spec.kubernetesVersion "$WALK_DIR/flux/machineconfig/cluster.yaml")
+  kubernetes=$(yq .spec.kubernetesVersion "$WALK_DIR/flux/cluster.yaml")
   # kubelets <version>: the version that every machine runs.
   kubelets() { kubectl get nodes -o json | jq -e --arg v "$1" 'all(.items[].status.nodeInfo.kubeletVersion; . == $v)' > /dev/null; }
 

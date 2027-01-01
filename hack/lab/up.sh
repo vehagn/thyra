@@ -25,7 +25,7 @@ git -C "$repo" config user.name "Thyra lab"
 git -C "$repo" config user.email lab@example.com
 git -C "$repo" config commit.gpgsign false
 # VMs have no serial number, and Talos would wait 90 seconds for one before each ask.
-yq -i '.spec.enrolment.serial = false' "$repo/machineconfig/cluster.yaml"
+yq -i '.spec.enrolment.serial = false' "$repo/cluster.yaml"
 
 lab_address add
 # In the background, since the VMs can only start once it has built their ISO.

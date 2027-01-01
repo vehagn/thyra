@@ -63,8 +63,10 @@ type Values struct {
 	HasFactory        bool
 	// ExtensionsVersion is spec.talos.extensionsVersion; empty writes none.
 	ExtensionsVersion string
-	// TalosPath is the folder in the repository with cluster.yaml.
+	// TalosPath is the folder in the repository with the Talos documents.
 	TalosPath string
+	// ClusterFile is cluster.yaml, by its path in the repository. Write fills it in.
+	ClusterFile string
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
@@ -120,13 +122,14 @@ func InfrastructurePath(fluxPath, module string) string {
 }
 
 // BootstrapPath is the folder, from the repository's root, of what thyra bootstrap applies to a new
-// cluster once Kubernetes answers. It's beside the one with cluster.yaml.
+// cluster once Kubernetes answers. It's beside that one, as cluster.yaml is.
 func BootstrapPath(talosPath string) string {
 	return path.Join(path.Dir(path.Clean(filepath.ToSlash(talosPath))), "bootstrap")
 }
 
 // withPaths fills in the folders that follow from the others.
-func (v Values) withPaths() Values {
+func (v Values) withPaths(root string) Values {
+	v.ClusterFile = render.ClusterPath(root, v.TalosPath)
 	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath, "")
 
 	return v
@@ -155,7 +158,7 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 
 	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
-	v = v.withPaths()
+	v = v.withPaths(root)
 
 	if len(v.NTPServers) == 0 {
 		v.NTPServers = []string{DefaultNTP}
@@ -183,6 +186,10 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 			return err
 		}
 
+		if rel == render.ClusterFile {
+			return write(v.ClusterFile, data)
+		}
+
 		return write(path.Join(v.TalosPath, rel), data)
 	})
 	if err != nil {
@@ -202,7 +209,7 @@ func WriteParts(root string, v Values, parts ...Part) ([]string, error) {
 		return nil, err
 	}
 
-	return writeParts(root, v.withPaths(), parts, core)
+	return writeParts(root, v.withPaths(root), parts, core)
 }
 
 func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, error) {

@@ -21,6 +21,7 @@ import (
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/hardware"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -178,10 +179,10 @@ func (b *bootstrapper) allCommitted(names []string) error {
 	}
 
 	if len(b.waiting) > 0 {
-		ours = append(ours, b.w.Path(render.ClusterFile), b.w.Path(render.MachinesFolder)+"/", b.w.Path(render.ClassesFolder)+"/")
+		ours = append(ours, clusterdir.ClusterFile(b.w), b.w.Path(render.MachinesFolder)+"/", b.w.Path(render.ClassesFolder)+"/")
 	}
 
-	files := slices.DeleteFunc(b.g.Uncommitted(b.w.Path()), func(f string) bool {
+	files := slices.DeleteFunc(b.g.Uncommitted(b.w.Path(), clusterdir.ClusterFile(b.w)), func(f string) bool {
 		return slices.ContainsFunc(ours, func(o string) bool { return f == o || strings.HasSuffix(o, "/") && strings.HasPrefix(f, o) })
 	})
 	if len(files) == 0 {

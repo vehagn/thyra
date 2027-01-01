@@ -38,8 +38,8 @@ only asks about the rest. With `--yes` you get the defaults for everything else.
 
 ### Checking the configuration
 
-You should now have a folder called `machineconfig/` with the configuration for the machines. The most important
-file is `cluster.yaml`, which has the versions, the address of the cluster, and the list of system extensions.
+You should now have a file called `cluster.yaml`, which has the versions, the address of the cluster, and the list
+of system extensions. Next to it is a folder called `machineconfig/` with the configuration for the machines.
 
 Take a look at the files before moving on. If a machine needs special firmware for its network card, now is a
 good time to add the [extension](images.md#system-extensions), since the machine won't be able to reach Thyra
@@ -169,8 +169,8 @@ With all the options turned on, the repository should look something like this
   state/                   what Thyra remembers between runs, and its log (no secrets)
   render/, snapshots/      rendered configurations and etcd snapshots, secrets included
   build/                   temporary files from building images
+cluster.yaml               the Cluster: endpoint, versions, schematic, installer, and Secure Boot
 machineconfig/
-  cluster.yaml             the Cluster: endpoint, versions, schematic, installer, and Secure Boot
   machines/<name>.yaml     a Machine: role, UUID, address, and Talos documents for only this one
   rollout.yaml             optional: health gates, and how to drain
   common/                  Talos documents for every machine
@@ -180,16 +180,21 @@ machineconfig/
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
 clusters/<name>/           with Flux: what it syncs, including Flux itself, as listed in kustomization.yaml
 infrastructure/tuppr/      with tuppr and Flux: tuppr and its upgrades
-infrastructure/talos-installer/   optional: the Job that builds the installers in the cluster
+infrastructure/installer-builder/   optional: the Job that builds the installers in the cluster
 ```
 
-The files in `machineconfig/` are regular Talos documents, except for `cluster.yaml`, `rollout.yaml`, and the
-ones in `machines/`, which are Thyra's own.
+The files in `machineconfig/` are regular Talos documents, except for `rollout.yaml` and the ones in `machines/`.
+These are Thyra's own, as is `cluster.yaml`.
+
+Before version 0.4.0, `cluster.yaml` was in `machineconfig/`, and Thyra still finds it there. If you have one in
+both places, Thyra stops and asks you to remove one of them. If you move it, and the cluster builds its own
+installers, remember to change the paths to it in `infrastructure/` as well.
 
 If you'd rather have the files for each tool in a folder of their own, you can answer `thyra` when `thyra init`
 asks where they should go, and `flux/clusters/home` when it asks which folder Flux should sync. This gives you
 
 ```text
+thyra/cluster.yaml
 thyra/machineconfig/
 thyra/bootstrap/
 flux/clusters/home/
@@ -202,7 +207,8 @@ To do the same with flags, run
 thyra init --path thyra/machineconfig --flux-operator --flux-path flux/clusters/home
 ```
 
-where `bootstrap/` always ends up next to `machineconfig/`, and `infrastructure/` next to `clusters/`.
+where `cluster.yaml` and `bootstrap/` always end up next to `machineconfig/`, and `infrastructure/` next to
+`clusters/`.
 
 Thyra goes by the last commit on your computer, and doesn't need access to your git host. You can therefore wait
 with pushing the changes, though Flux won't see them until you do.

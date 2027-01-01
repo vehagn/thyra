@@ -138,7 +138,7 @@ func (p *Plan) Changes() bool {
 type Planner struct {
 	Source *source.Source
 	State  state.Dir
-	// Path is the folder in the repository with cluster.yaml (DefaultPath if empty).
+	// Path is the folder in the repository with the Talos documents (DefaultPath if empty).
 	Path string
 }
 
@@ -200,7 +200,13 @@ func (p *Planner) Make(ctx context.Context) (*Result, error) {
 		return nil, err
 	}
 
-	res := &Result{Plan: plan, Dir: filepath.Join(tmp, "tree")}
+	// Called what it is in the repository, since errors name it.
+	tree := path.Base(path.Clean(p.path()))
+	if tree == "." {
+		tree = "tree"
+	}
+
+	res := &Result{Plan: plan, Dir: filepath.Join(tmp, tree)}
 
 	if err := p.plan(ctx, res, st); err != nil {
 		res.Cleanup()
@@ -226,6 +232,20 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 	if i := slices.IndexFunc(left, render.Reads); i >= 0 {
 		return fmt.Errorf("%s is committed, but git leaves it out of what we read, so no machine would get it. "+
 			"It's either a link, or marked as export-ignore in .gitattributes", path.Join(p.path(), left[i]))
+	}
+
+	// It's beside the folder, or in it in an older repository.
+	if folder := path.Clean(p.path()); folder != "." {
+		data, err := p.Source.File(ctx, plan.Commit, path.Join(path.Dir(folder), render.ClusterFile))
+		if err != nil {
+			return err
+		}
+
+		if data != nil {
+			if err := os.WriteFile(filepath.Join(filepath.Dir(res.Dir), render.ClusterFile), data, 0o600); err != nil {
+				return err
+			}
+		}
 	}
 
 	inv, err := render.LoadInventory(res.Dir)

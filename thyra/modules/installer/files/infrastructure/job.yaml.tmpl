@@ -1,4 +1,3 @@
-[[- if not .Module.Old -]]
 # Builds the installers that the registry doesn't have yet, signs them and pushes them, as
 # thyra talos installer --missing does on your computer. If they're all there, it's done in seconds.
 #
@@ -7,7 +6,7 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: talos-installer
+  name: installer-builder
   annotations:
     # A Job can't be changed, so Flux makes a new one.
     kustomize.toolkit.fluxcd.io/force: enabled
@@ -53,9 +52,9 @@ spec:
 
       containers:
         - name: build
-          # The tag is only a placeholder. The replacements in ../kustomization.yaml put the version of Talos there,
-          # which is spec.talos.version in [[ .TalosPath ]]/cluster.yaml. Change it in that file, and not here.
-          image: [[ .Module.Imager ]]:PLACEHOLDER-from-cluster.yaml
+          # The tag is only a placeholder. The replacements in kustomization.yaml put the version of Talos there,
+          # which is spec.talos.version in [[ .ClusterFile ]]. Change it in that file, and not here.
+          image: "[[ .Module.Imager ]]:<<placeholder from thyra cluster.yaml>>"
           command: [/thyra/thyra, talos, installer, --missing, --imager, /bin/imager]
           workingDir: /cluster
 
@@ -90,7 +89,7 @@ spec:
             - name: repository
               mountPath: /cluster
             - name: cluster
-              mountPath: /cluster/[[ .TalosPath ]]/cluster.yaml
+              mountPath: /cluster/[[ .ClusterFile ]]
               subPath: cluster.yaml
             - name: machines
               mountPath: /cluster/[[ .TalosPath ]]/machines
@@ -142,4 +141,3 @@ spec:
             items:
               - key: [[ .Module.DockerConfig ]]
                 path: config.json
-[[ end -]]

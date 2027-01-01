@@ -14,6 +14,7 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/git"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -133,7 +134,7 @@ func (c *Checkout) warnings(p *plan.Plan) {
 		ui.Warn("You're on the branch %s, but we use what's on %s", now, c.Workspace.Branch())
 	}
 
-	if files := g.Uncommitted(c.Workspace.Path()); len(files) > 0 {
+	if files := g.Uncommitted(c.Workspace.Path(), clusterdir.ClusterFile(c.Workspace)); len(files) > 0 {
 		ui.Warn("%s %s uncommitted changes, which we don't include", ui.List(files, "files"), ui.Plural(len(files), "has", "have"))
 	}
 

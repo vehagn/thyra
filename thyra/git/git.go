@@ -156,8 +156,8 @@ func (g Repo) Has(path string) bool {
 }
 
 // Uncommitted are the files in path that differ from the last commit, and new ones.
-func (g Repo) Uncommitted(path string) []string {
-	out, err := g.Run("status", "--porcelain", "--no-renames", "--untracked-files=all", "-z", "--", path)
+func (g Repo) Uncommitted(paths ...string) []string {
+	out, err := g.Run(append([]string{"status", "--porcelain", "--no-renames", "--untracked-files=all", "-z", "--"}, paths...)...)
 	if err != nil { // not a checkout: a remote repository
 		return nil
 	}

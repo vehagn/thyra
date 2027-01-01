@@ -531,8 +531,8 @@ func CmdRestore(fs *flag.FlagSet) cli.Run {
 		switch {
 		case w.Context == nil:
 			return fmt.Errorf("%s doesn't contain %s, so it isn't a complete backup of a cluster", pos[0], workspace.ContextFile)
-		case !workspace.Exists(w.ClusterDir(render.ClusterFile)):
-			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s/%s here. Make sure to run this in a clone of that cluster's repository", w.Path(), w.Path(), render.ClusterFile)
+		case !workspace.Exists(clusterdir.ClusterFilePath(w)):
+			return fmt.Errorf("the backup is for a cluster in %s/, but there's no %s here. Make sure to run this in a clone of that cluster's repository", w.Path(), clusterdir.ClusterFile(w))
 		case len(there) > 0:
 			// From here, which may be a folder in the repository.
 			up, err := (git.Repo{Dir: "."}).Run("rev-parse", "--show-cdup")

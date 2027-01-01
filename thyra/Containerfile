@@ -1,4 +1,4 @@
-# Thyra for the build in the cluster (infrastructure/talos-installer/job.yaml), which copies it from here
+# Thyra for the build in the cluster (infrastructure/installer-builder/job.yaml), which copies it from here
 # into the Talos imager's container. That's why it's busybox, and not an empty image: it has cp.
 #
 # The binaries are built first, see .github/workflows/thyra.yaml:

@@ -19,39 +19,35 @@ import (
 //go:embed files
 var files embed.FS
 
-// Name is the module's, and Flag turns it on.
+// Name is the module's, and Flag turns it on. SecretName is what the build has of .thyra/.
 const (
-	Name = "talos-installer"
-	Flag = "build-in-cluster"
-)
-
-// Namespace is where the build runs, and SecretName what it has of .thyra/.
-const (
-	Namespace  = "talos-installer"
+	Name       = "installer-builder"
+	Flag       = "build-in-cluster"
 	SecretName = "thyra"
 )
 
-// Job is the build that Flux applies, by the folder that Flux syncs.
-func Job(root, fluxPath string) string {
-	if old(root, fluxPath) {
-		return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml"
+// OldName is what Thyra called it until 0.3.0.
+const OldName = "talos-installer"
+
+// NameIn is what a repository calls the build: its folder in infrastructure/, and the namespace, the Job,
+// and the Flux Kustomization. One with the old name keeps it, since the cluster has all of it already.
+// fluxPath is the folder that Flux syncs.
+func NameIn(root, fluxPath string) string {
+	if workspace.Exists(filepath.Join(root, scaffold.InfrastructurePath(fluxPath, OldName), "job.yaml")) {
+		return OldName
 	}
 
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/controller/job.yaml"
+	return Name
+}
+
+// Job is the build that Flux applies.
+func Job(root, fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, NameIn(root, fluxPath)) + "/job.yaml"
 }
 
 // Machines is the list of machines for the build, which Thyra keeps up to date.
 func Machines(root, fluxPath string) string {
-	if old(root, fluxPath) {
-		return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
-	}
-
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/config/machines/kustomization.yaml"
-}
-
-// old says if the repository is from before controller/ and config/, when all of it was in one folder.
-func old(root, fluxPath string) bool {
-	return workspace.Exists(filepath.Join(root, scaffold.InfrastructurePath(fluxPath, Name), "job.yaml"))
+	return scaffold.InfrastructurePath(fluxPath, NameIn(root, fluxPath)) + "/machines/kustomization.yaml"
 }
 
 // Image is Thyra's own container image.
@@ -91,8 +87,6 @@ type data struct {
 	Imager, NodeArch string
 	Keys, SecureBoot []Key
 	DockerConfig     string
-	// Old says that the repository has it all in one folder already.
-	Old bool
 }
 
 // New is the module. version is the tag of Thyra's image.
@@ -140,7 +134,11 @@ func New(version string) *modules.Module {
 		}
 
 		c.ClusterBuilds = true
-		d.Old = c.Workspace != nil && old(c.Workspace.Root, c.FluxPath)
+
+		// With the old name, all of it is there.
+		if m.Files = content; c.Workspace != nil && NameIn(c.Workspace.Root, c.FluxPath) == OldName {
+			m.Files = nil
+		}
 
 		dist := distro.MustGet(c.Distribution)
 		d.Imager, d.NodeArch = dist.ImagerRepository(), ""

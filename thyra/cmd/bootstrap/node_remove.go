@@ -178,8 +178,8 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 
 		// Everything that talks to Kubernetes would lose it, this command first.
 		if u, err := url.Parse(b.inv.Cluster.Endpoint); err == nil && m.Address != "" && u.Hostname() == m.Address {
-			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s/%s to a virtual IP, or to the address of another control plane (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit it, and run thyra sync if %s still runs. Then try again",
-				name, m.Address, b.w.Path(), render.ClusterFile, name)
+			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s to a virtual IP, or to the address of another control plane (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit it, and run thyra sync if %s still runs. Then try again",
+				name, m.Address, clusterdir.ClusterFile(b.w), name)
 		}
 	}
 

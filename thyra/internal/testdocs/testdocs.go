@@ -8,7 +8,7 @@ import (
 
 // Paths of the documents in a test repository whose folder is machineconfig/.
 const (
-	ClusterPath  = "machineconfig/cluster.yaml"
+	ClusterPath  = "cluster.yaml"
 	MachinesPath = "machineconfig/machines/machines.yaml"
 	RolloutPath  = "machineconfig/rollout.yaml"
 )

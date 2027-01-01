@@ -21,7 +21,6 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/netdocs"
-	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -634,11 +633,11 @@ func (n *networks) keep(b *bootstrapper) error {
 		}
 
 		if !n.running { // else Thyra wouldn't reach Kubernetes until a control plane has it (next)
-			if err := clusterdir.SetEndpoint(b.w.ClusterDir(render.ClusterFile), n.endpoint()); err != nil {
+			if err := clusterdir.SetEndpoint(clusterdir.ClusterFilePath(b.w), n.endpoint()); err != nil {
 				return err
 			}
 
-			ui.Item(b.w.Path(render.ClusterFile), "endpoint "+n.endpoint())
+			ui.Item(clusterdir.ClusterFile(b.w), "endpoint "+n.endpoint())
 		}
 	}
 

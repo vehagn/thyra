@@ -70,8 +70,8 @@ explain() {
     kubectl get nodes -o wide
     kubectl -n flux-system get gitrepositories,kustomizations,helmreleases -A
     kubectl get pods -A -o wide
-    kubectl -n talos-installer describe jobs,pods
-    kubectl -n talos-installer logs job/talos-installer --all-containers --tail=100
+    kubectl -n installer-builder describe jobs,pods
+    kubectl -n installer-builder logs job/installer-builder --all-containers --tail=100
     kubectl get talosupgrades -o yaml
     kubectl -n system-upgrade logs deployment/tuppr --tail=60
     kubectl -n system-upgrade logs -l app.kubernetes.io/part-of=tuppr --tail=60
@@ -110,7 +110,7 @@ run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --talos-version
 # An extension, so that the build has to fetch one, and a kernel argument to see on the machines.
 yq -i '.spec.enrolment.serial = false |
   .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.lab=1"],
-    "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$repo/machineconfig/cluster.yaml"
+    "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$repo/cluster.yaml"
 
 step "A registry with a login, and a certificate from the cluster's private CA"
 ca="$repo/.thyra/ca"
@@ -138,7 +138,7 @@ cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
 "$CONTAINER_CLI" build -q --platform "linux/$LAB_ARCH" --build-arg "TARGETARCH=$LAB_ARCH" -f thyra/Containerfile -t thyra-builds "$dir/image"
 "$CONTAINER_CLI" save thyra-builds -o "$dir/image.tar"
 crane push "$dir/image.tar" "$registry/thyra:lab"
-IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/talos-installer/controller/job.yaml"
+IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/installer-builder/job.yaml"
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
 run talos installer
@@ -166,7 +166,7 @@ applied() {
   kubectl -n flux-system get kustomization "$1" -o json | jq -e --arg head "$(git -C "$repo" rev-parse HEAD)" \
     '(.status.lastAppliedRevision // "" | endswith($head)) and any(.status.conditions[]; .type == "Ready" and .status == "True")'
 }
-job() { kubectl -n talos-installer get job talos-installer -o json; }
+job() { kubectl -n installer-builder get job installer-builder -o json; }
 # version: what tuppr is told to upgrade to.
 version() { kubectl get talosupgrade talos -o jsonpath='{.spec.talos.version}'; }
 upgraded() { kubectl get talosupgrade talos -o json | jq -e --arg v "$1" '.spec.talos.version == $v and .status.phase == "Completed"'; }
@@ -186,16 +186,16 @@ runs() {
 }
 
 step "Flux finds the installer in the registry, so the first build has nothing to do"
-wait_for "Flux has applied the build" 900 applied talos-installer
-kubectl -n talos-installer logs job/talos-installer | sed 's/^/   | /'
-kubectl -n talos-installer logs job/talos-installer | grep "is already in the registry" > /dev/null || die "the first build didn't find the installer"
+wait_for "Flux has applied the build" 900 applied installer-builder
+kubectl -n installer-builder logs job/installer-builder | sed 's/^/   | /'
+kubectl -n installer-builder logs job/installer-builder | grep "is already in the registry" > /dev/null || die "the first build didn't find the installer"
 wait_for "tuppr has the version" 900 applied tuppr-config
 [ "$(version)" = "$from" ] || die "tuppr is told to upgrade to $(version)"
 runs "$from"
 
 step "A new version in cluster.yaml, and nothing else: $from to $newest"
-VERSION=$newest yq -i '.spec.talos.version = strenv(VERSION)' "$repo/machineconfig/cluster.yaml"
-[ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$repo/machineconfig/cluster.yaml"
+VERSION=$newest yq -i '.spec.talos.version = strenv(VERSION)' "$repo/cluster.yaml"
+[ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$repo/cluster.yaml"
 git -C "$repo" commit -qam "feat: $WALK_DISTRIBUTION $newest"
 git -C "$repo" push -q origin main
 git -C "$repo" show --stat --format='   %s' HEAD
@@ -212,7 +212,7 @@ until job | jq -e '.status.succeeded == 1' > /dev/null; do
   sleep 5
 done
 note "the build took $((SECONDS - start))s"
-kubectl -n talos-installer logs job/talos-installer | sed 's/^/   | /'
+kubectl -n installer-builder logs job/installer-builder | sed 's/^/   | /'
 crane ls "$registry/talos/installer/$(cd "$repo" && thyra talos schematic --id)"
 run talos installer --missing > "$dir/missing.log" 2>&1
 sed 's/^/   | /' "$dir/missing.log"

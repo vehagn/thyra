@@ -27,7 +27,7 @@ thyra/                Thyra (Go)
   bootmedium/         what an installed machine does when it starts from its boot ISO. go generate compiles it
   imager/             boot ISOs and installers with the Talos imager, and the script behind thyra node flash
   zot/                the registry cache: zot's config and the machines' mirrors
-  render/             machine configs from machineconfig/
+  render/             machine configs from cluster.yaml and machineconfig/
   netdocs/            the network in a machine's documents: its links, and its address on them
   hardware/           a machine's hardware from its Talos API, and which disks its selectors match
   enrol/              what new machines talk to while Thyra waits for them
@@ -149,7 +149,7 @@ The first folder in `files/` decides where a file ends up
 
 | Folder | Goes to |
 |---|---|
-| `machineconfig/` | the cluster's folder, as Talos documents for `common/`, `controlplane/` or `worker/` |
+| `machineconfig/` | the folder of that name, as Talos documents for `common/`, `controlplane/` or `worker/` |
 | `bootstrap/` | `bootstrap/` next to the cluster's folder, which `thyra bootstrap` applies once, in alphabetical order |
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
 | `infrastructure/` | `infrastructure/<module>/` next to `clusters/`. Each `flux-ks.yaml` in there is added to the list of what Flux applies |

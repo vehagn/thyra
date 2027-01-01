@@ -238,7 +238,7 @@ func TestStaticMachineRenders(t *testing.T) {
 		t.Fatalf("machine file:\n%s", got)
 	}
 
-	if err := clusterdir.SetEndpoint(filepath.Join(dir, render.ClusterFile), "https://192.168.1.10:6443"); err != nil {
+	if err := clusterdir.SetEndpoint(filepath.Join(filepath.Dir(dir), render.ClusterFile), "https://192.168.1.10:6443"); err != nil {
 		t.Fatal(err)
 	}
 

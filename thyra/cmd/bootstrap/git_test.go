@@ -59,7 +59,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for name, content := range map[string]string{"machineconfig/cluster.yaml": "kind: Cluster\n", ".gitignore": ".thyra/\n", "other.txt": "not mine\n"} {
+	for name, content := range map[string]string{"cluster.yaml": "kind: Cluster\n", ".gitignore": ".thyra/\n", "other.txt": "not mine\n"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -80,7 +80,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "machineconfig/cluster.yaml") {
+	if files := run("git", "-C", dir, "show", "--name-only", "--format=", "HEAD"); strings.Contains(files, "other.txt") || !strings.Contains(files, "cluster.yaml") {
 		t.Errorf("committed: %s", files)
 	}
 
@@ -120,7 +120,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	// --yes without --no-push pushes the commit it makes. Git set not to sign: unsigned.
 	run("git", "-C", dir, "config", "commit.gpgsign", "false")
 
-	if err := os.WriteFile(filepath.Join(dir, "machineconfig/cluster.yaml"), []byte("kind: Cluster\n# more\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "cluster.yaml"), []byte("kind: Cluster\n# more\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -147,7 +147,7 @@ func TestCommitAndPushShowsTheCommit(t *testing.T) {
 	}
 
 	// A file that is gone goes from the commit too.
-	if err := os.Remove(filepath.Join(dir, "machineconfig/cluster.yaml")); err != nil {
+	if err := os.Remove(filepath.Join(dir, "cluster.yaml")); err != nil {
 		t.Fatal(err)
 	}
 

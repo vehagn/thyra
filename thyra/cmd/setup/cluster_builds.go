@@ -120,7 +120,7 @@ func sayWhatConfigLacks(w *workspace.Workspace, synced, talos string) error {
 		return nil
 	}
 
-	for _, x := range [][2]string{{"kustomization.yaml", path.Base(talos)}, {scaffold.FluxKustomization, installer.Name}} {
+	for _, x := range [][2]string{{"kustomization.yaml", path.Base(talos)}, {scaffold.FluxKustomization, installer.NameIn(w.Root, synced)}} {
 		file, needs := folder+"/"+x[0], x[1]
 
 		data, err := os.ReadFile(filepath.Join(w.Root, filepath.FromSlash(file)))
@@ -167,11 +167,12 @@ func applyInstallerSecrets(ctx context.Context, kube kubernetes.Interface, w *wo
 		return err
 	}
 
-	if err := applySecret(ctx, kube, installer.Namespace, installer.SecretName, data); err != nil {
+	namespace := installer.NameIn(w.Root, flux.SyncPath(w))
+	if err := applySecret(ctx, kube, namespace, installer.SecretName, data); err != nil {
 		return err
 	}
 
-	done(installer.Namespace+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
+	done(namespace+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
 
 	if !images.TupprUpgradesTalos(w) {
 		return nil

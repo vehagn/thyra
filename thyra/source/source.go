@@ -118,6 +118,20 @@ func (s *Source) Extract(ctx context.Context, head *Commit, dir, dest string) er
 	}
 }
 
+// File is a file in the commit, or nil if it isn't there.
+func (s *Source) File(ctx context.Context, head *Commit, name string) ([]byte, error) {
+	entry, err := s.git(ctx, "ls-tree", "--full-tree", head.Hash, "--", ":(literal)"+name)
+	if err != nil || len(entry) == 0 {
+		return nil, err
+	}
+
+	if !bytes.HasPrefix(entry, []byte("100")) {
+		return nil, fmt.Errorf("%s is committed as a link, and we only read files", name)
+	}
+
+	return s.git(ctx, "cat-file", "blob", head.Hash+":"+name)
+}
+
 // LeftOut are the files of the commit that Extract didn't put in dest, since git archive leaves out
 // links, and what .gitattributes marks as export-ignore.
 func (s *Source) LeftOut(ctx context.Context, head *Commit, dir, dest string) ([]string, error) {

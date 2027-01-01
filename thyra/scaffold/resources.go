@@ -259,7 +259,7 @@ func FluxFile(root, folder, kind string) (string, error) {
 // RemoveUnchanged removes files of a part's folder in infrastructure/ that are still as the part writes
 // them, so that they can be written in another way.
 func RemoveUnchanged(root string, v Values, p Part, files ...string) error {
-	v = v.withPaths()
+	v = v.withPaths(root)
 	dest := InfrastructurePath(v.FluxPath, p.Name)
 
 	return walk(p.Files, "infrastructure", v, p.Data, func(rel string, data []byte) error {

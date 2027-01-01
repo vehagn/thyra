@@ -1,5 +1,5 @@
 [[- if .Module.Talos -]]
-# tuppr gets the version of Talos from [[ .TalosPath ]]/cluster.yaml, so you only have to change it there.
+# tuppr gets the version of Talos from [[ .ClusterFile ]], so you only have to change it there.
 # Kustomize can only copy it from a resource, so cluster.yaml has to be one.
 [[ end -]]
 [[- if or .Module.Talos .Module.Kubernetes -]]
@@ -13,7 +13,7 @@ resources:
 [[- if .Module.Talos ]]
   - [[ .Module.Distribution ]]-upgrade.yaml
   # Only here so that replacements can read the version from it
-  - [[ rel (print .InfrastructurePath "/tuppr/config") .TalosPath ]]/cluster.yaml
+  - [[ rel (print .InfrastructurePath "/tuppr/config") .ClusterFile ]]
 
 # Kubernetes doesn't know what this Cluster CRD is, since it's Thyra's own. With local-config, Kustomize leaves it out
 # of what Flux applies.
@@ -27,7 +27,7 @@ patches:
         value:
           config.kubernetes.io/local-config: "true"
 
-# Replaces PLACEHOLDER-from-cluster.yaml in [[ .Module.Distribution ]]-upgrade.yaml with the version of Talos
+# Replaces <<placeholder from thyra cluster.yaml>> in [[ .Module.Distribution ]]-upgrade.yaml with the version of Talos
 replacements:
   - source:
       kind: Cluster

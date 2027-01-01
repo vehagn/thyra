@@ -401,3 +401,49 @@ func TestUnread(t *testing.T) {
 		t.Errorf("%q, %v; want %q", got, err, want)
 	}
 }
+
+// cluster.yaml is beside the folder, or in it in an older repository. What's above the repository isn't
+// ours, and neither is another tool's cluster.yaml.
+func TestWhereTheClusterIs(t *testing.T) {
+	cluster := func(name string) string {
+		return strings.Replace(testdocs.Cluster("https://x:6443", talosVersion), "name: test", "name: "+name, 1)
+	}
+	theirs := "apiVersion: cluster.x-k8s.io/v1beta2\nkind: Cluster\n"
+
+	for name, x := range map[string]struct {
+		folder string
+		files  map[string]string
+		// where ClusterPath says it is, and want the name of the cluster, or what the error says.
+		where, want string
+	}{
+		"beside":              {"a/conf", map[string]string{"a/cluster.yaml": cluster("new")}, "a/cluster.yaml", "new"},
+		"in it":               {"a/conf", map[string]string{"a/conf/cluster.yaml": cluster("old")}, "a/conf/cluster.yaml", "old"},
+		"both":                {"a/conf", map[string]string{"a/cluster.yaml": cluster("new"), "a/conf/cluster.yaml": cluster("old")}, "a/conf/cluster.yaml", "both in conf/ and next to it"},
+		"another tool's":      {"conf", map[string]string{"cluster.yaml": theirs, "conf/cluster.yaml": cluster("old")}, "conf/cluster.yaml", "old"},
+		"only another tool's": {"conf", map[string]string{"cluster.yaml": theirs}, "conf/cluster.yaml", "no cluster.yaml"},
+		"none":                {"conf", map[string]string{"conf/common/x.yaml": ""}, "cluster.yaml", "no cluster.yaml"},
+		"the repository":      {".", map[string]string{".git/HEAD": "", "cluster.yaml": cluster("new"), "../cluster.yaml": cluster("above")}, "cluster.yaml", "new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := filepath.Join(t.TempDir(), "repository")
+			for file, data := range x.files {
+				write(t, root, file, data)
+			}
+
+			if got := ClusterPath(root, x.folder); got != x.where {
+				t.Errorf("it's in %s, want %s", got, x.where)
+			}
+
+			got := ""
+			if inv, err := LoadInventory(filepath.Join(root, x.folder)); err != nil {
+				got = err.Error()
+			} else {
+				got = inv.Cluster.Name
+			}
+
+			if !strings.Contains(got, x.want) {
+				t.Errorf("got %q, want %q", got, x.want)
+			}
+		})
+	}
+}

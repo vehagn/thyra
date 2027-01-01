@@ -384,8 +384,8 @@ func SayUnchecked(w *workspace.Workspace, checks []InstallerCheck) {
 // InstallerFix says how to make a missing installer.
 func InstallerFix(w *workspace.Workspace, ref string) string {
 	if ClusterBuilds(w) {
-		return "The cluster builds it once you've pushed the commit, which you can follow with kubectl -n " + installer.Namespace +
-			" logs -f job/talos-installer. If it doesn't, build it here with thyra talos installer --missing"
+		return "The cluster builds it once you've pushed the commit, which you can follow with " + followBuild(w) +
+			". If it doesn't, build it here with thyra talos installer --missing"
 	}
 
 	if strings.HasPrefix(ref, "factory.talos.dev/") {
@@ -413,6 +413,13 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 	}
 
 	return nil
+}
+
+// followBuild is the command that shows how the build in the cluster goes.
+func followBuild(w *workspace.Workspace) string {
+	name := installer.NameIn(w.Root, flux.SyncPath(w))
+
+	return "kubectl -n " + name + " logs -f job/" + name
 }
 
 // ClusterBuilds reports whether the cluster builds its installers.

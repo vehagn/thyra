@@ -47,7 +47,7 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 		machines = strings.Join(names, ", ")
 	}
 
-	files := w.Path() + "/" + render.ClusterFile
+	files := clusterdir.ClusterFile(w)
 	if w.Has(workspace.ContextFile) { // a clone has none yet
 		files += " and .thyra/" + workspace.ContextFile
 	}

@@ -34,6 +34,7 @@ import (
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
+	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/manifests"
@@ -99,7 +100,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 
 	if len(written) > 0 && p.Interactive() {
 		ui.Box("Before the bootstrap",
-			"You can edit "+w.Path()+"/ before we start. If your machines need an",
+			"You can edit "+clusterdir.ClusterFile(w)+" and "+w.Path()+"/ before we start. If your machines need an",
 			"extension to be able to boot, e.g. firmware for a network card, add",
 			"it to cluster.yaml now. We suggest the other extensions, and ask for",
 			"the install disk, once we've seen the hardware of each machine.",

@@ -197,7 +197,7 @@ func (n *networks) next(b *bootstrapper) {
 	}
 
 	if n.vip.IsValid() {
-		step("Set %s in %s/%s, commit it, and run %s again.\n        By then, one of the control planes has the address",
-			ui.Code("endpoint: "+n.endpoint()), b.w.Path(), render.ClusterFile, ui.Code("thyra sync"))
+		step("Set %s in %s, commit it, and run %s again.\n        By then, one of the control planes has the address",
+			ui.Code("endpoint: "+n.endpoint()), clusterdir.ClusterFile(b.w), ui.Code("thyra sync"))
 	}
 }

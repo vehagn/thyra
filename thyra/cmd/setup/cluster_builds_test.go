@@ -116,7 +116,7 @@ func TestBuildInCluster(t *testing.T) {
 		return s
 	}
 
-	s := secret(installer.Namespace, installer.SecretName)
+	s := secret(installer.Name, installer.SecretName)
 	pod := t.TempDir()
 
 	for _, k := range installer.Keys {
@@ -250,7 +250,7 @@ func TestListMachines(t *testing.T) {
 
 	got := list()
 	for _, n := range []string{"node-1", "node-2"} {
-		file := "../../../../machineconfig/machines/" + n + ".yaml"
+		file := "../../../machineconfig/machines/" + n + ".yaml"
 		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines(w.Root, "clusters/home")), file)) {
 			t.Errorf("no %s:\n%s", file, got)
 		}
@@ -388,12 +388,12 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 		has, lacks []string
 		warns      bool
 	}{
-		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- heimdallos-upgrade.yaml", "- name: talos-installer"}},
+		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- heimdallos-upgrade.yaml", "- name: installer-builder"}},
 		"changed": {
 			change: func(t *testing.T, root string) {
 				write(t, filepath.Join(root, list), "# Mine\n"+readFile(t, root, list))
 			},
-			talos: talos, has: []string{"# Mine", "- name: talos-installer"}, lacks: []string{"heimdallos-upgrade.yaml"}, warns: true,
+			talos: talos, has: []string{"# Mine", "- name: installer-builder"}, lacks: []string{"heimdallos-upgrade.yaml"}, warns: true,
 		},
 		"Kubernetes elsewhere": {
 			change: func(t *testing.T, root string) {
@@ -465,39 +465,32 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 	}
 }
 
-// A repository from before controller/ and config/ has the build in one folder, and keeps it there.
-func TestBuildInClusterOldFolder(t *testing.T) {
-	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+// A repository that calls the build talos-installer keeps it, and tuppr waits for that one.
+func TestBuildInClusterOldName(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--build-in-cluster=false")
 	t.Chdir(w.Root)
 
-	const folder = "infrastructure/talos-installer/"
-
-	move(t, w.Root, folder+"controller/job.yaml", folder+"job.yaml")
-	move(t, w.Root, folder+"controller/namespace.yaml", folder+"namespace.yaml")
-	move(t, w.Root, folder+"config/machines/kustomization.yaml", folder+"machines/kustomization.yaml")
-	remove(t, w.Root, folder+"controller/kustomization.yaml", folder+"config/kustomization.yaml")
+	job := filepath.Join(w.Root, "infrastructure/talos-installer/job.yaml")
+	write(t, job, "kind: Job\n")
 
 	if err := testkit.Run(CmdClusterBuilds, "--yes"); err == nil {
 		t.Fatal("gave the keys to a cluster that isn't there")
 	}
 
-	file, err := WriteMachineList(w)
-	if err != nil || file != folder+"machines/kustomization.yaml" || !images.ClusterBuilds(w) {
+	if workspace.Exists(filepath.Join(w.Root, "infrastructure", installer.Name)) || readFile(t, job) != "kind: Job\n" || !images.ClusterBuilds(w) {
+		t.Error("there are two builds")
+	}
+
+	if file, err := WriteMachineList(w); err != nil || file != "infrastructure/talos-installer/machines/kustomization.yaml" {
 		t.Errorf("the list is in %q, %v", file, err)
 	}
 
-	for _, no := range []string{"controller", "config"} {
-		if workspace.Exists(filepath.Join(w.Root, folder, no)) {
-			t.Errorf("%s/ is there too", no)
-		}
+	if got := readFile(t, w.Root, "infrastructure/tuppr/config/flux-ks.yaml"); !strings.Contains(got, "- name: talos-installer\n") {
+		t.Errorf("tuppr doesn't wait for the build:\n%s", got)
 	}
 
-	// thyra reset finds both the old files and the new ones.
-	_, applied := initDocuments(w)
-	for _, want := range []string{folder + "job.yaml", folder + "machines/kustomization.yaml", "infrastructure/tuppr/config/heimdallos-upgrade.yaml"} {
-		if !slices.Contains(applied, want) {
-			t.Errorf("a reset leaves %s: %v", want, applied)
-		}
+	if _, applied := initDocuments(w); !slices.Contains(applied, "infrastructure/talos-installer/job.yaml") {
+		t.Errorf("a reset leaves the old build: %v", applied)
 	}
 }
 
@@ -651,7 +644,7 @@ func TestFolderPerTool(t *testing.T) {
 	}
 
 	own, applied := initDocuments(w)
-	if !slices.Equal(own, []string{"thyra/machineconfig", "thyra/bootstrap"}) || !slices.Contains(applied, "flux/infrastructure/tuppr/controller/tuppr.yaml") {
+	if !slices.Equal(own, []string{"thyra/machineconfig", "thyra/cluster.yaml", "thyra/bootstrap"}) || !slices.Contains(applied, "flux/infrastructure/tuppr/controller/tuppr.yaml") {
 		t.Errorf("starting over moves %v and %v", own, applied)
 	}
 }

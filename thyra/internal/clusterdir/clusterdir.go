@@ -70,10 +70,18 @@ func EditMachine(file string, edit func(spec, patches *yaml.Node)) error {
 	return yamldoc.Edit(file, func(spec *yaml.Node) { edit(spec, yamldoc.Child(spec, "patches", yaml.SequenceNode)) })
 }
 
+// ClusterFile is where the repository has its cluster.yaml, from its root.
+func ClusterFile(w *workspace.Workspace) string { return render.ClusterPath(w.Root, w.Path()) }
+
+// ClusterFilePath is the same file in this checkout.
+func ClusterFilePath(w *workspace.Workspace) string {
+	return filepath.Join(w.Root, filepath.FromSlash(ClusterFile(w)))
+}
+
 // ClusterName is the name of the cluster in a workspace's cluster.yaml, else its
 // folder's name.
 func ClusterName(w *workspace.Workspace) string {
-	clusters, err := v1alpha1.DecodeFile(w.ClusterDir("cluster.yaml"), v1alpha1.KindCluster,
+	clusters, err := v1alpha1.DecodeFile(ClusterFilePath(w), v1alpha1.KindCluster,
 		func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if err == nil && len(clusters) == 1 {
 		return clusters[0].Metadata.Name

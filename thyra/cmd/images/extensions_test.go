@@ -42,7 +42,7 @@ func TestChangeExtensions(t *testing.T) {
 		}
 	}
 
-	if err := clusterdir.SetEndpoint(filepath.Join(dir, render.ClusterFile), "https://192.168.1.10:6443"); err != nil {
+	if err := clusterdir.SetEndpoint(filepath.Join(filepath.Dir(dir), render.ClusterFile), "https://192.168.1.10:6443"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -150,7 +150,7 @@ func TestChangeExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cluster, _ := os.ReadFile(filepath.Join(dir, render.ClusterFile))
+	cluster, _ := os.ReadFile(filepath.Join(filepath.Dir(dir), render.ClusterFile))
 	if strings.Contains(string(cluster), "officialExtensions") || !strings.Contains(string(cluster), "# The Kubernetes API endpoint") {
 		t.Errorf("cluster.yaml:\n%s", cluster)
 	}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
+	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
@@ -35,6 +36,8 @@ type data struct {
 	Distribution string
 	// Builds says that the cluster builds its installers, so that tuppr upgrades Talos too.
 	Builds bool
+	// Installer is the Flux Kustomization of those builds.
+	Installer string
 	// Talos and Kubernetes say if config/ has that upgrade. It doesn't if another folder has it.
 	Talos, Kubernetes bool
 }
@@ -72,7 +75,10 @@ func New(talosctl string) *modules.Module {
 				d.Talosctl = talosctl
 			}
 
-			d.Builds = c.ClusterBuilds
+			d.Builds, d.Installer = c.ClusterBuilds, installer.Name
+			if c.Workspace != nil {
+				d.Installer = installer.NameIn(c.Workspace.Root, c.FluxPath)
+			}
 
 			talos, err := elsewhere(c, "TalosUpgrade")
 			if err != nil {
