@@ -174,7 +174,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 			if digest == "" {
 				return fmt.Errorf("%s isn't for %s yet, and we can't add that, since it isn't signed with your key. "+
-					"To build it again for %s, use thyra talos installer", t.ref, strings.Join(missing, " or "), strings.Join(t.arches, " and "))
+					"To build it again for %s, use thyra os installer", t.ref, strings.Join(missing, " or "), strings.Join(t.arches, " and "))
 			}
 
 			ui.Info("%s isn't for %s yet, so we add that", ui.Style(ui.Bold, t.ref), strings.Join(missing, " or "))
