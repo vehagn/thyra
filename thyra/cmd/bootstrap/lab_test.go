@@ -819,11 +819,13 @@ func (l *lab) buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alph
 
 	l.isos = append(l.isos, name+" with "+strings.Join(spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, " "))
 
+	l.mu.Lock()
 	for _, m := range slices.Concat(l.machines, l.next) {
 		if m.iso == name && m.name == "" {
 			m.token = token
 		}
 	}
+	l.mu.Unlock()
 
 	l.ask()
 
