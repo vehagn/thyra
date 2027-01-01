@@ -279,6 +279,64 @@ func TestPickInstallDiskYes(t *testing.T) {
 	}
 }
 
+// You're asked even if a machine has only one NVMe disk, which Enter takes. That settles it for the
+// next machine with such a disk, though not for one with another disk.
+func TestPickOnlyDisk(t *testing.T) {
+	t.Parallel()
+
+	const kingston = `disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"`
+
+	one := func(b *bootstrapper, name, model string) *waitingMachine {
+		w := b.waitingH5(t, name, render.RoleWorker)
+		w.hw.report.Disks = slices.Delete(w.hw.report.Disks, 1, 2) // leaves the eMMC and the Kingston
+		w.hw.report.Disks[1].Model = model
+
+		return w
+	}
+
+	var asked strings.Builder
+
+	b := testHome(t, "")
+	b.p.Out = &asked
+
+	for _, c := range []struct {
+		name, model string
+		asks        bool
+	}{
+		{"node-1", "KINGSTON SEDC2000BYM8240G", true},
+		{"node-2", "KINGSTON SEDC2000BYM8240G", false},
+		{"node-3", "Samsung", true},
+	} {
+		asked.Reset()
+
+		w := one(b, c.name, c.model)
+		if err := b.pickInstallDisk(w, false); err != nil || w.hw.disk.ID != "nvme1n1" {
+			t.Errorf("%s: %+v, %v", c.name, w.hw.disk, err)
+		}
+
+		if got := strings.Contains(asked.String(), "Install on which disk?"); got != c.asks {
+			t.Errorf("%s: asked %v, want %v", c.name, got, c.asks)
+		}
+
+		if got := b.read(t, installFile); !strings.Contains(got, "match: "+kingston+"\n") {
+			t.Errorf("%s: install.yaml:\n%s", c.name, got)
+		}
+	}
+
+	// Nobody is there to ask.
+	b = testHome(t, "")
+	b.p = &ui.Prompter{Yes: true}
+
+	yes := one(b, "node-1", "KINGSTON SEDC2000BYM8240G")
+	if err := b.pickInstallDisk(yes, false); err != nil || yes.hw.disk.ID != "nvme1n1" {
+		t.Errorf("--yes: %+v, %v", yes.hw.disk, err)
+	}
+
+	if got := b.read(t, installFile); strings.Contains(got, "KINGSTON") {
+		t.Errorf("--yes wrote a selector:\n%s", got)
+	}
+}
+
 // The selector for the disk you pick goes into common/install.yaml, unless a machine would
 // then install elsewhere than settled, or machines are installed by it already: then it goes
 // into the one Machine.

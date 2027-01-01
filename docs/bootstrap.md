@@ -87,8 +87,8 @@ the boot medium, and its disks haven't been touched.
 
 Thyra lists the CPU, memory, disks, and network ports of the machine, before asking what to do with them.
 
-If there's more than one disk to choose from, you have to pick the one to install Talos on. Thyra remembers the
-model of the disk, so you don't have to answer again for other machines with the same hardware.
+You then pick the disk to install Talos on, even if there's only one that fits. Thyra remembers the model of the
+disk, so you don't have to answer again for other machines with the same hardware.
 
 You can also name the network ports. Talos calls them things like `enp2s0`, though `lan` and `storage` are
 easier to remember. If you're not sure which port is which, pull out one of the cables and see which port Thyra
@@ -375,7 +375,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--encrypt-disks=false` | on with Secure Boot | don't [encrypt the disks](secure-boot.md#encrypting-the-disks) |
 | `--zot here` or `--zot <host>` | | use a [registry cache](images.md#registry-cache) |
 | `--installer <repository>` | the registry cache | where to keep [your own installer](images.md#your-own-installer) |
-| `--install-disk <selector>` | `disk.transport == "nvme"` | the disk to install on, as a Talos disk selector |
+| `--install-disk <selector>` | asks, or `disk.transport == "nvme"` with `--yes` | the disk to install on, as a Talos disk selector |
 | `--control-plane-workloads=false` | | keep regular pods off the control planes |
 | `--flux-operator` | | install [Flux](#flux) |
 | `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs. `infrastructure/` goes next to `clusters/` |

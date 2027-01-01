@@ -103,7 +103,7 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, and use the defaults for everything, which also confirms every step")
 	fs.BoolVar(&o.Advanced, "advanced", false, "go through the advanced settings too, which we otherwise ask about first in a new cluster: the versions, architecture, NTP servers, encryption between pods (with Cilium), install disk, workloads on control planes, and key type. Once the first machine has booted, we also ask about partitions for your own data, VLANs, bridges for VMs, a storage network, a shared address for the Kubernetes API, and the pod and service subnets")
 	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "the NTP servers for every machine, comma-separated (common/time.yaml)")
-	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). If it doesn't match exactly one disk on a machine, we ask you to pick one, or stop with --yes")
+	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). Without it we ask you to pick one. If it doesn't match exactly one disk on a machine we ask as well, or stop with --yes")
 	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "let control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint). Use =false if you'll have dedicated workers")
 
 	if full {

@@ -379,8 +379,10 @@ flowchart TD
   this(["8. Disks"]):::go --> read
   read["Read and show the hardware"] --> tpm{{"Can it encrypt the disks,<br/>if you want that?"}}
   tpm -- no --> err
-  tpm -- yes --> one{{Does the disk selector match exactly one disk?}}
-  one -- "no, with --yes" --> err([Error: no disks have been touched]):::stop
+  tpm -- yes --> one{{"Have you already picked a disk<br/>that this machine has as well?"}}
+  one -- "no, with --yes" --> only{{Is there only one NVMe disk?}}
+  only -- yes --> first
+  only -- no --> err([Error: no disks have been touched]):::stop
   one -- no --> disk("Install on which disk?"):::ask --> first
   one -- yes --> first{{"First machine of a new cluster,<br/>with --advanced?"}}
   first -- yes --> vols("How much of the disk should Talos use?<br/>Add a volume?"):::ask --> room
@@ -401,7 +403,8 @@ stop here, so that you can turn them on in the firmware first.
 
 Your choice of disk is saved in `common/install.yaml` as a rule for which disk to use, instead of the name of the disk.
 If possible it goes by the model, so that the same rule works for all machines with the same hardware. This also
-means that you're only asked once if your machines are identical.
+means that you're only asked once if your machines are identical. A disk selector from `--install-disk` counts as
+a choice too, as long as it matches exactly one disk.
 
 With `--advanced` you can also set aside parts of the disks for your own data, which is explained in
 [Partitions](networks-and-disks.md#partitions).

@@ -503,7 +503,7 @@ func (a *asker) machines() (err error) {
 		}
 
 		how, err := p.Choose("How should the install disk be chosen?", []ui.Choice{
-			{Name: "pick", About: "you pick it from each machine's own list during the bootstrap. If there's only one NVMe disk, we use that without asking"},
+			{Name: "pick", About: "you pick it from the machine's own list during the bootstrap. Others with the same disk then use that as well"},
 			{Name: "selector", About: "by a Talos disk selector that you write now"},
 		}, def)
 		if err != nil {

@@ -71,10 +71,11 @@ func (b *bootstrapper) config(w *waitingMachine) (config.Provider, error) {
 	return cfg, nil
 }
 
-// pickInstallDisk settles the disk a machine installs on, before Talos touches any. If its
-// selector picks exactly one there is nothing to ask, unless again: then, and when it picks
-// none or several, you pick the disk, and a selector for it is written (selectDisk). With
-// --yes nothing is guessed: it is an error.
+// pickInstallDisk settles the disk a machine installs on, before Talos touches any. You pick it, and a
+// selector for it is written (selectDisk), which settles it for the next machine with such a disk. A
+// selector of your own does the same. The one that init writes doesn't count, even if it only picks one
+// disk, since that may be another one than you think. With --yes it does, and nothing is guessed if it
+// picks none or several: it is an error.
 func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	expr, matched, err := b.installDisks(w)
 	if err != nil {
@@ -83,7 +84,9 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 
 	disks := w.hw.report.Disks
 
-	if len(matched) == 1 && !again {
+	chosen := expr != scaffold.DefaultInstallDisk
+
+	if len(matched) == 1 && !again && (chosen || !b.p.Interactive()) {
 		w.hw.disk = matched[0]
 		showDisks(disks)
 		ui.OK("Install on %s, since it's the only disk that matches %s", ui.Style(ui.Bold, matched[0].ID), expr)
@@ -103,7 +106,7 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 			errInstallDisk, found, expr, w.name(), b.w.Path(), installFile, b.again())
 	}
 
-	if len(matched) != 1 && expr != scaffold.DefaultInstallDisk {
+	if len(matched) != 1 && chosen {
 		ui.Warn("%s the install selector, %s", found, expr)
 	}
 
@@ -120,9 +123,14 @@ func (b *bootstrapper) pickInstallDisk(w *waitingMachine, again bool) error {
 	d := disks[slices.IndexFunc(disks, func(d hardware.Disk) bool { return d.ID == pick })]
 
 	if len(matched) == 1 && matched[0].ID == d.ID {
-		w.hw.disk = d
+		_, _, unclear := diskSelector(d, disks)
 
-		return nil
+		// The machines that are there already may go by this selector as well.
+		if chosen || len(b.inv.Machines) > 0 || unclear != nil {
+			w.hw.disk = d
+
+			return nil
+		}
 	}
 
 	return b.selectDisk(w, d)
