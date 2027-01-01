@@ -37,7 +37,7 @@ thyra/                Thyra (Go)
   gates/              health gates
   rollout/            sync: dry-run, apply, drain, reinstall, bootstrap
   state/              what Thyra remembers between runs
-  internal/           small helpers, e.g. for YAML files, and what the tests share
+  internal/           small helpers, e.g. for YAML files and templates, and what the tests share
 hack/lab/             the test lab: Talos VMs that boot like bare-metal nodes
 docs/                 what the README points to
 .devcontainer/        development container with every tool the recipes need
@@ -94,7 +94,8 @@ A module is something a cluster can have in addition to Talos and Kubernetes. At
 modules for Cilium, Flannel, Flux, tuppr, and zot.
 
 Each module is a small Go package with a question to ask, a flag to answer it with, and the files it adds to the
-repository. The modules are compiled into Thyra, so you can't add one from the outside.
+repository. A list names all of the modules, and that's the only thing you have to change outside of the package.
+The modules are compiled into Thyra though, so you can't add one without building Thyra yourself.
 
 As an example, we'll create a module for [Argo CD](https://argo-cd.readthedocs.io). We start with a package in
 `thyra/modules/argocd`, and a manifest for Argo CD itself
@@ -154,9 +155,8 @@ The first folder in `files/` decides where a file ends up
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
 | `infrastructure/` | `infrastructure/<module>/` next to `clusters/`. Each `flux-ks.yaml` in there is added to the list of what Flux applies |
 
-Files ending in `.tmpl` are [templates](https://pkg.go.dev/text/template), though with `[[ ]]` instead of the
-usual curly braces, since Helm and friends already use those. You can use the settings of the cluster, e.g.
-`[[ .Name ]]`, as well as what the module has in `Data`, e.g. `[[ .Module.Version ]]`.
+Files ending in `.tmpl` are [templates](#templates). You can use the settings of the cluster, e.g. `[[ .Name ]]`,
+as well as what the module has in `Data`, e.g. `[[ .Module.Version ]]`.
 
 ### More advanced modules
 
@@ -164,22 +164,65 @@ A question and a few files are enough for most modules. If yours needs more, you
 
 | Field | Used for |
 |---|---|
-| `Choice` | picking one of several modules, e.g. a CNI |
+| `Choice` | picking one of several modules. All the modules you can pick from point to the same `modules.Choice`, e.g. `modules.CNI` |
 | `Ask` | asking in another way than with a yes or no question |
 | `Setup` | asking for more if the answer is yes |
 | `Flags` | more flags than the one that turns it on. With `ui.More` you only ask about one if the advanced settings are wanted |
 | `Kubernetes` | anything that has to be done once Kubernetes answers, e.g. creating a *Secret* |
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
+| `Secrets` | making keys for the module in `.thyra/` |
+| `Written` | changing files that aren't its own, after the ones in `files/` are written |
 
-If a sync has to wait for the module, you can add a health check for it with `gates.Always`. The tuppr module is
-a good example of this.
+Each field has a comment in `thyra/modules/modules.go` which explains when Thyra uses it.
+
+If a sync has to wait for the module, you can add a health check for it with `gates.Add` and `Always: true`. The
+tuppr module is a good example of this.
 
 ### Testing a module
 
 Two of the tests check all the modules, so your new one is included automatically. `TestModules` checks that
 nothing is missing, and `TestModulesRender` checks that Talos accepts the configuration when all of them are
 turned on.
+
+## Templates
+
+Most of what Thyra writes starts out as a file which looks like the result, e.g. a Talos document, a manifest for
+Flux, or the settings of zot. You'll find these files next to the code that uses them, usually in a folder called
+`files/`. If you want to change what Thyra writes, this is the place to start.
+
+Files ending in `.tmpl` are [Go templates](https://pkg.go.dev/text/template), though with `[[ ]]` instead of the
+usual curly braces, since Helm and friends already use those. The rest are used as they are. In a template you can
+also use these functions
+
+| Function | Result |
+|---|---|
+| `yaml` | a value with quotes if YAML needs them |
+| `json` | a value as JSON |
+| `list` | a list on one line, e.g. `[amd64, arm64]` |
+| `join` | a list as text, with something in between |
+| `indent` | a text moved to the right |
+| `include` | another template in the same folder |
+| `rel` | the path from one folder in the repository to another |
+
+A typo in the name of a field is an error, and not just an empty space in the result.
+
+## System extensions
+
+Some [system extensions](https://github.com/siderolabs/extensions) don't do anything until they're configured. When you
+add one of those, `thyra os extensions add` can show you the Talos document it needs.
+
+To add a document for an extension, put it in `thyra/extensions/files/` with the same name as the extension, e.g.
+`siderolabs/zfs.yaml`. If it needs something secret, write `CHANGE-ME` there, and Thyra says so. There's nothing
+else to change.
+
+## Another distribution
+
+The distributions are listed in `thyra/distro/distro.go`, and each of them says where to find its images, and what
+it doesn't have. HeimdallOS has no Image Factory, for instance, so Thyra builds the installer itself.
+
+To add a distribution, put it in the list and fill in the fields. It should then show up in `thyra init`, and as a
+choice for `--distribution`.
 
 ## Another architecture
 
