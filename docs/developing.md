@@ -331,7 +331,8 @@ There's also a separate test for a cluster that [builds its own installers](imag
 just lab cluster-builds
 ```
 
-It sets up two machines with Flux and tuppr, and changes nothing but the version of Talos in git. The cluster
+It sets up two machines with Flux and tuppr, whose extensions come from a class, and changes nothing but the
+version of Talos in git. The cluster
 should then build the installer and upgrade itself.
 
 If all of this sounds like a lot of work, you can also leave it to CI. There's one workflow for Talos Linux and

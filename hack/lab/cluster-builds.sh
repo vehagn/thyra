@@ -107,10 +107,11 @@ run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --os-version "$
   --secure-boot --installer "$registry/talos/installer" --build-in-cluster --tuppr \
   --flux-operator --repo-url "http://$services:3000/cluster.git" \
   --cni flannel --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
-# An extension, so that the build has to fetch one, and a kernel argument to see on the machines.
-yq -i '.spec.enrolment.serial = false |
-  .spec.os.schematic.customization = {"extraKernelArgs": ["thyra.lab=1"],
-    "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$repo/cluster.yaml"
+# A kernel argument to see on the machines, and an extension, so that the build has to fetch one. The extension
+# comes from a class, which the build in the cluster has to know about too.
+yq -i '.spec.enrolment.serial = false | .spec.os.schematic.customization.extraKernelArgs = ["thyra.lab=1"]' "$repo/cluster.yaml"
+mkdir -p "$repo/machineconfig/classes/lab"
+run os extensions add util-linux-tools --class lab --no-build
 
 step "A registry with a login, and a certificate from the cluster's private CA"
 ca="$repo/.thyra/ca"
@@ -140,10 +141,9 @@ cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
 crane push "$dir/image.tar" "$registry/thyra:lab"
 IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/installer-builder/job.yaml"
 
-step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
-run os installer
+step "thyra bootstrap builds the first installer here, since there's no cluster yet"
 lab_address add
-(cd "$repo" && exec thyra bootstrap --yes --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
+(cd "$repo" && exec thyra bootstrap --yes --class lab --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
 bootstrap=$!
 until grep -q "== Boot 2 " "$dir/bootstrap.log"; do
   kill -0 "$bootstrap" 2> /dev/null || { cat "$dir/bootstrap.log"; die "thyra bootstrap stopped early"; }
@@ -213,7 +213,8 @@ until job | jq -e '.status.succeeded == 1' > /dev/null; do
 done
 note "the build took $((SECONDS - start))s"
 kubectl -n installer-builder logs job/installer-builder | sed 's/^/   | /'
-crane ls "$registry/talos/installer/$(cd "$repo" && thyra os schematic --id)"
+for i in $(crane catalog "$registry" | grep '^talos/installer/'); do note "$i: $(crane ls "$registry/$i" | paste -sd ' ')"; done
+[ "$(crane catalog "$registry" | grep -c '^talos/installer/')" = 1 ] || die "there should only be an installer with the extension of the class"
 run os installer --missing > "$dir/missing.log" 2>&1
 sed 's/^/   | /' "$dir/missing.log"
 grep -q "is already in the registry" "$dir/missing.log" || die "the cluster didn't push the installer"
