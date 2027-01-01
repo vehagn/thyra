@@ -142,7 +142,12 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 	}
 
 	if b.o.SharedISO {
-		current, err := images.ISOCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), workspace.SharedToken, images.ISOPath(b.w, workspace.SharedToken, b.inv.Spec.OS.Version))
+		classes, err := images.SharedClasses(b.w, b.inv)
+		if err != nil {
+			return err
+		}
+
+		current, err := images.ISOCurrent(ctx, b.w, images.ISOSpec(b.inv, workspace.SharedToken, classes), b.w.ClusterDir(), workspace.SharedToken, images.ISOPath(b.w, workspace.SharedToken, b.inv.Spec.OS.Version))
 		if err == nil && !current {
 			ui.Warn("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
 			ui.Hint("To write a new one first, while %s still runs, use %s", l.m.Name, ui.Code("thyra node flash "+workspace.SharedToken))
