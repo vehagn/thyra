@@ -30,11 +30,13 @@ const (
 
 // The files and folders of Thyra's own documents, in the folder Thyra follows. The Talos
 // documents are in common/, controlplane/ and worker/, classes/<class>/ for the machines
-// that list that class, and a machine's own in its Machine's spec.patches.
+// that list that class, and a machine's own in its Machine's spec.patches. A class's folder may
+// have a Class among them.
 const (
 	ClusterFile    = "cluster.yaml"
 	MachinesFolder = "machines"
 	ClassesFolder  = "classes"
+	ClassFile      = "class.yaml"
 )
 
 var (
@@ -65,8 +67,11 @@ type Machine struct {
 	// Address is where Thyra reaches the machine's Talos API once it is installed: an
 	// IP or a DNS name. Gates and syncs need it; enrolment does not.
 	Address string
-	// Extensions are the official extensions it runs on top of the Cluster's.
+	// Extensions are the official extensions it runs on top of the Cluster's: those of its classes,
+	// in their order, and then its own, sorted.
 	Extensions []string
+	// OwnExtensions are the ones in its Machine.
+	OwnExtensions []string
 	// WaitForThyra is how long its boot medium waits for Thyra, if not as long as the Cluster says.
 	WaitForThyra *v1alpha1.Duration
 	// SchematicID is the ID of its schematic: the Cluster's with its Extensions.
@@ -79,6 +84,26 @@ type Inventory struct {
 	Machines []Machine
 	// Spec is the Cluster's whole spec: Talos version, schematic, installer, enrolment.
 	Spec v1alpha1.ClusterSpec
+	// Classes are the Classes that there are, by name. Not every folder under classes/ has one.
+	Classes ClassSpecs
+}
+
+// ClassSpecs are what the machines of each class share besides Talos documents, by the class's name.
+type ClassSpecs map[string]v1alpha1.ClassSpec
+
+// Extensions are those of the given classes, each once.
+func (c ClassSpecs) Extensions(classes []string) []string {
+	var out []string
+
+	for _, name := range classes {
+		for _, e := range c[name].Extensions {
+			if !slices.Contains(out, e) {
+				out = append(out, e)
+			}
+		}
+	}
+
+	return out
 }
 
 // LoadInventory is LoadMachines, and checks that the folders of the machines' classes are there.
@@ -157,7 +182,7 @@ func clusterFile(dir string) (string, error) {
 }
 
 // LoadMachines reads the Cluster in cluster.yaml, and every Machine in machines/*.yaml in the folder
-// Thyra follows.
+// Thyra follows, with the Classes that they may have.
 func LoadMachines(dir string) (*Inventory, error) {
 	file, err := clusterFile(dir)
 	if err != nil {
@@ -183,19 +208,27 @@ func LoadMachines(dir string) (*Inventory, error) {
 		Spec:    c.Spec,
 	}
 
+	if inv.Classes, err = loadClasses(dir); err != nil {
+		return nil, err
+	}
+
 	files, err := filepath.Glob(filepath.Join(dir, MachinesFolder, "*.yaml"))
 	if err != nil {
 		return nil, err
 	}
 
 	for _, f := range files {
+		if isBuildClass(f) {
+			continue
+		}
+
 		machines, err := v1alpha1.DecodeFile(f, v1alpha1.KindMachine, func() *v1alpha1.Machine { return &v1alpha1.Machine{} })
 		if err != nil {
 			return nil, err
 		}
 
 		for _, m := range machines {
-			flat, err := Flatten(&c.Spec, m, filepath.Join(MachinesFolder, filepath.Base(f)))
+			flat, err := inv.Flatten(m, filepath.Join(MachinesFolder, filepath.Base(f)))
 			if err != nil {
 				return nil, err
 			}
@@ -211,9 +244,90 @@ func LoadMachines(dir string) (*Inventory, error) {
 	return inv, nil
 }
 
-// Flatten is a Machine of a cluster as the renderer takes it; file is where it is, for
+// BuildClass is what the build in the cluster calls the Class of a class. It gets those in the same
+// folder as the machines, since a ConfigMap has no folders. No machine has a dot in its name.
+func BuildClass(class string) string { return "class." + class + ".yaml" }
+
+func isBuildClass(file string) bool {
+	ok, _ := path.Match(BuildClass("*"), filepath.Base(file))
+
+	return ok
+}
+
+// loadClasses reads the Classes in the folders under classes/, or the ones beside the machines.
+func loadClasses(dir string) (ClassSpecs, error) {
+	folders, err := filepath.Glob(filepath.Join(dir, ClassesFolder, "*", ClassFile))
+	if err != nil {
+		return nil, err
+	}
+
+	beside, err := filepath.Glob(filepath.Join(dir, MachinesFolder, BuildClass("*")))
+	if err != nil {
+		return nil, err
+	}
+
+	out := ClassSpecs{}
+
+	for _, f := range slices.Concat(folders, beside) {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+
+		// Talos documents can be in a file with that name too.
+		if _, err := v1alpha1.Peek(data); errors.Is(err, v1alpha1.ErrNotThyra) {
+			continue
+		}
+
+		name, _ := filepath.Rel(dir, f)
+
+		classes, err := v1alpha1.Decode(name, data, v1alpha1.KindClass, func() *v1alpha1.Class { return &v1alpha1.Class{} })
+		if err != nil {
+			return nil, err
+		}
+
+		if len(classes) != 1 {
+			return nil, fmt.Errorf("%s: want one Class, not %d", name, len(classes))
+		}
+
+		c := classes[0]
+
+		want := filepath.Base(filepath.Dir(f))
+		if isBuildClass(f) {
+			want = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(f), "class."), ".yaml")
+		}
+
+		if c.Metadata.Name != want {
+			return nil, fmt.Errorf("%s: metadata.name is %s, and has to be %s, like the folder", name, c.Metadata.Name, want)
+		}
+
+		if err := checkExtensions(c.Spec.Extensions); err != nil {
+			return nil, fmt.Errorf("%s %w", name, err)
+		}
+
+		out[want] = c.Spec
+	}
+
+	return out, nil
+}
+
+// checkExtensions refuses a list of extensions with one that can't be there, or that's there twice.
+func checkExtensions(list []string) error {
+	for i, e := range list {
+		switch {
+		case !ExtensionPattern.MatchString(e):
+			return fmt.Errorf("has extension %q, want an official one's name, e.g. siderolabs/i915", e)
+		case slices.Contains(list[:i], e):
+			return fmt.Errorf("lists extension %s twice", e)
+		}
+	}
+
+	return nil
+}
+
+// Flatten is a Machine of the cluster as the renderer takes it; file is where it is, for
 // messages.
-func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (Machine, error) {
+func (inv *Inventory) Flatten(m *v1alpha1.Machine, file string) (Machine, error) {
 	patches, err := m.Spec.PatchDocuments()
 	if err != nil {
 		return Machine{}, fmt.Errorf("%s: %s: %w", file, m.Metadata.Name, err)
@@ -224,9 +338,20 @@ func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (M
 		docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", file, m.Metadata.Name, i), Data: p}
 	}
 
-	own := cluster.OS.SchematicWith(m.Spec.Extensions)
+	every := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
 
-	id, err := own.ID()
+	// What several of them have only counts once, in the first place that has it.
+	var extensions []string
+
+	for _, e := range slices.Concat(inv.Classes.Extensions(m.Spec.Classes), slices.Sorted(slices.Values(m.Spec.Extensions))) {
+		if !slices.Contains(every, e) && !slices.Contains(extensions, e) {
+			extensions = append(extensions, e)
+		}
+	}
+
+	schematic := inv.Spec.OS.SchematicWith(extensions)
+
+	id, err := schematic.ID()
 	if err != nil {
 		return Machine{}, fmt.Errorf("%s: %s: schematic: %w", file, m.Metadata.Name, err)
 	}
@@ -234,7 +359,7 @@ func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (M
 	return Machine{
 		Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
 		MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
-		Extensions: m.Spec.Extensions, WaitForThyra: m.Spec.WaitForThyra, SchematicID: id,
+		Extensions: extensions, OwnExtensions: m.Spec.Extensions, WaitForThyra: m.Spec.WaitForThyra, SchematicID: id,
 	}, nil
 }
 
@@ -329,19 +454,19 @@ func MachineVars(vars map[string]string, m Machine) map[string]string {
 }
 
 // Schematic is one schematic the cluster's machines install: the Cluster's, or the
-// Cluster's with a machine's own extensions.
+// Cluster's with the extensions of a machine and its classes.
 type Schematic struct {
 	ID string
-	// Extensions are the machine's own ones, on top of the Cluster's (none for the
+	// Extensions are the machines' Extensions, on top of the Cluster's (none for the
 	// Cluster's own).
 	Extensions []string
 	// Machines are the machines that install it, by name.
 	Machines []string
 }
 
-// Schematics are the schematics the machines install: the Cluster's first (even when
-// every machine has extensions of its own: new machines install it), then each other
-// one by ID.
+// Schematics are the schematics the machines install: the Cluster's first, then each other
+// one by ID. The Cluster's is left out if every machine has more extensions than it, since nobody
+// would install it.
 func (inv *Inventory) Schematics() ([]Schematic, error) {
 	id, err := inv.Spec.OS.SchematicID()
 	if err != nil {
@@ -361,6 +486,10 @@ func (inv *Inventory) Schematics() ([]Schematic, error) {
 	}
 
 	slices.SortStableFunc(out[1:], func(a, b Schematic) int { return strings.Compare(a.ID, b.ID) })
+
+	if len(out) > 1 && len(out[0].Machines) == 0 {
+		out = out[1:]
+	}
 
 	return out, nil
 }
@@ -449,7 +578,10 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.network.addresses %q: want dhcp or static", ClusterFile, inv.Spec.Network.Addresses)
 	}
 
-	if err := validateDistribution(&inv.Spec.OS); err != nil {
+	extensions := slices.Concat(inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions,
+		inv.Classes.Extensions(slices.Collect(maps.Keys(inv.Classes))))
+
+	if err := validateDistribution(&inv.Spec.OS, len(extensions) > 0); err != nil {
 		return fmt.Errorf("%s: %w", ClusterFile, err)
 	}
 
@@ -471,16 +603,13 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
 		}
 
-		own := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
+		if err := checkExtensions(m.OwnExtensions); err != nil {
+			return fmt.Errorf("machines: %s %w", m.Name, err)
+		}
 
-		for i, e := range m.Extensions {
-			switch {
-			case !ExtensionPattern.MatchString(e):
-				return fmt.Errorf("machines: %s has extension %q, want an official one's name, e.g. siderolabs/i915", m.Name, e)
-			case slices.Contains(own, e):
+		for _, e := range m.OwnExtensions {
+			if slices.Contains(inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, e) {
 				return fmt.Errorf("machines: %s lists extension %s, which every machine has already (%s)", m.Name, e, ClusterFile)
-			case slices.Contains(m.Extensions[:i], e):
-				return fmt.Errorf("machines: %s lists extension %s twice", m.Name, e)
 			}
 		}
 
@@ -506,7 +635,7 @@ func (inv *Inventory) validate() error {
 // validateDistribution checks what the Cluster's distribution needs: an installer of its
 // own without an Image Factory, and an extensions release when HeimdallOS takes official
 // extensions (its own versions are no siderolabs/extensions tags).
-func validateDistribution(t *v1alpha1.OSSpec) error {
+func validateDistribution(t *v1alpha1.OSSpec, extensions bool) error {
 	d, err := distro.Get(t.Distribution)
 	if err != nil {
 		return fmt.Errorf("spec.os.%w", err)
@@ -521,8 +650,7 @@ func validateDistribution(t *v1alpha1.OSSpec) error {
 			"your own: name its repository, e.g. <zot>/%s/installer, and thyra os installer builds and pushes it", d.Title, d.Name)
 	}
 
-	if d.Name != distro.Talos && t.ExtensionsVersion == "" &&
-		len(t.Schematic.Customization.SystemExtensions.OfficialExtensions) > 0 {
+	if d.Name != distro.Talos && t.ExtensionsVersion == "" && extensions {
 		return fmt.Errorf("spec.os.extensionsVersion: %s builds no extensions, so name the siderolabs/extensions "+
 			"release built for the kernel %s %s carries (%s for %s)",
 			d.Title, d.Title, t.Version, distro.DefaultHeimdallOSExtensions, distro.DefaultHeimdallOSVersion)

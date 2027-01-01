@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	flag "github.com/spf13/pflag"
@@ -69,7 +70,7 @@ type Options struct {
 	Timeout time.Duration
 	// RestoreEtcd is a snapshot that etcd starts with, instead of from nothing.
 	RestoreEtcd string
-	// Classes are the ones that the machines of node add get, instead of a question.
+	// Classes are the ones that the new machines get, instead of a question.
 	Classes []string
 	// Reboot has the machine that node replace takes out reboot into its boot medium.
 	Reboot bool
@@ -117,8 +118,23 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 		fs.StringVar(&o.Nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
 		fs.StringVar(&o.RestoreEtcd, "restore-etcd", "", "restore etcd from this snapshot, when the machines in the cluster are gone or have been wiped. You need the cluster's keys as well, which you can get back with thyra restore")
 		ControlPlanesFlag(fs, o)
+		ClassFlag(fs, o)
 		EnrolFlags(fs, o)
 	}
+}
+
+// ClassFlag adds --class, for the commands that bring new machines.
+func ClassFlag(fs *flag.FlagSet, o *Options) {
+	fs.StringSliceVar(&o.Classes, "class", nil, "the type of the new machines, i.e. a folder in classes/ with the settings and extensions they get on top of the others' (several with commas). We ask if you leave this out and there are any, and with --yes they get the same settings as the others")
+}
+
+// ClassArgs is --class as it was given, to run the same command again.
+func (o *Options) ClassArgs() []string {
+	if len(o.Classes) == 0 {
+		return nil
+	}
+
+	return []string{"--class", strings.Join(o.Classes, ",")}
 }
 
 // EnrolFlags are the flags of every command that brings machines: thyra bootstrap, node add

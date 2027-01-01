@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
 	setup.ControlPlanesFlag(fs, &o)
-	class := fs.String("class", "", "the type of the new machines, i.e. a folder in classes/ with the settings they get on top of the others' (several with commas). We ask if you leave this out, and with --yes they get the same settings as the others")
+	setup.ClassFlag(fs, &o)
 	setup.EnrolFlags(fs, &o)
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
@@ -60,12 +61,7 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 			return err
 		}
 
-		line := names // to run it again
-		if *class != "" {
-			o.Classes, line = strings.Split(*class, ","), append(slices.Clone(names), "--class", *class)
-		}
-
-		return onCluster(ctx, &o, "thyra node add", line, func(ctx context.Context, b *bootstrapper) error {
+		return onCluster(ctx, &o, "thyra node add", slices.Concat(names, o.ClassArgs()), func(ctx context.Context, b *bootstrapper) error {
 			return b.add(ctx, names)
 		})
 	}
@@ -167,6 +163,13 @@ func (b *bootstrapper) add(ctx context.Context, names []string) error {
 		return err
 	}
 
+	// Otherwise it's asked once the hardware is there to see.
+	if len(b.inv.Classes.Extensions(slices.Collect(maps.Keys(b.inv.Classes)))) > 0 {
+		if err := b.pickClasses(joining); err != nil {
+			return err
+		}
+	}
+
 	return b.join(ctx, joining)
 }
 
@@ -259,7 +262,7 @@ func (b *bootstrapper) saySettings(names []string) error {
 	row("port names", strings.Join(ports, ", ")) // without any, we do ask
 	row("networks", cmp.Or(strings.Join(networks, ", "), "no VLANs or bridges"))
 	row("partitions", cmp.Or(strings.Join(partitions, ", "), "none for your own data"))
-	row("extensions", cmp.Or(strings.Join(b.inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
+	row("extensions", cmp.Or(strings.Join(b.inv.Spec.OS.SchematicWith(b.inv.Classes.Extensions(doc.Spec.Classes)).Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
 	row("watchdog", watchdog)
 
 	if !b.p.Interactive() {

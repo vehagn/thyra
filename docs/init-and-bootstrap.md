@@ -288,8 +288,10 @@ flowchart TD
   many --> choice{{"Is there a choice of control planes?"}}
   choice -- yes --> cps("How many control planes?"):::ask --> alive
   choice -- no --> alive{{Do all the installed machines answer?}}
-  alive -- no --> wiped("Was it wiped?"):::ask --> adv
-  alive -- yes --> adv{{"Running cluster with --advanced?"}}
+  alive -- no --> wiped("Was it wiped?"):::ask --> class
+  alive -- yes --> class{{"Do you have any classes?"}}
+  class -- yes --> type("Which settings should<br/>each new machine get?"):::ask --> adv
+  class -- no --> adv{{"Running cluster with --advanced?"}}
   adv -- no --> on(["7. Booting the machines"]):::go
   adv -- yes --> nets(["6. Networks in a running cluster"]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
@@ -307,6 +309,9 @@ than one.
 
 If one of the machines you already have doesn't answer, Thyra asks if it was wiped. The default is no, since it
 might just be turned off. If you answer yes, it's installed again with the settings it had.
+
+If there are folders in `machineconfig/classes/`, you can pick one of these [classes](machines.md#different-machines)
+for each new machine. Thyra asks this early because the boot ISO needs the extensions of the class.
 
 ### 6. Networks in a running cluster
 

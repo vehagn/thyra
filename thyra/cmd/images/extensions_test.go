@@ -194,3 +194,75 @@ func TestAddExtensionsToOldCluster(t *testing.T) {
 		t.Errorf("extensions %v", got)
 	}
 }
+
+// A class has its extensions in its Class, and their documents beside it. Its machines install from the same
+// installer as if every machine had them.
+func TestChangeClassExtensions(t *testing.T) {
+	root := t.TempDir()
+
+	if _, err := scaffold.Write(root, scaffold.Values{Name: "home", TalosVersion: "v1.15.0", KubernetesVersion: "v1.35.2", Arch: "amd64",
+		EnrolmentURL: "https://192.0.2.5:8443", TalosPath: "machineconfig", Installer: "zot.example:5443/talos/installer"}); err != nil {
+		t.Fatal(err)
+	}
+
+	extensionCatalogue = func(context.Context, string) ([]string, error) {
+		return []string{"siderolabs/i915", "siderolabs/lldpd", "siderolabs/realtek-firmware"}, nil
+	}
+	t.Cleanup(func() { extensionCatalogue = nil })
+
+	w := testkit.NewWorkspace(t, root, "main")
+	change := func(add, remove string) error {
+		return changeExtensions(t.Context(), w, strings.Fields(add), strings.Fields(remove), &extensionsOptions{class: "nas", noBuild: true})
+	}
+
+	if err := change("i915", ""); err == nil || !strings.Contains(err.Error(), "Make the folder machineconfig/classes/nas/ for it first") {
+		t.Errorf("without the class: %v", err)
+	}
+
+	if err := os.MkdirAll(w.ClusterDir(render.ClassesFolder, "nas"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	class := func() string {
+		data, err := os.ReadFile(classFile(w, "nas"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		_, spec, _ := strings.Cut(string(data), "  name: nas\n\n")
+
+		return spec
+	}
+
+	for _, c := range []struct{ add, remove, want string }{
+		{"realtek-firmware i915", "", "spec:\n  extensions:\n    - siderolabs/realtek-firmware\n    - siderolabs/i915\n"},
+		{"", "i915 realtek-firmware", "spec: {}\n"},
+		{"lldpd i915", "", "spec:\n  extensions:\n    - siderolabs/lldpd\n    - siderolabs/i915\n"},
+	} {
+		if err := change(c.add, c.remove); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := class(); got != c.want {
+			t.Errorf("after +%s -%s:\n%s", c.add, c.remove, got)
+		}
+	}
+
+	if _, err := os.Stat(w.ClusterDir(render.ClassesFolder, "nas", "lldpd.yaml")); err != nil {
+		t.Error(err)
+	}
+
+	if err := changeExtensions(t.Context(), w, nil, []string{"i915"}, &extensionsOptions{noBuild: true}); err == nil || !strings.Contains(err.Error(), "use --class nas") {
+		t.Errorf("removing it from every machine: %v", err)
+	}
+
+	// The ISO has the same.
+	inv, err := render.LoadInventory(w.ClusterDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := ISOSpec(inv, "node-1", []string{"nas"}).OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/lldpd", "siderolabs/i915"}) {
+		t.Errorf("its ISO has %v", got)
+	}
+}

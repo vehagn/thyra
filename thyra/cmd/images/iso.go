@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -34,15 +35,38 @@ import (
 func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
 	fresh := fs.Bool("new-token", false, "give the machine a new token first, so that older ISOs of it stop working")
+	classes := fs.StringSlice("class", nil, "the type of a new machine, i.e. a folder in classes/, so that the ISO gets the extensions of that type (several with commas). One that's in machines/ already has its own")
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) != 1 {
-			return cli.Missing("the name of a machine", "thyra node iso <name> [--out <file>] [--new-token]")
+			return cli.Missing("the name of a machine", "thyra node iso <name> [--class <class>] [--out <file>] [--new-token]")
 		}
 
 		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
 			return err
+		}
+
+		of := *classes
+
+		switch m, ok := inv.Machine(pos[0]); {
+		case ok && len(of) > 0:
+			return fmt.Errorf("%s is in %s already, with the classes it has there. Change those instead of using --class", pos[0], w.Path(render.MachinesFolder))
+		case ok:
+			of = m.Classes
+		case pos[0] == workspace.SharedToken:
+			shared, err := SharedClasses(w, inv)
+			if err != nil {
+				return err
+			}
+
+			of = slices.Concat(shared, of)
+		}
+
+		for _, c := range *classes {
+			if err := CheckClass(w, c); err != nil {
+				return err
+			}
 		}
 
 		if *fresh {
@@ -51,7 +75,7 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 			}
 		}
 
-		if _, err := BuildISO(ctx, w, &inv.Spec, w.ClusterDir(), pos[0], *out); err != nil {
+		if _, err := BuildISO(ctx, w, ISOSpec(inv, pos[0], of), w.ClusterDir(), pos[0], *out); err != nil {
 			return err
 		}
 
@@ -122,6 +146,39 @@ func newToken(w *workspace.Workspace, inv *render.Inventory, name string) error 
 	}
 
 	return nil
+}
+
+// ISOSpec is the Cluster with the extensions that go on the ISO of a machine with these classes. The ones
+// that are only in its Machine aren't on there, since it has started without them before.
+func ISOSpec(inv *render.Inventory, name string, classes []string) *v1alpha1.ClusterSpec {
+	extensions := inv.Classes.Extensions(classes)
+	if name == workspace.SharedToken { // the same ISO whatever order the machines come in
+		slices.Sort(extensions)
+	}
+
+	return inv.Spec.WithExtensions(extensions)
+}
+
+// SharedClasses are the classes of the machines that started from the shared ISO.
+func SharedClasses(w *workspace.Workspace, inv *render.Inventory) ([]string, error) {
+	token, err := w.ReadSecret(filepath.Join(workspace.NodesDir, workspace.SharedToken+".token"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+
+	for _, m := range inv.Machines {
+		if m.TokenSHA256 == workspace.SHA256(token) {
+			out = append(out, m.Classes...)
+		}
+	}
+
+	return out, nil
 }
 
 // ISOPath is where a machine's ISO goes by default.

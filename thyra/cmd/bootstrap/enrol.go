@@ -58,11 +58,18 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 	return isos, nil
 }
 
-// iso is the boot ISO of a machine, which is built unless it's there already.
+// iso is the boot ISO of a machine, which is built unless it's there already. It has the extensions of
+// the machine's classes too.
 func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
-	path := images.ISOPath(b.w, name, b.inv.Spec.OS.Version)
+	classes, err := b.isoClasses(name)
+	if err != nil {
+		return "", err
+	}
 
-	current, err := images.ISOCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
+	spec := images.ISOSpec(b.inv, name, classes)
+	path := images.ISOPath(b.w, name, spec.OS.Version)
+
+	current, err := images.ISOCurrent(ctx, b.w, spec, b.w.ClusterDir(), name, path)
 	if err != nil {
 		return "", err
 	}
@@ -77,7 +84,39 @@ func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
 		ui.Info("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
 	}
 
-	return b.buildISO(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
+	return b.buildISO(ctx, b.w, spec, b.w.ClusterDir(), name, path)
+}
+
+// isoClasses are the classes of the machines that an ISO is for: all of them if they share it, also those
+// that started from it before, so that the next machine doesn't need another one.
+func (b *bootstrapper) isoClasses(name string) ([]string, error) {
+	names := []string{name}
+
+	var out []string
+
+	if name == workspace.SharedToken {
+		shared, err := images.SharedClasses(b.w, b.inv)
+		if err != nil {
+			return nil, err
+		}
+
+		names, out = slices.Sorted(maps.Keys(b.roles)), shared
+	}
+
+	for _, n := range names {
+		doc, err := b.newMachine(n, b.roles[n], enrol.Machine{})
+		if err == nil {
+			err = b.addClasses(doc)
+		}
+
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, doc.Spec.Classes...)
+	}
+
+	return out, nil
 }
 
 // startThyra has the machines' requests answered from here on, until stopThyra.

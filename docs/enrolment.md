@@ -90,8 +90,9 @@ thyra node flash node-1
 which lists the disks you can choose from.
 
 The ISO is built on your own computer instead of by the Image Factory, so that nobody else gets to see the
-token. It has the same [system extensions](images.md#system-extensions) as the machine is going to have, since
-it might need one of them to use the network.
+token. It has the [system extensions](images.md#system-extensions) from `cluster.yaml` and the machine's class,
+since it might need one of them to use the network. If the machine is new, tell Thyra about the class with e.g.
+`--class mini-pc`.
 
 ### Choosing the disk
 

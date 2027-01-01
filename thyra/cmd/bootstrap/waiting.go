@@ -140,6 +140,10 @@ func (b *bootstrapper) hold(name, role string, m enrol.Machine) error {
 	}
 
 	doc, err := b.newMachine(name, role, m)
+	if err == nil {
+		err = b.addClasses(doc)
+	}
+
 	if err != nil {
 		return err
 	}
@@ -454,7 +458,7 @@ func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle
 		return nil, err
 	}
 
-	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
+	m, err := b.inv.Flatten(doc, render.MachinesFolder)
 	if err != nil {
 		return nil, err
 	}

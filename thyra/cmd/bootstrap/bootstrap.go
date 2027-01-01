@@ -117,7 +117,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 		}
 	}
 
-	b := newBootstrapper(w, p, o, bootstrapCommand)
+	b := newBootstrapper(w, p, o, bootstrapCommand, o.ClassArgs()...)
 	defer func() { b.stopThyra() }()
 
 	unlock, err := b.checkout.Lock()
@@ -256,6 +256,8 @@ type bootstrapper struct {
 	serve func(s *enrol.Server) (stop func(), err error)
 	// reached checks that the machines' way to Thyra leads here.
 	reached func(ctx context.Context) error
+	// picked is what you've picked for each new machine before its ISO was built (pickClasses).
+	picked map[string]string
 	// cached: this run has seen to the registry cache.
 	cached bool
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
@@ -282,6 +284,7 @@ func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, c
 	b := &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		checkout: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
+		picked:  map[string]string{},
 		leaving: map[string]func(context.Context) error{},
 		serve: func(s *enrol.Server) (func(), error) {
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))
@@ -308,6 +311,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 		}
 	}
 
+	if err := b.checkClasses(); err != nil {
+		return err
+	}
+
 	// Every question before the slow steps, so nobody waits for an installer build to be
 	// asked how many machines there are.
 	if err := b.resume(); err != nil {
@@ -324,6 +331,10 @@ func (b *bootstrapper) run(ctx context.Context) error {
 	}
 
 	if names, err = b.comeBack(ctx, names, true); err != nil {
+		return err
+	}
+
+	if err := b.pickClasses(names); err != nil {
 		return err
 	}
 

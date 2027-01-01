@@ -187,7 +187,7 @@ spec:
 
 The `patches` at the bottom are regular Talos documents for only this machine. Documents for all the machines go
 in `common/`, and the ones for a role go in `controlplane/` or `worker/`. A machine can also have `classes`,
-which is a way to share documents between machines of the same type.
+which is a way to share documents and system extensions between machines of the same type.
 
 Thyra compares the last commit with what the machines are actually running. This means that it also notices if
 someone has changed a machine in another way, e.g. with `talosctl`. Changes that you haven't committed are left

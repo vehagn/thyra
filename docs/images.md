@@ -79,6 +79,17 @@ or to just one of them with
 thyra os extensions add zfs --machine node-3
 ```
 
+If you have several machines of the same type, you can also add it to their
+[class](machines.md#different-machines)
+
+```sh
+thyra os extensions add realtek-firmware --class mini-pc
+```
+
+The boot ISOs have the extensions from `cluster.yaml` and the class, but not the ones that only a single machine
+has. Firmware for a network card therefore has to be in one of the first two, since the machine can't reach Thyra
+without it.
+
 This updates the files in `machineconfig/`, and offers to build the new installer. Some extensions don't do
 anything without a bit of configuration, e.g. `lldpd`. Thyra then adds a file you can start from.
 
@@ -113,7 +124,9 @@ This uses the logins you already have in Docker or podman. The result is called
 `<installer>/<schematic id>:<version>`, so a change to the extensions never overwrites an image that's already
 in use.
 
-If some of your machines have extensions of their own, they get their own installers too.
+If some of your machines have extensions of their own, or from a class, they get their own installers too. The
+order of the extensions is part of the ID. You can move them from `cluster.yaml` to a class without having to build
+a new installer, as long as all of them are moved and their order stays the same.
 
 By default this happens on your computer. If you'd rather not have to think about it, you can let the
 [cluster build them](#building-in-the-cluster) instead.
@@ -208,6 +221,10 @@ If you turned this on before version 0.4.0, the *Job* and its namespace are call
 name.
 
 The very first installer is still built on your computer, since there's no cluster to build it in yet.
+
+If you write a `class.yaml` by hand, run `thyra os cluster-builds` to add it to the list of files that the *Job*
+gets. The *Job* also needs version 0.4.0 or newer of Thyra to understand it, so make sure to change the version in
+`job.yaml` if you have an older one.
 
 ### The registry
 

@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
-	"strings"
 
 	flag "github.com/spf13/pflag"
 	corev1 "k8s.io/api/core/v1"
@@ -45,7 +44,7 @@ func installerModule() *modules.Module {
 	m := installer.New(imageVersion())
 	m.Here = images.ClusterBuilds
 	m.Written = func(c *modules.Cluster) ([]string, error) {
-		file, err := WriteMachineList(c.Workspace)
+		file, err := images.WriteMachineList(c.Workspace)
 
 		return []string{file}, err
 	}
@@ -59,57 +58,6 @@ func installerModule() *modules.Module {
 	}
 
 	return m
-}
-
-// WriteMachineList tells the build in the cluster which files the machines are in, since kustomize has to
-// have each by its name. It returns the file with the list, or nothing if the cluster builds no
-// installers.
-func WriteMachineList(w *workspace.Workspace) (string, error) {
-	if !images.ClusterBuilds(w) {
-		return "", nil
-	}
-
-	files, err := filepath.Glob(w.ClusterDir(render.MachinesFolder, "*.yaml"))
-	if err != nil {
-		return "", err
-	}
-
-	machines := installer.Machines(w.Root, flux.SyncPath(w))
-	up := strings.Repeat("../", strings.Count(machines, "/"))
-	list := []string{}
-
-	for _, f := range files {
-		list = append(list, up+path.Join(filepath.ToSlash(w.Path()), render.MachinesFolder, filepath.Base(f)))
-	}
-
-	type generator struct {
-		Name  string   `yaml:"name"`
-		Files []string `yaml:"files"`
-	}
-
-	body, err := yamldoc.Marshal(struct {
-		APIVersion string      `yaml:"apiVersion"`
-		Kind       string      `yaml:"kind"`
-		Generators []generator `yaml:"configMapGenerator"`
-	}{"kustomize.config.k8s.io/v1beta1", "Kustomization", []generator{{"machines", list}}})
-	if err != nil {
-		return "", err
-	}
-
-	data := append([]byte("# The machines, some of which may have extensions of their own. Thyra writes this list each time it\n"+
-		"# commits a machine. If you add or remove one by hand, change it here too.\n"), body...)
-	data = bytes.Replace(data, []byte("\nconfigMapGenerator:"), []byte("\n\nconfigMapGenerator:"), 1)
-	file := filepath.Join(w.Root, machines)
-
-	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {
-		return machines, nil
-	}
-
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return "", err
-	}
-
-	return machines, os.WriteFile(file, data, 0o644)
 }
 
 // sayWhatConfigLacks warns if the files that list what's in tuppr's config/ don't have the upgrade of Talos,
@@ -426,7 +374,7 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 			written = append(written, files...)
 		}
 
-		if _, err := WriteMachineList(w); err != nil {
+		if _, err := images.WriteMachineList(w); err != nil {
 			return err
 		}
 

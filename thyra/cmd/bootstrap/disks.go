@@ -53,7 +53,7 @@ func (b *bootstrapper) config(w *waitingMachine) (config.Provider, error) {
 		return nil, err
 	}
 
-	m, err := render.Flatten(&b.inv.Spec, doc, render.MachinesFolder)
+	m, err := b.inv.Flatten(doc, render.MachinesFolder)
 	if err != nil {
 		return nil, err
 	}

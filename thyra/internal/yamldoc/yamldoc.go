@@ -170,6 +170,7 @@ func Edit(file string, edit func(spec *yaml.Node)) error {
 // when it isn't there, and dropping what ends up empty.
 func EditList(file string, path, add, remove []string) error {
 	return Edit(file, func(spec *yaml.Node) {
+		spec.Style = 0 // it may be {}
 		at := []*yaml.Node{spec}
 
 		for i, key := range path {
