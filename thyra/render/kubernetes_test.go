@@ -1,7 +1,6 @@
 package render
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -21,7 +20,7 @@ func TestImageTagAndRepository(t *testing.T) {
 
 func TestKubernetesVersion(t *testing.T) {
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 
 	r := newRenderer(t, dir)
 

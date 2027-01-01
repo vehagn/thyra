@@ -2,6 +2,7 @@ package plan
 
 import (
 	"context"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -26,19 +27,7 @@ func talosFiles(t *testing.T) map[string]string {
 		testdocs.MachinesPath: machines,
 	}
 
-	common, err := filepath.Glob("../scaffold/files/machineconfig/common/*.yaml")
-	if err != nil || len(common) == 0 {
-		t.Fatalf("no machineconfig/common documents in the repo: %v", err)
-	}
-
-	for _, p := range common {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		files["machineconfig/common/"+filepath.Base(p)] = string(data)
-	}
+	maps.Copy(files, testdocs.Common(t))
 
 	return files
 }

@@ -17,9 +17,6 @@ import (
 
 const talosVersion = "v1.14.7"
 
-// repoTalos is the scaffold thyra bootstrap writes, so the tests also check its documents.
-const repoTalos = "../scaffold/files/machineconfig"
-
 func newRenderer(t *testing.T, dir string) *Renderer {
 	t.Helper()
 
@@ -57,7 +54,7 @@ func load(t *testing.T, data []byte) config.Provider {
 
 func TestMachine(t *testing.T) {
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
 	write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080009",
 		Patches: "# its own install disk\n- apiVersion: v1alpha1\n  kind: UnattendedInstallConfig\n  installer:\n    image: factory.talos.dev/metal-installer/${SCHEMATIC_ID}:${OS_VERSION}\n  provisioning:\n    diskSelector:\n      match: disk.model.contains(\"DC2000B\")\n" +
@@ -98,7 +95,7 @@ func TestMachine(t *testing.T) {
 // the order the Machine lists its classes.
 func TestClasses(t *testing.T) {
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 	write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
 	write(t, dir, "worker/time.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [role.example.com]\n")
 	write(t, dir, "classes/gpu/time.yaml", "apiVersion: v1alpha1\nkind: TimeSyncConfig\nntp:\n  servers: [gpu.example.com]\n")
@@ -296,21 +293,11 @@ func write(t *testing.T, dir, name, content string) {
 	}
 }
 
-func copyDir(t *testing.T, from, to string) {
+func writeCommon(t *testing.T, dir string) {
 	t.Helper()
 
-	entries, err := os.ReadDir(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(from, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		write(t, to, e.Name(), string(data))
+	for file, text := range testdocs.Common(t) {
+		write(t, filepath.Join(dir, "common"), filepath.Base(file), text)
 	}
 }
 
@@ -326,7 +313,7 @@ func TestSecretDocuments(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 
 	r := newRenderer(t, dir)
 	r.SecretDocs = docs
@@ -350,7 +337,7 @@ const (
 // built for its kernel loads, and its installer image is the one named, with its version.
 func TestHeimdallOS(t *testing.T) {
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", heimdallVersion, "distribution: heimdallos",
 		"extensionsVersion: v1.15.0-rc.0", "installer: zot.example:5000/heimdallos/installer", heimdallExtensions))
 

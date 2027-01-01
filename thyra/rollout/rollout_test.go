@@ -5,8 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -361,19 +360,7 @@ func newFixture(t *testing.T, extra map[string]string) *fixture {
 		testdocs.RolloutPath: testdocs.Rollout("readyFor: 20ms"),
 	}}
 
-	common, err := filepath.Glob("../scaffold/files/machineconfig/common/*.yaml")
-	if err != nil || len(common) == 0 {
-		t.Fatalf("no machineconfig/common documents in the repo: %v", err)
-	}
-
-	for _, p := range common {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		f.files["machineconfig/common/"+filepath.Base(p)] = string(data)
-	}
+	maps.Copy(f.files, testdocs.Common(t))
 
 	for k, v := range extra {
 		f.files[k] = v

@@ -2,15 +2,12 @@
 // (or thyra init) writes: the folder with cluster.yaml and the Talos documents, and what the
 // modules add to it (package modules).
 //
-// Files ending in .tmpl are text/template with [[ ]] delimiters, so that Thyra's own
-// ${VARIABLES} and Go templates in the documents pass through. One that comes out empty isn't
-// written.
+// The files are templates (package internal/templates). One that comes out empty isn't written.
 package scaffold
 
 import (
 	"bytes"
 	"cmp"
-	"embed"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -18,18 +15,13 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"text/template"
-
-	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/internal/templates"
 	"github.com/vehagn/thyra/thyra/render"
+	"github.com/vehagn/thyra/thyra/scaffold/files"
 )
-
-//go:embed files
-var files embed.FS
 
 // DefaultNTP is the NTP server common/time.yaml names when Values names none.
 const DefaultNTP = "time.cloudflare.com"
@@ -128,6 +120,29 @@ func BootstrapPath(talosPath string) string {
 	return path.Join(path.Dir(path.Clean(filepath.ToSlash(talosPath))), "bootstrap")
 }
 
+// withDefaults fills in what's left out, and what follows from the distribution.
+func (v Values) withDefaults() (Values, error) {
+	d, err := distro.Get(v.Distribution)
+	if err != nil {
+		return v, err
+	}
+
+	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
+
+	if d.Name == distro.Talos {
+		v.Distribution = "" // the default: cluster.yaml doesn't say it
+	}
+
+	v.KubernetesVersion = cmp.Or(v.KubernetesVersion, render.DefaultKubernetesVersion())
+	v.InstallDisk = cmp.Or(v.InstallDisk, DefaultInstallDisk)
+
+	if len(v.NTPServers) == 0 {
+		v.NTPServers = []string{DefaultNTP}
+	}
+
+	return v, nil
+}
+
 // withPaths fills in the folders that follow from the others.
 func (v Values) withPaths() Values {
 	v.ClusterFile = render.ClusterPath(v.TalosPath)
@@ -144,145 +159,161 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 		return nil, errors.New("scaffold: no TalosPath")
 	}
 
-	if v.KubernetesVersion == "" {
-		v.KubernetesVersion = render.DefaultKubernetesVersion()
-	}
-
-	d, err := distro.Get(v.Distribution)
+	v, err := v.withDefaults()
 	if err != nil {
 		return nil, fmt.Errorf("scaffold: %w", err)
 	}
 
-	if v.Distribution == distro.Talos {
-		v.Distribution = "" // the default: cluster.yaml doesn't say it
+	r := repository{root: root, values: v.withPaths()}
+
+	if err := r.writeCluster(); err != nil {
+		return r.written, err
 	}
 
-	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
-
-	v = v.withPaths()
-
-	if len(v.NTPServers) == 0 {
-		v.NTPServers = []string{DefaultNTP}
-	}
-
-	if v.InstallDisk == "" {
-		v.InstallDisk = DefaultInstallDisk
-	}
-
-	var written []string
-
-	write := writer(root, &written)
-
-	core, err := fs.Sub(files, "files")
-	if err != nil {
-		return nil, err
-	}
-
-	err = walk(core, "machineconfig", v, nil, func(rel string, data []byte) error {
-		if v.NoControlPlaneWorkloads && rel == "controlplane/scheduling.yaml" {
-			return nil
-		}
-
-		if data, err = machineDefaults(rel, data, v); err != nil {
-			return err
-		}
-
-		if rel == render.ClusterFile {
-			return write(v.ClusterFile, data)
-		}
-
-		return write(path.Join(v.TalosPath, rel), data)
-	})
-	if err != nil {
-		return written, err
-	}
-
-	more, err := writeParts(root, v, parts, core)
-
-	return append(written, more...), err
+	return r.written, r.writeParts(parts)
 }
 
 // WriteParts writes only what the parts have, for a cluster that's there already. It returns the
 // files it wrote, relative to root.
 func WriteParts(root string, v Values, parts ...Part) ([]string, error) {
-	core, err := fs.Sub(files, "files")
-	if err != nil {
-		return nil, err
-	}
+	r := repository{root: root, values: v.withPaths()}
+	err := r.writeParts(parts)
 
-	return writeParts(root, v.withPaths(), parts, core)
+	return r.written, err
 }
 
-func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, error) {
-	var written []string
+// repository is where the files go.
+type repository struct {
+	root   string
+	values Values
+	// written are the files that weren't there before, relative to root.
+	written []string
+}
 
-	write := writer(root, &written)
+// writeCluster writes cluster.yaml and machineconfig/.
+func (r *repository) writeCluster() error {
+	return r.fill(files.FS, "machineconfig", nil, func(rel string) string {
+		if rel == render.ClusterFile {
+			return r.values.ClusterFile
+		}
 
-	explained := false
+		return path.Join(r.values.TalosPath, rel)
+	})
+}
 
+// writeParts writes what the parts have, and adds it to the list of what Flux applies.
+func (r *repository) writeParts(parts []Part) error {
 	// Flux goes by a list if there is one, so a list that leaves out your own manifests stops those.
 	noList := false
-	if v.FluxPath != "" {
+
+	if r.values.FluxPath != "" {
 		var err error
-		if noList, err = onlyManifests(root, v.FluxPath); err != nil {
-			return nil, err
+		if noList, err = onlyManifests(r.root, r.values.FluxPath); err != nil {
+			return err
 		}
 	}
 
 	var synced []string
 
 	for _, p := range parts {
-		to := p.places(v)
+		found, err := r.writePart(p, noList)
+		if err != nil {
+			return fmt.Errorf("%s: %w", p.Name, err)
+		}
 
-		for _, folder := range sortedFolders(p.Files) {
-			dest, ok := to[folder]
-			if !ok {
-				continue
+		synced = append(synced, found...)
+	}
+
+	list, err := AddResources(r.root, r.values.FluxPath, synced...)
+	if list != "" && !slices.Contains(r.written, list) {
+		r.written = append(r.written, list)
+	}
+
+	return err
+}
+
+// writePart writes a part's files, without its list of what Flux applies if noList. It returns those
+// that the list has to name, in the order they're needed.
+func (r *repository) writePart(p Part, noList bool) (synced []string, err error) {
+	to := p.places(r.values)
+
+	for _, folder := range sortedFolders(p.Files) {
+		dest, ok := to[folder]
+		if !ok {
+			continue
+		}
+
+		if folder == "bootstrap" { // with a README that says what the folder is
+			if err := r.fill(files.FS, folder, nil, func(rel string) string { return path.Join(dest, rel) }); err != nil {
+				return nil, err
+			}
+		}
+
+		before := len(r.written)
+
+		if err := r.fill(p.Files, folder, p.Data, func(rel string) string {
+			if folder == "flux" && rel == listName && noList {
+				return ""
 			}
 
-			if folder == "bootstrap" && !explained {
-				explained = true
+			return path.Join(dest, rel)
+		}); err != nil {
+			return nil, err
+		}
 
-				if err := walk(core, folder, v, nil, func(rel string, data []byte) error {
-					return write(path.Join(dest, rel), data)
-				}); err != nil {
-					return written, err
-				}
+		for _, f := range r.written[before:] {
+			if folder == "flux" || folder == "infrastructure" && path.Base(f) == FluxKustomization {
+				synced = append(synced, f)
 			}
-
-			before := len(written)
-
-			if err := walk(p.Files, folder, v, p.Data, func(rel string, data []byte) error {
-				if folder == "flux" && rel == listName && noList {
-					return nil
-				}
-
-				return write(path.Join(dest, rel), data)
-			}); err != nil {
-				return written, fmt.Errorf("%s: %w", p.Name, err)
-			}
-
-			listed := len(synced)
-
-			for _, f := range written[before:] {
-				if folder == "flux" || folder == "infrastructure" && path.Base(f) == FluxKustomization {
-					synced = append(synced, f)
-				}
-			}
-
-			// What's in config/ needs what's in controller/, so that's first in the list too.
-			slices.SortStableFunc(synced[listed:], func(a, b string) int {
-				return cmp.Compare(inController(a), inController(b))
-			})
 		}
 	}
 
-	list, err := AddResources(root, v.FluxPath, synced...)
-	if list != "" && !slices.Contains(written, list) {
-		written = append(written, list)
-	}
+	// What's in config/ needs what's in controller/, so that's first in the list too.
+	slices.SortStableFunc(synced, func(a, b string) int { return cmp.Compare(inController(a), inController(b)) })
 
-	return written, err
+	return synced, nil
+}
+
+// fill writes the files in a folder with their templates filled in, unless they're there already.
+// to says where each goes, by its path in the folder, or is empty for one to leave out.
+func (r *repository) fill(from fs.FS, folder string, module any, to func(rel string) string) error {
+	return walk(from, folder, r.values, module, func(rel string, data []byte) error {
+		dest := to(rel)
+		if dest == "" {
+			return nil
+		}
+
+		ok, err := writeNew(filepath.Join(r.root, filepath.FromSlash(dest)), data)
+		if ok {
+			r.written = append(r.written, dest)
+		}
+
+		return err
+	})
+}
+
+// walk hands each file in a folder to do, by its path in there, with its template filled in.
+func walk(from fs.FS, folder string, v Values, module any, do func(rel string, data []byte) error) error {
+	return fs.WalkDir(from, folder, func(file string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+
+		content, err := templates.Fill(from, file, struct {
+			Values
+
+			Module any
+		}{v, module})
+		if err != nil {
+			return err
+		}
+
+		if strings.HasSuffix(file, templates.Suffix) && len(bytes.TrimSpace(content)) == 0 {
+			return nil
+		}
+
+		return do(strings.TrimSuffix(strings.TrimPrefix(file, folder+"/"), templates.Suffix), content)
+	})
 }
 
 // inController is 0 for a file in a folder called controller, and 1 for others.
@@ -292,18 +323,6 @@ func inController(file string) int {
 	}
 
 	return 1
-}
-
-// writer writes files that aren't there yet, and lists them in written.
-func writer(root string, written *[]string) func(file string, data []byte) error {
-	return func(file string, data []byte) error {
-		ok, err := writeNew(filepath.Join(root, filepath.FromSlash(file)), data)
-		if ok {
-			*written = append(*written, file)
-		}
-
-		return err
-	}
 }
 
 // Paths are the files that Write makes for a part, relative to the checkout root.
@@ -320,7 +339,7 @@ func (p Part) Paths(v Values) []string {
 
 		_ = fs.WalkDir(p.Files, folder, func(file string, d fs.DirEntry, err error) error {
 			if err == nil && !d.IsDir() {
-				out = append(out, path.Join(dest, strings.TrimSuffix(strings.TrimPrefix(file, folder), ".tmpl")))
+				out = append(out, path.Join(dest, strings.TrimSuffix(strings.TrimPrefix(file, folder), templates.Suffix)))
 			}
 
 			return err
@@ -344,109 +363,6 @@ func sortedFolders(files fs.FS) []string {
 	}
 
 	return out
-}
-
-// walk hands each file in a folder to do, by its path in there, with its template filled in.
-func walk(files fs.FS, folder string, v Values, data any, do func(rel string, data []byte) error) error {
-	return fs.WalkDir(files, folder, func(file string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-
-		content, err := fill(files, file, v, data)
-		if err != nil {
-			return err
-		}
-
-		if strings.HasSuffix(file, ".tmpl") && len(bytes.TrimSpace(content)) == 0 {
-			return nil
-		}
-
-		return do(strings.TrimSuffix(strings.TrimPrefix(file, folder+"/"), ".tmpl"), content)
-	})
-}
-
-// The lines of common/ that hold what init asks with --advanced. The files stay plain
-// YAML, so that tests and the lab take them as they are; Write swaps these lines.
-const (
-	ntpLine  = "    - " + DefaultNTP + "\n"
-	diskLine = "    match: " + DefaultInstallDisk + "\n"
-)
-
-// machineDefaults puts v's NTP servers and install disk into common/.
-func machineDefaults(rel string, data []byte, v Values) ([]byte, error) {
-	swap := func(line, with string) ([]byte, error) {
-		if !bytes.Contains(data, []byte(line)) {
-			return nil, fmt.Errorf("scaffold %s: no line %q to put the setting in", rel, strings.TrimSpace(line))
-		}
-
-		return bytes.Replace(data, []byte(line), []byte(with), 1), nil
-	}
-
-	switch rel {
-	case "common/time.yaml":
-		var b strings.Builder
-		for _, server := range v.NTPServers {
-			b.WriteString("    - " + yamlScalar(server) + "\n")
-		}
-
-		return swap(ntpLine, b.String())
-	case "common/install.yaml":
-		return swap(diskLine, "    match: "+yamlScalar(v.InstallDisk)+"\n")
-	}
-
-	return data, nil
-}
-
-// yamlScalar writes s as a YAML scalar: quoted when it must be.
-func yamlScalar(s string) string {
-	out, err := yaml.Marshal(s)
-	if err != nil {
-		return strconv.Quote(s)
-	}
-
-	return strings.TrimSuffix(string(out), "\n")
-}
-
-// fill is a file with its template filled in.
-func fill(files fs.FS, file string, v Values, module any) ([]byte, error) {
-	data, err := fs.ReadFile(files, file)
-	if err != nil || !strings.HasSuffix(file, ".tmpl") {
-		return data, err
-	}
-
-	t, err := template.New(file).Delims("[[", "]]").Option("missingkey=error").Funcs(template.FuncMap{
-		"indent": func(n int, s string) string {
-			pad := strings.Repeat(" ", n)
-
-			return pad + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+pad)
-		},
-		// rel is the way to a folder in the repository from another one.
-		"rel": func(from, to string) (string, error) {
-			out, err := filepath.Rel(filepath.FromSlash(from), filepath.FromSlash(to))
-
-			return filepath.ToSlash(out), err
-		},
-		// include is another of the module's files, filled in the same way.
-		"include": func(other string) (string, error) {
-			data, err := fill(files, other, v, module)
-
-			return string(data), err
-		},
-	}).Parse(string(data))
-	if err != nil {
-		return nil, err
-	}
-
-	var b bytes.Buffer
-	if err := t.Execute(&b, struct {
-		Values
-		Module any
-	}{v, module}); err != nil {
-		return nil, fmt.Errorf("scaffold %s: %w", file, err)
-	}
-
-	return b.Bytes(), nil
 }
 
 // writeNew writes a file unless it exists, and reports whether it wrote it.

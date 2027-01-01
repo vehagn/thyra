@@ -78,7 +78,7 @@ func TestWaiting(t *testing.T) {
 	} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
-			copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+			writeCommon(t, dir)
 			write(t, dir, "cluster.yaml", testdocs.Cluster("https://192.0.2.10:6443", talosVersion))
 			write(t, dir, "machines/node-1.yaml", testdocs.Machines(testdocs.M{Name: "node-1", Role: role, UUID: "u1", Patches: patches}))
 
@@ -199,7 +199,7 @@ func secretsOf(b *secrets.Bundle, role string) map[string]string {
 // wait, so it is refused before a machine gets any config.
 func TestWaitingOldWays(t *testing.T) {
 	dir := t.TempDir()
-	copyDir(t, filepath.Join(repoTalos, "common"), filepath.Join(dir, "common"))
+	writeCommon(t, dir)
 	write(t, dir, "controlplane/network.yaml", `machine:
   network:
     interfaces:

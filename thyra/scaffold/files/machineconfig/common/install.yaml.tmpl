@@ -12,5 +12,5 @@ installer:
   image: ${OS_INSTALLER_IMAGE}
 provisioning:
   diskSelector:
-    match: disk.transport == "nvme"
+    match: [[ yaml .InstallDisk ]]
   wipe: true

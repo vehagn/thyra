@@ -107,22 +107,24 @@ func TestScaffoldTalosSaysNoDistribution(t *testing.T) {
 	}
 }
 
-// TestScaffoldMachineSettings: init --advanced's answers land in common/ and
-// controlplane/, and the defaults leave the files as they are in the repository.
+// TestScaffoldMachineSettings: init --advanced's answers land in common/ and controlplane/.
 func TestScaffoldMachineSettings(t *testing.T) {
+	contains := func(root, file, want string) {
+		t.Helper()
+
+		if data, err := os.ReadFile(filepath.Join(root, "machineconfig", file)); err != nil || !strings.Contains(string(data), want) {
+			t.Errorf("%s: no %q, %v:\n%s", file, want, err, data)
+		}
+	}
+
 	root := t.TempDir()
 	if _, err := Write(root, values()); err != nil {
 		t.Fatal(err)
 	}
 
-	for _, f := range []string{"common/time.yaml", "common/install.yaml"} {
-		got, _ := os.ReadFile(filepath.Join(root, "machineconfig", f))
-		want, _ := files.ReadFile("files/machineconfig/" + f)
-
-		if string(got) != string(want) {
-			t.Errorf("%s with the defaults differs from the repository's:\n%s", f, got)
-		}
-	}
+	contains(root, "common/time.yaml", "  servers:\n    - time.cloudflare.com\n")
+	contains(root, "common/install.yaml", "    match: disk.transport == \"nvme\"\n")
+	contains(root, "controlplane/scheduling.yaml", "\ntaints:\n  $patch: delete\n")
 
 	root = t.TempDir()
 	v := values()
@@ -135,24 +137,11 @@ func TestScaffoldMachineSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for file, want := range map[string]string{
-		"machineconfig/common/time.yaml":    "  servers:\n    - ntp.example.com\n    - 192.0.2.1\n",
-		"machineconfig/common/install.yaml": "    match: disk.transport == \"nvme\" && disk.size < 300u * GB\n",
-	} {
-		data, err := os.ReadFile(filepath.Join(root, file))
-		if err != nil {
-			t.Fatal(err)
-		}
+	contains(root, "common/time.yaml", "  servers:\n    - ntp.example.com\n    - 192.0.2.1\n")
+	contains(root, "common/install.yaml", "    match: disk.transport == \"nvme\" && disk.size < 300u * GB\n")
 
-		if !strings.Contains(string(data), want) {
-			t.Errorf("%s: no %q:\n%s", file, want, data)
-		}
-	}
-
-	for _, f := range written {
-		if strings.HasSuffix(f, "controlplane/scheduling.yaml") {
-			t.Error("control planes keep their taint: no scheduling.yaml")
-		}
+	if slices.Contains(written, "machineconfig/controlplane/scheduling.yaml") {
+		t.Error("control planes keep their taint: no scheduling.yaml")
 	}
 
 	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))

@@ -13,7 +13,7 @@ func TestDroppedIssuer(t *testing.T) {
 
 	config := func(role, endpoint, issuer string) []byte {
 		dir := t.TempDir()
-		copyDir(t, repoTalos+"/common", dir+"/common")
+		writeCommon(t, dir)
 		write(t, dir, "cluster.yaml", testdocs.Cluster(endpoint, "v1.15.0"))
 		write(t, dir, "machines/m.yaml", testdocs.Machines(testdocs.M{Name: "m", Role: role, UUID: "u"}))
 

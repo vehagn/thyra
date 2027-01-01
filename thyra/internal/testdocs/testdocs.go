@@ -2,8 +2,14 @@
 package testdocs
 
 import (
+	"bytes"
 	"fmt"
+	"io/fs"
 	"strings"
+	"testing"
+
+	"github.com/vehagn/thyra/thyra/internal/templates"
+	"github.com/vehagn/thyra/thyra/scaffold/files"
 )
 
 // Paths of the documents in a test repository whose folder is machineconfig/.
@@ -101,3 +107,30 @@ var (
 	Node1 = M{Name: "node-1", Role: "controlplane", UUID: "03000200-0400-0500-0006-000700080001", Address: "192.0.2.11"}
 	Node2 = M{Name: "node-2", Role: "worker", UUID: "03000200-0400-0500-0006-000700080002", Address: "192.0.2.12"}
 )
+
+// Common are the documents that a new cluster has in common/, by their paths in the repository.
+func Common(t *testing.T) map[string]string {
+	t.Helper()
+
+	documents, err := fs.Glob(files.FS, "machineconfig/common/*.yaml*")
+	if err != nil || len(documents) == 0 {
+		t.Fatalf("no documents in common/: %v", err)
+	}
+
+	out := map[string]string{}
+
+	for _, file := range documents {
+		text, err := templates.Fill(files.FS, file, map[string]any{
+			"NTPServers": []string{"time.cloudflare.com"}, "InstallDisk": `disk.transport == "nvme"`, "EncryptDisks": false,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(bytes.TrimSpace(text)) > 0 {
+			out[strings.TrimSuffix(file, templates.Suffix)] = string(text)
+		}
+	}
+
+	return out
+}
