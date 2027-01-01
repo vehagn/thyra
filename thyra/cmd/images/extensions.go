@@ -18,12 +18,6 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// The official extensions of a schematic in cluster.yaml, and in a Machine or a Class.
-var (
-	schematicExtensionsPath = []string{"os", "schematic", "customization", "systemExtensions", "officialExtensions"}
-	extensionsPath          = []string{"extensions"}
-)
-
 // CmdExtensionsList shows the extensions the cluster's machines get, the installers that
 // carry them, and what each machine runs.
 func CmdExtensionsList(fs *flag.FlagSet) cli.RunIn {

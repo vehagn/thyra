@@ -9,7 +9,6 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -18,7 +17,6 @@ import (
 
 	flag "github.com/spf13/pflag"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -139,44 +137,13 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 	var written []string
 
 	if workspace.Exists(clusterdir.ClusterFilePath(w)) {
-		o.ignored(clusterdir.ClusterFile(w)+" is already there. Edit that instead", (*Options).clusterFlags, "zot")
-
-		if o.given["zot"] {
-			ui.Warn("Ignored --zot, since the cluster is already there. Set up zot with thyra zot config instead")
-		}
-
-		if !known { // a clone
-			if w.Context.Spec.Thyra.URL, err = (&asker{p: p, w: w, o: o}).thyraURL(); err != nil {
-				return nil, nil, err
-			}
-
-			if err := makeWorkspace(w); err != nil {
-				return nil, nil, err
-			}
-		}
+		err = oldCluster(p, w, o, known)
 	} else {
-		if known {
-			ui.Info("Using the existing .thyra/context.yaml (edit it to change its settings)")
-		}
+		written, err = newCluster(p, w, o, known)
+	}
 
-		c, err := askSettings(p, w, o, known)
-		if err != nil {
-			return nil, nil, err
-		}
-
-		if p.Interactive() {
-			ui.Section("Files")
-		}
-
-		if !known {
-			if err := makeWorkspace(w); err != nil {
-				return nil, nil, err
-			}
-		}
-
-		if written, err = writeSettings(p, w, o, c); err != nil {
-			return nil, nil, err
-		}
+	if err != nil {
+		return nil, nil, err
 	}
 
 	for _, x := range afterBoot {
@@ -194,11 +161,53 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 		return nil, nil, err
 	}
 
-	if err := ensureSecrets(p, w, &inv.Spec, keys.KeyType(o.keyType), o.pqc); err != nil {
-		return nil, nil, err
+	s := &secrets{p: p, w: w, spec: &inv.Spec, keyType: keys.KeyType(o.keyType), pqc: o.pqc}
+
+	return w, written, s.ensure()
+}
+
+// oldCluster goes on with the cluster that's in the repository. known says that .thyra/context.yaml is
+// there too, which it isn't in a clone.
+func oldCluster(p *ui.Prompter, w *workspace.Workspace, o *Options, known bool) (err error) {
+	o.ignored(clusterdir.ClusterFile(w)+" is already there. Edit that instead", (*Options).clusterFlags, "zot")
+
+	if o.given["zot"] {
+		ui.Warn("Ignored --zot, since the cluster is already there. Set up zot with thyra zot config instead")
 	}
 
-	return w, written, nil
+	if known {
+		return nil
+	}
+
+	if w.Context.Spec.Thyra.URL, err = (&asker{p: p, w: w, o: o}).thyraURL(); err != nil {
+		return err
+	}
+
+	return makeWorkspace(w)
+}
+
+// newCluster asks what the new cluster should be, and writes its files. It returns those.
+func newCluster(p *ui.Prompter, w *workspace.Workspace, o *Options, known bool) ([]string, error) {
+	if known {
+		ui.Info("Using the existing .thyra/context.yaml (edit it to change its settings)")
+	}
+
+	c, err := askSettings(p, w, o, known)
+	if err != nil {
+		return nil, err
+	}
+
+	if p.Interactive() {
+		ui.Section("Files")
+	}
+
+	if !known {
+		if err := makeWorkspace(w); err != nil {
+			return nil, err
+		}
+	}
+
+	return writeSettings(p, w, o, c)
 }
 
 // keysElsewhere stops before it makes new keys for machines that have others: in a clone, git has
@@ -304,91 +313,3 @@ func ensureCheckout(g git.Repo, o *Options) error {
 }
 
 var clusterName = regexp.MustCompile(`[^a-z0-9-]+`)
-
-// ensureSecrets makes what is missing in .thyra: the bundle, the
-// private CA's certificate, the Secure Boot keys, the repository token.
-// kt is the key type a new private CA gets; empty is the default.
-// pqc makes a new bundle's Talos API CA post-quantum.
-func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, kt keys.KeyType, pqc bool) error {
-	said := false
-	made := func(file, what string) {
-		if !said {
-			said = true
-
-			ui.Section("Secrets in .thyra/")
-			ui.Hint("Make sure to back these up with thyra backup, since git ignores them")
-		}
-
-		ui.Item(file, what)
-	}
-
-	if !w.Has(workspace.SecretsBundle) {
-		data, err := keys.ClusterBundle(spec.OS.Version, pqc)
-		if err != nil {
-			return err
-		}
-
-		if err := workspace.WritePrivate(w.File(workspace.SecretsBundle), data); err != nil {
-			return err
-		}
-
-		what := "the cluster's keys"
-		if pqc {
-			what += ", post-quantum (ML-DSA-65) for the Talos API"
-		}
-
-		made("cluster-secrets.yaml", what)
-	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
-		ui.Warn("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
-	} else if has && !keys.PQCSupported(spec.OS.Version) {
-		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.os.version in %s to 1.15 or later, or get new ones with thyra reset --keep-keys none",
-			spec.OS.Version, clusterdir.ClusterFile(w))
-	}
-
-	// From the environment once, then kept: a token in a flag would show in the process list.
-	if v := os.Getenv("THYRA_REPO_TOKEN"); v != "" && !w.Has(workspace.RepoToken) {
-		if err := workspace.WritePrivate(w.File(workspace.RepoToken), []byte(v+"\n")); err != nil {
-			return err
-		}
-
-		made(workspace.RepoToken, "from THYRA_REPO_TOKEN")
-	}
-
-	if have := keys.CAKeyType(w.File(workspace.CADir)); have != "" && kt != "" && have != kt {
-		ui.Warn("Ignored --key-type, since the CA in .thyra/ca already has an %s key, and the boot media trust it", have)
-	}
-
-	thyraURL := w.Context.Spec.Thyra.URL
-	if err := keys.CheckServerCert(w.File(workspace.CADir, keys.ServerCert), thyraURL); err != nil || !w.Has(workspace.CADir, keys.ServerCert) {
-		if err := keys.PrivateCA(w.File(workspace.CADir), kt, defaultCertNames(thyraURL)...); err != nil {
-			return err
-		}
-
-		host := ""
-		if u, err := url.Parse(thyraURL); err == nil {
-			host = u.Hostname()
-		}
-
-		made("ca/", "a private CA, which the boot media trust, and Thyra's certificate for "+host)
-	}
-
-	if spec.OS.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
-		if err := keys.SecureBootKeys(w.File(workspace.SecureBootDir), "Talos Secure Boot"); err != nil {
-			return err
-		}
-
-		made("secureboot/", "Secure Boot signing keys. Machines that enrol them only boot what they've signed")
-	}
-
-	for _, m := range Installed(w) {
-		if m.Secrets == nil {
-			continue
-		}
-
-		if err := m.Secrets(moduleUI{p, &Options{}}, w, made); err != nil {
-			return fmt.Errorf("%s: %w", m.Title, err)
-		}
-	}
-
-	return nil
-}

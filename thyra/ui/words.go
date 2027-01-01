@@ -94,15 +94,6 @@ func Capitalise(s string) string {
 	return lead + string(unicode.ToUpper(r)) + trimmed[size:]
 }
 
-// YesOrNo is yes in words.
-func YesOrNo(yes bool) string {
-	if yes {
-		return "yes"
-	}
-
-	return "no"
-}
-
 // Truncate shortens s to at most n runes, marking the cut with "...".
 func Truncate(s string, n int) string {
 	r := []rune(s)

@@ -500,36 +500,7 @@ func (inv *Inventory) Vars() (map[string]string, error) {
 }
 
 func (inv *Inventory) validate() error {
-	switch {
-	case inv.Cluster.Name == "":
-		return fmt.Errorf("%s needs metadata.name", ClusterFile)
-	// Empty until the first machine enrols: thyra bootstrap fills in its address.
-	case inv.Cluster.Endpoint == "" && len(inv.Machines) > 0:
-		return fmt.Errorf("%s needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane>:6443", ClusterFile)
-	case !namePattern.MatchString(inv.Cluster.Name):
-		return fmt.Errorf("%s: %q is not a valid cluster name", ClusterFile, inv.Cluster.Name)
-	case !versionPattern.MatchString(inv.Spec.OS.Version):
-		return fmt.Errorf("%s: spec.os.version %q: want e.g. v1.15.0", ClusterFile, inv.Spec.OS.Version)
-	}
-
-	if err := distro.CheckArch(inv.Spec.OS.ArchOrDefault()); err != nil {
-		return fmt.Errorf("%s: spec.os.arch: %w", ClusterFile, err)
-	}
-
-	if d := inv.Spec.Enrolment.RestartAfterOrDefault(); d < 0 || d > 5*time.Minute {
-		return fmt.Errorf("%s: spec.enrolment.restartAfter %s: want between 0s and 5m", ClusterFile, d)
-	}
-
-	switch inv.Spec.Network.Addresses {
-	case "", v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic:
-	default:
-		return fmt.Errorf("%s: spec.network.addresses %q: want dhcp or static", ClusterFile, inv.Spec.Network.Addresses)
-	}
-
-	extensions := slices.Concat(inv.Spec.OS.Schematic.Extensions(),
-		inv.Classes.Extensions(slices.Collect(maps.Keys(inv.Classes))))
-
-	if err := validateDistribution(&inv.Spec.OS, len(extensions) > 0); err != nil {
+	if err := inv.validateCluster(); err != nil {
 		return fmt.Errorf("%s: %w", ClusterFile, err)
 	}
 
@@ -541,44 +512,82 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %q is not a valid machine name", m.Name)
 		case names[m.Name]:
 			return fmt.Errorf("machines: %s is listed twice", m.Name)
-		case m.Role != RoleControlPlane && m.Role != RoleWorker:
-			return fmt.Errorf("machines: %s has role %q, want %s or %s", m.Name, m.Role, RoleControlPlane, RoleWorker)
-		case m.UUID == "":
-			return fmt.Errorf("machines: %s has no uuid", m.Name)
-		case uuids[m.UUID]:
+		case m.UUID != "" && uuids[m.UUID]:
 			return fmt.Errorf("machines: %s has the uuid of another machine", m.Name)
-		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
-			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
 		}
 
-		if err := checkExtensions(m.OwnExtensions); err != nil {
+		if err := inv.validateMachine(m); err != nil {
 			return fmt.Errorf("machines: %s %w", m.Name, err)
 		}
 
-		if err := distro.CheckArch(m.Arch); err != nil {
-			return fmt.Errorf("machines: %s: arch: %w", m.Name, err)
-		}
-
-		for _, e := range m.OwnExtensions {
-			if slices.Contains(inv.Spec.OS.Schematic.Extensions(), e) {
-				return fmt.Errorf("machines: %s lists extension %s, which every machine has already (%s)", m.Name, e, ClusterFile)
-			}
-		}
-
-		seen := map[string]bool{}
-
-		for _, c := range m.Classes {
-			switch {
-			case !namePattern.MatchString(c):
-				return fmt.Errorf("machines: %s has class %q, want a name like gpu or odroid-h5 (lower case, digits and dashes)", m.Name, c)
-			case seen[c]:
-				return fmt.Errorf("machines: %s lists class %s twice", m.Name, c)
-			}
-
-			seen[c] = true
-		}
-
 		names[m.Name], uuids[m.UUID] = true, true
+	}
+
+	return nil
+}
+
+// validateCluster checks cluster.yaml.
+func (inv *Inventory) validateCluster() error {
+	switch spec := &inv.Spec; {
+	case inv.Cluster.Name == "":
+		return errors.New("needs metadata.name")
+	// Empty until the first machine enrols: thyra bootstrap fills in its address.
+	case inv.Cluster.Endpoint == "" && len(inv.Machines) > 0:
+		return errors.New("needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane>:6443")
+	case !namePattern.MatchString(inv.Cluster.Name):
+		return fmt.Errorf("%q is not a valid cluster name", inv.Cluster.Name)
+	case !versionPattern.MatchString(spec.OS.Version):
+		return fmt.Errorf("spec.os.version %q: want e.g. v1.15.0", spec.OS.Version)
+	case !slices.Contains([]string{"", v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic}, spec.Network.Addresses):
+		return fmt.Errorf("spec.network.addresses %q: want dhcp or static", spec.Network.Addresses)
+	}
+
+	if err := distro.CheckArch(inv.Spec.OS.ArchOrDefault()); err != nil {
+		return fmt.Errorf("spec.os.arch: %w", err)
+	}
+
+	if d := inv.Spec.Enrolment.RestartAfterOrDefault(); d < 0 || d > 5*time.Minute {
+		return fmt.Errorf("spec.enrolment.restartAfter %s: want between 0s and 5m", d)
+	}
+
+	extensions := slices.Concat(inv.Spec.OS.Schematic.Extensions(),
+		inv.Classes.Extensions(slices.Collect(maps.Keys(inv.Classes))))
+
+	return validateDistribution(&inv.Spec.OS, len(extensions) > 0)
+}
+
+// validateMachine checks what a machine says of itself. What's wrong comes after its name.
+func (inv *Inventory) validateMachine(m Machine) error {
+	switch {
+	case m.Role != RoleControlPlane && m.Role != RoleWorker:
+		return fmt.Errorf("has role %q, want %s or %s", m.Role, RoleControlPlane, RoleWorker)
+	case m.UUID == "":
+		return errors.New("has no uuid")
+	case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
+		return fmt.Errorf("has address %q, want an IP or a DNS name", m.Address)
+	}
+
+	if err := checkExtensions(m.OwnExtensions); err != nil {
+		return err
+	}
+
+	if err := distro.CheckArch(m.Arch); err != nil {
+		return fmt.Errorf("has the wrong arch: %w", err)
+	}
+
+	for _, e := range m.OwnExtensions {
+		if slices.Contains(inv.Spec.OS.Schematic.Extensions(), e) {
+			return fmt.Errorf("lists extension %s, which every machine has already (%s)", e, ClusterFile)
+		}
+	}
+
+	for i, c := range m.Classes {
+		switch {
+		case !namePattern.MatchString(c):
+			return fmt.Errorf("has class %q, want a name like gpu or odroid-h5 (lower case, digits and dashes)", c)
+		case slices.Contains(m.Classes[:i], c):
+			return fmt.Errorf("lists class %s twice", c)
+		}
 	}
 
 	return nil

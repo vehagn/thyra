@@ -20,68 +20,132 @@ import (
 // Without its disks and links that's an error. Anything else it can't read is left out, with
 // a note.
 func FromTalos(ctx context.Context, st state.State) (*Report, error) {
-	r := &Report{}
+	r := &reader{ctx: ctx, st: st}
 
-	note := func(format string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(format, a...)) }
-
-	if si, err := safe.StateGetByID[*talosHW.SystemInformation](ctx, st, talosHW.SystemInformationID); err == nil {
-		s := si.TypedSpec()
-		r.System = System{UUID: s.UUID, Manufacturer: s.Manufacturer, Product: s.ProductName, BIOSVersion: s.BIOSVersion}
-	} else {
-		note("system information: %v", err)
-	}
-
-	if cpus, err := safe.StateListAll[*talosHW.Processor](ctx, st); err == nil {
-		for p := range cpus.All() {
-			s := p.TypedSpec()
-			if s.ProductName == "" && s.CoreCount == 0 {
-				continue // an empty socket
-			}
-
-			r.CPU = CPU{
-				Vendor: cpuVendor(s.Manufacturer + " " + s.ProductName), Model: s.ProductName,
-				Cores: r.CPU.Cores + int(s.CoreCount), Threads: r.CPU.Threads + int(s.ThreadCount),
-			}
+	for _, part := range []struct {
+		about string
+		read  func() error
+	}{
+		{"system information", r.system},
+		{"processors", r.processors},
+		{"memory", r.memory},
+		{"PCI devices", r.pci},
+	} {
+		if err := part.read(); err != nil {
+			r.note("%s: %v", part.about, err)
 		}
-	} else {
-		note("processors: %v", err)
 	}
 
-	if mods, err := safe.StateListAll[*talosHW.MemoryModule](ctx, st); err == nil {
-		for m := range mods.All() {
-			if size := m.TypedSpec().Size; size > 0 {
-				r.Memory += uint64(size) << 20
-				r.Modules++
-			}
-		}
-	} else {
-		note("memory: %v", err)
-	}
-
-	if sec, err := safe.StateGetByID[*runtime.SecurityState](ctx, st, runtime.SecurityStateID); err == nil {
-		r.SecureBoot = new(sec.TypedSpec().SecureBoot)
-	}
-
-	if pci, err := safe.StateListAll[*talosHW.PCIDevice](ctx, st); err == nil {
-		for p := range pci.All() {
-			s := p.TypedSpec()
-			r.PCI = append(r.PCI, PCI{
-				Address: p.Metadata().ID(), ClassID: s.ClassID, VendorID: s.VendorID, ProductID: s.ProductID,
-				Vendor: s.Vendor, Product: s.Product, Driver: s.Driver,
-			})
-		}
-	} else {
-		note("PCI devices: %v", err)
-	}
-
-	disks, err := safe.StateListAll[*block.Disk](ctx, st)
-	if err != nil {
+	if err := r.disks(); err != nil {
 		return nil, fmt.Errorf("reading its disks: %w", err)
 	}
 
-	on, err := diskContents(ctx, st)
+	if err := r.links(); err != nil {
+		return nil, fmt.Errorf("reading its links: %w", err)
+	}
+
+	// Nobody misses these if they aren't there. Talos only has neighbours since 1.15.
+	_ = r.secureBoot()
+	_ = r.addresses()
+	_ = r.neighbours()
+
+	return &r.Report, nil
+}
+
+// reader reads a machine's hardware, one part at a time.
+type reader struct {
+	Report
+
+	ctx context.Context //nolint:containedctx // it's for one call of FromTalos
+	st  state.State
+}
+
+func (r *reader) note(format string, a ...any) { r.Notes = append(r.Notes, fmt.Sprintf(format, a...)) }
+
+func (r *reader) system() error {
+	info, err := safe.StateGetByID[*talosHW.SystemInformation](r.ctx, r.st, talosHW.SystemInformationID)
 	if err != nil {
-		note("what is on its disks: %v", err)
+		return err
+	}
+
+	s := info.TypedSpec()
+	r.System = System{UUID: s.UUID, Manufacturer: s.Manufacturer, Product: s.ProductName, BIOSVersion: s.BIOSVersion}
+
+	return nil
+}
+
+func (r *reader) processors() error {
+	cpus, err := safe.StateListAll[*talosHW.Processor](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	for p := range cpus.All() {
+		s := p.TypedSpec()
+		if s.ProductName == "" && s.CoreCount == 0 {
+			continue // an empty socket
+		}
+
+		r.CPU = CPU{
+			Vendor: cpuVendor(s.Manufacturer + " " + s.ProductName), Model: s.ProductName,
+			Cores: r.CPU.Cores + int(s.CoreCount), Threads: r.CPU.Threads + int(s.ThreadCount),
+		}
+	}
+
+	return nil
+}
+
+func (r *reader) memory() error {
+	modules, err := safe.StateListAll[*talosHW.MemoryModule](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	for m := range modules.All() {
+		if size := m.TypedSpec().Size; size > 0 {
+			r.Memory += uint64(size) << 20
+			r.Modules++
+		}
+	}
+
+	return nil
+}
+
+func (r *reader) secureBoot() error {
+	security, err := safe.StateGetByID[*runtime.SecurityState](r.ctx, r.st, runtime.SecurityStateID)
+	if err == nil {
+		r.SecureBoot = new(security.TypedSpec().SecureBoot)
+	}
+
+	return err
+}
+
+func (r *reader) pci() error {
+	devices, err := safe.StateListAll[*talosHW.PCIDevice](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	for p := range devices.All() {
+		s := p.TypedSpec()
+		r.PCI = append(r.PCI, PCI{
+			Address: p.Metadata().ID(), ClassID: s.ClassID, VendorID: s.VendorID, ProductID: s.ProductID,
+			Vendor: s.Vendor, Product: s.Product, Driver: s.Driver,
+		})
+	}
+
+	return nil
+}
+
+func (r *reader) disks() error {
+	disks, err := safe.StateListAll[*block.Disk](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	on, err := diskContents(r.ctx, r.st)
+	if err != nil {
+		r.note("what is on its disks: %v", err)
 	}
 
 	for d := range disks.All() {
@@ -98,9 +162,13 @@ func FromTalos(ctx context.Context, st state.State) (*Report, error) {
 		r.Disks = append(r.Disks, disk)
 	}
 
-	links, err := safe.StateListAll[*network.LinkStatus](ctx, st)
+	return nil
+}
+
+func (r *reader) links() error {
+	links, err := safe.StateListAll[*network.LinkStatus](r.ctx, r.st)
 	if err != nil {
-		return nil, fmt.Errorf("reading its links: %w", err)
+		return err
 	}
 
 	for l := range links.All() {
@@ -115,29 +183,55 @@ func FromTalos(ctx context.Context, st state.State) (*Report, error) {
 		})
 	}
 
-	at := func(name string) int { return slices.IndexFunc(r.Links, func(l Link) bool { return l.Name == name }) }
-
-	if addresses, err := safe.StateListAll[*network.AddressStatus](ctx, st); err == nil {
-		for a := range addresses.All() {
-			if i := at(a.TypedSpec().LinkName); i >= 0 && a.TypedSpec().Address.Addr().Is4() {
-				r.Links[i].Addresses = append(r.Links[i].Addresses, a.TypedSpec().Address.String())
-			}
-		}
-	}
-
-	if heard, err := safe.StateListAll[*network.LLDPNeighborStatus](ctx, st); err == nil { // not before Talos 1.15
-		for n := range heard.All() {
-			if i := at(n.Metadata().ID()); i >= 0 {
-				for _, s := range n.TypedSpec().Neighbors {
-					r.Links[i].Neighbours = append(r.Links[i].Neighbours, fmt.Sprintf("%s (%s)", cmp.Or(s.SystemName, s.ChassisID), cmp.Or(s.PortDescription, s.PortID)))
-				}
-			}
-		}
-	}
-
 	slices.SortFunc(r.Links, func(a, b Link) int { return strings.Compare(a.Name, b.Name) })
 
-	return r, nil
+	return nil
+}
+
+// link is the link with that name, or nil if it isn't one of the machine's ports.
+func (r *reader) link(name string) *Link {
+	if i := slices.IndexFunc(r.Links, func(l Link) bool { return l.Name == name }); i >= 0 {
+		return &r.Links[i]
+	}
+
+	return nil
+}
+
+func (r *reader) addresses() error {
+	addresses, err := safe.StateListAll[*network.AddressStatus](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	for a := range addresses.All() {
+		s := a.TypedSpec()
+		if l := r.link(s.LinkName); l != nil && s.Address.Addr().Is4() {
+			l.Addresses = append(l.Addresses, s.Address.String())
+		}
+	}
+
+	return nil
+}
+
+// neighbours are what the switches say of themselves (LLDP).
+func (r *reader) neighbours() error {
+	heard, err := safe.StateListAll[*network.LLDPNeighborStatus](r.ctx, r.st)
+	if err != nil {
+		return err
+	}
+
+	for n := range heard.All() {
+		l := r.link(n.Metadata().ID())
+		if l == nil {
+			continue
+		}
+
+		for _, s := range n.TypedSpec().Neighbors {
+			l.Neighbours = append(l.Neighbours, fmt.Sprintf("%s (%s)", cmp.Or(s.SystemName, s.ChassisID), cmp.Or(s.PortDescription, s.PortID)))
+		}
+	}
+
+	return nil
 }
 
 // contents are what Talos finds on a disk.

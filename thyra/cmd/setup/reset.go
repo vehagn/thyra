@@ -173,59 +173,15 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 		return err
 	}
 
-	what, goes := workspace.DirName+"/ with the keys", []string{workspace.DirName}
-
-	switch keep {
-	case keepAll:
-		what, goes = workspace.DirName+"/ without the keys", nil
-
-		for _, f := range notKeys {
-			goes = append(goes, path.Join(workspace.DirName, f))
-		}
-	case keepSecureBoot:
-		what, goes = workspace.DirName+"/ without the Secure Boot keys", nil
-
-		files, err := os.ReadDir(w.Dir())
-		if err != nil {
-			return err
-		}
-
-		for _, f := range files {
-			if f.Name() != workspace.SecureBootDir {
-				goes = append(goes, path.Join(workspace.DirName, f.Name()))
-			}
-		}
-	}
-
-	if r.documents {
-		own, flux := initDocuments(w)
-		goes = slices.Concat(goes, own, flux)
-
-		if len(flux) > 0 {
-			what = fmt.Sprintf("%d files init wrote for Flux, %s", len(flux), what)
-		}
-
-		what = strings.Join(append(own, what), ", ")
+	goes, what, err := r.goes(w, keep)
+	if err != nil {
+		return err
 	}
 
 	aside := workspace.DirName + ".reset-" + time.Now().Format("20060102-150405")
 	ui.Info("These files will be moved to %s/, which git ignores: %s", aside, what)
 
-	machines := enrolledMachines(w)
-	forgets := len(machines) > 0 && (r.documents || keep != keepAll)
-
-	if forgets {
-		ui.Warn("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
-
-		if w.Has(workspace.SecretsBundle) {
-			name := "<name>"
-			if len(machines) == 1 {
-				name = machines[0]
-			}
-
-			ui.Hint("To use a machine again, first wipe it while Thyra still knows it, with %s", ui.Code("thyra node reset "+name+" --graceful=false --reboot"))
-		}
-	}
+	forgets := (r.documents || keep != keepAll) && sayForgets(w)
 
 	if (r.ask || forgets) && !p.Yes {
 		ok, err := p.YesNo("Start over?", false)
@@ -262,18 +218,86 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 	}
 
 	ui.OK("The old files are in %s/. Delete it once you don't need them any more", aside)
-
-	// They run from their boot media with keys that nothing here has any more.
-	if waiting, _ := os.ReadDir(filepath.Join(w.Root, aside, workspace.DirName, workspace.WaitingDir)); len(waiting) > 0 {
-		names := make([]string, len(waiting))
-		for i, d := range waiting {
-			names[i] = d.Name()
-		}
-
-		ui.Hint("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), ui.Plural(len(names), "is", "are"), ui.Plural(len(names), "it", "them"))
-	}
+	sayWaiting(filepath.Join(w.Root, aside, workspace.DirName, workspace.WaitingDir))
 
 	return nil
+}
+
+// goes are the files that move aside, from the repository's root, and what they are.
+func (r restart) goes(w *workspace.Workspace, keep string) (files []string, what string, err error) {
+	in := func(f string) string { return path.Join(workspace.DirName, f) }
+
+	switch keep {
+	case keepAll:
+		what = workspace.DirName + "/ without the keys"
+
+		for _, f := range notKeys {
+			files = append(files, in(f))
+		}
+	case keepSecureBoot:
+		what = workspace.DirName + "/ without the Secure Boot keys"
+
+		entries, err := os.ReadDir(w.Dir())
+		if err != nil {
+			return nil, "", err
+		}
+
+		for _, f := range entries {
+			if f.Name() != workspace.SecureBootDir {
+				files = append(files, in(f.Name()))
+			}
+		}
+	default:
+		what, files = workspace.DirName+"/ with the keys", []string{workspace.DirName}
+	}
+
+	if !r.documents {
+		return files, what, nil
+	}
+
+	own, flux := initDocuments(w)
+	if len(flux) > 0 {
+		what = fmt.Sprintf("%d files init wrote for Flux, %s", len(flux), what)
+	}
+
+	return slices.Concat(files, own, flux), strings.Join(append(own, what), ", "), nil
+}
+
+// sayForgets warns about the machines that may still run the cluster, and reports whether there are any.
+func sayForgets(w *workspace.Workspace) bool {
+	machines := enrolledMachines(w)
+	if len(machines) == 0 {
+		return false
+	}
+
+	ui.Warn("%s may still run this cluster. If you start over, Thyra forgets the machines and leaves them running", strings.Join(machines, ", "))
+
+	if w.Has(workspace.SecretsBundle) {
+		name := "<name>"
+		if len(machines) == 1 {
+			name = machines[0]
+		}
+
+		ui.Hint("To use a machine again, first wipe it while Thyra still knows it, with %s", ui.Code("thyra node reset "+name+" --graceful=false --reboot"))
+	}
+
+	return true
+}
+
+// sayWaiting says how the machines go on that have booted, but aren't installed yet. They run from their
+// boot media with keys that nothing here has any more.
+func sayWaiting(dir string) {
+	waiting, _ := os.ReadDir(dir)
+	if len(waiting) == 0 {
+		return
+	}
+
+	names := make([]string, len(waiting))
+	for i, d := range waiting {
+		names[i] = d.Name()
+	}
+
+	ui.Hint("%s %s booted, but not installed yet. Turn %s off and on, and Thyra finds %[3]s again", strings.Join(names, ", "), ui.Plural(len(names), "is", "are"), ui.Plural(len(names), "it", "them"))
 }
 
 // keys settles which keys stay, and says what new ones mean for those that may not.

@@ -315,55 +315,33 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 	return b.reload()
 }
 
+// suggestion is a system extension that some of the machines want, by their hardware.
+type suggestion struct {
+	name, why string
+	machines  []string
+}
+
 // suggestExtensions offers the extensions the machines' hardware wants and the schematic
 // lacks: microcode, GPU drivers, NIC firmware. One that every machine of a new cluster
 // wants goes into cluster.yaml, for the ones added later too. One that only some want, or
 // one joining installed machines, which would have to reinstall for it, goes to those
 // machines alone, each then with an installer of its own.
 func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
-	have := b.inv.Spec.OS.Schematic.Extensions()
-
-	who := map[string][]string{} // extension → the machines that want it
-	why := map[string]string{}
-
-	var order []string
-
-	for _, w := range machines {
-		doc, err := w.machine()
-		if err != nil {
-			return err
-		}
-
-		has := slices.Concat(have, b.inv.Classes.Extensions(doc.Spec.Classes), doc.Spec.Extensions)
-
-		for _, h := range w.hw.report.Hints() {
-			if slices.Contains(has, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
-				continue
-			}
-
-			if _, seen := who[h.Extension]; !seen {
-				order = append(order, h.Extension)
-				why[h.Extension] = h.Why
-			}
-
-			who[h.Extension] = append(who[h.Extension], w.name())
-		}
-	}
-
-	if len(order) == 0 {
-		return nil
+	suggested, err := b.wantedExtensions(machines)
+	if err != nil || len(suggested) == 0 {
+		return err
 	}
 
 	ui.Section("System extensions")
 	ui.Say("     Based on the detected hardware, we suggest adding these system extensions:")
 
-	for _, e := range order {
+	for _, x := range suggested {
 		of := ""
 		if len(machines) > 1 {
-			of = " (" + strings.Join(who[e], ", ") + ")"
+			of = " (" + strings.Join(x.machines, ", ") + ")"
 		}
 
-		ui.Say("     · %s  %s", ui.Style(ui.Bold, e), ui.Style(ui.Dim, "for "+why[e]+of))
+		ui.Say("     · %s  %s", ui.Style(ui.Bold, x.name), ui.Style(ui.Dim, "for "+x.why+of))
 	}
 
 	if !b.p.Interactive() {
@@ -372,79 +350,123 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 		return nil
 	}
 
-	var every []string
+	var (
+		every []string
+		some  []*suggestion
+	)
 
-	for _, e := range order {
-		if len(b.inv.Machines) == 0 && len(who[e]) == len(machines) {
-			every = append(every, e)
+	for _, x := range suggested {
+		if len(b.inv.Machines) == 0 && len(x.machines) == len(machines) {
+			every = append(every, x.name)
+		} else {
+			some = append(some, x)
 		}
 	}
 
 	if len(every) > 0 {
-		them := strings.Join(every, ", ")
-		if len(every) == len(order) {
-			them = ui.Plural(len(every), "it", "them")
-		}
-
-		ok, err := b.p.YesNo(fmt.Sprintf("Add %s for every machine?", them), true)
-		if err != nil {
+		if err := b.offerEveryMachine(every, len(some) == 0); err != nil {
 			return err
-		}
-
-		if ok {
-			if err := images.AddClusterExtensions(b.w, every); err != nil {
-				return err
-			}
-
-			ui.Item(clusterdir.ClusterFile(b.w), "extensions "+strings.Join(every, ", "))
-
-			if err := b.reload(); err != nil {
-				return err
-			}
 		}
 	}
 
 	for _, w := range machines {
 		var own []string
 
-		for _, e := range order {
-			if !slices.Contains(every, e) && slices.Contains(who[e], w.name()) {
-				own = append(own, e)
+		for _, x := range some {
+			if slices.Contains(x.machines, w.name()) {
+				own = append(own, x.name)
 			}
 		}
 
-		if len(own) == 0 {
-			continue
-		}
-
-		// It has just become the first of its type, so the next ones want them as well.
-		question := fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name())
-		if w.hw.made != "" {
-			question = fmt.Sprintf("Add %s for every machine of the type %s? (They then get their own installer)", strings.Join(own, ", "), w.hw.made)
-		}
-
-		ok, err := b.p.YesNo(question, true)
-
-		switch {
-		case err != nil:
-			return err
-		case !ok:
-		case w.hw.made == "":
-			w.hw.extensions = own
-		default:
-			if err := images.AddClassExtensions(b.w, w.hw.made, own); err != nil {
-				return err
-			}
-
-			ui.Item(b.w.Path(render.ClassesFolder, w.hw.made, render.ClassFile), "extensions "+strings.Join(own, ", "))
-
-			if err := b.reload(); err != nil {
+		if len(own) > 0 {
+			if err := b.offerMachine(w, own); err != nil {
 				return err
 			}
 		}
 	}
 
 	return nil
+}
+
+// wantedExtensions are the ones that the machines want by their hardware, and don't get yet.
+func (b *bootstrapper) wantedExtensions(machines []*waitingMachine) ([]*suggestion, error) {
+	var out []*suggestion
+
+	for _, w := range machines {
+		doc, err := w.machine()
+		if err != nil {
+			return nil, err
+		}
+
+		has := slices.Concat(b.inv.Spec.OS.Schematic.Extensions(), b.inv.Classes.Extensions(doc.Spec.Classes), doc.Spec.Extensions)
+
+		for _, h := range w.hw.report.Hints() {
+			if slices.Contains(has, h.Extension) {
+				continue
+			}
+
+			i := slices.IndexFunc(out, func(x *suggestion) bool { return x.name == h.Extension })
+			if i < 0 {
+				i, out = len(out), append(out, &suggestion{name: h.Extension, why: h.Why})
+			}
+
+			if !slices.Contains(out[i].machines, w.name()) {
+				out[i].machines = append(out[i].machines, w.name())
+			}
+		}
+	}
+
+	return out, nil
+}
+
+// offerEveryMachine asks about the extensions that go in cluster.yaml. all says that they're the only ones.
+func (b *bootstrapper) offerEveryMachine(extensions []string, all bool) error {
+	them := strings.Join(extensions, ", ")
+	if all {
+		them = ui.Plural(len(extensions), "it", "them")
+	}
+
+	ok, err := b.p.YesNo(fmt.Sprintf("Add %s for every machine?", them), true)
+	if err != nil || !ok {
+		return err
+	}
+
+	if err := images.AddClusterExtensions(b.w, extensions); err != nil {
+		return err
+	}
+
+	ui.Item(clusterdir.ClusterFile(b.w), "extensions "+strings.Join(extensions, ", "))
+
+	return b.reload()
+}
+
+// offerMachine asks about the extensions for one machine, or for its class if it's the first one of that.
+func (b *bootstrapper) offerMachine(w *waitingMachine, extensions []string) error {
+	them, class := strings.Join(extensions, ", "), w.hw.made
+
+	question := fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", them, w.name())
+	if class != "" {
+		question = fmt.Sprintf("Add %s for every machine of the type %s? (They then get their own installer)", them, class)
+	}
+
+	ok, err := b.p.YesNo(question, true)
+	if err != nil || !ok {
+		return err
+	}
+
+	if class == "" {
+		w.hw.extensions = extensions
+
+		return nil
+	}
+
+	if err := images.AddClassExtensions(b.w, class, extensions); err != nil {
+		return err
+	}
+
+	ui.Item(b.w.Path(render.ClassesFolder, class, render.ClassFile), "extensions "+them)
+
+	return b.reload()
 }
 
 // suggestWatchdog offers a new cluster the hardware watchdog, if its machines have one: Talos

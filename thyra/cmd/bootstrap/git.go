@@ -32,61 +32,17 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		return err
 	}
 
-	if len(paths) > 0 && list != "" {
+	if len(paths) == 0 {
+		paths = b.clusterPaths()
+	} else if list != "" {
 		paths = append(paths, list)
 	}
 
-	if len(paths) == 0 {
-		paths = []string{b.w.Path(), clusterdir.ClusterFile(b.w), ".gitignore"}
-
-		// One that is gone, too: thyra init may have started over without it.
-		added := []string{scaffold.BootstrapPath(b.w.Path()), "clusters"}
-
-		synced := flux.SyncPath(b.w)
-		if synced != "" && !strings.HasPrefix(synced, "clusters/") {
-			added = append(added, synced)
-		}
-
-		for _, m := range setup.NewModules(&b.o.Options) {
-			added = append(added, scaffold.InfrastructurePath(synced, m.Name))
-		}
-
-		for _, f := range added {
-			if b.g.Has(f) {
-				paths = append(paths, f)
-			}
-		}
-	}
-
-	if err := b.g.IgnoresKeys(); err != nil {
+	if err := b.commit(message, paths); err != nil {
 		return err
 	}
 
-	files, err := b.g.Stage(paths...)
-	if err != nil {
-		return err
-	}
-
-	push := !b.o.NoPush && b.g.RemoteURL() != ""
-
-	if len(files) > 0 {
-		if message, err = b.previewCommit(message, files); err != nil {
-			return err
-		}
-
-		if message == "" {
-			return fmt.Errorf("stopped, and nothing is committed. The changes are still staged (you can undo that with git restore --staged %s). Run %s again to commit them",
-				strings.Join(paths, " "), b.again())
-		}
-
-		if err := b.g.CommitStaged(message, files...); err != nil {
-			return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
-		}
-
-		ui.OK("Committed: %s", ui.Style(ui.Bold, message))
-	}
-
-	if !push {
+	if b.o.NoPush || b.g.RemoteURL() == "" {
 		return nil
 	}
 
@@ -94,30 +50,87 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		return nil
 	}
 
-	// Thyra here reads this checkout, so the machines need no push. So we only ask once: after the
-	// last commit, or when something pulls from origin.
 	if b.p.Interactive() {
-		if b.moreCommits() {
-			return nil
-		}
-
-		if who, err := b.pulls(); err != nil {
-			return err
-		} else if who != "" {
-			ui.Hint("%s pulls from origin, so we'll ask you to push before we start it", who)
-
-			return nil
-		}
-
-		ui.Hint("Thyra reads the local repository, so you don't have to push for the machines' sake")
-
-		ok, err := b.p.YesNo("Push "+b.w.Branch()+" to origin?", false)
-		if err != nil || !ok {
+		if ok, err := b.wantsPush(); err != nil || !ok {
 			return err
 		}
 	}
 
 	return b.pushBranch()
+}
+
+// clusterPaths are all the files and folders in the repository that Thyra writes to.
+func (b *bootstrapper) clusterPaths() []string {
+	paths := []string{b.w.Path(), clusterdir.ClusterFile(b.w), ".gitignore"}
+
+	// These may not be there. One that is gone counts too: thyra init may have started over without it.
+	maybe := []string{scaffold.BootstrapPath(b.w.Path()), "clusters"}
+
+	synced := flux.SyncPath(b.w)
+	if synced != "" && !strings.HasPrefix(synced, "clusters/") {
+		maybe = append(maybe, synced)
+	}
+
+	for _, m := range setup.NewModules(&b.o.Options) {
+		maybe = append(maybe, scaffold.InfrastructurePath(synced, m.Name))
+	}
+
+	for _, f := range maybe {
+		if b.g.Has(f) {
+			paths = append(paths, f)
+		}
+	}
+
+	return paths
+}
+
+// commit commits what changed in paths, if anything did.
+func (b *bootstrapper) commit(message string, paths []string) error {
+	if err := b.g.IgnoresKeys(); err != nil {
+		return err
+	}
+
+	files, err := b.g.Stage(paths...)
+	if err != nil || len(files) == 0 {
+		return err
+	}
+
+	if message, err = b.previewCommit(message, files); err != nil {
+		return err
+	}
+
+	if message == "" {
+		return fmt.Errorf("stopped, and nothing is committed. The changes are still staged (you can undo that with git restore --staged %s). Run %s again to commit them",
+			strings.Join(paths, " "), b.again())
+	}
+
+	if err := b.g.CommitStaged(message, files...); err != nil {
+		return fmt.Errorf("%w. Once that's fixed, run %s again to continue", err, b.again())
+	}
+
+	ui.OK("Committed: %s", ui.Style(ui.Bold, message))
+
+	return nil
+}
+
+// wantsPush asks whether to push now. Thyra here reads this checkout, so the machines need no push. So we
+// only ask once: after the last commit, or when something pulls from origin.
+func (b *bootstrapper) wantsPush() (bool, error) {
+	if b.moreCommits() {
+		return false, nil
+	}
+
+	if who, err := b.pulls(); err != nil {
+		return false, err
+	} else if who != "" {
+		ui.Hint("%s pulls from origin, so we'll ask you to push before we start it", who)
+
+		return false, nil
+	}
+
+	ui.Hint("Thyra reads the local repository, so you don't have to push for the machines' sake")
+
+	return b.p.YesNo("Push "+b.w.Branch()+" to origin?", false)
 }
 
 // moreCommits reports whether this run still has machines to write to git.
