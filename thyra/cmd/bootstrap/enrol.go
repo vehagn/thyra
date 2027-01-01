@@ -72,10 +72,10 @@ func (b *bootstrapper) iso(ctx context.Context, name, arch string) (string, erro
 		return "", err
 	}
 
-	spec := images.ISOSpec(b.inv, name, arch, classes)
-	path := images.ISOPath(b.w, images.ISOName(name, arch), spec.OS.Version)
+	iso := images.NewISO(b.w, b.inv, name, arch, classes)
+	path := iso.Path()
 
-	current, err := images.ISOCurrent(ctx, b.w, spec, b.w.ClusterDir(), name, path)
+	current, err := iso.Current(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -86,11 +86,11 @@ func (b *bootstrapper) iso(ctx context.Context, name, arch string) (string, erro
 		return path, nil
 	}
 
-	if _, err := os.Stat(path); err == nil {
+	if workspace.Exists(path) {
 		ui.Info("%s was built with other settings, so we build it again. Make sure to write the new one to the boot medium", filepath.Base(path))
 	}
 
-	return b.buildISO(ctx, b.w, spec, b.w.ClusterDir(), name, path)
+	return b.buildISO(ctx, iso)
 }
 
 // isoClasses are the classes of the machines that an ISO is for: all of them if they share it, also those

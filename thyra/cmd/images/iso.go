@@ -83,7 +83,7 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 			}
 		}
 
-		if _, err := BuildISO(ctx, w, ISOSpec(inv, pos[0], *arch, of), w.ClusterDir(), pos[0], *out); err != nil {
+		if _, err := NewISO(w, inv, pos[0], *arch, of).Build(ctx, *out); err != nil {
 			return err
 		}
 
@@ -170,15 +170,25 @@ func newToken(w *workspace.Workspace, inv *render.Inventory, name string) error 
 	return nil
 }
 
-// ISOSpec is the Cluster with the architecture of a machine with these classes, and the extensions that go
-// on its ISO. The ones that are only in its Machine aren't on there, since it has started without them before.
-func ISOSpec(inv *render.Inventory, name, arch string, classes []string) *v1alpha1.ClusterSpec {
+// ISO is the boot ISO of a machine, or the one that machines share (workspace.SharedToken).
+type ISO struct {
+	// Name is the machine's.
+	Name string
+	// Spec is the Cluster with the machine's architecture, and with the extensions that go on the ISO.
+	Spec *v1alpha1.ClusterSpec
+
+	w *workspace.Workspace
+}
+
+// NewISO is the ISO of a machine with these classes, whose extensions go on it. The ones that are only in
+// its Machine don't, since it has started without them before.
+func NewISO(w *workspace.Workspace, inv *render.Inventory, name, arch string, classes []string) *ISO {
 	extensions := inv.Classes.Extensions(classes)
 	if name == workspace.SharedToken { // the same ISO whatever order the machines come in
 		slices.Sort(extensions)
 	}
 
-	return inv.Spec.WithArch(arch).WithExtensions(extensions)
+	return &ISO{Name: name, Spec: inv.Spec.WithArch(arch).WithExtensions(extensions), w: w}
 }
 
 // SharedClasses are the classes of the machines that started from the shared ISO of an architecture.
@@ -218,86 +228,106 @@ func ISOPath(w *workspace.Workspace, name, version string) string {
 	return w.File(workspace.ISODir, name+"-"+version+".iso")
 }
 
-// isoBuild prepares a machine's boot ISO: Talos with the schematic's extensions and kernel
-// arguments, and a talos.config URL that asks Thyra for its config with the machine's
-// token. The imager runs here, so the token is never sent anywhere.
-func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (*imager.Build, error) {
-	enrolURL := spec.Enrolment.URL
-	if err := checkEnrolURL(enrolURL); err != nil {
-		return nil, err
+// Path is where the ISO goes by default, .thyra/iso/<name>-<version>.iso.
+func (i *ISO) Path() string {
+	return ISOPath(i.w, ISOName(i.Name, i.Spec.OS.ArchOrDefault()), i.Spec.OS.Version)
+}
+
+// whose is how we refer to it, as in node-1's boot ISO.
+func (i *ISO) whose() string {
+	if i.Name == workspace.SharedToken {
+		return "the shared"
 	}
 
-	token, err := w.NodeToken(name)
+	return i.Name + "'s"
+}
+
+// Build builds the ISO into out (default Path), with a fingerprint of its inputs beside it.
+func (i *ISO) Build(ctx context.Context, out string) (string, error) {
+	if err := CheckArch(ctx, &i.Spec.OS); err != nil {
+		return "", err
+	}
+
+	b, err := i.prepare(ctx)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.OS.ExtensionsVersionOrDefault(), &spec.OS.Schematic)
+	inputs := isoInputs(i.w, b)
+
+	if err := i.addExtras(b); err != nil {
+		return "", err
+	}
+
+	file, err := runImager(ctx, b, i.whose()+" boot ISO")
 	if err != nil {
-		return nil, err
+		return "", err
+	}
+	defer os.RemoveAll(b.Out)
+
+	out = cmp.Or(out, i.Path())
+
+	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
+		return "", err
 	}
 
-	// A Thyra with a private CA: Talos trusts the CA before it fetches talos.config.
-	if ca := enrolCA(w, spec, dir); ca != "" {
-		pem, err := os.ReadFile(ca)
-		if err != nil {
-			return nil, fmt.Errorf("couldn't read the CA that the boot media trusts: %w", err)
-		}
-
-		served := w.File(workspace.CADir, keys.ServerCert)
-		if err := keys.CheckServerCert(served, enrolURL); err != nil {
-			return nil, err
-		}
-
-		// The machine trusts this CA alone: Thyra's certificate must come from it.
-		if err := keys.CheckSignedBy(served, pem); err != nil {
-			return nil, fmt.Errorf("Thyra's certificate %s doesn't come from %s, the CA that the boot medium trusts: %w", served, ca, err)
-		}
-
-		early, err := keys.TrustEarly(pem)
-		if err != nil {
-			return nil, err
-		}
-
-		args = append(args, "--extra-kernel-arg", "talos.config.early="+early)
+	if err := os.Rename(file, out); err != nil {
+		return "", err
 	}
 
-	b := &imager.Build{
-		Distribution: spec.OS.Distribution, TalosVersion: spec.OS.Version, Arch: spec.OS.ArchOrDefault(), Kind: imager.ISO,
-		Out: w.File(workspace.BuildDir, "iso-"+name), SecureBootDir: w.File(workspace.SecureBootDir),
+	if err := os.WriteFile(out+InputsSuffix, []byte(inputs+"\n"), 0o600); err != nil {
+		return "", err
 	}
 
-	// Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
-	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
-	if spec.OS.SecureBoot {
-		if spec.OS.Installer == "" || strings.HasPrefix(spec.OS.Installer, "factory.talos.dev/") {
-			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.os.installer to a repository for it, and build it with thyra os installer")
-		}
+	i.say(out)
 
-		b.Kind = imager.SecureBootISO
-		args = append(args, "--secureboot-enroll-keys", cmp.Or(os.Getenv("SECUREBOOT_ENROLL_KEYS"), "force"))
+	return out, nil
+}
 
-		if os.Getenv("SECUREBOOT_MS_CERTS") == "true" {
-			args = append(args, "--secureboot-include-well-known-certs")
-		}
+// say says what you need to know about a new ISO.
+func (i *ISO) say(out string) {
+	ui.Item(out, "gets its config from "+i.Spec.Enrolment.URL)
+	ui.Hint("It contains %s token, so make sure to keep it to yourself", i.whose())
+
+	if wait, _ := i.waitForThyra(); wait != nil && *wait <= 0 {
+		ui.Hint("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
 	}
 
-	// A machine without a serial number (most VMs) waits 90 seconds for one before each
-	// ask, so the serial can be left out. It is only shown, for a human to compare.
-	serial := "&serial=${serial}"
-	if !spec.Enrolment.SerialOrDefault() {
-		serial = ""
+	if i.Spec.OS.SecureBoot {
+		sid, _ := i.Spec.OS.SchematicID()
+		ui.Hint("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
+			render.InstallerImage(map[string]string{render.VarInstaller: i.Spec.OS.Installer, render.VarSchematicID: sid, render.VarVersion: i.Spec.OS.Version}))
 	}
-
-	args = append(args, "--extra-kernel-arg",
-		"talos.config="+strings.TrimRight(enrolURL, "/")+"/v1/config?uuid=${uuid}"+serial+"&mac=${mac}&token="+token)
-	b.Args = args
-
-	return b, nil
 }
 
 // InputsSuffix is for the file beside an ISO that says what it was built from.
 const InputsSuffix = ".inputs"
+
+// Inputs is a fingerprint of what Build would put in the ISO now.
+func (i *ISO) Inputs(ctx context.Context) (string, error) {
+	b, err := i.prepare(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	return isoInputs(i.w, b), nil
+}
+
+// Current reports whether the ISO at Path was built from what Build would put in it now.
+func (i *ISO) Current(ctx context.Context) (bool, error) {
+	if !workspace.Exists(i.Path()) {
+		return false, nil
+	}
+
+	want, err := i.Inputs(ctx)
+	if err != nil {
+		return false, err
+	}
+
+	have, err := os.ReadFile(i.Path() + InputsSuffix)
+
+	return err == nil && strings.TrimSpace(string(have)) == want, nil
+}
 
 // isoInputs is a fingerprint of what goes into a boot ISO: the imager, the versions, the
 // kernel arguments (URL, token, CA, schematic) and the Secure Boot signing certificate.
@@ -317,49 +347,138 @@ func isoInputs(w *workspace.Workspace, b *imager.Build) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ISOInputs is the fingerprint of what BuildISO would put in an ISO now. It writes that beside the ISO.
-func ISOInputs(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (string, error) {
-	b, err := isoBuild(ctx, w, spec, dir, name)
-	if err != nil {
-		return "", err
+// kernelArg has the machine start with a kernel argument.
+func kernelArg(b *imager.Build, arg string) { b.Args = append(b.Args, "--extra-kernel-arg", arg) }
+
+// prepare is the build with what the machine can't do without: Talos with the schematic's extensions and
+// kernel arguments, and a talos.config URL that asks Thyra for its config with the machine's token. The
+// imager runs here, so the token is never sent anywhere.
+func (i *ISO) prepare(ctx context.Context) (*imager.Build, error) {
+	if err := checkEnrolURL(i.Spec.Enrolment.URL); err != nil {
+		return nil, err
 	}
 
-	return isoInputs(w, b), nil
+	args, err := imager.SchematicArgs(ctx, i.Spec.OS.ExtensionsVersionOrDefault(), &i.Spec.OS.Schematic)
+	if err != nil {
+		return nil, err
+	}
+
+	b := &imager.Build{
+		Distribution: i.Spec.OS.Distribution, TalosVersion: i.Spec.OS.Version, Arch: i.Spec.OS.ArchOrDefault(), Kind: imager.ISO,
+		Out: i.w.File(workspace.BuildDir, "iso-"+i.Name), SecureBootDir: i.w.File(workspace.SecureBootDir), Args: args,
+	}
+
+	if err := i.trustCA(b); err != nil {
+		return nil, err
+	}
+
+	if err := i.secureBoot(b); err != nil {
+		return nil, err
+	}
+
+	token, err := i.w.NodeToken(i.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	// A machine without a serial number (most VMs) waits 90 seconds for one before each
+	// ask, so the serial can be left out. It is only shown, for a human to compare.
+	serial := "&serial=${serial}"
+	if !i.Spec.Enrolment.SerialOrDefault() {
+		serial = ""
+	}
+
+	kernelArg(b, "talos.config="+strings.TrimRight(i.Spec.Enrolment.URL, "/")+"/v1/config?uuid=${uuid}"+serial+"&mac=${mac}&token="+token)
+
+	return b, nil
 }
 
-// ISOCurrent reports whether the ISO at path was built from what BuildISO would put in it now.
-func ISOCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (bool, error) {
-	if _, err := os.Stat(path); err != nil {
-		return false, nil
+// trustCA has Talos trust a private CA before it fetches its config. The machine trusts that CA alone, so
+// Thyra's certificate has to come from it.
+func (i *ISO) trustCA(b *imager.Build) error {
+	ca, pem, err := i.enrolCA()
+	if ca == "" || err != nil {
+		return err
 	}
 
-	want, err := ISOInputs(ctx, w, spec, dir, name)
+	served := i.w.File(workspace.CADir, keys.ServerCert)
+	if err := keys.CheckServerCert(served, i.Spec.Enrolment.URL); err != nil {
+		return err
+	}
+
+	if err := keys.CheckSignedBy(served, pem); err != nil {
+		return fmt.Errorf("Thyra's certificate %s doesn't come from %s, the CA that the boot medium trusts: %w", served, ca, err)
+	}
+
+	early, err := keys.TrustEarly(pem)
 	if err != nil {
-		return false, err
+		return err
 	}
 
-	have, err := os.ReadFile(path + InputsSuffix)
+	kernelArg(b, "talos.config.early="+early)
 
-	return err == nil && strings.TrimSpace(string(have)) == want, nil
+	return nil
+}
+
+// secureBoot makes it a UKI signed with our keys, if the Cluster has Secure Boot. Its kernel command line,
+// token included, is part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
+func (i *ISO) secureBoot(b *imager.Build) error {
+	if !i.Spec.OS.SecureBoot {
+		return nil
+	}
+
+	if i.Spec.OS.Installer == "" || strings.HasPrefix(i.Spec.OS.Installer, "factory.talos.dev/") {
+		return errors.New("Secure Boot needs an installer signed with your keys. Set spec.os.installer to a repository for it, and build it with thyra os installer")
+	}
+
+	b.Kind = imager.SecureBootISO
+	b.Args = append(b.Args, "--secureboot-enroll-keys", cmp.Or(os.Getenv("SECUREBOOT_ENROLL_KEYS"), "force"))
+
+	if os.Getenv("SECUREBOOT_MS_CERTS") == "true" {
+		b.Args = append(b.Args, "--secureboot-include-well-known-certs")
+	}
+
+	return nil
+}
+
+// addExtras adds what a machine can do without. None of it counts as an input, since an ISO from before may
+// be on a boot medium already, and works too.
+func (i *ISO) addExtras(b *imager.Build) error {
+	sink, err := enrol.ReportsTo(i.Spec.Enrolment.URL)
+	if err != nil {
+		return err
+	}
+
+	kernelArg(b, "talos.events.sink="+sink)
+	kernelArg(b, "talos.hostname="+mediumHostname(i.Name))
+
+	return i.addChooser(b)
 }
 
 // addChooser has an ISO ask Thyra what to do with a machine that Talos is installed on, and start its
-// disk if there's no answer (bootmedium). Like what it reports, that isn't one of its inputs.
-func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string, b *imager.Build) error {
+// disk if there's no answer (bootmedium).
+func (i *ISO) addChooser(b *imager.Build) error {
 	if err := bootmedium.Ready(b.Arch); err != nil {
 		ui.Warn("If the machine starts from this ISO once it's installed, it stops there, since %v", err)
 
 		return nil
 	}
 
-	token, err := w.NodeToken(name)
+	token, err := i.w.NodeToken(i.Name)
 	if err != nil {
 		return err
 	}
 
-	conf := &protocol.Config{URL: spec.Enrolment.URL, Token: token, RestartAfter: int(spec.Enrolment.RestartAfterOrDefault().Seconds())}
+	_, ca, err := i.enrolCA()
+	if err != nil {
+		return err
+	}
 
-	wait, err := waitForThyra(w, spec, dir, name)
+	conf := &protocol.Config{
+		URL: i.Spec.Enrolment.URL, Token: token, CA: string(ca), RestartAfter: int(i.Spec.Enrolment.RestartAfterOrDefault().Seconds()),
+	}
+
+	wait, err := i.waitForThyra()
 	if err != nil {
 		return err
 	}
@@ -369,16 +488,7 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 		conf.Wait = &seconds
 	}
 
-	if ca := enrolCA(w, spec, dir); ca != "" {
-		pem, err := os.ReadFile(ca)
-		if err != nil {
-			return err
-		}
-
-		conf.CA = string(pem)
-	}
-
-	b.Args = append(b.Args, "--extra-kernel-arg", bootmedium.KernelArg)
+	kernelArg(b, bootmedium.KernelArg)
 	b.Extra, err = bootmedium.Initramfs(b.Arch, conf)
 
 	return err
@@ -386,24 +496,45 @@ func addChooser(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name st
 
 // waitForThyra is how long a machine that's installed waits for us on its boot medium: what its Machine
 // says, else what the Cluster does. It's nil if neither says.
-func waitForThyra(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (*v1alpha1.Duration, error) {
-	inv, err := render.LoadMachines(dir)
+func (i *ISO) waitForThyra() (*v1alpha1.Duration, error) {
+	inv, err := render.LoadMachines(i.w.ClusterDir())
 	if err != nil {
 		return nil, err
 	}
 
 	for _, m := range inv.Machines {
-		if m.Name == name && m.WaitForThyra != nil {
+		if m.Name == i.Name && m.WaitForThyra != nil {
 			return m.WaitForThyra, nil
 		}
 	}
 
 	// On its way out of the cluster, to be installed again.
-	if m, err := clusterdir.ReadMachine(w.File(workspace.WaitingDir, name, workspace.PreviousFile)); err == nil && m.Spec.WaitForThyra != nil {
+	if m, err := clusterdir.ReadMachine(i.w.File(workspace.WaitingDir, i.Name, workspace.PreviousFile)); err == nil && m.Spec.WaitForThyra != nil {
 		return m.Spec.WaitForThyra, nil
 	}
 
-	return spec.Enrolment.WaitForThyra, nil
+	return i.Spec.Enrolment.WaitForThyra, nil
+}
+
+// enrolCA is the CA that the boot medium trusts, and the file that it's in: the Cluster's enrolment.caFile,
+// else this workspace's private CA, else none.
+func (i *ISO) enrolCA() (file string, pem []byte, err error) {
+	switch named := i.Spec.Enrolment.CAFile; {
+	case filepath.IsAbs(named):
+		file = named
+	case named != "":
+		file = i.w.ClusterDir(named)
+	case i.w.Has(workspace.CADir, keys.CACert):
+		file = i.w.File(workspace.CADir, keys.CACert)
+	default:
+		return "", nil, nil
+	}
+
+	if pem, err = os.ReadFile(file); err != nil {
+		return "", nil, fmt.Errorf("couldn't read the CA that the boot media trusts: %w", err)
+	}
+
+	return file, pem, nil
 }
 
 // mediumHostname is what a machine is called while it runs from its boot medium, so that its screen and
@@ -416,95 +547,6 @@ func mediumHostname(name string) string {
 	}
 
 	return strings.TrimRight(name[:min(len(name), 63-len(suffix))], "-") + suffix
-}
-
-// BuildISO builds a machine's boot ISO into out (default .thyra/iso/<name>-<version>.iso),
-// with a fingerprint of its inputs beside it. It's for the architecture in spec.
-func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
-	if err := CheckArch(ctx, &spec.OS); err != nil {
-		return "", err
-	}
-
-	b, err := isoBuild(ctx, w, spec, dir, name)
-	if err != nil {
-		return "", err
-	}
-
-	enrolURL := spec.Enrolment.URL
-
-	if out == "" {
-		out = ISOPath(w, ISOName(name, spec.OS.ArchOrDefault()), spec.OS.Version)
-	}
-
-	// Not one of its inputs: an ISO without it works too, and may be on a boot medium already.
-	inputs := isoInputs(w, b)
-
-	sink, err := enrol.ReportsTo(enrolURL)
-	if err != nil {
-		return "", err
-	}
-
-	b.Args = append(b.Args, "--extra-kernel-arg", "talos.events.sink="+sink, "--extra-kernel-arg", "talos.hostname="+mediumHostname(name))
-
-	if err := addChooser(w, spec, dir, name, b); err != nil {
-		return "", err
-	}
-
-	whose := name + "'s"
-	if name == workspace.SharedToken {
-		whose = "the shared"
-	}
-
-	file, err := runImager(ctx, b, whose+" boot ISO")
-	if err != nil {
-		return "", err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(out), 0o700); err != nil {
-		return "", err
-	}
-
-	if err := os.Rename(file, out); err != nil {
-		return "", err
-	}
-
-	if err := os.WriteFile(out+InputsSuffix, []byte(inputs+"\n"), 0o600); err != nil {
-		return "", err
-	}
-
-	os.RemoveAll(b.Out)
-	ui.Item(out, "gets its config from "+enrolURL)
-	ui.Hint("It contains %s token, so make sure to keep it to yourself", whose)
-
-	if wait, _ := waitForThyra(w, spec, dir, name); wait != nil && *wait <= 0 {
-		ui.Hint("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
-	}
-
-	if spec.OS.SecureBoot {
-		sid, _ := spec.OS.SchematicID()
-		ui.Hint("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
-			render.InstallerImage(map[string]string{render.VarInstaller: spec.OS.Installer, render.VarSchematicID: sid, render.VarVersion: spec.OS.Version}))
-	}
-
-	return out, nil
-}
-
-// enrolCA is the CA file boot media trust: the Cluster's enrolment.caFile, else this
-// workspace's private CA, else none.
-func enrolCA(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir string) string {
-	if f := spec.Enrolment.CAFile; f != "" {
-		if filepath.IsAbs(f) {
-			return f
-		}
-
-		return filepath.Join(dir, f)
-	}
-
-	if w.Has(workspace.CADir, keys.CACert) {
-		return w.File(workspace.CADir, keys.CACert)
-	}
-
-	return ""
 }
 
 // checkEnrolURL refuses a URL that boot media can't use.

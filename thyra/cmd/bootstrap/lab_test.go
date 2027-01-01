@@ -33,7 +33,6 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 	clienttesting "k8s.io/client-go/testing"
 
-	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/flash"
 	"github.com/vehagn/thyra/thyra/cmd/images"
 	"github.com/vehagn/thyra/thyra/cmd/setup"
@@ -809,10 +808,11 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 
 // buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
 // unless that is still installed.
-func (l *lab) buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error) {
+func (l *lab) buildISO(ctx context.Context, iso *images.ISO) (string, error) {
+	spec, name, path := iso.Spec, iso.Name, iso.Path()
 	l.isoFiles = append(l.isoFiles, filepath.Base(path)+" for "+spec.OS.ArchOrDefault())
 
-	token, err := w.NodeToken(name)
+	token, err := testkit.NewWorkspace(l.t, l.dir, "main").NodeToken(name)
 	if err != nil {
 		return "", err
 	}
@@ -828,7 +828,7 @@ func (l *lab) buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alph
 	l.ask()
 
 	// Those with extensions need a registry for this. Without it, the ISO is never current.
-	if inputs, err := images.ISOInputs(ctx, w, spec, dir, name); err == nil {
+	if inputs, err := iso.Inputs(ctx); err == nil {
 		if err := workspace.WritePrivate(path+images.InputsSuffix, []byte(inputs)); err != nil {
 			return "", err
 		}

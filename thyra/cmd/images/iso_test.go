@@ -61,9 +61,9 @@ esac`)
 
 	t.Setenv("CONTAINER_CLI", engine)
 
-	ctx, spec, dir := context.Background(), &inv.Spec, w.ClusterDir()
+	ctx, medium := context.Background(), NewISO(w, inv, "node-1", "amd64", nil)
 
-	iso, err := BuildISO(ctx, w, spec, dir, "node-1", "")
+	iso, err := medium.Build(ctx, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ esac`)
 		}
 	}
 
-	before, err := isoBuild(ctx, w, spec, dir, "node-1")
+	before, err := medium.prepare(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ esac`)
 		t.Error("the fingerprint has what the ISO reports to in it: ISOs from before are built again")
 	}
 
-	if current, err := ISOCurrent(ctx, w, spec, dir, "node-1", iso); err != nil || !current {
+	if current, err := medium.Current(ctx); err != nil || !current {
 		t.Errorf("a new ISO is current: %v, %v", current, err)
 	}
 }
@@ -139,12 +139,13 @@ func TestMediumHostname(t *testing.T) {
 func TestWaitForThyra(t *testing.T) {
 	w := testRepo(t)
 	dir, spec := w.ClusterDir(), &v1alpha1.ClusterSpec{}
+	iso := &ISO{Name: "node-1", Spec: spec, w: w}
 
 	check := func(when, want string) {
 		t.Helper()
 
 		got := ""
-		if d, err := waitForThyra(w, spec, dir, "node-1"); err != nil {
+		if d, err := iso.waitForThyra(); err != nil {
 			t.Fatal(err)
 		} else if d != nil {
 			got = time.Duration(*d).String()
