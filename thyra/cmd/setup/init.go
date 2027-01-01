@@ -396,6 +396,16 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 		made("secureboot/", "Secure Boot signing keys. Machines that enrol them only boot what they've signed")
 	}
 
+	for _, m := range Installed(w) {
+		if m.Secrets == nil {
+			continue
+		}
+
+		if err := m.Secrets(moduleUI{p, &Options{}}, w, made); err != nil {
+			return fmt.Errorf("%s: %w", m.Title, err)
+		}
+	}
+
 	return nil
 }
 

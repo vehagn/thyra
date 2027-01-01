@@ -138,6 +138,9 @@ func Hint(format string, a ...any) {
 	Stderr.Line("     " + Stderr.Style(Dim, fmt.Sprintf(format, a...)))
 }
 
+// Copy prints a line that's meant to be copied, e.g. a key. It starts at the edge, and isn't broken.
+func Copy(line string) { Stderr.Print(line + "\n") }
+
 // Code styles a command or a path in running text.
 func Code(s string) string { return Stderr.Style(Command, s) }
 

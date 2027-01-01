@@ -158,8 +158,10 @@ flowchart TD
   own -- yes --> repo("Which repository should the installer go to?<br/>Is that repository private?"):::ask --> flux
   own -- no --> flux("Add the Flux Operator?"):::ask
   flux -- yes --> synced("Which folder should Flux sync?"):::ask
-  synced -- "there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> built
-  synced --> built{{"Do we need our own installer?"}}
+  synced -- "there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> over
+  synced --> over{{"Is the remote over SSH?"}}
+  over -- yes --> key("Create an SSH key for Flux?"):::ask --> built
+  over -- no --> built{{"Do we need our own installer?"}}
   built -- yes --> build("Build new installers in the cluster?"):::ask --> tuppr
   built -- no --> tuppr
   flux -- no --> tuppr("Let tuppr upgrade Kubernetes?"):::ask
@@ -204,6 +206,7 @@ can also add `--advanced` to get them right away.
 | [Flux Operator](https://fluxcd.control-plane.io/operator/) | | no |
 | Folder that Flux syncs, if you've added it | | `clusters/<name>` |
 | URL that Flux can pull from, if the repository has no remote | | |
+| [SSH key](bootstrap.md#ssh-key) for Flux, if the remote is over SSH and you haven't given it a token | | no, or yes if you already have the key |
 | [Building new installers](images.md#building-in-the-cluster) in the cluster, if we need our own and you've added Flux | | no |
 | tuppr for upgrading Kubernetes | | yes with Flux, otherwise no |
 
@@ -250,6 +253,9 @@ The configuration of the machines goes in `machineconfig/`, whereas what's neede
 Cilium and Flux, goes in `bootstrap/`. Both are in the folder you picked.
 
 Everything secret goes in `.thyra/`, which git ignores. Keys that are already there are left alone.
+
+If you said yes to an SSH key for Flux, Thyra now shows you the public part of it. Add this to the repository as a
+[deploy key](bootstrap.md#ssh-key) before Flux needs it in [stage 12](#12-starting-kubernetes).
 
 If the installer is in a private registry, the machines need a login for it. Make sure to use one that can only
 read, since it ends up on every machine. If the cluster builds the installers, you're also asked for a login
@@ -528,9 +534,14 @@ flowchart TD
   runs -- yes --> workers["Wait for the workers and Kubernetes"]
   workers --> apply["Apply the files in bootstrap/"] --> flux{{Does Flux need a commit<br/>that isn't pushed yet?}}
   flux -- yes --> push("Push it now?"):::ask
-  push -- yes --> ready
+  push -- yes --> key
   push -- no --> later["Leave Flux for the next<br/>thyra bootstrap"] --> ready
-  flux -- no --> ready["Wait for every node to be Ready"] --> done([The cluster is up and running]):::go
+  flux -- no --> key{{"Can Flux read the repository<br/>with its SSH key, if it has one?"}}
+  key -- yes --> ready
+  key -- no --> added("Have you added it?"):::ask
+  added -- yes --> key
+  added -- no --> later
+  ready["Wait for every node to be Ready"] --> done([The cluster is up and running]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
   classDef stop fill:#f2d9cc,stroke:#b4623f,color:#4d2212
   classDef go fill:#45423a,stroke:#857d69,color:#f6f3ea

@@ -39,7 +39,7 @@ type data struct {
 	OperatorVersion string
 	// URL and Branch are what it syncs.
 	URL, Branch string
-	// PullSecret names the Secret with read access to a private repository.
+	// PullSecret names the Secret with its SSH key, or with the token for a private repository.
 	PullSecret string
 }
 
@@ -48,6 +48,7 @@ func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
 	// The folder is --flux-path, and answer what you typed instead of the default.
 	folder, answer, d := "", "", &data{OperatorVersion: OperatorVersion}
+	key := &keyChoice{}
 
 	return &modules.Module{
 		Name: "flux", Title: "Flux (the Flux Operator)", Stage: modules.Addons,
@@ -55,6 +56,7 @@ func New() *modules.Module {
 		Usage: "add the Flux Operator and a FluxInstance that syncs --flux-path",
 		Flags: func(fs *flag.FlagSet) {
 			fs.StringVar(&folder, "flux-path", folder, "the folder Flux syncs, with infrastructure/ next to its clusters/ (default: clusters/<name>)")
+			fs.BoolVar(&key.on, "flux-ssh-key", key.on, "create an SSH key for Flux, which you add to the repository as a deploy key. Flux otherwise pulls over HTTPS")
 		},
 		Question: func(c *modules.Cluster) (string, bool) {
 			if folder != "" {
@@ -75,14 +77,51 @@ func New() *modules.Module {
 
 			c.FluxPath, d.Branch = cmp.Or(folder, answer, defaultFolder(c)), c.Workspace.Branch()
 
-			return d.setURL(ui, c)
+			return d.setURL(ui, c, key)
 		},
 		Summary: func(c *modules.Cluster) string { return "Flux, which syncs " + c.FluxPath + "/ from " + d.URL },
 		Files:   content, Data: d,
+		Secrets:    makeKey,
 		Kubernetes: pullSecret,
 		// It pulls the repository from origin, so not before the commit is there.
-		Ready: func(b modules.Bootstrap) (bool, error) { return b.Pushed("Flux") },
+		Ready: func(b modules.Bootstrap) (bool, error) {
+			if ok, err := b.Pushed("Flux"); !ok || err != nil {
+				return false, err
+			}
+
+			return keyReady(b)
+		},
 	}
+}
+
+// keyChoice is whether Flux gets an SSH key, and if you've answered that.
+type keyChoice struct{ on, asked bool }
+
+// ask asks for it if your own remote is over SSH, and you haven't given Flux a token.
+func (k *keyChoice) ask(ui modules.UI, c *modules.Cluster, from string, token bool) (err error) {
+	to := SSHURL(from)
+
+	if ui.Given("flux-ssh-key") {
+		if k.on && to == "" {
+			return fmt.Errorf("--flux-ssh-key needs a repository that Flux can reach over SSH, e.g. git@github.com:<you>/<repository>.git, and not %s", from)
+		}
+
+		return nil
+	}
+
+	if !ui.Interactive() || token || to == "" || strings.HasPrefix(from, "http") {
+		k.on = false
+
+		return nil
+	}
+
+	ui.Hint("Your remote is over SSH, and Flux needs a key of its own for that. We can make one that you add to the")
+	ui.Hint("repository. Otherwise Flux pulls over HTTPS, which works without a login if the repository is public")
+
+	k.on, err = ui.YesNo("Create an SSH key for Flux?", k.on || !k.asked && c.Workspace.Has(workspace.FluxSSHDir, identity))
+	k.asked = true
+
+	return err
 }
 
 func defaultFolder(c *modules.Cluster) string { return "clusters/" + c.Name }
@@ -127,7 +166,7 @@ func within(folder, outer string) bool {
 	return outer == "." || folder == outer || strings.HasPrefix(folder, outer+"/")
 }
 
-func (d *data) setURL(ui modules.UI, c *modules.Cluster) error {
+func (d *data) setURL(ui modules.UI, c *modules.Cluster, key *keyChoice) error {
 	from := c.Workspace.Context.Spec.Repository.URL
 	if from == "" {
 		if ui.Interactive() {
@@ -147,13 +186,25 @@ func (d *data) setURL(ui modules.UI, c *modules.Cluster) error {
 		}
 	}
 
-	if d.URL = URL(from); d.URL != from {
-		ui.Info("Flux will pull from %s instead of %s. If the repository is private, Flux needs a token for that", d.URL, from)
+	token := c.Workspace.Has(workspace.RepoToken) || os.Getenv("THYRA_REPO_TOKEN") != ""
+
+	if err := key.ask(ui, c, from, token); err != nil {
+		return err
 	}
 
 	d.PullSecret = ""
-	if c.Workspace.Has(workspace.RepoToken) || os.Getenv("THYRA_REPO_TOKEN") != "" {
+	if token || key.on {
 		d.PullSecret = namespace
+	}
+
+	if key.on {
+		d.URL = SSHURL(from)
+
+		return nil
+	}
+
+	if d.URL = URL(from); d.URL != from {
+		ui.Info("Flux will pull from %s instead of %s. If the repository is private, Flux needs a token for that", d.URL, from)
 	}
 
 	return nil
@@ -176,15 +227,41 @@ func SyncPath(w *workspace.Workspace) string {
 
 var syncPath = regexp.MustCompile(`(?m)^\s+path: (\S+)$`)
 
-// pullSecret gives Flux read access to a private repository: the Secret its FluxInstance names,
-// from .thyra/repo-token. Nothing to do without that.
-func pullSecret(ctx context.Context, b modules.Bootstrap) error {
-	token, err := b.Workspace().ReadSecret(workspace.RepoToken)
-	if errors.Is(err, os.ErrNotExist) || err == nil && token == "" {
-		return nil
+// login is what Flux reads the repository with: its SSH key, or else the token in .thyra/repo-token.
+// It's empty without one of them.
+func login(ui modules.UI, w *workspace.Workspace) (data map[string]string, about string, err error) {
+	if from := keyURL(w); from != "" {
+		if ok, err := trustHost(ui, w, from); err != nil || !ok {
+			return nil, "", err
+		}
+
+		data = map[string]string{}
+
+		for _, f := range []string{identity, publicKey, knownHosts} {
+			content, err := os.ReadFile(w.File(workspace.FluxSSHDir, f))
+			if err != nil {
+				return nil, "", err
+			}
+
+			data[f] = string(content)
+		}
+
+		return data, "the SSH key that Flux reads the repository with (from .thyra/" + workspace.FluxSSHDir + "/)", nil
 	}
 
-	if err != nil {
+	token, err := w.ReadSecret(workspace.RepoToken)
+	if errors.Is(err, os.ErrNotExist) || err == nil && token == "" {
+		return nil, "", nil
+	}
+
+	return map[string]string{"username": cmp.Or(os.Getenv("THYRA_REPO_USER"), "git"), "password": token},
+		"Flux's read access to the repository (from .thyra/repo-token)", err
+}
+
+// pullSecret gives Flux its login for the repository, in the Secret that its FluxInstance names.
+func pullSecret(ctx context.Context, b modules.Bootstrap) error {
+	data, about, err := login(b.UI(), b.Workspace())
+	if err != nil || len(data) == 0 {
 		return err
 	}
 
@@ -198,14 +275,9 @@ func pullSecret(ctx context.Context, b modules.Bootstrap) error {
 		return err
 	}
 
-	user := os.Getenv("THYRA_REPO_USER")
-	if user == "" {
-		user = "git"
-	}
-
 	secret := &corev1.Secret{
 		ObjectMeta: metav1.ObjectMeta{Name: namespace, Namespace: namespace},
-		StringData: map[string]string{"username": user, "password": token},
+		StringData: data,
 	}
 
 	_, err = kube.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
@@ -214,16 +286,14 @@ func pullSecret(ctx context.Context, b modules.Bootstrap) error {
 	}
 
 	if err == nil {
-		b.Done(namespace+"/"+namespace, "Flux's read access to the repository (from .thyra/repo-token)")
+		b.Done(namespace+"/"+namespace, about)
 	}
 
 	return err
 }
 
-// URL is the address Flux fetches a repository from. Flux takes only http(s):// and
-// ssh:// URLs, never git's scp-like git@host:owner/repo, and over SSH it needs a deploy
-// key Thyra doesn't make. The pull secret Thyra writes is a token, which is https: so an
-// SSH remote becomes https://host/owner/repo.
+// URL is the address Flux fetches a repository from without an SSH key. A public repository needs
+// no login over HTTPS, and a token only works there, so an SSH remote becomes https://host/owner/repo.
 func URL(remote string) string {
 	remote = strings.TrimSpace(remote)
 
@@ -240,16 +310,7 @@ func URL(remote string) string {
 
 		host, path = u.Hostname(), u.Path
 	default:
-		// [user@]host:path, as long as no slash comes before the colon (git's rule).
-		i := strings.Index(remote, ":")
-		if i < 0 || strings.Contains(remote[:i], "/") {
-			return remote
-		}
-
-		host, path = remote[:i], remote[i+1:]
-		if at := strings.LastIndex(host, "@"); at >= 0 {
-			host = host[at+1:]
-		}
+		_, host, path, _ = scp(remote)
 	}
 
 	if host == "" || path == "" {

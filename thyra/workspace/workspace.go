@@ -7,6 +7,7 @@
 //	  cluster-secrets.yaml  the Talos secrets bundle (back it up)
 //	  ca/                   a private CA and Thyra's certificate
 //	  repo-token            read access to a private repository, for Flux
+//	  flux-ssh/             Flux's SSH key for the repository, and the git host's own keys
 //	  registry-auth.yaml    logins the machines pull images with
 //	  registry-push.yaml    the login that the cluster pushes the installers it builds with
 //	  zot/                  the registry cache's config, logins, certificate and data
@@ -50,6 +51,7 @@ const (
 	SecretsBundle = "cluster-secrets.yaml"
 	CADir         = "ca"
 	RepoToken     = "repo-token"
+	FluxSSHDir    = "flux-ssh"
 	RegistryAuth  = "registry-auth.yaml"
 	// RegistryPush holds the logins that the cluster pushes its own installers with.
 	RegistryPush  = "registry-push.yaml"

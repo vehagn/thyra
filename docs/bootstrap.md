@@ -160,6 +160,7 @@ With all the options turned on, the repository should look something like this
   registry-auth.yaml       logins that the machines pull images with
   registry-push.yaml       logins that the cluster pushes installers with, if it builds them
   repo-token               the token that Flux reads a private repository with
+  flux-ssh/                or the SSH key that it does this with, and the host keys it trusts
   zot/                     the registry cache: configuration, logins, certificate, and images
   nodes/<name>.token       the enrolment token of each machine
   iso/                     the boot media, which contain those tokens
@@ -272,9 +273,29 @@ you'd rather decide when to upgrade, you can change this to a specific version.
 Flux needs to be able to pull the repository from your git host. Thyra therefore asks if you want to push before
 it starts Flux.
 
+### SSH key
+
+Flux pulls over HTTPS by default, which works without a login if the repository is public. If your own remote is
+over SSH, e.g. `git@github.com:owner/repo.git`, `thyra init` asks if you'd like to create an SSH key for Flux
+instead. You can also add `--flux-ssh-key`.
+
+Thyra saves the key in `.thyra/flux-ssh/` and shows you the public part of it. Add this to the repository as a
+deploy key, which on GitHub is found under *Settings* and *Deploy keys*. Flux only needs to read, so leave *Allow
+write access* unchecked.
+
+Flux also has to know that it's talking to the right git host. Thyra copies the host keys from your own
+`~/.ssh/known_hosts`. If the git host isn't in there, you're told how to add it.
+
+During the bootstrap, Thyra creates a *Secret* with the key, and checks that the key can read the repository
+before it starts Flux. If it can't, you get another chance to add it.
+
+To change a cluster that's already running, you have to edit `url` and `pullSecret` in the *FluxInstance* and
+create the *Secret* yourself, since Thyra only applies the files in `bootstrap/` once.
+
 ### Private repositories
 
-If the repository is private, Flux needs a token to read it. We can supply this by running
+If the repository is private, Flux needs either an SSH key or a token to read it. We can supply a token by
+running
 
 ```sh
 THYRA_REPO_TOKEN=<token> thyra init
@@ -285,7 +306,7 @@ a token that can only read this one repository.
 
 Some git hosts also require a certain username, which you can set with `THYRA_REPO_USER`.
 
-Flux pulls over HTTPS, so if your remote is `git@github.com:owner/repo.git`, Thyra changes it to
+The token only works over HTTPS, so if your remote is `git@github.com:owner/repo.git`, Thyra changes it to
 `https://github.com/owner/repo.git`.
 
 ### Verifying commits
@@ -379,6 +400,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--control-plane-workloads=false` | | keep regular pods off the control planes |
 | `--flux-operator` | | install [Flux](#flux) |
 | `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs. `infrastructure/` goes next to `clusters/` |
+| `--flux-ssh-key` | asks if your remote is over SSH | create an [SSH key](#ssh-key) for Flux |
 | `--build-in-cluster` | | let the cluster [build its own installers](images.md#building-in-the-cluster), which needs Flux |
 | `--tuppr` | on with Flux | let [tuppr](changes.md#kubernetes) upgrade Kubernetes |
 | `--key-type` | `ecdsa-p384` | the type of key for the [private CA](security.md#certificates), or `ecdsa-p256` |

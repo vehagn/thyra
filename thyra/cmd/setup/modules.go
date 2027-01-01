@@ -253,6 +253,9 @@ func fluxFiles(folder, synced string) []string {
 	return out
 }
 
+// ModuleUI is the terminal, as a module sees it.
+func ModuleUI(p *ui.Prompter, o *Options) modules.UI { return moduleUI{p, o} }
+
 // moduleUI is the terminal, as a module sees it.
 type moduleUI struct {
 	p *ui.Prompter
@@ -261,6 +264,10 @@ type moduleUI struct {
 
 func (u moduleUI) Interactive() bool     { return u.p.Interactive() }
 func (u moduleUI) More(flag string) bool { return u.o.more(u.p, flag) }
+func (u moduleUI) Given(flag string) bool {
+	return u.o.set[flag]
+}
+
 func (u moduleUI) YesNo(question string, def bool) (bool, error) {
 	return u.p.YesNo(question, def)
 }
@@ -281,3 +288,4 @@ func (u moduleUI) Choose(question string, options []modules.Option, def string) 
 func (moduleUI) Hint(format string, a ...any) { ui.Hint(format, a...) }
 func (moduleUI) Info(format string, a ...any) { ui.Info(format, a...) }
 func (moduleUI) Warn(format string, a ...any) { ui.Warn(format, a...) }
+func (moduleUI) Copy(line string)             { ui.Copy(line) }

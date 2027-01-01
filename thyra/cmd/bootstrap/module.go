@@ -9,6 +9,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/vehagn/thyra/thyra/cmd/setup"
+	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -21,6 +22,8 @@ type moduleRun struct {
 }
 
 func (r moduleRun) Workspace() *workspace.Workspace { return r.b.w }
+
+func (r moduleRun) UI() modules.UI { return setup.ModuleUI(r.b.p, r.b.o) }
 
 func (r moduleRun) Kubernetes() (kubernetes.Interface, error) {
 	return rollout.AdminKube(r.bundle, r.b.inv.Cluster.Endpoint)

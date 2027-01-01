@@ -456,7 +456,7 @@ func TestAskFolders(t *testing.T) {
 func TestAskFluxWithoutRemote(t *testing.T) {
 	t.Parallel()
 
-	o, c, _ := settle(t, "", "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n\ngit@github.com:example/home.git\n\n\n")
+	o, c, _ := settle(t, "", "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n\ngit@github.com:example/home.git\n\n\n\n")
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
 		t.Errorf("modules %v, installer %q", moduleNames(o.modules.on()), c.Installer)
@@ -470,6 +470,55 @@ func TestAskFluxWithoutRemote(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(c.Workspace.Root, "clusters/home/flux-system/flux-instance.yaml"))
 	if err != nil || !strings.Contains(string(data), "url: https://github.com/example/home.git") {
 		t.Errorf("%v, %v:\n%s", written, err, data)
+	}
+}
+
+// With an SSH remote, Flux can have an SSH key. It's made with the other secrets, and not before.
+func TestAskSSHKey(t *testing.T) {
+	t.Parallel()
+
+	const ssh, https = "ssh://git@github.com/example/home.git", "https://github.com/example/home.git"
+
+	for _, tc := range []struct {
+		name, remote, answer, url string
+		args                      []string
+	}{
+		{"yes", "git@github.com:example/home.git", "y\n", ssh, nil},
+		{"Enter", "git@github.com:example/home.git", "\n", https, nil},
+		{"over HTTPS, it isn't asked about", https, "", https, nil},
+		{"by flag", https, "", ssh, []string{"--flux-ssh-key"}},
+		{"not by flag", "git@github.com:example/home.git", "", https, []string{"--flux-ssh-key=false"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			o, c, out := settle(t, tc.remote, "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n"+tc.answer+"\n\n", tc.args...)
+
+			if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...); err != nil {
+				t.Fatal(err)
+			}
+
+			data := readFile(t, filepath.Join(c.Workspace.Root, "clusters/home/flux-system/flux-instance.yaml"))
+			if !strings.Contains(data, "url: "+tc.url+"\n") || strings.Contains(data, "pullSecret: flux-system") != (tc.url == ssh) {
+				t.Errorf("%s\n%s", data, out)
+			}
+		})
+	}
+
+	// In a script, it's only made if you ask for it.
+	_, c, _ := settle(t, "git@github.com:example/home.git", "", "--yes", "--flux-operator")
+	if c.Workspace.Has(workspace.FluxSSHDir) {
+		t.Error("there's a key already")
+	}
+
+	o, _, err := initOptions("--yes", "--flux-operator", "--flux-ssh-key", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := &workspace.Workspace{Root: o.Folder, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{Repository: v1alpha1.RepositorySpec{URL: "/srv/git/home.git"}})}
+	if _, err := askSettings(&ui.Prompter{Yes: true}, w, o, false); err == nil || !strings.Contains(err.Error(), "--flux-ssh-key needs a repository that Flux can reach over SSH") {
+		t.Errorf("a folder: %v", err)
 	}
 }
 

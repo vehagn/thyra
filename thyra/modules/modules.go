@@ -77,6 +77,8 @@ type Module struct {
 	// Written does what is left after the files are written. It returns the files it wrote itself.
 	Written func(c *Cluster) ([]string, error)
 
+	// Secrets makes the keys that it needs in .thyra/, if they aren't there yet, and lists them with made.
+	Secrets func(ui UI, w *workspace.Workspace, made func(file, about string)) error
 	// Kubernetes runs in each bootstrap once Kubernetes answers, before bootstrap/ is applied.
 	Kubernetes func(ctx context.Context, b Bootstrap) error
 	// Ready says if the module's own files in bootstrap/ can be applied now. False leaves them
@@ -106,6 +108,8 @@ type UI interface {
 	Interactive() bool
 	// More says whether to ask about a flag that only --advanced asks for.
 	More(flag string) bool
+	// Given says if a flag was used, so that there's nothing to ask.
+	Given(flag string) bool
 	YesNo(question string, def bool) (bool, error)
 	// Ask asks until check has nothing against the answer.
 	Ask(question, def string, check func(string) error) (string, error)
@@ -115,6 +119,8 @@ type UI interface {
 	Hint(format string, a ...any)
 	Info(format string, a ...any)
 	Warn(format string, a ...any)
+	// Copy shows a line that's meant to be copied, without any breaks.
+	Copy(line string)
 }
 
 // Option is one answer to Choose.
@@ -124,6 +130,7 @@ type Option struct{ Name, About string }
 type Bootstrap interface {
 	// Workspace has the repository and .thyra/.
 	Workspace() *workspace.Workspace
+	UI() UI
 	Kubernetes() (kubernetes.Interface, error)
 	// Pushed says if origin has the commit that's checked out here. If it doesn't, it offers to
 	// push it, for who needs it there.
