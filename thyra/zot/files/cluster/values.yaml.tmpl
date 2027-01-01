@@ -1,0 +1,55 @@
+image:
+  repository: [[ .Image.Repository ]]
+  tag: [[ .Image.Tag ]]
+
+# The config, logins, and certificate that Thyra made
+externalSecrets:
+  - secretName: zot
+    mountPath: /etc/zot
+extraArgs: [serve, /etc/zot/config.json]
+
+httpGet:
+  scheme: HTTPS
+  port: [[ .Port ]]
+
+service:
+  type: LoadBalancer
+  port: [[ .Port ]]
+  # The machines go to this address, so it has to stay the same. Each load balancer has its own way
+  # to say that.
+  annotations:
+    lbipam.cilium.io/ips: [[ yaml .Host ]]
+    metallb.io/loadBalancerIPs: [[ yaml .Host ]]
+    metallb.universe.tf/loadBalancerIPs: [[ yaml .Host ]]
+  externalTrafficPolicy: Local
+[[- if .StorageClass ]]
+
+persistence: true
+pvc:
+  create: true
+  storage: [[ .Size ]]
+  storageClassName: [[ yaml .StorageClass ]]
+[[- end ]]
+
+strategy:
+  type: Recreate
+
+podSecurityContext:
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+
+extraVolumes:
+  - name: tmp
+    emptyDir: {}
+extraVolumeMounts:
+  - name: tmp
+    mountPath: /tmp

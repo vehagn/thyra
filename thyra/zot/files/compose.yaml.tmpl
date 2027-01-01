@@ -1,0 +1,17 @@
+# zot, the cluster's registry cache: docker compose up -d (or podman compose up -d)
+# in this folder. Its storage is ./data.
+services:
+  zot:
+    image: [[ .Image ]]
+    command: ["serve", "/etc/zot/config.json"]
+    restart: unless-stopped
+    # root in the container, without extra capabilities, so it can write ./data
+    # whoever owns it on the host
+    user: "0:0"
+    read_only: true
+    tmpfs: [/tmp]
+    ports:
+      - "[[ .Port ]]:[[ .Port ]]"
+    volumes:
+      - ./:/etc/zot:ro
+      - ./data:/var/lib/registry

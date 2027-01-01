@@ -268,3 +268,29 @@ func TestInCluster(t *testing.T) {
 		t.Error("no address: want an error")
 	}
 }
+
+// The templates have zot's paths and users as they are, so they have to fit the constants.
+func TestTemplatesFitTheConstants(t *testing.T) {
+	ups, _ := Upstreams()
+
+	config, err := Config("5443", ups)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	compose, err := Compose("5443")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for text, wants := range map[string][]string{
+		string(config):  {StorageDir, ConfigDir + "/" + CertFile, ConfigDir + "/" + KeyFile, ConfigDir + "/" + Htpasswd, ConfigDir + "/" + Credentials, `"` + MachineUser + `"`, `"` + AdminUser + `"`},
+		string(compose): {Image, ConfigDir + "/" + ConfigFile, "./data:" + StorageDir, `"5443:5443"`},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("no %s in\n%s", want, text)
+			}
+		}
+	}
+}

@@ -61,11 +61,21 @@ func Must(text []byte, err error) string {
 	return string(text)
 }
 
-// Indent moves every line of a text n spaces to the right.
+// Indent moves every line of a text n spaces to the right, except for empty ones.
 func Indent(n int, text string) string {
 	pad := strings.Repeat(" ", n)
 
-	return pad + strings.ReplaceAll(strings.TrimRight(text, "\n"), "\n", "\n"+pad)
+	var b strings.Builder
+
+	for line := range strings.Lines(strings.TrimRight(text, "\n")) {
+		if line != "\n" {
+			b.WriteString(pad)
+		}
+
+		b.WriteString(line)
+	}
+
+	return b.String()
 }
 
 // toYAML is a value on one line of YAML, with quotes if it needs them.

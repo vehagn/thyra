@@ -1,0 +1,26 @@
+# The registry cache (thyra zot): every pull goes through zot at [[ .Address ]],
+# and straight to the registry when zot is down or doesn't answer.
+# Written by thyra zot config; run it again rather than edit this file.
+[[- range $i, $upstream := .Upstreams ]]
+[[- if $i ]]
+---
+[[- end ]]
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: [[ .Host ]]
+endpoints:
+  - url: https://[[ $.Address ]]/v2/[[ .Prefix ]]
+    overridePath: true
+[[- if .Insecure ]]
+  # Without this, Talos falls back to https
+  - url: http://[[ .Host ]]
+[[- end ]]
+[[- end ]]
+[[- if .CA ]]
+---
+apiVersion: v1alpha1
+kind: TrustedRootsConfig
+name: registry-cache
+certificates: |
+[[ indent 2 .CA ]]
+[[- end ]]

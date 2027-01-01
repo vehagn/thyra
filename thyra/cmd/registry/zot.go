@@ -646,7 +646,12 @@ func CmdZotBundle(fs *flag.FlagSet) cli.RunIn {
 			}
 		}
 
-		if err := os.WriteFile(filepath.Join(out, "compose.yaml"), zot.Compose(port), 0o644); err != nil {
+		compose, err := zot.Compose(port)
+		if err != nil {
+			return err
+		}
+
+		if err := os.WriteFile(filepath.Join(out, "compose.yaml"), compose, 0o644); err != nil {
 			return err
 		}
 

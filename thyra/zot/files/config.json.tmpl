@@ -1,0 +1,62 @@
+[[- /* zot's settings. Many images upstream are Docker v2 manifests and not OCI, and docker2s2 keeps
+those as they are. The web UI is on https://<zot>/home, behind the same login, and needs search. That's
+without its CVE scanning, which downloads a database that a cache has no use for. trust checks
+signatures with the keys that zot has been given (CosignKeysPath). */ -]]
+{
+  "distSpecVersion": "1.1.1",
+  "storage": {
+    "rootDirectory": "/var/lib/registry",
+    "dedupe": true,
+    "gc": true,
+    "gcDelay": "1h",
+    "gcInterval": "24h"
+  },
+  "http": {
+    "address": "0.0.0.0",
+    "port": "[[ .Port ]]",
+    "compat": ["docker2s2"],
+    "tls": {
+      "cert": "/etc/zot/server.crt",
+      "key": "/etc/zot/server.key"
+    },
+    "auth": {
+      "htpasswd": { "path": "/etc/zot/htpasswd" },
+      "failDelay": 5
+    },
+    "accessControl": {
+      "repositories": {
+        "**": {
+          "policies": [{ "users": ["talos"], "actions": ["read"] }],
+          "defaultPolicy": []
+        }
+      },
+      "adminPolicy": {
+        "users": ["admin"],
+        "actions": ["read", "create", "update", "delete"]
+      }
+    }
+  },
+  "log": { "level": "info" },
+  "extensions": {
+    "search": { "enable": true },
+    "ui": { "enable": true },
+    "trust": { "enable": true, "cosign": true },
+    "sync": {
+      "enable": true,
+      "credentialsFile": "/etc/zot/credentials.json",
+      "registries": [
+[[- range $i, $upstream := .Upstreams ]]
+        [[- if $i ]],[[ end ]]
+        {
+          "urls": ["[[ .URL ]]"],
+          "onDemand": true,
+          "tlsVerify": [[ not .Insecure ]],
+          "maxRetries": 3,
+          "retryDelay": "10s",
+          "content": [{ "prefix": "**", "destination": "/[[ .Prefix ]]" }]
+        }
+[[- end ]]
+      ]
+    }
+  }
+}
