@@ -8,6 +8,7 @@ lab_remote lab up "$@"
 require_tool talosctl "install talosctl $TALOS_VERSION"
 require_tool "qemu-system-$([ "$LAB_ARCH" = amd64 ] && echo x86_64 || echo aarch64)" "install QEMU"
 for t in yq go git; do require_tool "$t" "see docs/developing.md, Test lab"; done
+[ -z "$LAB_REGISTRY_PORT" ] || require_tool crane "it's the registry with our own installer"
 require_container_cli
 if [ "$(uname -s)" = Linux ]; then
   [ -w /dev/kvm ] || die "/dev/kvm is missing or not writable: the lab needs KVM, without nesting"
@@ -20,7 +21,20 @@ go build -C thyra -o "$LAB_DIR/thyra" .
 repo="$LAB_DIR/cluster" log="$LAB_DIR/bootstrap.log"
 
 "$LAB_DIR/thyra" init "$repo" --yes --name lab --distribution talos --os-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
-  --cni flannel --thyra-url "https://$LAB_GATEWAY:$LAB_THYRA_PORT" --install-disk 'disk.transport == "virtio"'
+  --cni flannel --thyra-url "https://$LAB_GATEWAY:$LAB_THYRA_PORT" --install-disk 'disk.transport == "virtio"' \
+  ${LAB_REGISTRY_PORT:+--installer "$LAB_GATEWAY:$LAB_REGISTRY_PORT/installer"}
+if [ -n "$LAB_REGISTRY_PORT" ]; then
+  # It keeps its images in memory. The machines reach it on the bridge, which has no TLS.
+  nohup crane registry serve --address ":$LAB_REGISTRY_PORT" > "$LAB_DIR/registry.log" 2>&1 &
+  echo $! > "$LAB_DIR/registry.pid"
+  cat > "$repo/machineconfig/common/registry.yaml" <<YAML
+apiVersion: v1alpha1
+kind: RegistryMirrorConfig
+name: $LAB_GATEWAY:$LAB_REGISTRY_PORT
+endpoints:
+  - url: http://$LAB_GATEWAY:$LAB_REGISTRY_PORT
+YAML
+fi
 git -C "$repo" config user.name "Thyra lab"
 git -C "$repo" config user.email lab@example.com
 git -C "$repo" config commit.gpgsign false
