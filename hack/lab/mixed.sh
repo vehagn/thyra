@@ -2,14 +2,14 @@
 # just lab mixed: an arm64 machine in an amd64 cluster, with an installer of our own for both. The arm64
 # machine is emulated, which is slow: it takes a quarter of an hour or so to join.
 #
-# Needs Linux on amd64, and what `just lab up` needs, with crane, kubectl, dnsmasq, and QEMU and UEFI firmware for
-# arm64 (qemu-system-arm and qemu-efi-aarch64 on Debian and Ubuntu).
+# Needs Linux on amd64, and what `just lab up` needs, with crane, kubectl, dnsmasq, iptables, QEMU for arm64
+# and its UEFI firmware (qemu-system-arm and qemu-efi-aarch64 on Debian and Ubuntu).
 export LAB_NODES=1 LAB_REGISTRY_PORT=${LAB_REGISTRY_PORT:-5001}
 source hack/lab/lib.sh
 lab_remote lab mixed "$@"
 [ "$LAB_ARCH" = amd64 ] || die "the lab's own machine has to be amd64"
 require_tool qemu-system-aarch64 "install QEMU for arm64"
-for t in crane kubectl dnsmasq jq; do require_tool "$t" "see hack/lab/mixed.sh"; done
+for t in crane kubectl dnsmasq iptables jq; do require_tool "$t" "see hack/lab/mixed.sh"; done
 
 hack/lab/up.sh
 bridge=$(lab_sudo cat "$LAB_DIR/state/$LAB_NAME/state.yaml" | yq .bridgename)
@@ -26,7 +26,7 @@ arches() {
 
 step "node-2 is arm64: thyra node add node-2 --arch arm64"
 log="$LAB_DIR/add.log"
-thyra node add node-2 --arch arm64 --controlplanes 1 --yes --timeout 60m > "$log" 2>&1 &
+thyra node add node-2 --arch arm64 --controlplanes 1 --yes --timeout 30m > "$log" 2>&1 &
 add=$!
 trap 'kill "$add" 2> /dev/null || true' EXIT
 until grep -q "== Boot 1 machine" "$log"; do
