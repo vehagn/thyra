@@ -144,7 +144,7 @@ func showHardware(hw *machineHardware) {
 		cpu += fmt.Sprintf(", %d cores, %d threads", r.CPU.Cores, r.CPU.Threads)
 	}
 
-	row("CPU", cpu)
+	row("CPU", strings.TrimPrefix(cpu+ui.Prefixed(", ", r.Arch), ", "))
 
 	if r.Memory > 0 {
 		row("memory", fmt.Sprintf("%s in %d %s", humanize.IBytes(r.Memory), r.Modules, ui.Plural(r.Modules, "module", "modules")))

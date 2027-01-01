@@ -325,7 +325,7 @@ places. The following are available
 |---|---|
 | `${CLUSTER_NAME}` | the name of the cluster |
 | `${TALOS_VERSION}` | the version of Talos |
-| `${TALOS_ARCH}` | the architecture |
+| `${TALOS_ARCH}` | the architecture of the machine |
 | `${TALOS_INSTALLER_IMAGE}` | the image to install from |
 | `${SCHEMATIC_ID}` | the ID of the [schematic](images.md#schematics) |
 

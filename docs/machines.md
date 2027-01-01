@@ -77,6 +77,34 @@ it doesn't.
 Also note that `thyra bootstrap` assumes that all the machines are alike. If one of them isn't, it's easier to
 leave it out of the bootstrap and add it afterwards.
 
+### Another architecture
+
+A cluster can have both amd64 and arm64 machines, as long as [the distribution](images.md#talos-linux-or-heimdallos)
+has images for both. Start the cluster with the machines of one architecture, and then add the others by running
+
+```sh
+thyra node add node-5 --arch arm64
+```
+
+This builds a boot ISO for arm64. If you build your own installer, Thyra also adds arm64 to that, and each
+machine then pulls the one which fits. The architecture ends up in the machine's file
+
+```yaml
+spec:
+  arch: arm64
+```
+
+Machines that don't say anything here have the architecture in `cluster.yaml`, which is amd64 if it isn't there
+either.
+
+With `--shared-iso`, the machines only share an ISO with those of the same architecture. The one for arm64 is
+called `shared-arm64`, so you can write it to a boot medium with `thyra node flash shared-arm64`.
+
+If you replace a machine with one of another architecture, use `--arch` with `thyra node replace` as well.
+
+Note that the pods also need images for both architectures. Most of the well-known ones have that, but if you have
+one that doesn't, you can keep it on the right machines with a `nodeSelector` on `kubernetes.io/arch`.
+
 ## Replacing a machine
 
 Whether you want to reinstall a machine or swap it for a new one, the command is the same

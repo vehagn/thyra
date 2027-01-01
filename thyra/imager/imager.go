@@ -430,23 +430,6 @@ func extensionCatalog(ctx context.Context, version string) (map[string]string, e
 	}
 }
 
-// Push pushes an image tarball the imager wrote (an installer) to ref and returns its
-// digest.
-func Push(ctx context.Context, tarball, ref string, extra ...crane.Option) (string, error) {
-	img, err := crane.Load(tarball)
-	if err != nil {
-		return "", err
-	}
-
-	opts := registryOptions(ctx, extra)
-
-	if err := crane.Push(img, ref, opts...); err != nil {
-		return "", explain(ref, err)
-	}
-
-	return crane.Digest(ref, opts...)
-}
-
 // Exists reports whether ref is in its registry. An error means the registry could not
 // be asked.
 func Exists(ctx context.Context, ref string, extra ...crane.Option) (bool, error) {
@@ -465,6 +448,16 @@ func Exists(ctx context.Context, ref string, extra ...crane.Option) (bool, error
 	}
 
 	return false, explain(ref, err)
+}
+
+// Digest is ref by its digest: the image that its registry has under that tag now.
+func Digest(ctx context.Context, ref string, extra ...crane.Option) (string, error) {
+	d, err := digestOf(ref, registryOptions(ctx, extra))
+	if err != nil {
+		return "", explain(ref, err)
+	}
+
+	return d.String(), nil
 }
 
 // ErrNotAllowed is a registry's no to a push.

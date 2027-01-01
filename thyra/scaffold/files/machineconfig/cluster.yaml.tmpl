@@ -36,7 +36,8 @@ spec:
 [[- end ]]
 [[- if and .Arch (ne .Arch "amd64") ]]
 
-    # The architecture of the machines. Without this it's amd64.
+    # The architecture of the machines. Without this it's amd64. A machine with another one
+    # says so in its own file in machines/.
     arch: [[ .Arch ]]
 [[- end ]]
 

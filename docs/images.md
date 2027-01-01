@@ -22,10 +22,13 @@ The main difference is how the images are made. Sidero Labs has an [Image Factor
 which builds an installer for you, while for HeimdallOS we have to build it ourselves. Don't worry, Thyra takes
 care of this.
 
-HeimdallOS only supports amd64 at the time of writing. It also doesn't have its own system extensions yet,
-though it can use the ones from Talos Linux as long as they're built for the same kernel. This is why you'll
-find an `extensionsVersion` next to the `version` in `cluster.yaml`. Make sure to change both of them when you
-[upgrade](changes.md#upgrades).
+HeimdallOS only supports amd64 at the time of writing, whereas Talos Linux also supports arm64. Thyra asks the
+registry if there are images for an architecture, so arm64 should work as soon as HeimdallOS has them.
+[The machines](machines.md#another-architecture) in a cluster don't need to have the same one.
+
+HeimdallOS also doesn't have its own system extensions yet, though it can use the ones from Talos Linux as long as
+they're built for the same kernel. This is why you'll find an `extensionsVersion` next to the `version` in
+`cluster.yaml`. Make sure to change both of them when you [upgrade](changes.md#upgrades).
 
 You can switch a running cluster from one to the other by changing `distribution`, `version`, and `installer` in
 `cluster.yaml`, and then upgrading it. We haven't tested this, and don't recommend it unless you like to live

@@ -2,6 +2,7 @@ package render
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -69,6 +70,8 @@ type Machine struct {
 	Extensions []string
 	// WaitForThyra is how long its boot medium waits for Thyra, if not as long as the Cluster says.
 	WaitForThyra *v1alpha1.Duration
+	// Arch is its architecture: its own, or else the Cluster's.
+	Arch string
 	// SchematicID is the ID of its schematic: the Cluster's with its Extensions.
 	SchematicID string
 }
@@ -235,6 +238,7 @@ func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (M
 		Name: m.Metadata.Name, Role: m.Spec.Role, UUID: m.Spec.UUID, Serial: m.Spec.Serial,
 		MAC: m.Spec.MAC, TokenSHA256: m.Spec.TokenSHA256, Address: m.Spec.Address, Classes: m.Spec.Classes, Patches: docs,
 		Extensions: m.Spec.Extensions, WaitForThyra: m.Spec.WaitForThyra, SchematicID: id,
+		Arch: cmp.Or(m.Spec.Arch, cluster.OS.ArchOrDefault()),
 	}, nil
 }
 
@@ -314,14 +318,18 @@ func (inv *Inventory) Machine(name string) (Machine, bool) {
 // siderolabs/i915.
 var ExtensionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*/[a-z0-9][a-z0-9._-]*$`)
 
-// MachineVars are vars for one machine: its own schematic ID, and the installer image
-// that goes with it, when it has extensions of its own.
+// MachineVars are vars for one machine: its architecture, and when it has extensions of its own,
+// its schematic ID and the installer image that goes with it.
 func MachineVars(vars map[string]string, m Machine) map[string]string {
-	if len(m.Extensions) == 0 || m.SchematicID == "" || m.SchematicID == vars[VarSchematicID] {
-		return vars
+	out := maps.Clone(vars)
+	if m.Arch != "" {
+		out[VarArch] = m.Arch
 	}
 
-	out := maps.Clone(vars)
+	if len(m.Extensions) == 0 || m.SchematicID == "" || m.SchematicID == vars[VarSchematicID] {
+		return out
+	}
+
 	out[VarSchematicID] = m.SchematicID
 	out[VarInstallerImage] = InstallerImage(out)
 
@@ -337,6 +345,9 @@ type Schematic struct {
 	Extensions []string
 	// Machines are the machines that install it, by name.
 	Machines []string
+	// Arches are the architectures that it's installed on, sorted: the machines', and for the
+	// Cluster's schematic also the one of new machines.
+	Arches []string
 }
 
 // Schematics are the schematics the machines install: the Cluster's first (even when
@@ -348,7 +359,7 @@ func (inv *Inventory) Schematics() ([]Schematic, error) {
 		return nil, err
 	}
 
-	out := []Schematic{{ID: id}}
+	out := []Schematic{{ID: id, Arches: []string{inv.Spec.OS.ArchOrDefault()}}}
 
 	for _, m := range inv.Machines {
 		i := slices.IndexFunc(out, func(s Schematic) bool { return s.ID == m.SchematicID })
@@ -358,6 +369,11 @@ func (inv *Inventory) Schematics() ([]Schematic, error) {
 		}
 
 		out[i].Machines = append(out[i].Machines, m.Name)
+
+		if !slices.Contains(out[i].Arches, m.Arch) {
+			out[i].Arches = append(out[i].Arches, m.Arch)
+			slices.Sort(out[i].Arches)
+		}
 	}
 
 	slices.SortStableFunc(out[1:], func(a, b Schematic) int { return strings.Compare(a.ID, b.ID) })
@@ -424,10 +440,8 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.os.version %q: want e.g. v1.15.0", ClusterFile, inv.Spec.OS.Version)
 	}
 
-	switch inv.Spec.OS.ArchOrDefault() {
-	case "amd64", "arm64":
-	default:
-		return fmt.Errorf("%s: spec.os.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.OS.Arch)
+	if err := distro.CheckArch(inv.Spec.OS.ArchOrDefault()); err != nil {
+		return fmt.Errorf("%s: spec.os.arch: %w", ClusterFile, err)
 	}
 
 	if d := inv.Spec.Enrolment.RestartAfterOrDefault(); d < 0 || d > 5*time.Minute {
@@ -460,6 +474,10 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %s has the uuid of another machine", m.Name)
 		case m.Address != "" && net.ParseIP(m.Address) == nil && !hostnamePattern.MatchString(m.Address):
 			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
+		}
+
+		if err := distro.CheckArch(m.Arch); err != nil {
+			return fmt.Errorf("machines: %s: arch: %w", m.Name, err)
 		}
 
 		own := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
