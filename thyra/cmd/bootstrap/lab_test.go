@@ -690,7 +690,7 @@ func (n *labNode) Extensions(context.Context) ([]string, error) {
 
 	var out []string
 
-	for _, e := range inv.Spec.OS.SchematicWith(listed.Extensions).Customization.SystemExtensions.OfficialExtensions {
+	for _, e := range inv.Spec.WithExtensions(listed.Extensions).OS.Schematic.Extensions() {
 		out = append(out, e[strings.LastIndex(e, "/")+1:])
 	}
 
@@ -817,7 +817,7 @@ func (l *lab) buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alph
 		return "", err
 	}
 
-	l.isos = append(l.isos, name+" with "+strings.Join(spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, " "))
+	l.isos = append(l.isos, name+" with "+strings.Join(spec.OS.Schematic.Extensions(), " "))
 
 	for _, m := range slices.Concat(l.machines, l.next) {
 		if m.iso == name && m.name == "" {

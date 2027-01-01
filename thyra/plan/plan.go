@@ -312,7 +312,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		Arch:       m.Arch,
 		Action:     ActionNone,
 		Installer:  render.InstallerImage(vars),
-		Extensions: own.Customization.SystemExtensions.OfficialExtensions,
+		Extensions: own.Extensions(),
 		render:     out.Config,
 		state: state.Machine{
 			Role:              m.Role,
@@ -320,7 +320,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 			TalosVersion:      vars[render.VarVersion],
 			KubernetesVersion: inv.Cluster.EffectiveKubernetesVersion(),
 			SchematicID:       vars[render.VarSchematicID],
-			Extensions:        own.Customization.SystemExtensions.OfficialExtensions,
+			Extensions:        own.Extensions(),
 			Installer:         render.InstallerImage(vars),
 			ConfigSHA256:      hash(out.Config),
 		},

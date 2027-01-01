@@ -463,7 +463,7 @@ func TestSuggestExtensions(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if got := b.inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, c.cluster) {
+			if got := b.inv.Spec.OS.Schematic.Extensions(); !slices.Equal(got, c.cluster) {
 				t.Errorf("cluster.yaml: %v, want %v", got, c.cluster)
 			}
 

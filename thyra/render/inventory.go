@@ -284,7 +284,7 @@ func (inv *Inventory) Flatten(m *v1alpha1.Machine, file string) (Machine, error)
 		docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", file, m.Metadata.Name, i), Data: p}
 	}
 
-	every := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
+	every := inv.Spec.OS.Schematic.Extensions()
 
 	// What several of them have only counts once, in the first place that has it.
 	var extensions []string
@@ -526,7 +526,7 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.network.addresses %q: want dhcp or static", ClusterFile, inv.Spec.Network.Addresses)
 	}
 
-	extensions := slices.Concat(inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions,
+	extensions := slices.Concat(inv.Spec.OS.Schematic.Extensions(),
 		inv.Classes.Extensions(slices.Collect(maps.Keys(inv.Classes))))
 
 	if err := validateDistribution(&inv.Spec.OS, len(extensions) > 0); err != nil {
@@ -560,7 +560,7 @@ func (inv *Inventory) validate() error {
 		}
 
 		for _, e := range m.OwnExtensions {
-			if slices.Contains(inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, e) {
+			if slices.Contains(inv.Spec.OS.Schematic.Extensions(), e) {
 				return fmt.Errorf("machines: %s lists extension %s, which every machine has already (%s)", m.Name, e, ClusterFile)
 			}
 		}

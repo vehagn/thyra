@@ -346,7 +346,7 @@ func (s *OSSpec) SchematicID() (string, error) {
 // cluster's. With none it is the cluster's.
 func (s *OSSpec) SchematicWith(extra []string) schematic.Schematic {
 	out := s.Schematic
-	own := s.Schematic.Customization.SystemExtensions.OfficialExtensions
+	own := s.Schematic.Extensions()
 
 	var add []string
 

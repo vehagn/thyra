@@ -5,9 +5,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
-	"github.com/vehagn/thyra/thyra/internal/yamldoc"
+	"github.com/vehagn/thyra/thyra/internal/templates"
 	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/render"
@@ -22,72 +23,58 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 		return "", nil
 	}
 
-	files, err := filepath.Glob(w.ClusterDir(render.MachinesFolder, "*.yaml"))
+	machines, err := filepath.Glob(w.ClusterDir(render.MachinesFolder, "*.yaml"))
 	if err != nil {
 		return "", err
 	}
 
-	machines := installer.Machines(flux.SyncPath(w))
-	up := strings.Repeat("../", strings.Count(machines, "/"))
-	list := []string{}
+	out := installer.Machines(flux.SyncPath(w))
+	folder := strings.Repeat("../", strings.Count(out, "/")) + filepath.ToSlash(w.Path())
 
-	for _, f := range files {
-		list = append(list, up+path.Join(filepath.ToSlash(w.Path()), render.MachinesFolder, filepath.Base(f)))
+	var list []string
+
+	for _, f := range machines {
+		list = append(list, path.Join(folder, render.MachinesFolder, filepath.Base(f)))
 	}
 
-	classes, err := filepath.Glob(w.ClusterDir(render.ClassesFolder, "*", render.ClassFile))
+	for _, class := range classesWithFile(w) {
+		list = append(list, render.BuildClass(class)+"="+path.Join(folder, render.ClassesFolder, class, render.ClassFile))
+	}
+
+	data, err := templates.Fill(files, "files/machines.yaml.tmpl", list)
 	if err != nil {
 		return "", err
 	}
 
-	for _, f := range classes {
-		class := filepath.Base(filepath.Dir(f))
-		list = append(list, render.BuildClass(class)+"="+up+path.Join(filepath.ToSlash(w.Path()), render.ClassesFolder, class, render.ClassFile))
-	}
-
-	type generator struct {
-		Name  string   `yaml:"name"`
-		Files []string `yaml:"files"`
-	}
-
-	body, err := yamldoc.Marshal(struct {
-		APIVersion string      `yaml:"apiVersion"`
-		Kind       string      `yaml:"kind"`
-		Generators []generator `yaml:"configMapGenerator"`
-	}{"kustomize.config.k8s.io/v1beta1", "Kustomization", []generator{{"machines", list}}})
-	if err != nil {
-		return "", err
-	}
-
-	data := append([]byte("# The machines and their classes, some of which may have extensions of their own. Thyra writes this list\n"+
-		"# each time it commits a machine. If you add or remove one by hand, change it here too.\n"), body...)
-	data = bytes.Replace(data, []byte("\nconfigMapGenerator:"), []byte("\n\nconfigMapGenerator:"), 1)
-	file := filepath.Join(w.Root, machines)
+	file := filepath.Join(w.Root, out)
 
 	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {
-		return machines, nil
+		return out, nil
 	}
 
 	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
 		return "", err
 	}
 
-	return machines, os.WriteFile(file, data, 0o644)
+	return out, os.WriteFile(file, data, 0o644)
 }
 
 // unlisted are the classes that have a Class which the build in the cluster doesn't get, since it was written
 // by hand.
 func unlisted(w *workspace.Workspace) []string {
-	files, _ := filepath.Glob(w.ClusterDir(render.ClassesFolder, "*", render.ClassFile))
 	list, _ := os.ReadFile(filepath.Join(w.Root, installer.Machines(flux.SyncPath(w))))
 
-	var out []string
+	return slices.DeleteFunc(classesWithFile(w), func(class string) bool { return bytes.Contains(list, []byte(render.BuildClass(class)+"=")) })
+}
 
-	for _, f := range files {
-		if class := filepath.Base(filepath.Dir(f)); !bytes.Contains(list, []byte(render.BuildClass(class)+"=")) {
-			out = append(out, class)
-		}
+// classesWithFile are the classes that have a Class, and not only Talos documents.
+func classesWithFile(w *workspace.Workspace) []string {
+	files, _ := filepath.Glob(w.ClusterDir(render.ClassesFolder, "*", render.ClassFile))
+
+	classes := make([]string, len(files))
+	for i, f := range files {
+		classes[i] = filepath.Base(filepath.Dir(f))
 	}
 
-	return out
+	return classes
 }

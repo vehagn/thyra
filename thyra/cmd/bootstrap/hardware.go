@@ -321,7 +321,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 // one joining installed machines, which would have to reinstall for it, goes to those
 // machines alone, each then with an installer of its own.
 func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
-	have := b.inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
+	have := b.inv.Spec.OS.Schematic.Extensions()
 
 	who := map[string][]string{} // extension → the machines that want it
 	why := map[string]string{}

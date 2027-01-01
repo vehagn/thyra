@@ -1,0 +1,11 @@
+# The machines and their classes, some of which may have extensions of their own. Thyra writes this list
+# each time it commits a machine. If you add or remove one by hand, change it here too.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+configMapGenerator:
+  - name: machines
+    files:[[ if not . ]] [][[ end ]]
+[[- range . ]]
+      - [[ . ]]
+[[- end ]]

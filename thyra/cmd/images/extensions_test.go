@@ -8,13 +8,31 @@ import (
 	"strings"
 	"testing"
 
+	flag "github.com/spf13/pflag"
+
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
+	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
+	"github.com/vehagn/thyra/thyra/workspace"
 )
+
+// change runs thyra os extensions add or remove, without building an installer.
+func change(t *testing.T, w *workspace.Workspace, command func(*flag.FlagSet) cli.RunIn, args ...string) error {
+	t.Helper()
+
+	fs := flag.NewFlagSet("test", flag.ContinueOnError)
+	run := command(fs)
+
+	if err := fs.Parse(append(args, "--no-build")); err != nil {
+		t.Fatal(err)
+	}
+
+	return run(t.Context(), w, fs.Args())
+}
 
 // Extensions for every machine land in cluster.yaml, a machine's own in its Machine with
 // what they need in its spec.patches; each set has its own installer, and removing
@@ -52,8 +70,6 @@ func TestChangeExtensions(t *testing.T) {
 	t.Cleanup(func() { extensionCatalogue = nil })
 
 	w := testkit.NewWorkspace(t, root, "main")
-	ctx := context.Background()
-	o := &extensionsOptions{noBuild: true}
 
 	before, err := render.LoadInventory(dir)
 	if err != nil {
@@ -61,12 +77,12 @@ func TestChangeExtensions(t *testing.T) {
 	}
 
 	// germain alone gets zfs, and its module config with it.
-	if err := changeExtensions(ctx, w, []string{"zfs"}, nil, &extensionsOptions{machine: "germain", noBuild: true}); err != nil {
+	if err := change(t, w, CmdExtensionsAdd, "zfs", "--machine", "germain"); err != nil {
 		t.Fatal(err)
 	}
 
 	// Every machine gets i915 and lldpd, and lldpd's config in common/.
-	if err := changeExtensions(ctx, w, []string{"i915", "siderolabs/lldpd"}, nil, o); err != nil {
+	if err := change(t, w, CmdExtensionsAdd, "i915", "siderolabs/lldpd"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -75,7 +91,7 @@ func TestChangeExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/i915", "siderolabs/lldpd"}) {
+	if got := inv.Spec.OS.Schematic.Extensions(); !slices.Equal(got, []string{"siderolabs/i915", "siderolabs/lldpd"}) {
 		t.Errorf("cluster's: %v", got)
 	}
 
@@ -128,7 +144,7 @@ func TestChangeExtensions(t *testing.T) {
 	}
 
 	// zfs for every machine: germain's own list goes.
-	if err := changeExtensions(ctx, w, []string{"zfs"}, nil, o); err != nil {
+	if err := change(t, w, CmdExtensionsAdd, "zfs"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -141,12 +157,12 @@ func TestChangeExtensions(t *testing.T) {
 	}
 
 	// Removing: by its short name; one every machine has needs no --machine.
-	if err := changeExtensions(ctx, w, nil, []string{"zfs"}, &extensionsOptions{machine: "hilbert", noBuild: true}); err == nil ||
+	if err := change(t, w, CmdExtensionsRemove, "zfs", "--machine", "hilbert"); err == nil ||
 		!strings.Contains(err.Error(), "leave out --machine") {
 		t.Errorf("remove zfs from hilbert alone: %v", err)
 	}
 
-	if err := changeExtensions(ctx, w, nil, []string{"zfs", "i915", "lldpd"}, o); err != nil {
+	if err := change(t, w, CmdExtensionsRemove, "zfs", "i915", "lldpd"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -160,7 +176,7 @@ func TestChangeExtensions(t *testing.T) {
 	}
 
 	// A typo says what was meant.
-	if err := changeExtensions(ctx, w, []string{"intel-ucod"}, nil, o); err == nil || !strings.Contains(err.Error(), "siderolabs/intel-ucode") {
+	if err := change(t, w, CmdExtensionsAdd, "intel-ucod"); err == nil || !strings.Contains(err.Error(), "siderolabs/intel-ucode") {
 		t.Errorf("typo: %v", err)
 	}
 }
@@ -181,11 +197,9 @@ func TestChangeClassExtensions(t *testing.T) {
 	t.Cleanup(func() { extensionCatalogue = nil })
 
 	w := testkit.NewWorkspace(t, root, "main")
-	change := func(add, remove string) error {
-		return changeExtensions(t.Context(), w, strings.Fields(add), strings.Fields(remove), &extensionsOptions{class: "nas", noBuild: true})
-	}
+	add, remove := CmdExtensionsAdd, CmdExtensionsRemove
 
-	if err := change("i915", ""); err == nil || !strings.Contains(err.Error(), "Make the folder machineconfig/classes/nas/ for it first") {
+	if err := change(t, w, add, "i915", "--class", "nas"); err == nil || !strings.Contains(err.Error(), "Make the folder machineconfig/classes/nas/ for it first") {
 		t.Errorf("without the class: %v", err)
 	}
 
@@ -194,7 +208,7 @@ func TestChangeClassExtensions(t *testing.T) {
 	}
 
 	class := func() string {
-		data, err := os.ReadFile(classFile(w, "nas"))
+		data, err := os.ReadFile(w.ClusterDir(render.ClassesFolder, "nas", render.ClassFile))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -204,17 +218,21 @@ func TestChangeClassExtensions(t *testing.T) {
 		return spec
 	}
 
-	for _, c := range []struct{ add, remove, want string }{
-		{"realtek-firmware i915", "", "spec:\n  extensions:\n    - siderolabs/realtek-firmware\n    - siderolabs/i915\n"},
-		{"", "i915 realtek-firmware", "spec: {}\n"},
-		{"lldpd i915", "", "spec:\n  extensions:\n    - siderolabs/lldpd\n    - siderolabs/i915\n"},
+	for _, c := range []struct {
+		do   func(*flag.FlagSet) cli.RunIn
+		what string
+		want string
+	}{
+		{add, "realtek-firmware i915", "spec:\n  extensions:\n    - siderolabs/realtek-firmware\n    - siderolabs/i915\n"},
+		{remove, "i915 realtek-firmware", "spec: {}\n"},
+		{add, "lldpd i915", "spec:\n  extensions:\n    - siderolabs/lldpd\n    - siderolabs/i915\n"},
 	} {
-		if err := change(c.add, c.remove); err != nil {
+		if err := change(t, w, c.do, append(strings.Fields(c.what), "--class", "nas")...); err != nil {
 			t.Fatal(err)
 		}
 
 		if got := class(); got != c.want {
-			t.Errorf("after +%s -%s:\n%s", c.add, c.remove, got)
+			t.Errorf("after %s:\n%s", c.what, got)
 		}
 	}
 
@@ -222,7 +240,7 @@ func TestChangeClassExtensions(t *testing.T) {
 		t.Error(err)
 	}
 
-	if err := changeExtensions(t.Context(), w, nil, []string{"i915"}, &extensionsOptions{noBuild: true}); err == nil || !strings.Contains(err.Error(), "use --class nas") {
+	if err := change(t, w, CmdExtensionsRemove, "i915"); err == nil || !strings.Contains(err.Error(), "use --class nas") {
 		t.Errorf("removing it from every machine: %v", err)
 	}
 
@@ -232,7 +250,7 @@ func TestChangeClassExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := ISOSpec(inv, "node-1", "amd64", []string{"nas"}).OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/lldpd", "siderolabs/i915"}) {
+	if got := ISOSpec(inv, "node-1", "amd64", []string{"nas"}).OS.Schematic.Extensions(); !slices.Equal(got, []string{"siderolabs/lldpd", "siderolabs/i915"}) {
 		t.Errorf("its ISO has %v", got)
 	}
 }

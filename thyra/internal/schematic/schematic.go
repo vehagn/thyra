@@ -98,6 +98,11 @@ type DiskImageCustomization struct {
 	SectorSize uint `yaml:"sectorSize,omitempty"`
 }
 
+// Extensions are the official system extensions in it.
+func (cfg *Schematic) Extensions() []string {
+	return cfg.Customization.SystemExtensions.OfficialExtensions
+}
+
 // Marshal is the schematic's canonical text, as the Image Factory stores it.
 func (cfg *Schematic) Marshal() ([]byte, error) {
 	return yaml.Marshal(cfg)

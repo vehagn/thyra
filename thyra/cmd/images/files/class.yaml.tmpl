@@ -1,0 +1,12 @@
+# What machines of the class [[ .Name ]] get on top of the Talos documents in this folder. The extensions
+# are also on their boot ISOs.
+apiVersion: [[ .APIVersion ]]
+kind: [[ .Kind ]]
+metadata:
+  name: [[ .Name ]]
+
+spec:
+  extensions:
+[[- range .Extensions ]]
+    - [[ . ]]
+[[- end ]]
