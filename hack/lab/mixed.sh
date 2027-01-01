@@ -20,7 +20,7 @@ address() { yq .spec.address "machineconfig/machines/$1.yaml"; }
 # arches: what the installer in the registry is for.
 arches() {
   local ref
-  ref=$(talosctl -n "$(address node-1)" get machineconfig v1alpha1 -o yaml | yq .spec | yq 'select(.machine) | .machine.install.image')
+  ref=$(talosctl -n "$(address node-1)" get machineconfig v1alpha1 -o yaml | yq .spec | yq 'select(.kind == "UnattendedInstallConfig") | .installer.image')
   crane --insecure manifest "$ref" | jq -r '[.manifests[]?.platform.architecture] | sort | join(" ")'
 }
 
