@@ -118,6 +118,12 @@ func (b *bootstrapper) pickClasses(names []string) error {
 
 	asked, def := false, sameSettings
 
+	// The first machines of a cluster with one class are most likely of that class, and may not reach us
+	// without its extensions.
+	if len(b.inv.Machines) == 0 && len(classes) == 1 && len(b.inv.Classes[classes[0]].Extensions) > 0 {
+		def = classes[0]
+	}
+
 	for _, n := range b.missing(names) {
 		isNew, err := b.isNew(n)
 		if err != nil {

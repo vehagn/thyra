@@ -98,7 +98,12 @@ func (l Modules) rows(about func(*modules.Module) string) [][2]string {
 		case m.On && m.Choice != "":
 			rows = append(rows, [2]string{moduleChoices[m.Choice].title, about(m)})
 		case m.On:
-			rows = append(rows, [2]string{short, about(m)})
+			what := about(m)
+			if what == m.Title { // it's in the first column already
+				what = "yes"
+			}
+
+			rows = append(rows, [2]string{short, what})
 		case m.Choice == "":
 			rows = append(rows, [2]string{short, "no"})
 		}
@@ -108,7 +113,12 @@ func (l Modules) rows(about func(*modules.Module) string) [][2]string {
 }
 
 func showRows(rows [][2]string) {
+	width := 12
 	for _, row := range rows {
-		ui.Say("     %s %s", ui.Style(ui.Dim, fmt.Sprintf("%-12s", row[0])), row[1])
+		width = max(width, len(row[0]))
+	}
+
+	for _, row := range rows {
+		ui.Say("     %s %s", ui.Style(ui.Dim, fmt.Sprintf("%-*s", width, row[0])), row[1])
 	}
 }

@@ -57,9 +57,9 @@ func TestBootstrapClass(t *testing.T) {
 
 	out := testkit.CaptureUI(t)
 
-	const theH5, theSameType = "odroid-h5", ""
+	const theOnlyClass, theSameType = "", ""
 
-	if _, err := l.run([]string{"node-1", "node-2"}, theH5, theSameType, commitCluster,
+	if _, err := l.run([]string{"node-1", "node-2"}, theOnlyClass, theSameType, commitCluster,
 		theKingston, fromTheList, nameLAN, nameCeph,
 		noWatchdog, wipe, commitMachines); err != nil {
 		t.Fatalf("%v\n%s", err, out)
