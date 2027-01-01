@@ -296,6 +296,9 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	return b, nil
 }
 
+// InputsSuffix is for the file beside an ISO that says what it was built from.
+const InputsSuffix = ".inputs"
+
 // isoInputs is a fingerprint of what goes into a boot ISO: the imager, the versions, the
 // kernel arguments (URL, token, CA, schematic) and the Secure Boot signing certificate.
 // An ISO built with other inputs is stale.
@@ -314,21 +317,30 @@ func isoInputs(w *workspace.Workspace, b *imager.Build) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// ISOCurrent reports whether the ISO at path was built from what BuildISO would put in
-// it now, by the fingerprint written beside it.
+// ISOInputs is the fingerprint of what BuildISO would put in an ISO now. It writes that beside the ISO.
+func ISOInputs(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name string) (string, error) {
+	b, err := isoBuild(ctx, w, spec, dir, name)
+	if err != nil {
+		return "", err
+	}
+
+	return isoInputs(w, b), nil
+}
+
+// ISOCurrent reports whether the ISO at path was built from what BuildISO would put in it now.
 func ISOCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (bool, error) {
 	if _, err := os.Stat(path); err != nil {
 		return false, nil
 	}
 
-	b, err := isoBuild(ctx, w, spec, dir, name)
+	want, err := ISOInputs(ctx, w, spec, dir, name)
 	if err != nil {
 		return false, err
 	}
 
-	have, err := os.ReadFile(path + ".inputs")
+	have, err := os.ReadFile(path + InputsSuffix)
 
-	return err == nil && strings.TrimSpace(string(have)) == isoInputs(w, b), nil
+	return err == nil && strings.TrimSpace(string(have)) == want, nil
 }
 
 // addChooser has an ISO ask Thyra what to do with a machine that Talos is installed on, and start its
@@ -456,7 +468,7 @@ func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return "", err
 	}
 
-	if err := os.WriteFile(out+".inputs", []byte(inputs+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(out+InputsSuffix, []byte(inputs+"\n"), 0o600); err != nil {
 		return "", err
 	}
 

@@ -809,7 +809,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 
 // buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
 // unless that is still installed.
-func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
+func (l *lab) buildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, path string) (string, error) {
 	l.isoFiles = append(l.isoFiles, filepath.Base(path)+" for "+spec.OS.ArchOrDefault())
 
 	token, err := w.NodeToken(name)
@@ -826,6 +826,13 @@ func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, spec *v1alpha1
 	}
 
 	l.ask()
+
+	// Those with extensions need a registry for this. Without it, the ISO is never current.
+	if inputs, err := images.ISOInputs(ctx, w, spec, dir, name); err == nil {
+		if err := workspace.WritePrivate(path+images.InputsSuffix, []byte(inputs)); err != nil {
+			return "", err
+		}
+	}
 
 	return path, workspace.WritePrivate(path, []byte(token))
 }
