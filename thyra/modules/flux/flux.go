@@ -41,7 +41,12 @@ type data struct {
 	URL, Branch string
 	// PullSecret names the Secret with its SSH key, or with the token for a private repository.
 	PullSecret string
+
+	cluster *modules.Cluster
 }
+
+// ClusterBuilds says that Flux also reads the machines' folder. The module that decides comes after this one.
+func (d *data) ClusterBuilds() bool { return d.cluster != nil && d.cluster.ClusterBuilds }
 
 // New is the module.
 func New() *modules.Module {
@@ -76,6 +81,8 @@ func New() *modules.Module {
 			}
 
 			c.FluxPath, d.Branch = cmp.Or(folder, answer, defaultFolder(c)), c.Workspace.Branch()
+
+			d.cluster = c
 
 			return d.setURL(ui, c, key)
 		},

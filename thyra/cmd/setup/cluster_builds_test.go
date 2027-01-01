@@ -81,6 +81,10 @@ func readFile(t *testing.T, elem ...string) string {
 // The Secret has to be a .thyra/ that thyra talos installer can use, from files alone.
 func TestBuildInCluster(t *testing.T) {
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+	if got := readFile(t, filepath.Join(w.Root, "clusters/home/README.md")); !strings.Contains(got, "Flux only uses `machineconfig/` for the installer") {
+		t.Errorf("Flux's README:\n%s", got)
+	}
+
 	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).has(installer.Name) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
