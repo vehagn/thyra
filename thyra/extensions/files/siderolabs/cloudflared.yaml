@@ -1,0 +1,7 @@
+# cloudflared runs a Cloudflare Tunnel. The tunnel token goes in git with this file.
+apiVersion: v1alpha1
+kind: ExtensionServiceConfig
+name: cloudflared
+environment:
+  - TUNNEL_TOKEN=CHANGE-ME
+  - TUNNEL_METRICS=localhost:2000

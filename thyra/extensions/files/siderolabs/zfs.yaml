@@ -1,0 +1,4 @@
+# The zfs module isn't loaded until asked for.
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: zfs

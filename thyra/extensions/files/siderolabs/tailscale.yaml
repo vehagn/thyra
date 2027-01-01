@@ -1,0 +1,7 @@
+# tailscale joins the machine to your tailnet. The auth key goes in git with this
+# file: use a one-off, pre-approved key that expires soon.
+apiVersion: v1alpha1
+kind: ExtensionServiceConfig
+name: tailscale
+environment:
+  - TS_AUTHKEY=CHANGE-ME

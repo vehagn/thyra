@@ -4,6 +4,7 @@
 package extensions
 
 import (
+	"embed"
 	"fmt"
 	"path"
 	"slices"
@@ -121,6 +122,15 @@ func distance(a, b string) int {
 	return prev[len(b)]
 }
 
+// files are the Talos documents that extensions need before they do anything, as their READMEs in
+// siderolabs/extensions have them. One for another extension only has to be in there, by its name.
+//
+//go:embed files
+var files embed.FS
+
+// toFillIn is where the documents need something of yours.
+const toFillIn = "CHANGE-ME"
+
 // Config is what an extension needs besides itself: Talos documents that start or
 // configure it.
 type Config struct {
@@ -131,148 +141,9 @@ type Config struct {
 	Secret bool
 }
 
-// ConfigFor is the configuration an official extension needs to do anything, as its
-// README in siderolabs/extensions has it, for those that need some.
+// ConfigFor is the configuration an extension needs to do anything, for those that need some.
 func ConfigFor(name string) (Config, bool) {
-	c, ok := configs[name]
+	docs, err := files.ReadFile("files/" + name + ".yaml")
 
-	return c, ok
-}
-
-var configs = map[string]Config{
-	"siderolabs/lldpd": {Docs: `# lldpd tells the switch which port each machine is on (LLDP).
-apiVersion: v1alpha1
-kind: ExtensionServiceConfig
-name: lldpd
-configFiles:
-  - content: |
-      configure lldp portidsubtype ifname
-      unconfigure lldp management-addresses-advertisements
-      unconfigure lldp capabilities-advertisements
-    mountPath: /usr/local/etc/lldpd/lldpd.conf
-`},
-	"siderolabs/nut-client": {Secret: true, Docs: `# nut-client shuts the machine down when the UPS runs low. Fill in the NUT server
-# (host or IP), its user and password: this file is in git, so use a user that may only
-# monitor.
-apiVersion: v1alpha1
-kind: ExtensionServiceConfig
-name: nut-client
-configFiles:
-  - content: |-
-      MONITOR ups@CHANGE-ME-HOST 1 CHANGE-ME-USER CHANGE-ME-PASSWORD secondary
-      SHUTDOWNCMD "/sbin/poweroff"
-    mountPath: /usr/local/etc/nut/upsmon.conf
-`},
-	"siderolabs/tailscale": {Secret: true, Docs: `# tailscale joins the machine to your tailnet. The auth key goes in git with this
-# file: use a one-off, pre-approved key that expires soon.
-apiVersion: v1alpha1
-kind: ExtensionServiceConfig
-name: tailscale
-environment:
-  - TS_AUTHKEY=CHANGE-ME
-`},
-	"siderolabs/cloudflared": {Secret: true, Docs: `# cloudflared runs a Cloudflare Tunnel. The tunnel token goes in git with this file.
-apiVersion: v1alpha1
-kind: ExtensionServiceConfig
-name: cloudflared
-environment:
-  - TUNNEL_TOKEN=CHANGE-ME
-  - TUNNEL_METRICS=localhost:2000
-`},
-	"siderolabs/zfs": {Docs: `# The zfs module isn't loaded until asked for.
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: zfs
-`},
-	"siderolabs/binfmt-misc": {Docs: `# binfmt_misc runs binaries of other architectures (with QEMU in a container).
-apiVersion: v1alpha1
-kind: KernelModuleConfig
-name: binfmt_misc
-`},
-}
-
-// README is the extension's README in siderolabs/extensions at version, or "" when it
-// has none Thyra knows of.
-func README(name, version string) string {
-	dir, ok := readmes[path.Base(name)]
-	if !ok || !strings.HasPrefix(name, "siderolabs/") {
-		return ""
-	}
-
-	return "https://github.com/siderolabs/extensions/blob/" + version + "/" + dir + "/README.md"
-}
-
-// readmes are the extensions with a README, and the folder it is in, from
-// siderolabs/extensions v1.15.0.
-var readmes = map[string]string{
-	"acr-credential-provider":           "container-runtime/acr-credential-provider",
-	"amazon-ena":                        "drivers/amazon-ena",
-	"amd-npu":                           "drm/amd-npu",
-	"aws-neuron":                        "drivers/aws-neuron",
-	"binfmt-misc":                       "misc/binfmt-misc",
-	"bird2":                             "network/bird2",
-	"btrfs":                             "storage/btrfs",
-	"cachefilesd":                       "storage/cachefilesd",
-	"chelsio-drivers":                   "drivers/chelsio",
-	"cloudflared":                       "network/cloudflared",
-	"crun":                              "container-runtime/crun",
-	"dvb-cx23885":                       "dvb/cx23885",
-	"dvb-m88ds3103":                     "dvb/dvb-m88ds3103",
-	"dvb-pt3":                           "dvb/pt3",
-	"dvb-usb-dvbsky":                    "dvb/dvb-usb-dvbsky",
-	"ecr-credential-provider":           "container-runtime/ecr-credential-provider",
-	"erofs":                             "storage/erofs",
-	"gasket-driver":                     "drivers/gasket",
-	"gpio-pinctrl":                      "drivers/gpio-pinctrl",
-	"gvisor":                            "container-runtime/gvisor",
-	"gvisor-debug":                      "container-runtime/gvisor-debug",
-	"hailort":                           "drivers/hailort",
-	"hailort-v5":                        "drivers/hailort/v5",
-	"harbor-credential-provider":        "container-runtime/harbor-credential-provider",
-	"hello-world-service":               "examples/hello-world-service",
-	"hyperv-guest-agent":                "guest-agents/hyperv-guest-agent",
-	"intel-hd-audio":                    "drivers/intel-hd-audio",
-	"iscsi-tools":                       "storage/iscsi-tools",
-	"joydev":                            "drivers/joydev",
-	"kata-containers":                   "container-runtime/kata-containers",
-	"kata-containers-nvidia-gpu-snp":    "container-runtime/kata-containers-nvidia-gpu-snp",
-	"kata-containers-snp":               "container-runtime/kata-containers-snp",
-	"kubelet-credential-provider-vault": "container-runtime/kubelet-credential-provider-vault",
-	"lldpd":                             "network/lldpd",
-	"mdadm":                             "storage/mdadm",
-	"mei":                               "drivers/mei",
-	"mellanox-mstflint":                 "drivers/mellanox-mstflint",
-	"metal-agent":                       "guest-agents/metal-agent",
-	"multipath-tools":                   "storage/multipath-tools",
-	"nebula":                            "network/nebula",
-	"netbird":                           "network/netbird",
-	"newt":                              "network/newt",
-	"nfs-server":                        "storage/nfs-server",
-	"nfs-utils":                         "storage/nfs-utils",
-	"nfsrahead":                         "storage/nfsrahead",
-	"nut-client":                        "power/nut-client",
-	"nvidia-gdrdrv-device":              "nvidia-gpu/nvidia-gdrdrv-device",
-	"nvidia-tegra-nvgpu":                "drivers/nvidia-tegra-nvgpu",
-	"qaic":                              "drm/qaic",
-	"qemu":                              "hypervisors/qemu",
-	"qemu-guest-agent":                  "guest-agents/qemu-guest-agent",
-	"soci-snapshotter":                  "container-runtime/soci-snapshotter",
-	"spin":                              "container-runtime/spin",
-	"stargz-snapshotter":                "container-runtime/stargz-snapshotter",
-	"tailscale":                         "network/tailscale",
-	"tenstorrent":                       "drivers/tenstorrent",
-	"thunderbolt":                       "drivers/thunderbolt",
-	"trident-iscsi-tools":               "storage/trident-iscsi-tools",
-	"uhid":                              "drivers/uhid",
-	"uinput":                            "drivers/uinput",
-	"usb-audio-drivers":                 "drivers/usb-audio-drivers",
-	"usb-modem-drivers":                 "drivers/usb-modem",
-	"v4l-uvc-drivers":                   "drivers/v4l-uvc",
-	"vmtoolsd-guest-agent":              "guest-agents/vmtoolsd-guest-agent",
-	"wasmedge":                          "container-runtime/wasmedge",
-	"xdma-driver":                       "drivers/xdma-driver",
-	"xen-guest-agent":                   "guest-agents/xen-guest-agent",
-	"youki":                             "container-runtime/youki",
-	"zerotier":                          "network/zerotier",
-	"zfs":                               "storage/zfs",
+	return Config{Docs: string(docs), Secret: strings.Contains(string(docs), toFillIn)}, err == nil
 }

@@ -3,6 +3,8 @@ package extensions
 import (
 	"strings"
 	"testing"
+
+	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
 )
 
 var catalogue = []string{"siderolabs/i915", "siderolabs/intel-ucode", "siderolabs/lldpd", "siderolabs/realtek-firmware", "siderolabs/xe", "siderolabs/zfs"}
@@ -41,5 +43,32 @@ func TestConfigAndREADME(t *testing.T) {
 
 	if got := README("siderolabs/i915", "v1.15.0"); got != "" {
 		t.Fatal(got)
+	}
+}
+
+// Each document that an extension needs is one that Talos knows, with a comment on what it's for.
+func TestConfigs(t *testing.T) {
+	entries, err := files.ReadDir("files/siderolabs")
+	if err != nil || len(entries) == 0 {
+		t.Fatal(entries, err)
+	}
+
+	for _, e := range entries {
+		name := "siderolabs/" + strings.TrimSuffix(e.Name(), ".yaml")
+
+		c, ok := ConfigFor(name)
+		if !ok || !strings.HasPrefix(c.Docs, "# ") {
+			t.Errorf("%s: %v %q", name, ok, c.Docs)
+		}
+
+		if _, err := configloader.NewFromBytes([]byte(c.Docs)); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	for name, secret := range map[string]bool{"lldpd": false, "zfs": false, "nut-client": true, "tailscale": true, "cloudflared": true} {
+		if c, _ := ConfigFor("siderolabs/" + name); c.Secret != secret {
+			t.Errorf("%s needs a secret: %v", name, c.Secret)
+		}
 	}
 }

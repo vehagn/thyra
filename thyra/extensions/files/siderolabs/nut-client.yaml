@@ -1,0 +1,11 @@
+# nut-client shuts the machine down when the UPS runs low. Fill in the NUT server
+# (host or IP), its user and password: this file is in git, so use a user that may only
+# monitor.
+apiVersion: v1alpha1
+kind: ExtensionServiceConfig
+name: nut-client
+configFiles:
+  - content: |-
+      MONITOR ups@CHANGE-ME-HOST 1 CHANGE-ME-USER CHANGE-ME-PASSWORD secondary
+      SHUTDOWNCMD "/sbin/poweroff"
+    mountPath: /usr/local/etc/nut/upsmon.conf

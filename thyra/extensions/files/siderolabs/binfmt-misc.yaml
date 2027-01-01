@@ -1,0 +1,4 @@
+# binfmt_misc runs binaries of other architectures (with QEMU in a container).
+apiVersion: v1alpha1
+kind: KernelModuleConfig
+name: binfmt_misc
