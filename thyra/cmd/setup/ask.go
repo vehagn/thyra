@@ -189,7 +189,7 @@ func (a *asker) folder() error {
 				return err
 			}
 
-			if to := in(s); workspace.Exists(filepath.Join(a.w.Root, render.ClusterPath(a.w.Root, to))) {
+			if to := in(s); workspace.Exists(filepath.Join(a.w.Root, render.ClusterPath(to))) {
 				return fmt.Errorf("there's already a cluster in %s/. To use that one, press Ctrl-C and run thyra init --path %[1]s", to)
 			}
 

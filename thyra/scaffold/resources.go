@@ -220,46 +220,10 @@ func onlyManifests(root, folder string) (bool, error) {
 	return some, err
 }
 
-// FluxFile is the file with a kind of manifest among those that Flux applies, relative to root. It's
-// empty if there's none.
-func FluxFile(root, folder, kind string) (string, error) {
-	found := ""
-	if folder == "" {
-		return found, nil
-	}
-
-	for _, in := range []string{folder, InfrastructurePath(folder, "")} {
-		if err := manifests(root, in, func(file string) error {
-			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-			if err != nil || !bytes.Contains(data, []byte(kind)) {
-				return err
-			}
-
-			// One that isn't YAML has none.
-			docs, _ := yamldoc.Nodes(data)
-
-			for _, doc := range docs {
-				var m struct{ Kind string }
-				if doc.Decode(&m) == nil && m.Kind == kind {
-					found = file
-
-					return fs.SkipAll
-				}
-			}
-
-			return nil
-		}); err != nil || found != "" {
-			return found, err
-		}
-	}
-
-	return found, nil
-}
-
 // RemoveUnchanged removes files of a part's folder in infrastructure/ that are still as the part writes
 // them, so that they can be written in another way.
 func RemoveUnchanged(root string, v Values, p Part, files ...string) error {
-	v = v.withPaths(root)
+	v = v.withPaths()
 	dest := InfrastructurePath(v.FluxPath, p.Name)
 
 	return walk(p.Files, "infrastructure", v, p.Data, func(rel string, data []byte) error {
@@ -279,96 +243,6 @@ func RemoveUnchanged(root string, v Values, p Part, files ...string) error {
 		}
 
 		return os.Remove(file)
-	})
-}
-
-// fluxApplies has the file of each Flux Kustomization, by its name.
-type fluxApplies map[string]string
-
-// fluxKustomizations finds those that a repository has already, wherever they are. Flux can't have two
-// with the same name.
-func fluxKustomizations(root string, v Values) (fluxApplies, error) {
-	found := fluxApplies{}
-	if v.FluxPath == "" {
-		return found, nil
-	}
-
-	for _, folder := range []string{v.FluxPath, InfrastructurePath(v.FluxPath, "")} {
-		if err := manifests(root, folder, func(file string) error {
-			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-			if err != nil {
-				return err
-			}
-
-			for _, name := range kustomizationNames(data) {
-				found[name] = file
-			}
-
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-	}
-
-	return found, nil
-}
-
-// kustomizationNames are the names of the Flux Kustomizations in a file. One that isn't YAML has none.
-func kustomizationNames(data []byte) []string {
-	if !bytes.Contains(data, []byte("kustomize.toolkit.fluxcd.io/")) {
-		return nil
-	}
-
-	docs, err := yamldoc.Nodes(data)
-	if err != nil {
-		return nil
-	}
-
-	var names []string
-
-	for _, doc := range docs {
-		var k struct {
-			APIVersion string `yaml:"apiVersion"`
-			Kind       string
-			Metadata   struct{ Name string }
-		}
-
-		if doc.Decode(&k) == nil && k.Kind == "Kustomization" && strings.HasPrefix(k.APIVersion, "kustomize.toolkit.fluxcd.io/") {
-			names = append(names, k.Metadata.Name)
-		}
-	}
-
-	return names
-}
-
-// skip adds what not to write of a part's folder in infrastructure/, if another file tells Flux to apply
-// it. That's how it was before there was a flux-ks.yaml in each. A new list would also leave out what
-// you've added to the folder since.
-func (a fluxApplies) skip(root, dest string, p Part, v Values, skip map[string]bool) error {
-	return walk(p.Files, "infrastructure", v, p.Data, func(rel string, data []byte) error {
-		file := path.Join(dest, rel)
-		if path.Base(file) != FluxKustomization {
-			return nil
-		}
-
-		for _, name := range kustomizationNames(data) {
-			if at, ok := a[name]; !ok || at == file {
-				continue
-			}
-
-			skip[file] = true
-
-			some, err := onlyManifests(root, path.Dir(file))
-			if err != nil {
-				return err
-			}
-
-			if some {
-				skip[path.Join(path.Dir(file), listName)] = true
-			}
-		}
-
-		return nil
 	})
 }
 

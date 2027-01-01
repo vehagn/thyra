@@ -27,7 +27,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 		return "", err
 	}
 
-	machines := installer.Machines(w.Root, flux.SyncPath(w))
+	machines := installer.Machines(flux.SyncPath(w))
 	up := strings.Repeat("../", strings.Count(machines, "/"))
 	list := []string{}
 
@@ -79,7 +79,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 // by hand.
 func unlisted(w *workspace.Workspace) []string {
 	files, _ := filepath.Glob(w.ClusterDir(render.ClassesFolder, "*", render.ClassFile))
-	list, _ := os.ReadFile(filepath.Join(w.Root, installer.Machines(w.Root, flux.SyncPath(w))))
+	list, _ := os.ReadFile(filepath.Join(w.Root, installer.Machines(flux.SyncPath(w))))
 
 	var out []string
 

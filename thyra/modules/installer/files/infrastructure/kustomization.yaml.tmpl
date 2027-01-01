@@ -39,7 +39,7 @@ patches:
 replacements:
   - source:
       kind: Cluster
-      fieldPath: [[ .OSField ]].version
+      fieldPath: spec.os.version
     targets:
       - select:
           kind: Job

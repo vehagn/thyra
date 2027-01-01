@@ -68,9 +68,6 @@ type Values struct {
 	TalosPath string
 	// ClusterFile is cluster.yaml, by its path in the repository. Write fills it in.
 	ClusterFile string
-	// OSField is where cluster.yaml says what the machines run: spec.os, or spec.talos in an older one.
-	// Write fills it in.
-	OSField string
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
@@ -132,9 +129,8 @@ func BootstrapPath(talosPath string) string {
 }
 
 // withPaths fills in the folders that follow from the others.
-func (v Values) withPaths(root string) Values {
-	v.ClusterFile = render.ClusterPath(root, v.TalosPath)
-	v.OSField = "spec." + render.OSKey(filepath.Join(root, filepath.FromSlash(v.ClusterFile)))
+func (v Values) withPaths() Values {
+	v.ClusterFile = render.ClusterPath(v.TalosPath)
 	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath, "")
 
 	return v
@@ -163,7 +159,7 @@ func Write(root string, v Values, parts ...Part) ([]string, error) {
 
 	v.DistributionTitle, v.Releases, v.HasFactory = d.Title, d.Releases, d.HasFactory()
 
-	v = v.withPaths(root)
+	v = v.withPaths()
 
 	if len(v.NTPServers) == 0 {
 		v.NTPServers = []string{DefaultNTP}
@@ -214,7 +210,7 @@ func WriteParts(root string, v Values, parts ...Part) ([]string, error) {
 		return nil, err
 	}
 
-	return writeParts(root, v.withPaths(root), parts, core)
+	return writeParts(root, v.withPaths(), parts, core)
 }
 
 func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, error) {
@@ -224,14 +220,10 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 
 	explained := false
 
-	applied, err := fluxKustomizations(root, v)
-	if err != nil {
-		return nil, err
-	}
-
 	// Flux goes by a list if there is one, so a list that leaves out your own manifests stops those.
 	noList := false
 	if v.FluxPath != "" {
+		var err error
 		if noList, err = onlyManifests(root, v.FluxPath); err != nil {
 			return nil, err
 		}
@@ -260,16 +252,8 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 
 			before := len(written)
 
-			skip := map[string]bool{path.Join(v.FluxPath, listName): folder == "flux" && noList}
-
-			if folder == "infrastructure" {
-				if err := applied.skip(root, dest, p, v, skip); err != nil {
-					return written, fmt.Errorf("%s: %w", p.Name, err)
-				}
-			}
-
 			if err := walk(p.Files, folder, v, p.Data, func(rel string, data []byte) error {
-				if skip[path.Join(dest, rel)] {
+				if folder == "flux" && rel == listName && noList {
 					return nil
 				}
 

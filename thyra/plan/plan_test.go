@@ -246,29 +246,16 @@ func TestLeftOut(t *testing.T) {
 	refused("machineconfig/worker/shared.yaml")
 }
 
-// The commit has cluster.yaml beside the folder, or in it if the repository is from before that. Moving it
-// doesn't change any machine.
-func TestPlanClusterInTheFolder(t *testing.T) {
+// cluster.yaml isn't in the folder, so it gets a check of its own.
+func TestPlanClusterAsLink(t *testing.T) {
 	f := newFixture(t)
-	if err := f.planner.Record(f.plan(t), Outcome{}); err != nil {
+
+	if err := os.Remove(filepath.Join(f.repo.Dir, testdocs.ClusterPath)); err != nil {
 		t.Fatal(err)
 	}
 
-	inside := map[string]string{"machineconfig/cluster.yaml": talosFiles(t)[testdocs.ClusterPath]}
-	f.repo.Commit("both", inside)
-
-	if _, err := f.planner.Make(t.Context()); err == nil || !strings.Contains(err.Error(), "both in machineconfig/") {
-		t.Fatalf("with two of them: %v", err)
-	}
-
-	f.repo.Commit("only in the folder", map[string]string{testdocs.ClusterPath: ""})
-
-	if a := actions(f.plan(t).Plan); a["node-1"] != ActionNone || a["node-2"] != ActionNone {
-		t.Errorf("actions: %v", a)
-	}
-
 	// git would hand us the path in a link, and not the file.
-	if err := os.Symlink("machineconfig/cluster.yaml", filepath.Join(f.repo.Dir, testdocs.ClusterPath)); err != nil {
+	if err := os.Symlink("shared/cluster.yaml", filepath.Join(f.repo.Dir, testdocs.ClusterPath)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -276,7 +263,7 @@ func TestPlanClusterInTheFolder(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 
-	f.repo.Commit("a link", inside)
+	f.repo.Commit("a link", map[string]string{"shared/cluster.yaml": talosFiles(t)[testdocs.ClusterPath]})
 
 	if _, err := f.planner.Make(t.Context()); err == nil || !strings.Contains(err.Error(), "as a link") {
 		t.Errorf("with a link: %v", err)

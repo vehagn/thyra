@@ -16,7 +16,6 @@ package render
 
 import (
 	"bytes"
-	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -326,10 +325,8 @@ func (r *Renderer) substitute(d Document) ([]byte, error) {
 	out := varPattern.ReplaceAllFunc(d.Data, func(m []byte) []byte {
 		name := string(varPattern.FindSubmatch(m)[1])
 
-		builtin := cmp.Or(oldVars[name], name)
-
-		v, ok := r.Vars[builtin]
-		if builtin == VarInstallerImage && v == "" && r.Vars[VarVersion] != "" {
+		v, ok := r.Vars[name]
+		if name == VarInstallerImage && v == "" && r.Vars[VarVersion] != "" {
 			v, ok = InstallerImage(r.Vars), true
 		}
 

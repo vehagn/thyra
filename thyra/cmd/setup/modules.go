@@ -3,7 +3,6 @@ package setup
 import (
 	"errors"
 	"fmt"
-	"path"
 	"slices"
 	"strings"
 
@@ -242,19 +241,6 @@ func (l Modules) has(name string) bool {
 	return slices.ContainsFunc(l, func(m *modules.Module) bool { return m.Name == name })
 }
 
-// oldFluxFiles are those that earlier versions of thyra init wrote in the folder that Flux syncs, before
-// each folder in infrastructure/ had a flux-ks.yaml. oldInfrastructure are those in there, from before
-// tuppr/config/ and installer-builder/.
-var (
-	oldFluxFiles      = []string{"talos-installer.yaml", "tuppr.yaml", "tuppr-talos.yaml"}
-	oldInfrastructure = []string{
-		"talos-installer/job.yaml", "talos-installer/namespace.yaml", "talos-installer/kustomization.yaml",
-		"talos-installer/flux-ks.yaml", "talos-installer/machines/kustomization.yaml",
-		"tuppr/upgrades/kubernetes-upgrade.yaml", "tuppr/upgrades/kustomization.yaml", "tuppr/upgrades/flux-ks.yaml",
-		"tuppr/talos/talos-upgrade.yaml", "tuppr/talos/kustomization.yaml", "tuppr/talos/flux-ks.yaml",
-	}
-)
-
 // fluxFiles are the modules' files that Flux applies, where it syncs that folder. The lists of them
 // aren't among these, since yours may be in there too.
 func fluxFiles(folder, synced string) []string {
@@ -270,15 +256,7 @@ func fluxFiles(folder, synced string) []string {
 		}
 	}
 
-	for _, f := range oldFluxFiles {
-		out = append(out, path.Join(synced, f))
-	}
-
-	for _, f := range append([]string{installer.Name + "/machines/kustomization.yaml"}, oldInfrastructure...) {
-		out = append(out, scaffold.InfrastructurePath(synced, f))
-	}
-
-	return out
+	return append(out, installer.Machines(synced))
 }
 
 // ModuleUI is the terminal, as a module sees it.

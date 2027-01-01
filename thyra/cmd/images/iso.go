@@ -327,13 +327,6 @@ func ISOCurrent(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Clus
 	}
 
 	have, err := os.ReadFile(path + ".inputs")
-	if errors.Is(err, os.ErrNotExist) {
-		// Built before thyra noted its inputs: kept, as it may well be on a boot medium.
-		ui.Hint("%s was built by an older version of Thyra, so we can't tell if it's", filepath.Base(path))
-		ui.Hint("up to date. If you've changed Thyra's URL, the CA, the token, or the keys, delete it and try again")
-
-		return true, nil
-	}
 
 	return err == nil && strings.TrimSpace(string(have)) == isoInputs(w, b), nil
 }

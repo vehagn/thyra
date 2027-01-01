@@ -10,7 +10,6 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
-	"github.com/vehagn/thyra/thyra/internal/testdocs"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/render"
@@ -163,35 +162,6 @@ func TestChangeExtensions(t *testing.T) {
 	// A typo says what was meant.
 	if err := changeExtensions(ctx, w, []string{"intel-ucod"}, nil, o); err == nil || !strings.Contains(err.Error(), "siderolabs/intel-ucode") {
 		t.Errorf("typo: %v", err)
-	}
-}
-
-// Extensions go where an older cluster.yaml has them.
-func TestAddExtensionsToOldCluster(t *testing.T) {
-	root := t.TempDir()
-	w := testkit.NewWorkspace(t, root, "main")
-	file := clusterdir.ClusterFilePath(w)
-
-	doc := strings.Replace(testdocs.Cluster("https://192.0.2.10:6443", "v1.15.0"), "\n  os:\n", "\n  talos:\n", 1)
-	if err := os.WriteFile(file, []byte(doc), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := os.MkdirAll(w.ClusterDir(), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := AddClusterExtensions(w, []string{"siderolabs/i915"}); err != nil {
-		t.Fatal(err)
-	}
-
-	inv, err := render.LoadInventory(w.ClusterDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if got := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/i915"}) {
-		t.Errorf("extensions %v", got)
 	}
 }
 

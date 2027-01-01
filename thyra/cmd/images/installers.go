@@ -511,21 +511,16 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 
 // followBuild is the command that shows how the build in the cluster goes.
 func followBuild(w *workspace.Workspace) string {
-	name := installer.NameIn(w.Root, flux.SyncPath(w))
-
-	return "kubectl -n " + name + " logs -f job/" + name
+	return "kubectl -n " + installer.Name + " logs -f job/" + installer.Name
 }
 
 // ClusterBuilds reports whether the cluster builds its installers.
 func ClusterBuilds(w *workspace.Workspace) bool {
-	return workspace.Exists(filepath.Join(w.Root, installer.Job(w.Root, flux.SyncPath(w))))
+	return workspace.Exists(filepath.Join(w.Root, installer.Job(flux.SyncPath(w))))
 }
 
 // TupprUpgradesTalos reports whether tuppr upgrades Talos to the version in git, once the cluster has
 // built its installers.
 func TupprUpgradesTalos(w *workspace.Workspace) bool {
-	file, err := tuppr.TalosFile(w.Root, flux.SyncPath(w))
-
-	// A file that we can't read isn't a reason to have thyra sync upgrade as well.
-	return ClusterBuilds(w) && (file != "" || err != nil)
+	return ClusterBuilds(w) && workspace.Exists(filepath.Join(w.Root, tuppr.TalosFile(flux.SyncPath(w))))
 }

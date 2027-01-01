@@ -92,7 +92,7 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 	case http.StatusOK:
 		return nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
-		// A zot from before thyra had it check signatures.
+		// A zot without the settings that have it check signatures.
 		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", ui.Code("thyra zot up"), ui.Code("thyra os sign"))
 	default:
 		return fmt.Errorf("zot answered %s", resp.Status)

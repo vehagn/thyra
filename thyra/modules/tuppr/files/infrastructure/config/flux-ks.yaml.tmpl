@@ -1,10 +1,9 @@
-[[- if .Module.Talos -]]
+[[- if .Module.Builds -]]
 # What tuppr upgrades to. It waits for [[ .Module.Installer ]], so that tuppr first hears of a new version of the OS once
-# its installers are built.[[ if .Module.Kubernetes ]] A new version of Kubernetes waits for that build too.[[ end ]]
-[[ else if .Module.Kubernetes -]]
+# its installers are built. A new version of Kubernetes waits for that build too.
+[[ else -]]
 # The version of Kubernetes that tuppr upgrades to
 [[ end -]]
-[[- if or .Module.Talos .Module.Kubernetes -]]
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
 metadata:
@@ -13,12 +12,12 @@ metadata:
 spec:
   dependsOn:
     - name: tuppr
-[[- if .Module.Talos ]]
+[[- if .Module.Builds ]]
     - name: [[ .Module.Installer ]]
 [[- end ]]
 
   interval: 1h
-[[- if .Module.Talos ]]
+[[- if .Module.Builds ]]
   retryInterval: 1m
 [[- end ]]
   path: ./[[ .InfrastructurePath ]]/tuppr/config
@@ -27,4 +26,3 @@ spec:
   sourceRef:
     kind: GitRepository
     name: flux-system
-[[ end -]]

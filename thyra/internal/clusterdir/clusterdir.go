@@ -71,7 +71,7 @@ func EditMachine(file string, edit func(spec, patches *yaml.Node)) error {
 }
 
 // ClusterFile is where the repository has its cluster.yaml, from its root.
-func ClusterFile(w *workspace.Workspace) string { return render.ClusterPath(w.Root, w.Path()) }
+func ClusterFile(w *workspace.Workspace) string { return render.ClusterPath(w.Path()) }
 
 // ClusterFilePath is the same file in this checkout.
 func ClusterFilePath(w *workspace.Workspace) string {

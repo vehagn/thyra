@@ -1,4 +1,4 @@
-[[- if .Module.Talos -]]
+[[- if .Module.Builds -]]
 # tuppr upgrades the machines to this version of the OS, one at a time.
 # https://tuppr.home-operations.com/talos-upgrades/
 #
@@ -12,7 +12,7 @@ metadata:
 spec:
   talos:
     # This is only a placeholder. The replacements in kustomization.yaml put the version of the OS here,
-    # which is [[ .OSField ]].version in [[ .ClusterFile ]]. Change it in that file, and not here.
+    # which is spec.os.version in [[ .ClusterFile ]]. Change it in that file, and not here.
     version: "<<placeholder from thyra cluster.yaml>>"
 [[- with .Module.Talosctl ]]
 

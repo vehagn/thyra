@@ -61,14 +61,11 @@ func installerModule() *modules.Module {
 }
 
 // sayWhatConfigLacks warns if the files that list what's in tuppr's config/ don't have the upgrade of Talos,
-// since we don't write over your changes to them. talos is the file with the upgrade.
-func sayWhatConfigLacks(w *workspace.Workspace, synced, talos string) error {
+// since we don't write over your changes to them.
+func sayWhatConfigLacks(w *workspace.Workspace, synced string) error {
 	folder := tuppr.ConfigFolder(synced)
-	if path.Dir(talos) != folder {
-		return nil
-	}
 
-	for _, x := range [][2]string{{"kustomization.yaml", path.Base(talos)}, {scaffold.FluxKustomization, installer.NameIn(w.Root, synced)}} {
+	for _, x := range [][2]string{{"kustomization.yaml", path.Base(tuppr.TalosFile(synced))}, {scaffold.FluxKustomization, installer.Name}} {
 		file, needs := folder+"/"+x[0], x[1]
 
 		data, err := os.ReadFile(filepath.Join(w.Root, filepath.FromSlash(file)))
@@ -115,12 +112,11 @@ func applyInstallerSecrets(ctx context.Context, kube kubernetes.Interface, w *wo
 		return err
 	}
 
-	namespace := installer.NameIn(w.Root, flux.SyncPath(w))
-	if err := applySecret(ctx, kube, namespace, installer.SecretName, data); err != nil {
+	if err := applySecret(ctx, kube, installer.Name, installer.SecretName, data); err != nil {
 		return err
 	}
 
-	done(namespace+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
+	done(installer.Name+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
 
 	if !images.TupprUpgradesTalos(w) {
 		return nil
@@ -380,19 +376,13 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 
 		ui.FileTree(written)
 
-		talos, err := tuppr.TalosFile(w.Root, synced)
-		if err != nil {
-			return err
-		}
-
-		// That file is from before tuppr had to look for installers: it has no login for a private registry,
-		// and tuppr before 0.5.17 can't handle a port in the registry's address.
-		if chart := tuppr.ChartFile(synced); slices.Contains(written, talos) && !slices.Contains(written, chart) {
-			ui.Warn("We left %s as it was, but that tuppr may be too old to upgrade the OS, or have no login for the registry", chart)
+		// That file is from before tuppr had to look for installers, so it has no login for a private registry.
+		if chart := tuppr.ChartFile(synced); slices.Contains(written, tuppr.TalosFile(synced)) && !slices.Contains(written, chart) {
+			ui.Warn("We left %s as it was, so tuppr has no login for the registry, which it may need to upgrade the OS", chart)
 			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra os cluster-builds"))
 		}
 
-		if err := sayWhatConfigLacks(w, synced, talos); err != nil {
+		if err := sayWhatConfigLacks(w, synced); err != nil {
 			return err
 		}
 

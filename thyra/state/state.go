@@ -67,15 +67,12 @@ type Machine struct {
 	UUID string `json:"uuid"`
 	// TalosVersion is the one that the machine was installed with, or last upgraded to.
 	TalosVersion string `json:"talosVersion"`
-	// KubernetesVersion is the Cluster's at the time. Empty in state written before Thyra
-	// recorded it.
+	// KubernetesVersion is the Cluster's at the time.
 	KubernetesVersion string `json:"kubernetesVersion,omitempty"`
 	SchematicID       string `json:"schematicId"`
-	// Extensions are the official extensions of its schematic. Empty in state written
-	// before Thyra recorded them.
+	// Extensions are the official extensions of its schematic.
 	Extensions []string `json:"extensions,omitempty"`
 	// Installer is the installer image the machine was installed or last upgraded with.
-	// Empty in state written before Thyra recorded it.
 	Installer string `json:"installer,omitempty"`
 	// ConfigSHA256 is the hash of the plan-bundle render, kept in renders/<name>.yaml.
 	ConfigSHA256 string `json:"configSha256"`

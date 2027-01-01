@@ -167,18 +167,14 @@ func TestRestart(t *testing.T) {
 }
 
 // A list of what Flux applies stays if you've added something of your own to it, without the files that
-// are moved. Those from before there was a flux-ks.yaml are moved as well.
+// are moved.
 func TestRestartKeepsYourList(t *testing.T) {
 	t.Parallel()
 
 	w := setUp(t, "machineconfig")
 	list := filepath.Join(w.Root, "clusters/home/kustomization.yaml")
 
-	if _, err := scaffold.AddResources(w.Root, "clusters/home", "clusters/home/apps.yaml", "clusters/home/tuppr.yaml"); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := workspace.WritePrivate(filepath.Join(w.Root, "clusters/home/tuppr.yaml"), []byte("old\n")); err != nil {
+	if _, err := scaffold.AddResources(w.Root, "clusters/home", "clusters/home/apps.yaml"); err != nil {
 		t.Fatal(err)
 	}
 

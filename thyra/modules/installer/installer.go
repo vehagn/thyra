@@ -6,7 +6,6 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
-	"path/filepath"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
@@ -26,28 +25,14 @@ const (
 	SecretName = "thyra"
 )
 
-// OldName is what Thyra called it until 0.3.0.
-const OldName = "talos-installer"
-
-// NameIn is what a repository calls the build: its folder in infrastructure/, and the namespace, the Job,
-// and the Flux Kustomization. One with the old name keeps it, since the cluster has all of it already.
-// fluxPath is the folder that Flux syncs.
-func NameIn(root, fluxPath string) string {
-	if workspace.Exists(filepath.Join(root, scaffold.InfrastructurePath(fluxPath, OldName), "job.yaml")) {
-		return OldName
-	}
-
-	return Name
-}
-
 // Job is the build that Flux applies.
-func Job(root, fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, NameIn(root, fluxPath)) + "/job.yaml"
+func Job(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml"
 }
 
 // Machines is the list of machines for the build, which Thyra keeps up to date.
-func Machines(root, fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, NameIn(root, fluxPath)) + "/machines/kustomization.yaml"
+func Machines(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
 }
 
 // Image is Thyra's own container image.
@@ -134,11 +119,6 @@ func New(version string) *modules.Module {
 		}
 
 		c.ClusterBuilds = true
-
-		// With the old name, all of it is there.
-		if m.Files = content; c.Workspace != nil && NameIn(c.Workspace.Root, c.FluxPath) == OldName {
-			m.Files = nil
-		}
 
 		dist := distro.MustGet(c.Distribution)
 		d.Imager, d.NodeArch = dist.ImagerRepository(), ""
