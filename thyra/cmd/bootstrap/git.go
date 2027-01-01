@@ -47,7 +47,7 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 			added = append(added, synced)
 		}
 
-		for _, m := range setup.NewModules(b.o) {
+		for _, m := range setup.NewModules(&b.o.Options) {
 			added = append(added, scaffold.InfrastructurePath(synced, m.Name))
 		}
 

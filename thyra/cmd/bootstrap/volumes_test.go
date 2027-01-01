@@ -11,7 +11,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	"github.com/siderolabs/talos/pkg/machinery/resources/block"
 
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -290,7 +289,7 @@ func TestCanEncrypt(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		b := &bootstrapper{w: testkit.NewWorkspace(t, dir, "main"), o: &setup.Options{}}
+		b := &bootstrapper{w: testkit.NewWorkspace(t, dir, "main"), o: &options{}}
 		if err := b.reload(); err != nil {
 			t.Fatal(err)
 		}

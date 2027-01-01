@@ -4,6 +4,7 @@
 package distro
 
 import (
+	"cmp"
 	"fmt"
 	"runtime/debug"
 	"slices"
@@ -42,11 +43,14 @@ type Distribution struct {
 	Factory string
 	// Releases is its GitHub repository, owner/name, for Renovate.
 	Releases string
+	// Talosctl says that it has an image with talosctl for each version. Without one, we use Talos's.
+	Talosctl bool
 	// About is a line on it, for whoever picks one.
 	About string
 	// Version is the one a new cluster gets. Empty is that of the Talos library.
 	Version string
-	// Extensions is the siderolabs/extensions release that fits Version. Empty is Version's own.
+	// Extensions is the siderolabs/extensions release that fits Version, for one that builds no extensions of
+	// its own. Empty is Version's own.
 	Extensions string
 	// Architectures are those it has images for. For another one we ask its registry, so this can lag
 	// behind (see "Another architecture" in docs/developing.md).
@@ -60,7 +64,7 @@ var all = []Distribution{
 		Version: DefaultHeimdallOSVersion, Extensions: DefaultHeimdallOSExtensions, Architectures: []string{"amd64"},
 	},
 	{
-		Name: Talos, Title: "Talos Linux", Registry: "ghcr.io/siderolabs", Factory: "factory.talos.dev", Releases: "siderolabs/talos",
+		Name: Talos, Title: "Talos Linux", Registry: "ghcr.io/siderolabs", Factory: "factory.talos.dev", Releases: "siderolabs/talos", Talosctl: true,
 		About:         "Talos Linux from Sidero Labs, with its Image Factory",
 		Architectures: []string{"amd64", "arm64"},
 	},
@@ -163,6 +167,12 @@ func series(v semver.Version) string {
 
 	return v.Pre[0].VersionStr
 }
+
+// DefaultVersion is the version a new cluster gets.
+func (d Distribution) DefaultVersion() string { return cmp.Or(d.Version, DefaultTalosVersion()) }
+
+// InstallerPath is where the installers that we build go in a registry of our own.
+func (d Distribution) InstallerPath() string { return "/" + d.Name + "/installer" }
 
 // HasFactory reports whether the distribution has an Image Factory to install from.
 func (d Distribution) HasFactory() bool { return d.Factory != "" }

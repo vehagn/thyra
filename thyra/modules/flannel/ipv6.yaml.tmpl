@@ -1,0 +1,6 @@
+# With IPv6, Flannel only starts if both kinds of traffic leave by the same port, and there might
+# not be an IPv6 gateway. It now uses the port that leads to this address instead.
+apiVersion: v1alpha1
+kind: KubeFlannelCNIConfig
+extraArgs:
+  - --iface-can-reach=[[ .Beside ]]

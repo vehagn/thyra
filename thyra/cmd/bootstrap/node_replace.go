@@ -18,7 +18,6 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/images"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/netdocs"
@@ -48,11 +47,11 @@ again to continue.`
 
 // CmdNodeReplace installs a machine again, or puts another one in its place.
 func CmdNodeReplace(fs *flag.FlagSet) cli.Run {
-	var o setup.Options
+	var o options
 
 	fs.BoolVar(&o.Reboot, "reboot", false, "install the same machine again. It reboots into its boot medium once it's wiped (we ask if you leave this out, and with --yes the machine turns itself off)")
-	setup.ArchFlag(fs, &o, "that of the machine it replaces")
-	setup.EnrolFlags(fs, &o)
+	o.archFlag(fs, "that of the machine it replaces")
+	o.enrolFlags(fs)
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, wipe the disk the install selector picks, and stop where only you can decide")
 
 	return func(ctx context.Context, names []string) error {
@@ -60,7 +59,7 @@ func CmdNodeReplace(fs *flag.FlagSet) cli.Run {
 			return cli.WhichMachine(NodeReplaceUsage)
 		}
 
-		return onCluster(ctx, &o, "thyra node replace", slices.Concat(names, o.ArchArgs()), func(ctx context.Context, b *bootstrapper) error {
+		return onCluster(ctx, &o, "thyra node replace", slices.Concat(names, o.again()), func(ctx context.Context, b *bootstrapper) error {
 			return b.replace(ctx, names[0])
 		})
 	}

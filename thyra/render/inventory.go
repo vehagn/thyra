@@ -590,7 +590,7 @@ func (inv *Inventory) validate() error {
 func validateDistribution(t *v1alpha1.OSSpec, extensions bool) error {
 	d, err := distro.Get(t.Distribution)
 	if err != nil {
-		return fmt.Errorf("spec.os.%w", err)
+		return fmt.Errorf("spec.os.distribution: %w", err)
 	}
 
 	if t.ExtensionsVersion != "" && !versionPattern.MatchString(t.ExtensionsVersion) {
@@ -602,10 +602,10 @@ func validateDistribution(t *v1alpha1.OSSpec, extensions bool) error {
 			"your own: name its repository, e.g. <zot>/%s/installer, and thyra os installer builds and pushes it", d.Title, d.Name)
 	}
 
-	if d.Name != distro.Talos && t.ExtensionsVersion == "" && extensions {
+	if d.Extensions != "" && t.ExtensionsVersion == "" && extensions {
 		return fmt.Errorf("spec.os.extensionsVersion: %s builds no extensions, so name the siderolabs/extensions "+
 			"release built for the kernel %s %s carries (%s for %s)",
-			d.Title, d.Title, t.Version, distro.DefaultHeimdallOSExtensions, distro.DefaultHeimdallOSVersion)
+			d.Title, d.Title, t.Version, d.Extensions, d.Version)
 	}
 
 	return nil

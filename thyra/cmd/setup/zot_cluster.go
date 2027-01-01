@@ -59,7 +59,7 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 			}
 		}
 
-		forFlux := Installed(w).has("flux") ||
+		forFlux := Installed(w).Has("flux") ||
 			filepath.Base(filepath.Dir(dir)) == inv.Cluster.Name
 
 		var file string

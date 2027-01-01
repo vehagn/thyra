@@ -106,7 +106,7 @@ func TestAskInstallDisk(t *testing.T) {
 		"2\ndisk.colour\n" + small + "\n": small,
 	} {
 		o := Options{Advanced: true, installDisk: scaffold.DefaultInstallDisk,
-			set: map[string]bool{"control-plane-workloads": true}}
+			given: map[string]bool{"control-plane-workloads": true}}
 		p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true}
 
 		a := &asker{p: p, w: &workspace.Workspace{Root: t.TempDir()}, o: &o, c: &modules.Cluster{}}

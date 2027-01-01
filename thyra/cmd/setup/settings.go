@@ -67,12 +67,7 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 		{"git", "branch " + w.Branch() + ", folder " + w.Path() + "/"},
 	}
 
-	l := NewModules(&Options{})
-	for _, m := range l {
-		m.On = Installed(w).has(m.Name)
-	}
-
-	showRows(append(rows, l.rows(func(m *modules.Module) string { return moduleFile(w, m) })...))
+	showRows(append(rows, moduleRows(NewModules(&Options{}).In(w), func(m *modules.Module) string { return m.Where(w) })...))
 }
 
 // secureBootWords says whether the cluster has Secure Boot, and encrypted disks, which take it.
@@ -87,16 +82,16 @@ func secureBootWords(on, encrypted bool) string {
 	return "no"
 }
 
-// rows say for each module, or list of them to pick from, what the cluster has.
-func (l Modules) rows(about func(*modules.Module) string) [][2]string {
+// moduleRows say for each module, or list of them to pick from, what the cluster has.
+func moduleRows(l modules.List, about func(*modules.Module) string) [][2]string {
 	var rows [][2]string
 
 	for _, m := range l {
 		short, _, _ := strings.Cut(m.Title, " (")
 
 		switch {
-		case m.On && m.Choice != "":
-			rows = append(rows, [2]string{moduleChoices[m.Choice].title, about(m)})
+		case m.On && m.Choice != nil:
+			rows = append(rows, [2]string{m.Choice.Title, about(m)})
 		case m.On:
 			what := about(m)
 			if what == m.Title { // it's in the first column already
@@ -104,7 +99,7 @@ func (l Modules) rows(about func(*modules.Module) string) [][2]string {
 			}
 
 			rows = append(rows, [2]string{short, what})
-		case m.Choice == "":
+		case m.Choice == nil:
 			rows = append(rows, [2]string{short, "no"})
 		}
 	}

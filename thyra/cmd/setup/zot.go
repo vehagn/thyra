@@ -33,7 +33,7 @@ func zotModule(o *Options) *modules.Module {
 				def = "here"
 			case again && o.zot != "":
 				def = "elsewhere"
-			case !again && c.OwnInstaller && !o.set["installer"]:
+			case !again && c.OwnInstaller && !o.given["installer"]:
 				def = "here"
 
 				if !ui.Interactive() {
@@ -102,7 +102,13 @@ func zotModule(o *Options) *modules.Module {
 
 			return s
 		},
-		Here:    func(w *workspace.Workspace) bool { return w.Context.Spec.Zot != nil },
+		Here: func(w *workspace.Workspace) (string, bool) {
+			if w.Context.Spec.Zot == nil {
+				return "", false
+			}
+
+			return w.Context.Spec.Zot.Address, true
+		},
 		Written: func(c *modules.Cluster) ([]string, error) { return writeZot(c.Workspace, o) },
 	}
 }

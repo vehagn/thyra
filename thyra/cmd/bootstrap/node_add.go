@@ -48,12 +48,12 @@ thyra sync. If it's interrupted, you can run it again to continue.`
 
 // CmdNodeAdd adds machines to a running cluster.
 func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
-	var o setup.Options
+	var o options
 
-	setup.ControlPlanesFlag(fs, &o)
-	setup.ClassFlag(fs, &o)
-	setup.ArchFlag(fs, &o, "the cluster's")
-	setup.EnrolFlags(fs, &o)
+	o.controlPlanesFlag(fs)
+	o.classFlag(fs)
+	o.archFlag(fs, "the cluster's")
+	o.enrolFlags(fs)
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
 	return func(ctx context.Context, names []string) error {
@@ -65,18 +65,16 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 			return err
 		}
 
-		return onCluster(ctx, &o, "thyra node add", slices.Concat(names, o.ClassArgs(), o.ArchArgs()), func(ctx context.Context, b *bootstrapper) error {
+		return onCluster(ctx, &o, "thyra node add", slices.Concat(names, o.again()), func(ctx context.Context, b *bootstrapper) error {
 			return b.add(ctx, names)
 		})
 	}
 }
 
 // onCluster runs one of the node commands on the workspace's cluster.
-func onCluster(ctx context.Context, o *setup.Options, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
-	if o.Arch != "" {
-		if err := distro.CheckArch(o.Arch); err != nil {
-			return fmt.Errorf("--arch: %w", err)
-		}
+func onCluster(ctx context.Context, o *options, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
+	if err := o.checkArch(); err != nil {
+		return err
 	}
 
 	w, err := workspace.Find(".")

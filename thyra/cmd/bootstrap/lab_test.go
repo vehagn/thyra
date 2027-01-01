@@ -35,7 +35,6 @@ import (
 
 	"github.com/vehagn/thyra/thyra/cmd/flash"
 	"github.com/vehagn/thyra/thyra/cmd/images"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/hardware"
@@ -788,7 +787,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	w := testkit.NewWorkspace(l.t, l.dir, "main")
 	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), Out: io.Discard, TTY: true}
 
-	b := newBootstrapper(w, p, &setup.Options{Timeout: time.Minute, ControlPlanes: 1}, cmd)
+	b := newBootstrapper(w, p, &options{Timeout: time.Minute, ControlPlanes: 1}, cmd)
 	b.checkout.Reach = func(*render.Inventory) *rollout.Runner {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}

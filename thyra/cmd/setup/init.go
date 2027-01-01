@@ -14,14 +14,12 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
-	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/keys"
@@ -59,7 +57,7 @@ over. If you start over, we also ask if you want to keep the keys. With --yes, e
 func CmdInit(fs *flag.FlagSet) cli.Run {
 	var o Options
 
-	Flags(fs, &o, false)
+	Flags(fs, &o)
 
 	return func(_ context.Context, args []string) error {
 		if err := o.Settle(fs, args); err != nil {
@@ -135,17 +133,17 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 	}
 
 	if known {
-		ignoredFlags(o, ".thyra/context.yaml is already there. Edit that instead", "thyra-url", "repo-url")
+		o.ignored(".thyra/context.yaml is already there. Edit that instead", (*Options).contextFlags)
 	}
 
 	var written []string
 
 	if workspace.Exists(clusterdir.ClusterFilePath(w)) {
-		ignoredFlags(o, clusterdir.ClusterFile(w)+" is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
-			"name", "distribution", "addresses", "os-version", "extensions-version", "kubernetes-version", "arch", "secure-boot", "encrypt-disks",
-			"installer", "ntp", "install-disk", "control-plane-workloads",
-		}, o.modules.flagNames()), func(f string) bool { return f == "zot" })...)
-		ignoredFlags(o, "the cluster is already there. Set up zot with thyra zot config instead", "zot")
+		o.ignored(clusterdir.ClusterFile(w)+" is already there. Edit that instead", (*Options).clusterFlags, "zot")
+
+		if o.given["zot"] {
+			ui.Warn("Ignored --zot, since the cluster is already there. Set up zot with thyra zot config instead")
+		}
 
 		if !known { // a clone
 			if w.Context.Spec.Thyra.URL, err = (&asker{p: p, w: w, o: o}).thyraURL(); err != nil {
@@ -182,7 +180,7 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 	}
 
 	for _, x := range afterBoot {
-		if o.explicit["advanced"] && clusterdir.Settled(w, x.file) {
+		if o.given["advanced"] && clusterdir.Settled(w, x.file) {
 			ui.Info("We don't ask about %s, since %s/%s is already there. Edit that instead", x.about, w.Path(), x.file)
 		}
 	}
@@ -246,21 +244,6 @@ func keysElsewhere(p *ui.Prompter, g git.Repo, o *Options) error {
 	}
 
 	return err
-}
-
-// ignoredFlags warns about flags given for what exists already, and so changes nothing.
-func ignoredFlags(o *Options, how string, flags ...string) {
-	var given []string
-
-	for _, f := range flags {
-		if o.explicit[f] {
-			given = append(given, "--"+f)
-		}
-	}
-
-	if len(given) > 0 {
-		ui.Warn("Ignored %s, since %s", strings.Join(given, ", "), how)
-	}
 }
 
 // ensureCheckout clones or inits the folder when it is no checkout, and switches to the
@@ -408,14 +391,4 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	return nil
-}
-
-// defaultInstallerPath is where in zot the installer thyra builds goes: /talos/installer,
-// or /<distribution>/installer for another distribution.
-func defaultInstallerPath(o *Options) string {
-	if o.distribution == "" || o.distribution == distro.Talos {
-		return "/talos/installer"
-	}
-
-	return "/" + o.distribution + "/installer"
 }

@@ -107,7 +107,7 @@ func keepOrRestart(p *ui.Prompter, g git.Repo, o *Options) error {
 		question, keep = "Stop here, or start over?", ui.Choice{Name: "stop", About: "so that you can fix that first"}
 	}
 
-	if o.RestoreEtcd != "" { // it's these settings that the snapshot goes with
+	if o.KeepSettings {
 		return broken
 	}
 
@@ -122,7 +122,7 @@ func keepOrRestart(p *ui.Prompter, g git.Repo, o *Options) error {
 		return broken
 	}
 
-	if !o.set["path"] {
+	if !o.given["path"] {
 		o.Path = w.Path()
 	}
 
@@ -359,7 +359,11 @@ func initDocuments(w *workspace.Workspace) (own, applied []string) {
 func syncedFiles(w *workspace.Workspace) (folder string, files []string) {
 	folder = cmp.Or(flux.SyncPath(w), "clusters/"+clusterdir.ClusterName(w))
 
-	return folder, fluxFiles(w.Path(), folder)
+	for _, m := range NewModules(&Options{}) {
+		files = append(files, m.FluxFiles(w.Path(), folder)...)
+	}
+
+	return folder, files
 }
 
 // yourLists are the lists of what Flux applies that have something of yours in them. They stay, without

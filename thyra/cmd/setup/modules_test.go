@@ -53,7 +53,7 @@ func everyModule(t *testing.T, distribution string) (root string, written []stri
 		}
 	}
 
-	written, err := scaffold.Write(root, c.Values, o.modules.parts()...)
+	written, err := scaffold.Write(root, c.Values, o.modules.Parts()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,9 +217,9 @@ func TestModules(t *testing.T) {
 		names[m.Name] = true
 
 		switch {
-		case m.Choice != "":
-			if moduleChoices[m.Choice].question == "" || m.About == "" || m.Usage == "" {
-				t.Errorf("%s: a module to pick needs About, Usage, and its Choice %q in moduleChoices", m.Name, m.Choice)
+		case m.Choice != nil:
+			if m.Choice.Question == "" || m.Choice.Title == "" || m.About == "" || m.Usage == "" {
+				t.Errorf("%s: a module to pick needs About and Usage, and a Choice with a Title and a Question", m.Name)
 			}
 		case m.Question == nil && m.Ask == nil:
 			t.Errorf("%s: nothing asks about it", m.Name)
@@ -260,16 +260,17 @@ func TestModules(t *testing.T) {
 	w := &workspace.Workspace{Root: root, Context: v1alpha1.NewContext("local", v1alpha1.ContextSpec{})}
 
 	for _, m := range NewModules(o) {
-		if m.Files != nil && !Installed(w).has(m.Name) {
+		if m.Files != nil && !Installed(w).Has(m.Name) {
 			t.Errorf("%s isn't found in a repository that has it", m.Name)
 		}
 	}
 
-	if Installed(w).has("flannel") || !Installed(&workspace.Workspace{Root: t.TempDir(), Context: w.Context}).has("flannel") {
+	if Installed(w).Has("flannel") || !Installed(&workspace.Workspace{Root: t.TempDir(), Context: w.Context}).Has("flannel") {
 		t.Error("Flannel is there only without another CNI")
 	}
 
-	if got := fluxFiles("machineconfig", "clusters/home"); !slices.Contains(got, "infrastructure/tuppr/controller/tuppr.yaml") ||
+	_, got := syncedFiles(w)
+	if !slices.Contains(got, "infrastructure/tuppr/controller/tuppr.yaml") ||
 		!slices.Contains(got, "clusters/home/README.md") || slices.Contains(got, "bootstrap/20-flux.yaml") {
 		t.Errorf("Flux applies %v", got)
 	}
@@ -297,7 +298,7 @@ func TestTupprsTalosctl(t *testing.T) {
 // initOptions are the options of thyra init with args.
 func initOptions(args ...string) (*Options, *flag.FlagSet, error) {
 	fs, o := flag.NewFlagSet("init", flag.ContinueOnError), &Options{}
-	Flags(fs, o, false)
+	Flags(fs, o)
 
 	if err := fs.Parse(args); err != nil {
 		return o, fs, err
@@ -346,25 +347,16 @@ func TestAskDefaults(t *testing.T) {
 
 	o, c, _ := settle(t, "", enter+"home\n"+strings.Repeat(enter, 10))
 
-	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "zot"}) || c.Name != "home" || !o.pqc || o.zot != "here" ||
+	if !slices.Equal(o.modules.On().Names(), []string{"cilium", "zot"}) || c.Name != "home" || !o.pqc || o.zot != "here" ||
 		o.installer != zotAddress(c.Workspace, o)+"/heimdallos/installer" {
-		t.Errorf("modules %v, %+v, zot %q, installer %q", moduleNames(o.modules.on()), c.Values, o.zot, o.installer)
+		t.Errorf("modules %v, %+v, zot %q, installer %q", o.modules.On().Names(), c.Values, o.zot, o.installer)
 	}
 
 	// The same in a script.
 	yes, _, _ := settle(t, "", "", "--yes", "--name", "home")
-	if !slices.Equal(moduleNames(yes.modules.on()), moduleNames(o.modules.on())) || yes.installer != o.installer || yes.pqc != o.pqc {
-		t.Errorf("--yes differs: %v, %s", moduleNames(yes.modules.on()), yes.installer)
+	if !slices.Equal(yes.modules.On().Names(), o.modules.On().Names()) || yes.installer != o.installer || yes.pqc != o.pqc {
+		t.Errorf("--yes differs: %v, %s", yes.modules.On().Names(), yes.installer)
 	}
-}
-
-func moduleNames(l Modules) []string {
-	var names []string
-	for _, m := range l {
-		names = append(names, m.Name)
-	}
-
-	return names
 }
 
 // A no to all of it asks again, with what you answered as the defaults, so that one mistake
@@ -375,9 +367,9 @@ func TestAskAgain(t *testing.T) {
 	first := "\nhoem\n\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nn\nelsewhere\nnas.example.com\ny\n\nn\nn\nn\n"
 	o, c, out := settle(t, "https://git.example.com/home.git", first+"\nhome\n"+strings.Repeat(enter, 14))
 
-	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot || c.EncryptDisks ||
+	if !slices.Equal(o.modules.On().Names(), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot || c.EncryptDisks ||
 		c.EnrolmentURL != "https://192.0.2.6:8443" || c.Installer != "nas.example.com:5443/talos/installer" || c.FluxPath != "clusters/home" {
-		t.Errorf("modules %v, %+v\n%s", moduleNames(o.modules.on()), c.Values, out)
+		t.Errorf("modules %v, %+v\n%s", o.modules.On().Names(), c.Values, out)
 	}
 }
 
@@ -444,7 +436,7 @@ func TestAskFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	o := &Options{Path: workspace.DefaultPath, set: map[string]bool{}}
+	o := &Options{Path: workspace.DefaultPath, given: map[string]bool{}}
 	a := &asker{o: o, w: &workspace.Workspace{Root: dir, Context: &v1alpha1.Context{}}, p: &ui.Prompter{
 		In: bufio.NewReader(strings.NewReader("thyra\nthyra/home\n")), Out: io.Discard, TTY: true,
 	}}
@@ -461,11 +453,11 @@ func TestAskFluxWithoutRemote(t *testing.T) {
 
 	o, c, _ := settle(t, "", "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n\ngit@github.com:example/home.git\n\n\n\n")
 
-	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
-		t.Errorf("modules %v, installer %q", moduleNames(o.modules.on()), c.Installer)
+	if !slices.Equal(o.modules.On().Names(), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
+		t.Errorf("modules %v, installer %q", o.modules.On().Names(), c.Installer)
 	}
 
-	written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...)
+	written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.On().Parts()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -497,7 +489,7 @@ func TestAskSSHKey(t *testing.T) {
 
 			o, c, out := settle(t, tc.remote, "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n"+tc.answer+"\n\n", tc.args...)
 
-			if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...); err != nil {
+			if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.On().Parts()...); err != nil {
 				t.Fatal(err)
 			}
 
@@ -537,7 +529,7 @@ func TestTupprWithoutFlux(t *testing.T) {
 		{false, nil}, {true, []string{"--tuppr"}}, {true, []string{"--flux-operator"}}, {false, []string{"--flux-operator", "--tuppr=false"}},
 	} {
 		o, _, _ := settle(t, "https://git.example.com/home.git", "", append(tc.args, "--yes")...)
-		if got := o.modules.on().has("tuppr"); got != tc.want {
+		if got := o.modules.On().Has("tuppr"); got != tc.want {
 			t.Errorf("%v: %t, want %t", tc.args, got, tc.want)
 		}
 	}
@@ -549,8 +541,8 @@ func TestAskInstallerElsewhere(t *testing.T) {
 
 	o, c, _ := settle(t, "", "\nhome\n\n\n\n\n\n\nnone\nghcr.io/you/talos\n\n\n\n\n")
 
-	if c.Installer != "ghcr.io/you/talos" || !o.installerLogin || o.modules.on().has("zot") {
-		t.Errorf("installer %q, login %t, modules %v", c.Installer, o.installerLogin, moduleNames(o.modules.on()))
+	if c.Installer != "ghcr.io/you/talos" || !o.installerLogin || o.modules.On().Has("zot") {
+		t.Errorf("installer %q, login %t, modules %v", c.Installer, o.installerLogin, o.modules.On().Names())
 	}
 }
 
@@ -579,7 +571,7 @@ func TestAskAdvanced(t *testing.T) {
 func ciliumEncryption(t *testing.T, o *Options, c *modules.Cluster) map[string]any {
 	t.Helper()
 
-	if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...); err != nil {
+	if _, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.On().Parts()...); err != nil {
 		t.Fatal(err)
 	}
 
@@ -604,8 +596,8 @@ func TestPodEncryption(t *testing.T) {
 
 	// With Flannel, there's one question less.
 	o, _, out := settle(t, "", "home\n\ntalos\n\n\n\n"+"\n\n\nflannel\n"+strings.Repeat(enter, 9), "--advanced")
-	if !o.modules.on().has("flannel") || strings.Contains(out, "Encrypt the traffic") {
-		t.Errorf("modules %v\n%s", moduleNames(o.modules.on()), out)
+	if !o.modules.On().Has("flannel") || strings.Contains(out, "Encrypt the traffic") {
+		t.Errorf("modules %v\n%s", o.modules.On().Names(), out)
 	}
 
 	bad, _, err := initOptions("--yes", "--cni", "flannel", "--pod-encryption", t.TempDir())
@@ -639,7 +631,7 @@ func TestEncryptDisks(t *testing.T) {
 	} {
 		o, c, out := settle(t, "", tc.answers, tc.args...)
 
-		written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.on().parts()...)
+		written, err := scaffold.Write(c.Workspace.Root, c.Values, o.modules.On().Parts()...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -724,7 +716,7 @@ func TestCNISummary(t *testing.T) {
 
 	w := testkit.NewWorkspace(t, dir, "main")
 
-	cni := func() string { return moduleFile(w, Installed(w).choice("cni")[0]) }
+	cni := func() string { return Installed(w).Of(modules.CNI)[0].Where(w) }
 
 	if got := cni(); !strings.HasPrefix(got, "Flannel") {
 		t.Errorf("no Cilium files: %s", got)

@@ -24,7 +24,6 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/resources/network"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/netdocs"
@@ -156,7 +155,7 @@ func testHome(t *testing.T, answers string) *bootstrapper {
 		t.Fatal(err)
 	}
 
-	b := &bootstrapper{w: testkit.NewWorkspace(t, dir, "main"), o: &setup.Options{Timeout: time.Second},
+	b := &bootstrapper{w: testkit.NewWorkspace(t, dir, "main"), o: &options{Timeout: time.Second},
 		p: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true},
 		look: func(context.Context, *secrets.Bundle, string, string) (*machineHardware, error) {
 			return h5Hardware(t), nil

@@ -85,7 +85,7 @@ func TestBuildInCluster(t *testing.T) {
 		t.Errorf("Flux's README:\n%s", got)
 	}
 
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).has(installer.Name) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).Has(installer.Name) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -545,7 +545,7 @@ func TestFolderPerTool(t *testing.T) {
 	t.Parallel()
 
 	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--path", "thyra/machineconfig", "--flux-path", "flux/clusters/home")
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).has("flux") {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).Has("flux") {
 		t.Fatal("Thyra doesn't find its own files")
 	}
 

@@ -4,8 +4,9 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 )
 
 // SecretKinds are the Talos documents that may come with the secrets bundle, outside git:

@@ -75,7 +75,7 @@ func askSettings(p *ui.Prompter, w *workspace.Workspace, o *Options, known bool)
 
 // part starts a part of the questions, unless flags answer all of them.
 func (a *asker) part(title string, flags ...string) {
-	if a.p.Interactive() && slices.ContainsFunc(flags, func(f string) bool { return !a.o.set[f] }) {
+	if a.p.Interactive() && slices.ContainsFunc(flags, func(f string) bool { return !a.o.given[f] }) {
 		ui.Section("%s", title)
 	}
 }
@@ -84,7 +84,7 @@ func (a *asker) part(title string, flags ...string) {
 func (a *asker) more(flag string) bool { return a.o.more(a.p, flag) }
 
 func (o *Options) more(p *ui.Prompter, flag string) bool {
-	return o.Advanced && p.Interactive() && !o.set[flag]
+	return o.Advanced && p.Interactive() && !o.given[flag]
 }
 
 func (a *asker) cluster() (err error) {
@@ -97,13 +97,13 @@ func (a *asker) cluster() (err error) {
 
 	o, p := a.o, a.p
 
-	if !o.set["advanced"] {
+	if !o.given["advanced"] {
 		if o.Advanced, err = p.YesNo("Go through the advanced settings too? (E.g. versions, install disk, and networks. The defaults are fine for most clusters)", o.Advanced); err != nil {
 			return err
 		}
 	}
 
-	if !o.set["name"] {
+	if !o.given["name"] {
 		def := o.name
 		if def == "" {
 			def = strings.Trim(clusterName.ReplaceAllString(strings.ToLower(filepath.Base(a.w.Root)), "-"), "-")
@@ -122,7 +122,7 @@ func (a *asker) cluster() (err error) {
 		return err
 	}
 
-	if !o.set["distribution"] && p.Interactive() {
+	if !o.given["distribution"] && p.Interactive() {
 		var options []ui.Choice
 		for _, d := range distro.All() {
 			options = append(options, ui.Choice{Name: d.Name, About: d.About})
@@ -159,7 +159,7 @@ func (a *asker) folder() error {
 
 	o := a.o
 
-	if !o.set["path"] && a.p.Interactive() {
+	if !o.given["path"] && a.p.Interactive() {
 		name := workspace.DefaultPath
 		if clean := path.Clean(filepath.ToSlash(o.Path)); clean != "." {
 			name = path.Base(clean)
@@ -266,7 +266,7 @@ func (a *asker) network() (err error) {
 
 	o, p := a.o, a.p
 
-	if !o.set["addresses"] && p.Interactive() {
+	if !o.given["addresses"] && p.Interactive() {
 		if o.addresses, err = p.Choose("How should the machines get their addresses?", []ui.Choice{
 			{Name: v1alpha1.AddressesDHCP, About: "from your DHCP server, where you reserve one for each machine"},
 			{Name: v1alpha1.AddressesStatic, About: "you give each machine its address during the bootstrap, before it installs"},
@@ -293,14 +293,14 @@ func (a *asker) network() (err error) {
 
 	a.c.NTPServers = ui.SplitList(o.ntp)
 
-	return o.modules.ask(p, o, a.c, modules.Network, a.again)
+	return o.modules.Ask(ModuleUI(p, o), a.c, modules.Network, a.again)
 }
 
 // thyraURL asks where the machines reach Thyra.
 func (a *asker) thyraURL() (string, error) {
 	answer := a.o.thyraURL
 
-	if !a.o.set["thyra-url"] {
+	if !a.o.given["thyra-url"] {
 		if a.p.Interactive() {
 			ui.Hint("Thyra runs on this machine while the others install. This address goes in their boot media, so it")
 			ui.Hint("should stay the same. We have %s here", cmp.Or(host.DescribeAddresses(), "none that we can see"))
@@ -344,7 +344,7 @@ func (a *asker) security() (err error) {
 
 	o, p := a.o, a.p
 
-	if !o.set["secure-boot"] {
+	if !o.given["secure-boot"] {
 		yes := o.secureBoot
 
 		// They were kept when you started over, and an unsigned ISO doesn't boot where they're enrolled.
@@ -366,7 +366,7 @@ func (a *asker) security() (err error) {
 	}
 
 	// A post-quantum Talos API is what Talos itself does from 1.15 on, so only --advanced asks.
-	if newKeys := !a.w.Has(workspace.SecretsBundle); newKeys && keys.PQCSupported(o.talosVersion) && !o.set["pqc"] {
+	if newKeys := !a.w.Has(workspace.SecretsBundle); newKeys && keys.PQCSupported(o.talosVersion) && !o.given["pqc"] {
 		o.pqc = o.pqc || !a.again
 
 		if a.more("pqc") {
@@ -376,7 +376,7 @@ func (a *asker) security() (err error) {
 				return err
 			}
 		}
-	} else if !o.set["pqc"] {
+	} else if !o.given["pqc"] {
 		o.pqc = false
 	}
 
@@ -395,7 +395,7 @@ func (a *asker) security() (err error) {
 // encryption asks whether to encrypt the disks. That takes Secure Boot: without it, the TPM hands the
 // key to whatever the machine is started with.
 func (a *asker) encryption() error {
-	o, given := a.o, a.o.set["encrypt-disks"]
+	o, given := a.o, a.o.given["encrypt-disks"]
 
 	switch {
 	case !o.secureBoot && given && o.encryptDisks:
@@ -437,19 +437,19 @@ func (a *asker) images() error {
 
 	a.c.OwnInstaller = o.ownInstaller()
 
-	if err := o.modules.ask(p, o, a.c, modules.Images, a.again); err != nil {
+	if err := o.modules.Ask(ModuleUI(p, o), a.c, modules.Images, a.again); err != nil {
 		return err
 	}
 
 	cache := zotAddress(a.w, o)
 
-	if !o.set["installer"] {
+	if !o.given["installer"] {
 		before := o.installer
 		o.installer = ""
 
 		// In the cache, unless you want it elsewhere.
 		if o.ownInstaller() && cache != "" {
-			o.installer = cache + defaultInstallerPath(o)
+			o.installer = cache + distro.MustGet(o.distribution).InstallerPath()
 			before = o.installer
 		}
 
@@ -548,7 +548,7 @@ func (a *asker) addons() error {
 
 	a.part("Add-ons", flags...)
 
-	return a.o.modules.ask(a.p, a.o, a.c, modules.Addons, a.again)
+	return a.o.modules.Ask(ModuleUI(a.p, a.o), a.c, modules.Addons, a.again)
 }
 
 // show lists what was settled, defaults included.
@@ -594,7 +594,7 @@ func (a *asker) show() {
 		}
 	}
 
-	showRows(append(rows, o.modules.rows(func(m *modules.Module) string {
+	showRows(append(rows, moduleRows(o.modules, func(m *modules.Module) string {
 		if m.Summary != nil {
 			return m.Summary(a.c)
 		}
@@ -609,7 +609,7 @@ func (a *asker) folders() []string {
 	to := []string{talos + "/"}
 
 	var files []string
-	for _, m := range a.o.modules.on() {
+	for _, m := range a.o.modules.On() {
 		files = append(files, m.Part().Paths(a.c.Values)...)
 	}
 
@@ -629,9 +629,9 @@ func (a *asker) folders() []string {
 
 // writeSettings writes the new cluster's files. It returns those it wrote.
 func writeSettings(p *ui.Prompter, w *workspace.Workspace, o *Options, c *modules.Cluster) ([]string, error) {
-	on := o.modules.on()
+	on := o.modules.On()
 
-	written, err := scaffold.Write(w.Root, c.Values, on.parts()...)
+	written, err := scaffold.Write(w.Root, c.Values, on.Parts()...)
 	if err != nil {
 		return written, err
 	}

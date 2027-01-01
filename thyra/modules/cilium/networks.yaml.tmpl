@@ -1,0 +1,16 @@
+[[- if .VMs -]]
+bpf:
+  vlanBypass: [0] # lets the VMs' VLANs through
+cni:
+  exclusive: false # leaves Multus's configuration alone
+socketLB:
+  hostNamespaceOnly: true # lets KubeVirt's VMs reach Services
+[[ end -]]
+[[- with .Bridges -]]
+devices: [[ join . "," ]] # Cilium skips bridges otherwise
+forceDeviceDetection: true # still finds the other ports
+[[ end -]]
+[[- if .IPv6 -]]
+ipv6:
+  enabled: true
+[[ end -]]

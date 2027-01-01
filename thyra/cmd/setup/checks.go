@@ -14,7 +14,9 @@ import (
 	"github.com/siderolabs/talos/pkg/machinery/cel"
 	"github.com/siderolabs/talos/pkg/machinery/cel/celenv"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
+	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
 	"github.com/vehagn/thyra/thyra/zot"
@@ -166,4 +168,24 @@ func celError(err error) string {
 	line, _, _ = strings.Cut(line, " expecting ")
 
 	return line
+}
+
+func checkDistribution(s string) error {
+	_, err := distro.Get(s)
+
+	return err
+}
+
+func checkAddresses(s string) error {
+	if s != v1alpha1.AddressesDHCP && s != v1alpha1.AddressesStatic {
+		return fmt.Errorf("%q has to be either %s or %s", s, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
+	}
+
+	return nil
+}
+
+func checkKeyType(s string) error {
+	_, err := keys.ParseKeyType(s)
+
+	return err
 }

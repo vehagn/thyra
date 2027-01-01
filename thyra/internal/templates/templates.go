@@ -30,6 +30,7 @@ func Fill(files fs.FS, file string, data any) ([]byte, error) {
 
 	t, err := template.New(file).Delims("[[", "]]").Option("missingkey=error").Funcs(template.FuncMap{
 		"indent": Indent,
+		"join":   strings.Join,
 		"json":   toJSON,
 		"yaml":   toYAML,
 		"rel":    rel,

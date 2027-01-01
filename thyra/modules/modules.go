@@ -2,8 +2,8 @@
 // A module has everything about its part in one place: the question that thyra init asks, its
 // flags, its files, and what the bootstrap has to do for it.
 //
-// To add one, make a package beside the others with a New function, and add that to newModules
-// in the main package. Most only need a question, a flag, and files. Their templates are filled in
+// To add one, make a package beside the others with a New function, and add that to NewModules in
+// cmd/setup (docs/developing.md has an example). Most only need a question, a flag, and files. Their templates are filled in
 // with scaffold.Values, and with the module's own Data as .Module.
 package modules
 
@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net/netip"
 	"path/filepath"
+	"slices"
 
 	flag "github.com/spf13/pflag"
 	"k8s.io/client-go/kubernetes"
@@ -30,6 +31,23 @@ const (
 	Addons
 )
 
+// Choice is a list that exactly one module is picked from, by default the first. Each module on it points to
+// the same Choice.
+type Choice struct {
+	// Flag picks one of them, and Usage is the start of its help.
+	Flag, Usage string
+	// Title is what the list is called in the settings.
+	Title string
+	// Question asks which one.
+	Question string
+}
+
+// CNI is the network between pods.
+var CNI = &Choice{
+	Flag: "cni", Usage: "the network between pods",
+	Title: "CNI", Question: "Which CNI? (The network between pods)",
+}
+
 // Module is one option for a cluster. The zero value of a field leaves that part out.
 type Module struct {
 	// Name is the module's, in lower case.
@@ -41,9 +59,9 @@ type Module struct {
 	// Stage is where its question comes.
 	Stage Stage
 
-	// Choice is the flag of the list that it's picked from, e.g. cni. Exactly one of those
-	// modules is on, by default the first. Without a Choice, a module is on or off by itself.
-	Choice string
+	// Choice is the list that it's picked from, if it's one of several. Otherwise, a module is on or off by
+	// itself.
+	Choice *Choice
 	// Flag turns the module on, and Usage is the flag's help.
 	Flag, Usage string
 	// Flags adds flags of its own. With a Choice, they only work if the module is picked.
@@ -73,10 +91,13 @@ type Module struct {
 	Files fs.FS
 	// Data is .Module in the templates.
 	Data any
-	// Here says if a repository has it, for a module with none of its own files (see File).
-	Here func(w *workspace.Workspace) bool
+	// Here says if a repository has it, for a module with none of its own files (see File). where is what it
+	// says in the settings, or empty for just yes.
+	Here func(w *workspace.Workspace) (where string, here bool)
 	// Written does what is left after the files are written. It returns the files it wrote itself.
 	Written func(c *Cluster) ([]string, error)
+	// Generated are the files for Flux among those, by the folder that it syncs. They go when Files do.
+	Generated func(fluxPath string) []string
 
 	// Secrets makes the keys that it needs in .thyra/, if they aren't there yet, and lists them with made.
 	Secrets func(ui UI, w *workspace.Workspace, made func(file, about string)) error
@@ -171,6 +192,39 @@ type NetworkChange struct {
 // Part is what the module adds to the repository.
 func (m *Module) Part() scaffold.Part {
 	return scaffold.Part{Name: m.Name, Files: m.Files, Data: m.Data}
+}
+
+// Where says what shows that a repository has the module: its file, after its name if it's one to pick from.
+func (m *Module) Where(w *workspace.Workspace) string {
+	if m.Here != nil {
+		if where, _ := m.Here(w); where != "" {
+			return where
+		}
+	}
+
+	switch file := m.File(w.Root, w.Path()); {
+	case file == "":
+		return m.Title
+	case m.Choice == nil:
+		return file
+	default:
+		return m.Title + " (" + file + ")"
+	}
+}
+
+// FluxFiles are the module's files that Flux applies, by the folder that it syncs. The lists of them aren't
+// among these, since yours may be in there too.
+func (m *Module) FluxFiles(talosPath, fluxPath string) []string {
+	own := m.Part().Paths(scaffold.Values{TalosPath: talosPath})
+	all := m.Part().Paths(scaffold.Values{TalosPath: talosPath, FluxPath: fluxPath})
+
+	if m.Generated != nil {
+		all = append(all, m.Generated(fluxPath)...)
+	}
+
+	return slices.DeleteFunc(all, func(f string) bool {
+		return slices.Contains(own, f) || slices.Contains(scaffold.FluxLists(fluxPath), f)
+	})
 }
 
 // File is the module's file that shows that a repository has it, relative to root. Empty if there's

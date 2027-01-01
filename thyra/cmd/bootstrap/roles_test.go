@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -18,7 +17,7 @@ import (
 // bootstrapperWith is a bootstrapper for a cluster with these machines (name → role), whose
 // questions get answers.
 func bootstrapperWith(machines map[string]string, answers string) *bootstrapper {
-	b := &bootstrapper{o: &setup.Options{}, inv: &render.Inventory{},
+	b := &bootstrapper{o: &options{}, inv: &render.Inventory{},
 		p: &ui.Prompter{In: bufio.NewReader(strings.NewReader(answers)), Out: io.Discard, TTY: true}}
 
 	for _, n := range slices.Sorted(maps.Keys(machines)) {

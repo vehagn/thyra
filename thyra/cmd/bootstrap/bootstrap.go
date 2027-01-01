@@ -69,20 +69,27 @@ Once the cluster is up, use thyra node add for more machines, and thyra sync to 
 
 // Cmd is thyra bootstrap: it sets the repository up if thyra init hasn't, and brings up the cluster.
 func Cmd(fs *flag.FlagSet) cli.Run {
-	var o setup.Options
+	var o options
 
-	setup.Flags(fs, &o, true)
+	setup.Flags(fs, &o.Options)
+	o.controlPlanesFlag(fs)
+	o.classFlag(fs)
+	o.enrolFlags(fs)
+	fs.StringVar(&o.Nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
+	fs.StringVar(&o.RestoreEtcd, "restore-etcd", "", "restore etcd from this snapshot, when the machines in the cluster are gone or have been wiped. You need the cluster's keys as well, which you can get back with thyra restore")
 
 	return func(ctx context.Context, args []string) error {
 		if err := o.Settle(fs, args); err != nil {
 			return err
 		}
 
+		o.KeepSettings = o.RestoreEtcd != "" // the snapshot goes with these
+
 		return runBootstrap(ctx, &o)
 	}
 }
 
-func runBootstrap(ctx context.Context, o *setup.Options) error {
+func runBootstrap(ctx context.Context, o *options) error {
 	p := ui.NewPrompter(o.Yes)
 
 	if err := canBootstrap(o); err != nil {
@@ -93,7 +100,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 		return err
 	}
 
-	w, written, err := setup.InitWorkspace(p, o)
+	w, written, err := setup.InitWorkspace(p, &o.Options)
 	if err != nil {
 		return err
 	}
@@ -117,7 +124,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 		}
 	}
 
-	b := newBootstrapper(w, p, o, bootstrapCommand, o.ClassArgs()...)
+	b := newBootstrapper(w, p, o, bootstrapCommand, o.again()...)
 	defer func() { b.stopThyra() }()
 
 	unlock, err := b.checkout.Lock()
@@ -132,7 +139,7 @@ func runBootstrap(ctx context.Context, o *setup.Options) error {
 }
 
 // canBootstrap finds what would stop a bootstrap half way, before we ask anything.
-func canBootstrap(o *setup.Options) error {
+func canBootstrap(o *options) error {
 	if err := canCommit(o.Folder); err != nil {
 		return err
 	}
@@ -147,7 +154,7 @@ func canBootstrap(o *setup.Options) error {
 
 // canRestore checks that a snapshot of etcd is there, and the keys that the cluster in it had:
 // with others, nothing in Kubernetes could be read.
-func canRestore(o *setup.Options) error {
+func canRestore(o *options) error {
 	if o.RestoreEtcd == "" {
 		return nil
 	}
@@ -213,7 +220,7 @@ const bootstrapCommand = "thyra bootstrap"
 // bootstrapper is one run of thyra bootstrap after init, or of thyra node add, remove or
 // replace, which are made of the same steps.
 type bootstrapper struct {
-	o *setup.Options
+	o *options
 	p *ui.Prompter
 	w *workspace.Workspace
 	g git.Repo
@@ -280,7 +287,7 @@ type bootstrapper struct {
 }
 
 // newBootstrapper is a run of cmd in a workspace.
-func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *setup.Options, cmd string, args ...string) *bootstrapper {
+func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *options, cmd string, args ...string) *bootstrapper {
 	b := &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		checkout: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},

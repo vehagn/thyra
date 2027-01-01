@@ -25,7 +25,7 @@ func TestRestoreEtcdNeedsKeys(t *testing.T) {
 	dir := t.TempDir()
 
 	snapshot := filepath.Join(dir, "etcd.snapshot")
-	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "couldn't find the snapshot") {
+	if err := canRestore(&options{Options: setup.Options{Folder: dir}, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "couldn't find the snapshot") {
 		t.Errorf("no snapshot: %v", err)
 	}
 
@@ -33,7 +33,7 @@ func TestRestoreEtcdNeedsKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := canRestore(&setup.Options{Folder: dir, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "thyra restore") {
+	if err := canRestore(&options{Options: setup.Options{Folder: dir}, RestoreEtcd: snapshot}); err == nil || !strings.Contains(err.Error(), "thyra restore") {
 		t.Errorf("no keys: %v", err)
 	}
 }
@@ -50,7 +50,7 @@ func TestInitStartsOver(t *testing.T) {
 		t.Helper()
 
 		o, fs := &setup.Options{}, flag.NewFlagSet("init", flag.ContinueOnError)
-		setup.Flags(fs, o, false)
+		setup.Flags(fs, o)
 
 		if err := fs.Parse(append(args, dir)); err != nil {
 			t.Fatal(err)
@@ -111,7 +111,7 @@ func TestInitStartsOver(t *testing.T) {
 		t.Errorf("the Talos secrets changed: %v", err)
 	}
 
-	b := &bootstrapper{cmd: "thyra bootstrap", o: &setup.Options{}, p: &ui.Prompter{Yes: true}, w: w, g: g}
+	b := &bootstrapper{cmd: "thyra bootstrap", o: &options{}, p: &ui.Prompter{Yes: true}, w: w, g: g}
 	if err := b.commitAndPush("cluster new"); err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestInitStartsOver(t *testing.T) {
 func TestCanBootstrap(t *testing.T) {
 
 	dir, bin := t.TempDir(), t.TempDir()
-	o := &setup.Options{Folder: dir, Path: "machineconfig"}
+	o := &options{Options: setup.Options{Folder: dir, Path: "machineconfig"}}
 
 	engine := func(script string) {
 		t.Helper()

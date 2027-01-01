@@ -2,24 +2,26 @@
 package flannel
 
 import (
-	"fmt"
+	"embed"
 
+	"github.com/vehagn/thyra/thyra/internal/templates"
 	"github.com/vehagn/thyra/thyra/modules"
 )
+
+//go:embed ipv6.yaml.tmpl
+var files embed.FS
 
 // New is the module.
 func New() *modules.Module {
 	return &modules.Module{
 		Name: "flannel", Title: "Flannel with kube-proxy (the Talos default)", About: "Flannel with kube-proxy, as Talos does by default",
-		Stage: modules.Network, Choice: "cni",
+		Stage: modules.Network, Choice: modules.CNI,
 		Usage: "with kube-proxy, as Talos does by default",
 		Networks: func(n modules.Networks) modules.NetworkChange {
 			var c modules.NetworkChange
 
 			if n.IPv6 {
-				c.ControlPlane = fmt.Sprintf("# With IPv6, Flannel only starts if both kinds of traffic leave by the same port, and there might\n"+
-					"# not be an IPv6 gateway. It now uses the port that leads to this address instead.\n"+
-					"apiVersion: v1alpha1\nkind: KubeFlannelCNIConfig\nextraArgs:\n  - --iface-can-reach=%s\n", n.Beside)
+				c.ControlPlane = templates.Must(templates.Fill(files, "ipv6.yaml.tmpl", n))
 			}
 
 			if n.VMsOnMain { // it goes by the port that has the address when it starts

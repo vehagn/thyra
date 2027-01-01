@@ -20,8 +20,9 @@ var files embed.FS
 // renovate: datasource=docker depName=ghcr.io/home-operations/charts/tuppr
 const ChartVersion = "0.5.18"
 
-// Namespace is tuppr's, and RegistrySecret what it looks for the installers with.
+// Name is the module's, Namespace is tuppr's, and RegistrySecret what it looks for the installers with.
 const (
+	Name           = "tuppr"
 	Namespace      = "system-upgrade"
 	RegistrySecret = "installer-registry"
 )
@@ -29,7 +30,7 @@ const (
 // data is what the templates get.
 type data struct {
 	ChartVersion string
-	// Talosctl is the version of talosctl that tuppr runs, if that can't be the one of the machines.
+	// Talosctl is the version of talosctl that tuppr runs, for a distribution without an image of it.
 	Talosctl string
 	// Builds says that the cluster builds its installers, so that tuppr upgrades Talos too.
 	Builds bool
@@ -37,13 +38,13 @@ type data struct {
 	Installer string
 }
 
-// New is the module. talosctl is a version that fits a distribution without a talosctl image.
-func New(talosctl string) *modules.Module {
+// New is the module.
+func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
 	d := &data{ChartVersion: ChartVersion, Installer: installer.Name}
 
 	return &modules.Module{
-		Name: "tuppr", Title: "tuppr", Stage: modules.Addons,
+		Name: Name, Title: "tuppr", Stage: modules.Addons,
 		Flag:  "tuppr",
 		Usage: "let tuppr (github.com/home-operations/tuppr) upgrade Kubernetes, and the OS as well with --build-in-cluster. It gets access to the Talos API, and Flux installs it if you use --flux-operator",
 		// Without Flux, nothing installs it, and it would have that access for nothing.
@@ -64,8 +65,8 @@ func New(talosctl string) *modules.Module {
 				ui.Info("Without Flux, you need to install tuppr yourself (see tuppr.home-operations.com/quickstart)")
 			}
 
-			if d.Talosctl = ""; distro.MustGet(c.Distribution).Name != distro.Talos {
-				d.Talosctl = talosctl
+			if d.Talosctl = ""; !distro.MustGet(c.Distribution).Talosctl {
+				d.Talosctl = distro.DefaultTalosVersion()
 			}
 
 			d.Builds = c.ClusterBuilds
@@ -85,7 +86,7 @@ func New(talosctl string) *modules.Module {
 
 // ConfigFolder has what tuppr upgrades to, by the folder that Flux syncs.
 func ConfigFolder(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/config"
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/config"
 }
 
 // TalosFile is the TalosUpgrade, if tuppr upgrades Talos, by the folder that Flux syncs.
@@ -95,5 +96,5 @@ func TalosFile(fluxPath string) string {
 
 // ChartFile has the version of tuppr that Flux installs, and its settings.
 func ChartFile(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/controller/tuppr.yaml"
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/controller/tuppr.yaml"
 }

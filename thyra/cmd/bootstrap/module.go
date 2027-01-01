@@ -23,7 +23,7 @@ type moduleRun struct {
 
 func (r moduleRun) Workspace() *workspace.Workspace { return r.b.w }
 
-func (r moduleRun) UI() modules.UI { return setup.ModuleUI(r.b.p, r.b.o) }
+func (r moduleRun) UI() modules.UI { return setup.ModuleUI(r.b.p, &r.b.o.Options) }
 
 func (r moduleRun) Kubernetes() (kubernetes.Interface, error) {
 	return rollout.AdminKube(r.bundle, r.b.inv.Cluster.Endpoint)

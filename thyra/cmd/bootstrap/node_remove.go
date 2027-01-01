@@ -19,7 +19,6 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/cluster"
 	"github.com/vehagn/thyra/thyra/cmd/flash"
-	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/gates"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -46,10 +45,10 @@ are left alone.
 
 // CmdNodeRemove takes a machine out of the cluster for good.
 func CmdNodeRemove(fs *flag.FlagSet) cli.Run {
-	var o setup.Options
+	var o options
 
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, and stop where only you can decide")
-	fs.BoolVar(&o.NoPush, "no-push", false, "commit, but don't push")
+	o.noPushFlag(fs)
 	fs.DurationVar(&o.Timeout, "timeout", 30*time.Minute, "how long the machine may take to leave etcd, wipe its disk, and turn itself off")
 
 	return func(ctx context.Context, names []string) error {

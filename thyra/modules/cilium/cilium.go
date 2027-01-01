@@ -4,15 +4,18 @@ package cilium
 import (
 	"embed"
 	"io/fs"
-	"strings"
 
 	flag "github.com/spf13/pflag"
 
+	"github.com/vehagn/thyra/thyra/internal/templates"
 	"github.com/vehagn/thyra/thyra/modules"
 )
 
 //go:embed files
 var files embed.FS
+
+//go:embed networks.yaml.tmpl
+var networkValues embed.FS
 
 // Version is what the install Job installs.
 // renovate: datasource=github-releases depName=cilium/cilium
@@ -34,7 +37,7 @@ func New() *modules.Module {
 
 	return &modules.Module{
 		Name: "cilium", Title: "Cilium", About: "Cilium " + Version + ", which also replaces kube-proxy",
-		Stage: modules.Network, Choice: "cni",
+		Stage: modules.Network, Choice: modules.CNI,
 		Usage: "which bootstrap/10-cilium.yaml installs once, and also replaces kube-proxy",
 		Flags: func(fs *flag.FlagSet) {
 			fs.BoolVar(&d.PodEncryption, encryptionFlag, d.PodEncryption, "have Cilium encrypt the traffic between pods on different machines, with WireGuard. This costs some CPU and speed, and doesn't include pods on the machines' own network (only with --cni cilium)")
@@ -67,33 +70,15 @@ func New() *modules.Module {
 
 const encryptionFlag = "pod-encryption"
 
+// networks are the Helm values for the machines' networks, if they need any.
 func networks(n modules.Networks) modules.NetworkChange {
-	var s string
-
-	if n.VMs {
-		s = `bpf:
-  vlanBypass: [0] # lets the VMs' VLANs through
-cni:
-  exclusive: false # leaves Multus's configuration alone
-socketLB:
-  hostNamespaceOnly: true # lets KubeVirt's VMs reach Services
-`
-	}
-
-	if len(n.Bridges) > 0 {
-		s += "devices: " + strings.Join(n.Bridges, ",") + " # Cilium skips bridges otherwise\nforceDeviceDetection: true # still finds the other ports\n"
-	}
-
-	if n.IPv6 {
-		s += "ipv6:\n  enabled: true\n"
-	}
-
-	if s == "" {
+	values := templates.Must(templates.Fill(networkValues, "networks.yaml.tmpl", n))
+	if values == "" {
 		return modules.NetworkChange{}
 	}
 
 	return modules.NetworkChange{
-		Values:  s,
+		Values:  values,
 		Upgrade: "cilium upgrade --version <the one it runs> --values <file>",
 		Restart: "kubectl -n kube-system rollout restart daemonset/cilium",
 	}
