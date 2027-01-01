@@ -94,8 +94,10 @@ gates:
 
 // A gate of a module's own is there although the policy doesn't list it.
 func TestAlways(t *testing.T) {
-	Always("busy", func(context.Context, *Checker) (string, error) { return "", errors.New("it's at it") })
-	defer delete(always, "busy")
+	before := kinds
+	defer func() { kinds = before }()
+
+	Add(Kind{Type: "busy", Always: true, Check: func(context.Context, *Checker, Gate) (string, error) { return "", errors.New("it's at it") }})
 
 	r, err := Load(writeRollout(t, "gates: [{type: etcd}]"))
 	if err != nil || len(r.Gates) != 2 || r.Gates[1].Name != "busy" {

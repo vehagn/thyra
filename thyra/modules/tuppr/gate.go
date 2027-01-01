@@ -17,7 +17,7 @@ import (
 )
 
 // Thyra never changes a machine while tuppr drains, upgrades or reboots one.
-func init() { gates.Always("tuppr", gate) }
+func init() { gates.Add(gates.Kind{Type: Name, Always: true, Check: gate}) }
 
 // tuppr's API: its upgrades are cluster-scoped, and it labels each node while it upgrades
 // it (github.com/home-operations/tuppr).
@@ -35,7 +35,7 @@ var (
 const UpgradingLabel = "tuppr.home-operations.com/upgrading"
 
 // gate says if tuppr has a machine in flight. It passes where tuppr isn't installed.
-func gate(ctx context.Context, c *gates.Checker) (string, error) {
+func gate(ctx context.Context, c *gates.Checker, _ gates.Gate) (string, error) {
 	if c.Dynamic == nil || c.Kube == nil {
 		return "", gates.ErrNoKubernetes
 	}
