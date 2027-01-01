@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,8 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
@@ -116,82 +113,28 @@ func LoadInventory(dir string) (*Inventory, error) {
 	return inv, inv.checkClasses(dir)
 }
 
-// ClusterPath is where a repository has its cluster.yaml, relative to root: beside the cluster's folder,
-// or in the folder in an older repository. Without one, it's where a new one goes.
-func ClusterPath(root, folder string) string {
-	folder = path.Clean(filepath.ToSlash(folder))
-	in, beside := path.Join(folder, ClusterFile), path.Join(path.Dir(folder), ClusterFile)
+// ClusterPath is where a repository has its cluster.yaml: beside the cluster's folder. Both are relative
+// to its root.
+func ClusterPath(folder string) string {
+	return path.Join(path.Dir(path.Clean(filepath.ToSlash(folder))), ClusterFile)
+}
 
-	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(in))); err == nil {
+// clusterFile is the cluster.yaml for the folder dir, which may also be the repository itself.
+func clusterFile(dir string) string {
+	in := filepath.Join(dir, ClusterFile)
+	if _, err := os.Stat(in); err == nil {
 		return in
 	}
 
-	// Others have a cluster.yaml too, e.g. the Cluster API.
-	if notOurs(filepath.Join(root, filepath.FromSlash(beside))) {
-		return in
-	}
-
-	return beside
-}
-
-// OSKey is what a cluster.yaml calls the part of its spec with what the machines run: os, or talos if an older
-// Thyra wrote it.
-func OSKey(file string) string {
-	var c struct {
-		Spec map[string]yaml.Node `yaml:"spec"`
-	}
-
-	if data, err := os.ReadFile(file); err == nil && yaml.Unmarshal(data, &c) == nil {
-		if _, old := c.Spec["talos"]; old {
-			return "talos"
-		}
-	}
-
-	return "os"
-}
-
-var apiVersion = regexp.MustCompile(`(?m)^apiVersion:.*`)
-
-// notOurs says if a file is another kind of manifest. One of ours that isn't valid is still ours.
-func notOurs(file string) bool {
-	data, _ := os.ReadFile(file)
-	line := apiVersion.Find(data)
-
-	return line != nil && !bytes.Contains(line, []byte(v1alpha1.Group))
-}
-
-// clusterFile is the cluster.yaml for the folder dir.
-func clusterFile(dir string) (string, error) {
-	root, folder := filepath.Dir(dir), filepath.Base(dir)
-
-	// The folder may be the repository itself, and what's above that isn't ours.
-	for _, name := range []string{".git", ".thyra"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			root, folder = dir, "."
-		}
-	}
-
-	file := filepath.Join(root, filepath.FromSlash(ClusterPath(root, folder)))
-
-	beside := filepath.Join(root, ClusterFile)
-	if _, err := os.Stat(beside); err == nil && file != beside && !notOurs(beside) {
-		return "", fmt.Errorf("there's a %s both in %s/ and next to it, and we can't tell which one you use. Remove one of them", ClusterFile, folder)
-	}
-
-	return file, nil
+	return filepath.Join(filepath.Dir(dir), ClusterFile)
 }
 
 // LoadMachines reads the Cluster in cluster.yaml, and every Machine in machines/*.yaml in the folder
 // Thyra follows, with the Classes that they may have.
 func LoadMachines(dir string) (*Inventory, error) {
-	file, err := clusterFile(dir)
-	if err != nil {
-		return nil, err
-	}
-
-	clusters, err := v1alpha1.DecodeFile(file, v1alpha1.KindCluster, func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
+	clusters, err := v1alpha1.DecodeFile(clusterFile(dir), v1alpha1.KindCluster, func() *v1alpha1.Cluster { return &v1alpha1.Cluster{} })
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("%s: no %s next to this folder, or in it: is this the one with your cluster's documents?", dir, ClusterFile)
+		return nil, fmt.Errorf("%s: no %s next to this folder: is this the one with your cluster's documents?", dir, ClusterFile)
 	}
 
 	if err != nil {
@@ -505,14 +448,6 @@ const (
 	VarSecureBoot     = "SECUREBOOT"
 )
 
-// oldVars are what the built-in ones were called until Thyra 0.4, which documents can still use.
-var oldVars = map[string]string{
-	"TALOS_VERSION":         VarVersion,
-	"TALOS_INSTALLER":       VarInstaller,
-	"TALOS_INSTALLER_IMAGE": VarInstallerImage,
-	"TALOS_ARCH":            VarArch,
-}
-
 var varNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 
 // Vars are the values for ${NAME} in the Talos documents: the built-in ones from the
@@ -534,8 +469,7 @@ func (inv *Inventory) Vars() (map[string]string, error) {
 	vars[VarInstallerImage] = InstallerImage(vars)
 
 	for _, k := range slices.Sorted(maps.Keys(inv.Spec.Variables)) {
-		_, builtin := vars[k]
-		if _, old := oldVars[k]; builtin || old {
+		if _, builtin := vars[k]; builtin {
 			return nil, fmt.Errorf("%s: variable %s is built in", ClusterFile, k)
 		}
 

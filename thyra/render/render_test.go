@@ -229,16 +229,14 @@ func TestVars(t *testing.T) {
 		t.Errorf("vars: %v", vars)
 	}
 
-	for _, name := range []string{"OS_VERSION", "TALOS_VERSION"} {
-		write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion)+"  variables:\n    "+name+": v0.0.1\n")
+	write(t, dir, "cluster.yaml", testdocs.Cluster("https://x:6443", talosVersion)+"  variables:\n    OS_VERSION: v0.0.1\n")
 
-		if inv, err = LoadInventory(dir); err != nil {
-			t.Fatal(err)
-		}
+	if inv, err = LoadInventory(dir); err != nil {
+		t.Fatal(err)
+	}
 
-		if _, err := inv.Vars(); err == nil {
-			t.Errorf("a variable may not replace the built-in %s", name)
-		}
+	if _, err := inv.Vars(); err == nil {
+		t.Error("a variable may not replace the built-in OS_VERSION")
 	}
 }
 
@@ -404,13 +402,11 @@ func TestUnread(t *testing.T) {
 	}
 }
 
-// cluster.yaml is beside the folder, or in it in an older repository. What's above the repository isn't
-// ours, and neither is another tool's cluster.yaml.
+// cluster.yaml is beside the folder, unless the folder is the repository. What's above that isn't ours.
 func TestWhereTheClusterIs(t *testing.T) {
 	cluster := func(name string) string {
 		return strings.Replace(testdocs.Cluster("https://x:6443", talosVersion), "name: test", "name: "+name, 1)
 	}
-	theirs := "apiVersion: cluster.x-k8s.io/v1beta2\nkind: Cluster\n"
 
 	for name, x := range map[string]struct {
 		folder string
@@ -418,13 +414,11 @@ func TestWhereTheClusterIs(t *testing.T) {
 		// where ClusterPath says it is, and want the name of the cluster, or what the error says.
 		where, want string
 	}{
-		"beside":              {"a/conf", map[string]string{"a/cluster.yaml": cluster("new")}, "a/cluster.yaml", "new"},
-		"in it":               {"a/conf", map[string]string{"a/conf/cluster.yaml": cluster("old")}, "a/conf/cluster.yaml", "old"},
-		"both":                {"a/conf", map[string]string{"a/cluster.yaml": cluster("new"), "a/conf/cluster.yaml": cluster("old")}, "a/conf/cluster.yaml", "both in conf/ and next to it"},
-		"another tool's":      {"conf", map[string]string{"cluster.yaml": theirs, "conf/cluster.yaml": cluster("old")}, "conf/cluster.yaml", "old"},
-		"only another tool's": {"conf", map[string]string{"cluster.yaml": theirs}, "conf/cluster.yaml", "no cluster.yaml"},
-		"none":                {"conf", map[string]string{"conf/common/x.yaml": ""}, "cluster.yaml", "no cluster.yaml"},
-		"the repository":      {".", map[string]string{".git/HEAD": "", "cluster.yaml": cluster("new"), "../cluster.yaml": cluster("above")}, "cluster.yaml", "new"},
+		"beside":               {"a/conf", map[string]string{"a/cluster.yaml": cluster("new")}, "a/cluster.yaml", "new"},
+		"in the root":          {"conf", map[string]string{"cluster.yaml": cluster("new")}, "cluster.yaml", "new"},
+		"another tool's":       {"conf", map[string]string{"cluster.yaml": "apiVersion: cluster.x-k8s.io/v1beta2\nkind: Cluster\n"}, "cluster.yaml", "document 1 is cluster.x-k8s.io/v1beta2 Cluster"},
+		"none":                 {"conf", map[string]string{"conf/common/x.yaml": ""}, "cluster.yaml", "no cluster.yaml"},
+		"the whole repository": {".", map[string]string{"cluster.yaml": cluster("new"), "../cluster.yaml": cluster("above")}, "cluster.yaml", "new"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root := filepath.Join(t.TempDir(), "repository")
@@ -432,7 +426,7 @@ func TestWhereTheClusterIs(t *testing.T) {
 				write(t, root, file, data)
 			}
 
-			if got := ClusterPath(root, x.folder); got != x.where {
+			if got := ClusterPath(x.folder); got != x.where {
 				t.Errorf("it's in %s, want %s", got, x.where)
 			}
 

@@ -6,7 +6,6 @@ package tuppr
 import (
 	"embed"
 	"io/fs"
-	"path"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
@@ -36,14 +35,12 @@ type data struct {
 	Builds bool
 	// Installer is the Flux Kustomization of those builds.
 	Installer string
-	// Talos and Kubernetes say if config/ has that upgrade. It doesn't if another folder has it.
-	Talos, Kubernetes bool
 }
 
 // New is the module. talosctl is a version that fits a distribution without a talosctl image.
 func New(talosctl string) *modules.Module {
 	content, _ := fs.Sub(files, "files")
-	d := &data{ChartVersion: ChartVersion}
+	d := &data{ChartVersion: ChartVersion, Installer: installer.Name}
 
 	return &modules.Module{
 		Name: "tuppr", Title: "tuppr", Stage: modules.Addons,
@@ -71,22 +68,7 @@ func New(talosctl string) *modules.Module {
 				d.Talosctl = talosctl
 			}
 
-			d.Builds, d.Installer = c.ClusterBuilds, installer.Name
-			if c.Workspace != nil {
-				d.Installer = installer.NameIn(c.Workspace.Root, c.FluxPath)
-			}
-
-			talos, err := elsewhere(c, "TalosUpgrade")
-			if err != nil {
-				return err
-			}
-
-			kubernetes, err := elsewhere(c, "KubernetesUpgrade")
-			if err != nil {
-				return err
-			}
-
-			d.Talos, d.Kubernetes = c.ClusterBuilds && !talos, !kubernetes
+			d.Builds = c.ClusterBuilds
 
 			return nil
 		},
@@ -101,26 +83,14 @@ func New(talosctl string) *modules.Module {
 	}
 }
 
-// elsewhere says if a repository has an upgrade that isn't in config/. Each has a folder of its own in
-// older repositories, and you may have moved it too. tuppr can't have two of them.
-func elsewhere(c *modules.Cluster, kind string) (bool, error) {
-	if c.Workspace == nil {
-		return false, nil
-	}
-
-	file, err := scaffold.FluxFile(c.Workspace.Root, c.FluxPath, kind)
-
-	return file != "" && path.Dir(file) != ConfigFolder(c.FluxPath), err
-}
-
 // ConfigFolder has what tuppr upgrades to, by the folder that Flux syncs.
 func ConfigFolder(fluxPath string) string {
 	return scaffold.InfrastructurePath(fluxPath, "tuppr") + "/config"
 }
 
-// TalosFile is the TalosUpgrade, if tuppr upgrades Talos, wherever it is in what Flux applies.
-func TalosFile(root, fluxPath string) (string, error) {
-	return scaffold.FluxFile(root, fluxPath, "TalosUpgrade")
+// TalosFile is the TalosUpgrade, if tuppr upgrades Talos, by the folder that Flux syncs.
+func TalosFile(fluxPath string) string {
+	return ConfigFolder(fluxPath) + "/os-upgrade.yaml"
 }
 
 // ChartFile has the version of tuppr that Flux installs, and its settings.

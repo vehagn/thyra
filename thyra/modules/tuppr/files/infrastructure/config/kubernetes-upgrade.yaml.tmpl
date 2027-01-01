@@ -1,4 +1,3 @@
-[[- if .Module.Kubernetes -]]
 # The Kubernetes version the cluster runs. tuppr upgrades it as talosctl upgrade-k8s does:
 # every API server first, the kubelets last, then the manifests Talos started the
 # cluster with (CoreDNS, kube-proxy). https://tuppr.home-operations.com/kubernetes-upgrades/
@@ -22,4 +21,3 @@ spec:
       # renovate: datasource=docker depName=ghcr.io/siderolabs/talosctl
       tag: [[ . ]]
 [[- end ]]
-[[ end -]]

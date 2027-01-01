@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -88,8 +87,6 @@ type ClusterSpec struct {
 	KubernetesVersion string `yaml:"kubernetesVersion,omitempty" json:"kubernetesVersion,omitempty"`
 	// OS is what the machines run and where it comes from.
 	OS OSSpec `yaml:"os" json:"os"`
-	// OldOS is what OS was called until Thyra 0.4. Decode moves it there.
-	OldOS *OSSpec `yaml:"talos,omitempty" json:"-"`
 	// Enrolment is how machines reach Thyra from their boot media.
 	Enrolment EnrolmentSpec `yaml:"enrolment,omitempty" json:"enrolment,omitzero"`
 	// Network is how machines get their addresses.
@@ -459,29 +456,8 @@ func Decode[T Object](name string, data []byte, kind string, newObj func() T) ([
 			return nil, fmt.Errorf("%s: document %d has no metadata.name", name, i)
 		}
 
-		if c, ok := any(obj).(*Cluster); ok {
-			if err := c.Spec.moveOS(); err != nil {
-				return nil, fmt.Errorf("%s: %w", name, err)
-			}
-		}
-
 		out = append(out, obj)
 	}
-}
-
-// moveOS takes the OS from where it was until Thyra 0.4.
-func (s *ClusterSpec) moveOS() error {
-	if s.OldOS == nil {
-		return nil
-	}
-
-	if !reflect.ValueOf(s.OS).IsZero() {
-		return errors.New("it has both spec.os and spec.talos, which is the old name for the same. Keep spec.os")
-	}
-
-	s.OS, s.OldOS = *s.OldOS, nil
-
-	return nil
 }
 
 // DecodeFile reads one file with Decode.
@@ -533,7 +509,7 @@ type RepositorySpec struct {
 	URL string `yaml:"url" json:"url"`
 	// Branch, default main.
 	Branch string `yaml:"branch,omitempty" json:"branch,omitempty"`
-	// Path of the folder with cluster.yaml, default machineconfig.
+	// Path of the folder with the Talos documents, default machineconfig. cluster.yaml is beside it.
 	Path string `yaml:"path,omitempty" json:"path,omitempty"`
 }
 

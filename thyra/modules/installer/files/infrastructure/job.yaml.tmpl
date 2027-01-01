@@ -53,7 +53,7 @@ spec:
       containers:
         - name: build
           # The tag is only a placeholder. The replacements in kustomization.yaml put the version of the OS there,
-          # which is [[ .OSField ]].version in [[ .ClusterFile ]]. Change it in that file, and not here.
+          # which is spec.os.version in [[ .ClusterFile ]]. Change it in that file, and not here.
           image: "[[ .Module.Imager ]]:<<placeholder from thyra cluster.yaml>>"
           command: [/thyra/thyra, os, installer, --missing, --imager, /bin/imager]
           workingDir: /cluster

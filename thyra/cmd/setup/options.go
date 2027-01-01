@@ -89,13 +89,6 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	o.modules = NewModules(o)
 	o.modules.addFlags(fs)
 	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how the machines get their addresses, either dhcp (reserve one for each machine in your DHCP server) or static (we ask for each machine's address before it installs)")
-	fs.SetNormalizeFunc(func(_ *flag.FlagSet, name string) flag.NormalizedName {
-		if name == "talos-version" {
-			name = "os-version" // as it was called until Thyra 0.4
-		}
-
-		return flag.NormalizedName(name)
-	})
 	fs.StringVar(&o.talosVersion, "os-version", "", "the version of the OS (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+distro.DefaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the same version as the OS for Talos Linux)")
 	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, amd64 or arm64")

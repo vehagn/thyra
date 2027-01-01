@@ -9,7 +9,6 @@ import (
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/modules/flux"
-	"github.com/vehagn/thyra/thyra/modules/installer"
 	"github.com/vehagn/thyra/thyra/scaffold"
 	"github.com/vehagn/thyra/thyra/ui"
 )
@@ -51,8 +50,6 @@ func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
 		for _, m := range setup.NewModules(b.o) {
 			added = append(added, scaffold.InfrastructurePath(synced, m.Name))
 		}
-
-		added = append(added, scaffold.InfrastructurePath(synced, installer.OldName))
 
 		for _, f := range added {
 			if b.g.Has(f) {

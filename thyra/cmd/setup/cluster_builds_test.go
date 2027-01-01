@@ -235,7 +235,7 @@ func TestListMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return readFile(t, w.Root, installer.Machines(w.Root, "clusters/home"))
+		return readFile(t, w.Root, installer.Machines("clusters/home"))
 	}
 
 	if got := list(); !strings.Contains(got, "files: []") {
@@ -251,7 +251,7 @@ func TestListMachines(t *testing.T) {
 	got := list()
 	for _, n := range []string{"node-1", "node-2"} {
 		file := "../../../machineconfig/machines/" + n + ".yaml"
-		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines(w.Root, "clusters/home")), file)) {
+		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines("clusters/home")), file)) {
 			t.Errorf("no %s:\n%s", file, got)
 		}
 	}
@@ -286,7 +286,7 @@ func TestListMachines(t *testing.T) {
 
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := images.WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines(w.Root, "clusters/home"))) {
+	if file, err := images.WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -394,45 +394,25 @@ func TestBuildInClusterKeepsTuppr(t *testing.T) {
 	}
 }
 
-// A repository from before config/ keeps its upgrades where they are, and so does one where you've moved
-// them, since tuppr can't have two of them. What's in config/ gets Talos if you haven't changed it.
+// tuppr's config/ gets the upgrade of Talos too, if you haven't changed what's in there.
 func TestBuildInClusterUpgrades(t *testing.T) {
 	const (
-		folder     = "infrastructure/tuppr/config/"
-		kubernetes = folder + "kubernetes-upgrade.yaml"
-		talos      = folder + "os-upgrade.yaml"
-		list       = folder + "kustomization.yaml"
-		flux       = folder + "flux-ks.yaml"
+		list = "infrastructure/tuppr/config/kustomization.yaml"
+		flux = "infrastructure/tuppr/config/flux-ks.yaml"
 	)
 
 	for name, x := range map[string]struct {
 		change func(t *testing.T, root string)
-		talos  string
 		// has and lacks are what's in the list and in flux-ks.yaml after it.
 		has, lacks []string
 		warns      bool
 	}{
-		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- os-upgrade.yaml", "- name: installer-builder"}},
+		"as init wrote it": {has: []string{"- kubernetes-upgrade.yaml", "- os-upgrade.yaml", "- name: installer-builder"}},
 		"changed": {
 			change: func(t *testing.T, root string) {
 				write(t, filepath.Join(root, list), "# Mine\n"+readFile(t, root, list))
 			},
-			talos: talos, has: []string{"# Mine", "- name: installer-builder"}, lacks: []string{"os-upgrade.yaml"}, warns: true,
-		},
-		"Kubernetes elsewhere": {
-			change: func(t *testing.T, root string) {
-				move(t, root, kubernetes, "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml")
-				remove(t, root, list, flux)
-			},
-			talos: talos, has: []string{"- os-upgrade.yaml"}, lacks: []string{"kubernetes-upgrade.yaml", "version of Kubernetes"},
-		},
-		"both elsewhere": {
-			change: func(t *testing.T, root string) {
-				move(t, root, kubernetes, "clusters/home/tuppr/kubernetes-upgrade.yaml")
-				remove(t, root, list, flux)
-				write(t, filepath.Join(root, "infrastructure/tuppr/talos/talos-upgrade.yaml"), "kind: TalosUpgrade\n")
-			},
-			talos: "infrastructure/tuppr/talos/talos-upgrade.yaml",
+			has: []string{"# Mine", "- name: installer-builder"}, lacks: []string{"os-upgrade.yaml"}, warns: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -456,20 +436,12 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 				}
 			}
 
-			if file, err := tuppr.TalosFile(w.Root, "clusters/home"); file != x.talos || err != nil || !images.TupprUpgradesTalos(w) {
-				t.Errorf("the upgrade of Talos is in %q, want %q (%v)", file, x.talos, err)
+			if !images.TupprUpgradesTalos(w) {
+				t.Errorf("there's no %s", tuppr.TalosFile("clusters/home"))
 			}
 
 			if got := strings.Contains(said.String(), "since you've changed it"); got != x.warns {
 				t.Errorf("warns: %v, want %v:\n%s", got, x.warns, said)
-			}
-
-			if x.has == nil {
-				if workspace.Exists(filepath.Join(w.Root, folder)) {
-					t.Error("there's a config/ with nothing to do")
-				}
-
-				return
 			}
 
 			got := readFile(t, w.Root, list) + readFile(t, w.Root, flux)
@@ -489,61 +461,11 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 	}
 }
 
-// A repository that calls the build talos-installer keeps it, and tuppr waits for that one.
-func TestBuildInClusterOldName(t *testing.T) {
-	w := buildingCluster(t, "--installer", "registry.example.com/talos", "--build-in-cluster=false")
-	t.Chdir(w.Root)
-
-	job := filepath.Join(w.Root, "infrastructure/talos-installer/job.yaml")
-	write(t, job, "kind: Job\n")
-
-	if err := testkit.Run(CmdClusterBuilds, "--yes"); err == nil {
-		t.Fatal("gave the keys to a cluster that isn't there")
-	}
-
-	if workspace.Exists(filepath.Join(w.Root, "infrastructure", installer.Name)) || readFile(t, job) != "kind: Job\n" || !images.ClusterBuilds(w) {
-		t.Error("there are two builds")
-	}
-
-	if file, err := images.WriteMachineList(w); err != nil || file != "infrastructure/talos-installer/machines/kustomization.yaml" {
-		t.Errorf("the list is in %q, %v", file, err)
-	}
-
-	if got := readFile(t, w.Root, "infrastructure/tuppr/config/flux-ks.yaml"); !strings.Contains(got, "- name: talos-installer\n") {
-		t.Errorf("tuppr doesn't wait for the build:\n%s", got)
-	}
-
-	if _, applied := initDocuments(w); !slices.Contains(applied, "infrastructure/talos-installer/job.yaml") {
-		t.Errorf("a reset leaves the old build: %v", applied)
-	}
-}
-
 func write(t *testing.T, file, data string) {
 	t.Helper()
 
 	if err := workspace.WritePrivate(file, []byte(data)); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// move moves a file in root, with its folder if that's empty after it.
-func move(t *testing.T, root, from, to string) {
-	t.Helper()
-	write(t, filepath.Join(root, to), readFile(t, root, from))
-	remove(t, root, from)
-}
-
-func remove(t *testing.T, root string, files ...string) {
-	t.Helper()
-
-	for _, f := range files {
-		if err := os.Remove(filepath.Join(root, f)); err != nil {
-			t.Fatal(err)
-		}
-
-		for dir := filepath.Dir(f); os.Remove(filepath.Join(root, dir)) == nil; {
-			dir = filepath.Dir(dir)
-		}
 	}
 }
 

@@ -3,7 +3,6 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -315,8 +314,6 @@ func TestFluxLists(t *testing.T) {
 		"flux/kustomization.yaml":             {Data: []byte("resources:\n  - flux-system/flux-instance.yaml\n")},
 	}}
 
-	const old = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: one\n"
-
 	for _, x := range []struct {
 		name   string
 		before map[string]string
@@ -329,19 +326,6 @@ func TestFluxLists(t *testing.T) {
 			"clusters/home/kustomization.yaml": "",
 			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
 				"\nresources:\n  - ../../../infrastructure/one/flux-ks.yaml\n\n  - ../../../infrastructure/two/flux-ks.yaml\n",
-		}},
-		{"from before flux-ks.yaml", map[string]string{"clusters/home/one.yaml": old, "infrastructure/one/app.yaml": "mine: too\n"}, map[string]string{
-			"clusters/home/kustomization.yaml":      "",
-			"infrastructure/one/flux-ks.yaml":       "",
-			"infrastructure/one/kustomization.yaml": "",
-			"infrastructure/one/app.yaml":           "mine: too\n",
-			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
-				"\nresources:\n  - ../../../infrastructure/two/flux-ks.yaml\n",
-		}},
-		{"moved", map[string]string{"clusters/home/kustomization.yaml": "resources:\n  - one/flux.yaml\n", "clusters/home/one/flux.yaml": old}, map[string]string{
-			"infrastructure/one/flux-ks.yaml":       "",
-			"infrastructure/one/kustomization.yaml": "resources:\n  - app.yaml\n",
-			"clusters/home/kustomization.yaml":      "resources:\n  - one/flux.yaml\n  - flux-system/flux-instance.yaml\n\n  - ../../infrastructure/two/flux-ks.yaml\n",
 		}},
 	} {
 		t.Run(x.name, func(t *testing.T) {
@@ -399,39 +383,6 @@ func TestDropResources(t *testing.T) {
 
 		if data, _ := os.ReadFile(filepath.Join(root, list)); string(data) != x.after {
 			t.Errorf("%s:\n%s", name, data)
-		}
-	}
-}
-
-// Flux's build copies the version out of cluster.yaml, so it has to know what an older one calls it.
-func TestOSField(t *testing.T) {
-	root := t.TempDir()
-	part := Part{Name: "x", Files: fstest.MapFS{"bootstrap/x.yaml.tmpl": {Data: []byte("[[ .OSField ]].version")}}}
-	v := values()
-
-	if _, err := Write(root, v); err != nil {
-		t.Fatal(err)
-	}
-
-	for key, want := range map[string]string{"os": "spec.os.version", "talos": "spec.talos.version"} {
-		data, err := os.ReadFile(filepath.Join(root, "cluster.yaml"))
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		data = regexp.MustCompile(`(?m)^  (os|talos):$`).ReplaceAll(data, []byte("  "+key+":"))
-		if err := os.WriteFile(filepath.Join(root, "cluster.yaml"), data, 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		os.Remove(filepath.Join(root, "bootstrap/x.yaml"))
-
-		if _, err := WriteParts(root, v, part); err != nil {
-			t.Fatal(err)
-		}
-
-		if got, err := os.ReadFile(filepath.Join(root, "bootstrap/x.yaml")); err != nil || string(got) != want {
-			t.Errorf("%s: %q, want %q: %v", key, got, want, err)
 		}
 	}
 }

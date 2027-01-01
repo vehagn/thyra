@@ -189,10 +189,6 @@ infrastructure/installer-builder/   optional: the Job that builds the installers
 The files in `machineconfig/` are regular Talos documents, except for `rollout.yaml`, `class.yaml`, and the ones in
 `machines/`. These are Thyra's own, as is `cluster.yaml`.
 
-Before version 0.4.0, `cluster.yaml` was in `machineconfig/`, and Thyra still finds it there. If you have one in
-both places, Thyra stops and asks you to remove one of them. If you move it, and the cluster builds its own
-installers, remember to change the paths to it in `infrastructure/` as well.
-
 If you'd rather have the files for each tool in a folder of their own, you can answer `thyra` when `thyra init`
 asks where they should go, and `flux/clusters/home` when it asks which folder Flux should sync. This gives you
 

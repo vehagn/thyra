@@ -20,32 +20,17 @@ func TestInstallerImageVar(t *testing.T) {
 	}
 }
 
-// The built-in variables started with TALOS_ until Thyra 0.4, and documents with those names work as before.
-func TestOldNamesOfVariables(t *testing.T) {
-	vars := map[string]string{VarVersion: "v1.15.0", VarSchematicID: "abc", VarInstaller: "zot.example/talos", VarArch: "arm64"}
+// A machine with extensions of its own gets its own image.
+func TestMachineInstallerImage(t *testing.T) {
+	vars := map[string]string{VarVersion: "v1.15.0", VarSchematicID: "abc", VarInstaller: "zot.example/talos", VarArch: "amd64"}
 	vars[VarInstallerImage] = InstallerImage(vars)
 
-	render := func(vars map[string]string, doc string) string {
-		t.Helper()
-
-		out, err := (&Renderer{Vars: vars}).substitute(Document{Name: "a.yaml", Data: []byte(doc)})
-		if err != nil {
-			t.Fatal(err)
+	for want, m := range map[string]Machine{
+		"zot.example/talos/abc:v1.15.0": {Name: "node-1"},
+		"zot.example/talos/def:v1.15.0": {Name: "node-1", SchematicID: "def", Extensions: []string{"siderolabs/i915"}},
+	} {
+		if got := MachineVars(vars, m)[VarInstallerImage]; got != want {
+			t.Errorf("got %q, want %q", got, want)
 		}
-
-		return string(out)
-	}
-
-	const old, now = "${TALOS_VERSION} ${TALOS_INSTALLER} ${TALOS_INSTALLER_IMAGE} ${TALOS_ARCH}", "${OS_VERSION} ${OS_INSTALLER} ${OS_INSTALLER_IMAGE} ${OS_ARCH}"
-
-	want := "v1.15.0 zot.example/talos zot.example/talos/abc:v1.15.0 arm64"
-	if a, b := render(vars, old), render(vars, now); a != want || b != want {
-		t.Errorf("old names %q, new names %q, want %q", a, b, want)
-	}
-
-	// A machine with extensions of its own gets its own image by either name.
-	own := MachineVars(vars, Machine{Name: "node-1", SchematicID: "def", Extensions: []string{"siderolabs/i915"}})
-	if got := render(own, "${TALOS_INSTALLER_IMAGE} ${OS_INSTALLER_IMAGE}"); got != "zot.example/talos/def:v1.15.0 zot.example/talos/def:v1.15.0" {
-		t.Errorf("a machine's own image: %q", got)
 	}
 }

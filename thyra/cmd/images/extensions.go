@@ -33,14 +33,9 @@ import (
 
 // The official extensions of a schematic in cluster.yaml, and in a Machine or a Class.
 var (
-	schematicExtensionsPath = []string{"schematic", "customization", "systemExtensions", "officialExtensions"}
+	schematicExtensionsPath = []string{"os", "schematic", "customization", "systemExtensions", "officialExtensions"}
 	extensionsPath          = []string{"extensions"}
 )
-
-// clusterExtensionsPath is where the spec in a cluster.yaml has the extensions.
-func clusterExtensionsPath(file string) []string {
-	return append([]string{render.OSKey(file)}, schematicExtensionsPath...)
-}
 
 // CmdExtensionsList shows the extensions the cluster's machines get, the installers that
 // carry them, and what each machine runs.
@@ -342,7 +337,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 			names = append(names, n)
 		}
 
-		file, path := clusterFile, clusterExtensionsPath(clusterFile)
+		file, path := clusterFile, schematicExtensionsPath
 
 		switch {
 		case o.machine != "":
@@ -408,8 +403,8 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 	}
 
 	changed := w.Path()
-	if file := clusterdir.ClusterFile(w); o.machine == "" && o.class == "" && !strings.HasPrefix(file, changed+"/") {
-		changed = file + " " + changed
+	if o.machine == "" && o.class == "" {
+		changed = clusterdir.ClusterFile(w) + " " + changed
 	}
 
 	if list != "" && o.class != "" {
@@ -449,7 +444,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 		}
 
 		file := clusterdir.ClusterFilePath(w)
-		if err := yamldoc.EditList(file, clusterExtensionsPath(file), fresh, nil); err != nil {
+		if err := yamldoc.EditList(file, schematicExtensionsPath, fresh, nil); err != nil {
 			return err
 		}
 
@@ -749,5 +744,5 @@ func addPatches(file, docs string) (bool, error) {
 func AddClusterExtensions(w *workspace.Workspace, names []string) error {
 	file := clusterdir.ClusterFilePath(w)
 
-	return yamldoc.EditList(file, clusterExtensionsPath(file), names, nil)
+	return yamldoc.EditList(file, schematicExtensionsPath, names, nil)
 }

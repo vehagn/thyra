@@ -234,7 +234,7 @@ func (p *Planner) plan(ctx context.Context, res *Result, st *state.State) error 
 			"It's either a link, or marked as export-ignore in .gitattributes", path.Join(p.path(), left[i]))
 	}
 
-	// It's beside the folder, or in it in an older repository.
+	// It's beside the folder.
 	if folder := path.Clean(p.path()); folder != "." {
 		data, err := p.Source.File(ctx, plan.Commit, path.Join(path.Dir(folder), render.ClusterFile))
 		if err != nil {

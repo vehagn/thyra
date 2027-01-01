@@ -55,16 +55,6 @@ func TestUnknownCommand(t *testing.T) {
 	}
 }
 
-// thyra os was thyra talos until Thyra 0.4, which scripts and Jobs in a cluster may still run.
-func TestOldNameOfOSCommands(t *testing.T) {
-	for _, args := range [][]string{{"talos"}, {"talos", "installer"}, {"talos", "extensions", "add"}} {
-		c, _, err := newRoot().Find(args)
-		if want := "thyra os" + strings.TrimPrefix(strings.Join(args, " "), "talos"); err != nil || c.CommandPath() != want {
-			t.Errorf("%v: %s, want %s: %v", args, c.CommandPath(), want, err)
-		}
-	}
-}
-
 // A folder for zot on another host is never set up for this computer's address, and git leaves its
 // logins and key alone.
 func TestZotBundle(t *testing.T) {

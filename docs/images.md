@@ -173,7 +173,7 @@ rules:
 
 Talos should then refuse to install anything from that repository unless it's signed with your key.
 
-If you have installers from before Thyra started signing them, you can sign those by running `thyra os sign`.
+If you have installers that Thyra didn't sign, you can sign those by running `thyra os sign`.
 It signs whatever the registry has at that moment, and shows you the digest. Building the installer again is the only
 way to be sure that it's yours.
 Note that this isn't the same as Secure Boot, where it's the firmware that checks the content of the image.
@@ -217,14 +217,10 @@ kubectl -n installer-builder logs -f job/installer-builder
 The *Job* is removed five minutes after it's done. If it failed, Flux starts a new one within ten minutes or so.
 A build can use up to 3 GiB of memory on one of the machines, which has to be amd64 for HeimdallOS.
 
-If you turned this on before version 0.4.0, the *Job* and its namespace are called `talos-installer`, and keep that
-name.
-
 The very first installer is still built on your computer, since there's no cluster to build it in yet.
 
 If you write a `class.yaml` by hand, run `thyra os cluster-builds` to add it to the list of files that the *Job*
-gets. The *Job* also needs version 0.4.0 or newer of Thyra to understand it, so make sure to change the version in
-`job.yaml` if you have an older one.
+gets.
 
 ### The registry
 

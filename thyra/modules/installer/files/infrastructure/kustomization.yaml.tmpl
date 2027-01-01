@@ -1,4 +1,4 @@
-# The build takes everything from [[ .ClusterFile ]] and [[ .TalosPath ]]/machines/, so there's
+# The build takes everything from [[ .ClusterFile ]] and [[ .TalosPath ]]/, so there's
 # nothing to change here when you upgrade the OS. To see what comes out of this, run
 # kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/installer-builder
 #
@@ -39,7 +39,7 @@ patches:
 replacements:
   - source:
       kind: Cluster
-      fieldPath: [[ .OSField ]].version
+      fieldPath: spec.os.version
     targets:
       - select:
           kind: Job

@@ -334,10 +334,7 @@ func (r restart) keys(p *ui.Prompter, w *workspace.Workspace) (string, error) {
 // initDocuments are the paths of what init wrote outside .thyra/: the cluster's folder and
 // bootstrap/, and the files Flux applies. What is yours beside those isn't among them.
 func initDocuments(w *workspace.Workspace) (own, applied []string) {
-	own = []string{w.Path()}
-	if file := clusterdir.ClusterFile(w); !strings.HasPrefix(file, w.Path()+"/") {
-		own = append(own, file)
-	}
+	own = []string{w.Path(), clusterdir.ClusterFile(w)}
 
 	// The repository itself is the cluster's folder: only what Thyra reads of it.
 	if path.Clean(w.Path()) == "." {

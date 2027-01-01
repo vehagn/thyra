@@ -754,8 +754,6 @@ func TestDistributionDefaults(t *testing.T) {
 		{nil, distro.HeimdallOS, distro.DefaultHeimdallOSVersion, distro.DefaultHeimdallOSExtensions},
 		{[]string{"--distribution", "talos"}, distro.Talos, distro.DefaultTalosVersion(), ""},
 		{[]string{"--os-version", "v1.15.0-heimdall.9"}, distro.HeimdallOS, "v1.15.0-heimdall.9", distro.DefaultHeimdallOSExtensions},
-		// Its name until Thyra 0.4
-		{[]string{"--talos-version", "v1.15.0-heimdall.9"}, distro.HeimdallOS, "v1.15.0-heimdall.9", distro.DefaultHeimdallOSExtensions},
 	} {
 		o, _, err := initOptions(tc.args...)
 		if err != nil {

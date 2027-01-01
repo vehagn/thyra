@@ -41,7 +41,7 @@ func TestClassExtensions(t *testing.T) {
 	cluster("")
 	write(t, dir, "classes/gpu/class.yaml", gpuClass)
 	write(t, dir, "classes/gpu/sysctl.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"10\"\n")
-	write(t, dir, "classes/plain/class.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"20\"\n") // from before there were Classes
+	write(t, dir, "classes/plain/class.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"20\"\n")
 	write(t, dir, "machines/m.yaml", testdocs.Machines(
 		testdocs.M{Name: "a", Role: "controlplane", UUID: "u1", Classes: []string{"gpu", "plain"}},
 		testdocs.M{Name: "b", Role: "worker", UUID: "u2", Classes: []string{"gpu"}, Extensions: []string{"siderolabs/lldpd", "siderolabs/i915", "siderolabs/btrfs"}},

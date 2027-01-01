@@ -132,7 +132,7 @@ func TestFlashImage(t *testing.T) {
 	testkit.CaptureUI(t)
 
 	repo := filepath.Join(t.TempDir(), "cluster")
-	if err := testkit.Run(setup.CmdInit, repo, "--yes", "--distribution", "talos", "--talos-version", "v1.15.9", "--thyra-url", "https://192.0.2.5:8443"); err != nil {
+	if err := testkit.Run(setup.CmdInit, repo, "--yes", "--distribution", "talos", "--os-version", "v1.15.9", "--thyra-url", "https://192.0.2.5:8443"); err != nil {
 		t.Fatal(err)
 	}
 
