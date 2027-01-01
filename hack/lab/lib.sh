@@ -66,6 +66,15 @@ lab_talosctl_cluster() {
   lab_sudo talosctl cluster "$@" --name "$LAB_NAME" --state "$LAB_DIR/state"
 }
 
+# lab_arm64_internet -I|-D: add or remove what lets the arm64 machine reach the internet. talosctl does that for
+# its own VMs, one address at a time.
+lab_arm64_internet() {
+  local ip=${LAB_GATEWAY%.*}.64
+  lab_sudo iptables -w -t nat "$1" POSTROUTING -s "$ip" ! -d "$LAB_CIDR" -j MASQUERADE
+  lab_sudo iptables -w "$1" FORWARD -s "$ip" -j ACCEPT
+  lab_sudo iptables -w "$1" FORWARD -d "$ip" -j ACCEPT
+}
+
 # lab_arm64 <bridge> <iso>: an emulated arm64 machine on a bridge, which starts from its disk, or else from a
 # USB stick with the ISO. The lab's own DHCP server only answers the VMs it knows, so dnsmasq gives this one its address.
 lab_arm64() {
@@ -76,6 +85,7 @@ lab_arm64() {
     --pid-file="$LAB_DIR/dnsmasq.pid" --log-dhcp --log-facility="$LAB_DIR/dnsmasq.log"
   lab_sudo ip tuntap add "$LAB_TAP" mode tap
   lab_sudo ip link set "$LAB_TAP" master "$bridge" up
+  lab_arm64_internet -I
   truncate -s 10G "$LAB_DIR/arm64.disk"
   cp "$firmware/AAVMF_VARS.fd" "$LAB_DIR/arm64-vars.fd"
   lab_sudo qemu-system-aarch64 -daemonize -pidfile "$LAB_DIR/arm64.pid" -display none -serial "file:$LAB_DIR/arm64.log" \
