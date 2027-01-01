@@ -1,5 +1,5 @@
 // Package yamldoc reads, edits, and writes YAML documents. An edit leaves the rest of a file as
-// it was, comments included.
+// it was, comments and empty lines included.
 package yamldoc
 
 import (
@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v4"
 )
@@ -53,6 +54,87 @@ func Nodes(data []byte) ([]*yaml.Node, error) {
 	}
 }
 
+// Again is a document that was read from before, with the empty lines that it had there. The encoder
+// drops those.
+func Again(before []byte, doc *yaml.Node) ([]byte, error) {
+	after, err := Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+
+	was, is := spacedLines(before), spacedLines(after)
+
+	// How many lines the rest of both have in common, which finds those that are still there.
+	common := make([][]int, len(was)+1)
+	for i := range common {
+		common[i] = make([]int, len(is)+1)
+	}
+
+	for i := len(was) - 1; i >= 0; i-- {
+		for j := len(is) - 1; j >= 0; j-- {
+			if was[i].key() == is[j].key() {
+				common[i][j] = common[i+1][j+1] + 1
+			} else {
+				common[i][j] = max(common[i+1][j], common[i][j+1])
+			}
+		}
+	}
+
+	for i, j := 0, 0; i < len(was) && j < len(is); {
+		switch {
+		case was[i].key() == is[j].key():
+			is[j].empty = max(is[j].empty, was[i].empty)
+			i, j = i+1, j+1
+		case common[i+1][j] >= common[i][j+1]:
+			i++
+		default:
+			j++
+		}
+	}
+
+	var out bytes.Buffer
+
+	for _, l := range is {
+		out.WriteString(strings.Repeat("\n", l.empty))
+		out.WriteString(l.text + "\n")
+	}
+
+	return out.Bytes(), nil
+}
+
+// spacedLine is a line, and how many empty ones are before it.
+type spacedLine struct {
+	text  string
+	empty int
+}
+
+// key is what the line says. The encoder may indent it in another way, and an empty list may have got
+// something in it.
+func (l spacedLine) key() string {
+	key := strings.TrimSpace(l.text)
+
+	return strings.TrimSuffix(strings.TrimSuffix(key, " []"), " {}")
+}
+
+func spacedLines(data []byte) []spacedLine {
+	var (
+		out   []spacedLine
+		empty int
+	)
+
+	for line := range strings.Lines(string(data)) {
+		if strings.TrimSpace(line) == "" {
+			empty++
+
+			continue
+		}
+
+		out, empty = append(out, spacedLine{strings.TrimRight(line, "\r\n"), empty}), 0
+	}
+
+	return out
+}
+
 // Edit changes the spec in a file with one document.
 func Edit(file string, edit func(spec *yaml.Node)) error {
 	data, err := os.ReadFile(file)
@@ -76,7 +158,7 @@ func Edit(file string, edit func(spec *yaml.Node)) error {
 
 	edit(spec)
 
-	out, err := Marshal(docs[0])
+	out, err := Again(data, docs[0])
 	if err != nil {
 		return err
 	}

@@ -60,7 +60,7 @@ func AddResources(root, folder string, files ...string) (string, error) {
 
 		if list == "" {
 			list = path.Join(folder, ListFolder, listName)
-			data = []byte("# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n")
+			data = []byte("# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n\nresources: []\n")
 		}
 	}
 
@@ -155,7 +155,7 @@ func withoutResources(root, list string, files []string) (out []byte, left bool,
 		return nil, left, nil
 	}
 
-	out, err = yamldoc.Marshal(docs[0])
+	out, err = yamldoc.Again(data, docs[0])
 
 	return out, left, err
 }
@@ -340,5 +340,42 @@ func withResources(data []byte, add []string) ([]byte, error) {
 		return data, nil
 	}
 
-	return yamldoc.Marshal(docs[0])
+	out, err := yamldoc.Again(data, docs[0])
+
+	return spaceGroups(out, add), err
+}
+
+// spaceGroups puts an empty line before each of added in a list that isn't for the same module as the
+// one before it.
+func spaceGroups(list []byte, added []string) []byte {
+	var out strings.Builder
+
+	before := ""
+
+	for line := range strings.Lines(string(list)) {
+		item, isItem := strings.CutPrefix(strings.TrimSpace(line), "- ")
+		if isItem && before != "" && path.Base(item) == FluxKustomization && slices.Contains(added, item) && moduleOf(item) != moduleOf(before) {
+			out.WriteString("\n")
+		}
+
+		before = ""
+		if isItem {
+			before = item
+		}
+
+		out.WriteString(line)
+	}
+
+	return []byte(out.String())
+}
+
+// moduleOf is the folder in infrastructure/ that a file is in, or the file itself elsewhere.
+func moduleOf(file string) string {
+	if _, rest, ok := strings.Cut(file, "infrastructure/"); ok {
+		module, _, _ := strings.Cut(rest, "/")
+
+		return module
+	}
+
+	return file
 }

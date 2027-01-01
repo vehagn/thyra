@@ -1,19 +1,30 @@
 # The build takes everything from [[ .TalosPath ]]/, so there's nothing to change here when you
 # upgrade Talos. To see what comes out of this, run
 # kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/talos-installer
+#
+# cluster.yaml is used in two ways. The build reads the whole file to know what to build, and gets it from a
+# ConfigMap. The Job's image also has to have the same version as Talos. Kustomize can only copy that from a
+# resource, so cluster.yaml has to be one of those as well.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: talos-installer
+
 resources:
   - namespace.yaml
   - job.yaml
   - machines
-  # Only for the version below. local-config leaves it out of what Flux applies.
+  # Only here so that replacements can read the version from it
   - [[ rel (print .InfrastructurePath "/talos-installer") .TalosPath ]]/cluster.yaml
+
+# The build's own copy. The name of the ConfigMap ends in a hash of what's in it, so when you change
+# cluster.yaml, the Job changes as well, and Flux runs it again.
 configMapGenerator:
   - name: cluster
     files:
       - [[ rel (print .InfrastructurePath "/talos-installer") .TalosPath ]]/cluster.yaml
+
+# Kubernetes doesn't know what a Cluster is, since it's Thyra's own. With local-config, Kustomize leaves it out
+# of what Flux applies.
 patches:
   - target:
       group: thyroros.dev
@@ -23,6 +34,8 @@ patches:
         path: /metadata/annotations
         value:
           config.kubernetes.io/local-config: "true"
+
+# Copies the version of Talos to the tag of the Job's image
 replacements:
   - source:
       kind: Cluster

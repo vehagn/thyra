@@ -97,6 +97,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 
 	data := append([]byte("# The machines, some of which may have extensions of their own. Thyra writes this list each time it\n"+
 		"# commits a machine. If you add or remove one by hand, change it here too.\n"), body...)
+	data = bytes.Replace(data, []byte("\nconfigMapGenerator:"), []byte("\n\nconfigMapGenerator:"), 1)
 	file := filepath.Join(w.Root, machines)
 
 	if old, err := os.ReadFile(file); err == nil && bytes.Equal(old, data) {

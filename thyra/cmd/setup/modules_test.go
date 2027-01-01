@@ -85,7 +85,7 @@ func TestModulesRender(t *testing.T) {
 		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + tuppr.ChartVersion,
 		"infrastructure/tuppr/upgrades/flux-ks.yaml":            "path: ./infrastructure/tuppr/upgrades",
 		"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n" +
-			"  - ../../infrastructure/talos-installer/flux-ks.yaml\n  - ../../infrastructure/tuppr/controller/flux-ks.yaml\n" +
+			"\n  - ../../infrastructure/talos-installer/flux-ks.yaml\n\n  - ../../infrastructure/tuppr/controller/flux-ks.yaml\n" +
 			"  - ../../infrastructure/tuppr/talos/flux-ks.yaml\n  - ../../infrastructure/tuppr/upgrades/flux-ks.yaml\n",
 	} {
 		data, err := os.ReadFile(filepath.Join(root, file))

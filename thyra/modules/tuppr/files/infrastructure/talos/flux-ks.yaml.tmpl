@@ -10,10 +10,12 @@ spec:
   dependsOn:
     - name: tuppr
     - name: talos-installer
+
   interval: 1h
   retryInterval: 1m
   path: ./[[ .InfrastructurePath ]]/tuppr/talos
   prune: true
+
   sourceRef:
     kind: GitRepository
     name: flux-system

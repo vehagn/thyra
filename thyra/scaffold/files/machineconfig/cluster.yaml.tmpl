@@ -9,29 +9,34 @@ spec:
   # configured, use the first control plane's own address (with one node, that node's).
   # Empty until the first machine enrols: thyra bootstrap fills it in.
   endpoint: "[[ .Endpoint ]]"
+
   # The Kubernetes new machines get. Running machines keep theirs: tuppr's
   # KubernetesUpgrade moves them, in the order Kubernetes needs. Keep the two the same.
   # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
   kubernetesVersion: [[ .KubernetesVersion ]]
+
   talos:
 [[- if .Distribution ]]
     # [[ .DistributionTitle ]]: a Talos with the same API and machine configuration, whose
     # images come from its own registry.[[ if not .HasFactory ]] It has no Image Factory, so
     # machines install from the installer below, which thyra talos installer builds.[[ end ]]
-    distribution: [[ .Distribution ]]
+    distribution: [[ .Distribution ]][[ "\n" ]]
 [[- end ]]
     # The Talos the machines run. A new version upgrades them, one at a time, the next time
     # you run thyra sync, or once you've pushed it if the cluster does that (--build-in-cluster).
     # renovate: datasource=github-releases depName=[[ .Releases ]]
     version: [[ .TalosVersion ]]
 [[- if .ExtensionsVersion ]]
+
     # The siderolabs/extensions release the schematic's official extensions come from:
     # the one built for the kernel [[ .DistributionTitle ]] [[ .TalosVersion ]] carries
     # (the same pkgs release). Move it by hand with the version, not with Renovate: the
     # newest extensions are not always built for that kernel.
     extensionsVersion: [[ .ExtensionsVersion ]]
 [[- end ]]
+
     arch: [[ .Arch ]]
+
     # An Image Factory schematic, as the Factory takes it. Thyra works out its ID, and
     # changing it reinstalls the machines, one at a time. Empty is vanilla Talos. Add what
     # your hardware needs, for example
@@ -48,6 +53,7 @@ spec:
     # here: tokens are secret, so boot media are built locally with the imager.
     schematic:
       customization: {}
+
     # Where machines install and upgrade from, without the tag (another one reinstalls
     # them, as a new schematic does).[[ if .HasFactory ]] Empty: the Image Factory's installer for
     # the schematic.[[ end ]] Secure Boot needs your own signed one[[ if not .HasFactory ]], and
@@ -55,8 +61,10 @@ spec:
     # builds and pushes it, which you need to do again for each new version of Talos, unless
     # the cluster builds it).
     installer: "[[ .Installer ]]"
+
     # Secure Boot with your own keys (thyra talos keys): signed boot media and installer.
     secureBoot: [[ .SecureBoot ]]
+
   network:
     # How machines get their addresses. dhcp: from your DHCP server; reserve one per
     # machine there, since the endpoint above and Thyra reach machines at it. static:
@@ -64,15 +72,19 @@ spec:
     # it is the default) and writes it, the gateway and DNS servers into its Machine;
     # thyra node address <name> does it for a machine already here.
     addresses: [[ if .StaticAddresses ]]static[[ else ]]dhcp[[ end ]]
+
   enrolment:
     # Where machines reach Thyra from their boot media.
     url: [[ .EnrolmentURL ]]
+
     # Machines ask with their serial number, shown for you to compare. Most VMs have
     # none, and Talos waits 90 seconds for one before each ask: false leaves it out.
     # serial: false
+
     # How long an installed machine that starts from its boot medium shows what it's about
     # to do, before it restarts from its disk. It takes a new boot medium to change it.
     # restartAfter: 10s
+
     # How long it waits for Thyra before that, e.g. 180s, or 0 to wait until Thyra answers.
     # Without this it's 15 seconds. A Machine can have its own (spec.waitForThyra).
     # waitForThyra: 180s

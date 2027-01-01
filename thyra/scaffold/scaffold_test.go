@@ -266,10 +266,10 @@ func TestAddResources(t *testing.T) {
 	files := []string{"clusters/home/README.md", "clusters/home/flux-system/flux-instance.yaml", "clusters/home/tuppr.yaml", "infrastructure/tuppr/flux-ks.yaml"}
 
 	for name, x := range map[string]struct{ before, after string }{
-		"a list":        {"# Mine\nresources:\n  # The network\n  - cilium.yaml\n", "# Mine\nresources:\n  # The network\n  - cilium.yaml\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
+		"a list":        {"# Mine\nresources:\n  # The network\n  - cilium.yaml\n", "# Mine\nresources:\n  # The network\n  - cilium.yaml\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
 		"listed":        {"resources: [./tuppr.yaml, flux-system/, ../../infrastructure/tuppr/flux-ks.yaml]\n", "resources: [./tuppr.yaml, flux-system/, ../../infrastructure/tuppr/flux-ks.yaml]\n"},
-		"an empty list": {"kind: Kustomization\nresources: []\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
-		"no list":       {"kind: Kustomization\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
+		"an empty list": {"kind: Kustomization\nresources: []\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
+		"no list":       {"kind: Kustomization\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
 	} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "clusters/home"), 0o755); err != nil {
@@ -322,12 +322,12 @@ func TestFluxLists(t *testing.T) {
 		want   map[string]string // empty if it isn't there
 	}{
 		{"new", nil, map[string]string{
-			"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n  - ../../infrastructure/one/flux-ks.yaml\n  - ../../infrastructure/two/flux-ks.yaml\n",
+			"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n\n  - ../../infrastructure/one/flux-ks.yaml\n\n  - ../../infrastructure/two/flux-ks.yaml\n",
 		}},
 		{"yours without a list", map[string]string{"clusters/home/apps.yaml": "a: b\n"}, map[string]string{
 			"clusters/home/kustomization.yaml": "",
 			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
-				"resources:\n  - ../../../infrastructure/one/flux-ks.yaml\n  - ../../../infrastructure/two/flux-ks.yaml\n",
+				"\nresources:\n  - ../../../infrastructure/one/flux-ks.yaml\n\n  - ../../../infrastructure/two/flux-ks.yaml\n",
 		}},
 		{"from before flux-ks.yaml", map[string]string{"clusters/home/one.yaml": old, "infrastructure/one/app.yaml": "mine: too\n"}, map[string]string{
 			"clusters/home/kustomization.yaml":      "",
@@ -335,12 +335,12 @@ func TestFluxLists(t *testing.T) {
 			"infrastructure/one/kustomization.yaml": "",
 			"infrastructure/one/app.yaml":           "mine: too\n",
 			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
-				"resources:\n  - ../../../infrastructure/two/flux-ks.yaml\n",
+				"\nresources:\n  - ../../../infrastructure/two/flux-ks.yaml\n",
 		}},
 		{"moved", map[string]string{"clusters/home/kustomization.yaml": "resources:\n  - one/flux.yaml\n", "clusters/home/one/flux.yaml": old}, map[string]string{
 			"infrastructure/one/flux-ks.yaml":       "",
 			"infrastructure/one/kustomization.yaml": "resources:\n  - app.yaml\n",
-			"clusters/home/kustomization.yaml":      "resources:\n  - one/flux.yaml\n  - flux-system/flux-instance.yaml\n  - ../../infrastructure/two/flux-ks.yaml\n",
+			"clusters/home/kustomization.yaml":      "resources:\n  - one/flux.yaml\n  - flux-system/flux-instance.yaml\n\n  - ../../infrastructure/two/flux-ks.yaml\n",
 		}},
 	} {
 		t.Run(x.name, func(t *testing.T) {

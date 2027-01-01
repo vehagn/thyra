@@ -60,3 +60,83 @@ func TestEditRefuses(t *testing.T) {
 		}
 	}
 }
+
+// The empty lines between the parts of a file are yours, and an edit doesn't take them away.
+func TestEditKeepsEmptyLines(t *testing.T) {
+	t.Parallel()
+
+	file := filepath.Join(t.TempDir(), "x.yaml")
+
+	const before = `# A cluster
+#
+# with a comment
+kind: Cluster
+
+spec:
+  # First
+  one: 1
+
+
+  # Second
+  list:
+  - a
+
+  - b
+  gone: true
+
+  text: |
+    a
+
+    b
+
+  last: 1
+`
+
+	const after = `# A cluster
+#
+# with a comment
+kind: Cluster
+
+spec:
+  # First
+  one: 1
+
+
+  # Second
+  list:
+    - a
+
+    - b
+    - c
+
+  text: |
+    a
+
+    b
+
+  last: 1
+`
+
+	if err := os.WriteFile(file, []byte(before), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		if err := EditList(file, []string{"list"}, []string{"c"}, nil); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := Edit(file, func(spec *yaml.Node) { Delete(spec, "gone") }); err != nil {
+			t.Fatal(err)
+		}
+
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if string(data) != after {
+			t.Errorf("got:\n%s", data)
+		}
+	}
+}

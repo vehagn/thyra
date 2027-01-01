@@ -13,41 +13,50 @@ metadata:
 spec:
   backoffLimit: 2
   ttlSecondsAfterFinished: 300
+
   template:
     spec:
       restartPolicy: Never
       automountServiceAccountToken: false
 [[- if .Module.NodeArch ]]
+
       # [[ .DistributionTitle ]] only has an imager for [[ .Module.NodeArch ]].
       nodeSelector:
         kubernetes.io/arch: [[ .Module.NodeArch ]]
 [[- end ]]
+
       tolerations:
         - key: node-role.kubernetes.io/control-plane
           operator: Exists
           effect: NoSchedule
+
       securityContext:
         seccompProfile:
           type: RuntimeDefault
+
       initContainers:
         # The imager's image has nothing but the imager, so Thyra is copied into it.
         - name: thyra
           # renovate: datasource=docker depName=[[ .Module.Image ]]
           image: [[ .Module.Image ]]:[[ .Module.Version ]]
           command: [cp, /usr/local/bin/thyra, /thyra/]
+
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+
           volumeMounts:
             - name: thyra
               mountPath: /thyra
+
       containers:
         - name: build
           # kustomization.yaml puts the version from cluster.yaml here.
           image: [[ .Module.Imager ]]:from-cluster-yaml
           command: [/thyra/thyra, talos, installer, --missing, --imager, /bin/imager]
           workingDir: /cluster
+
           env:
             - name: HOME
               value: /tmp
@@ -56,16 +65,19 @@ spec:
             # The CA in .thyra/ may have signed the registry's certificate. The usual ones are in the first folder.
             - name: SSL_CERT_DIR
               value: /etc/ssl/certs:/cluster/.thyra/ca
+
           resources:
             requests:
               cpu: 500m
               memory: 1Gi
             limits:
               memory: 3Gi
+
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+
           volumeMounts:
             - name: thyra
               mountPath: /thyra
@@ -89,6 +101,7 @@ spec:
             - name: docker
               mountPath: /docker
               readOnly: true
+
       volumes:
         - name: thyra
           emptyDir: {}

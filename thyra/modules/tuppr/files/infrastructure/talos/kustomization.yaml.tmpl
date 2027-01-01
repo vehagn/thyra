@@ -1,10 +1,16 @@
 [[- if .Module.Talos -]]
+# tuppr gets the version of Talos from [[ .TalosPath ]]/cluster.yaml, so you only have to change it there.
+# Kustomize can only copy it from a resource, so cluster.yaml has to be one.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
+
 resources:
   - talos-upgrade.yaml
-  # Only for the version below. local-config leaves it out of what Flux applies.
+  # Only here so that replacements can read the version from it
   - [[ rel (print .InfrastructurePath "/tuppr/talos") .TalosPath ]]/cluster.yaml
+
+# Kubernetes doesn't know what a Cluster is, since it's Thyra's own. With local-config, Kustomize leaves it out
+# of what Flux applies.
 patches:
   - target:
       group: thyroros.dev
@@ -14,6 +20,8 @@ patches:
         path: /metadata/annotations
         value:
           config.kubernetes.io/local-config: "true"
+
+# Copies the version of Talos to the TalosUpgrade
 replacements:
   - source:
       kind: Cluster

@@ -14,6 +14,7 @@ spec:
     # kustomization.yaml puts the version from cluster.yaml here.
     version: from-cluster-yaml
 [[- with .Module.Talosctl ]]
+
   talosctl:
     image:
       # There's no talosctl image for [[ $.DistributionTitle ]], so we use the one for Talos. It has to
