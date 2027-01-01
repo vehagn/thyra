@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"text/template"
@@ -210,6 +211,19 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 
 	explained := false
 
+	applied, err := fluxKustomizations(root, v)
+	if err != nil {
+		return nil, err
+	}
+
+	// Flux goes by a list if there is one, so a list that leaves out your own manifests stops those.
+	noList := false
+	if v.FluxPath != "" {
+		if noList, err = onlyManifests(root, v.FluxPath); err != nil {
+			return nil, err
+		}
+	}
+
 	var synced []string
 
 	for _, p := range parts {
@@ -233,20 +247,34 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 
 			before := len(written)
 
+			skip := map[string]bool{path.Join(v.FluxPath, listName): folder == "flux" && noList}
+
+			if folder == "infrastructure" {
+				if err := applied.skip(root, dest, p, v, skip); err != nil {
+					return written, fmt.Errorf("%s: %w", p.Name, err)
+				}
+			}
+
 			if err := walk(p.Files, folder, v, p.Data, func(rel string, data []byte) error {
+				if skip[path.Join(dest, rel)] {
+					return nil
+				}
+
 				return write(path.Join(dest, rel), data)
 			}); err != nil {
 				return written, fmt.Errorf("%s: %w", p.Name, err)
 			}
 
-			if folder == "flux" {
-				synced = append(synced, written[before:]...)
+			for _, f := range written[before:] {
+				if folder == "flux" || folder == "infrastructure" && path.Base(f) == FluxKustomization {
+					synced = append(synced, f)
+				}
 			}
 		}
 	}
 
 	list, err := AddResources(root, v.FluxPath, synced...)
-	if list != "" {
+	if list != "" && !slices.Contains(written, list) {
 		written = append(written, list)
 	}
 

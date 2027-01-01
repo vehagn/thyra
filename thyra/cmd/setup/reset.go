@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -246,6 +247,16 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 		return err
 	}
 
+	if r.documents {
+		_, synced := syncedFiles(w)
+
+		for _, list := range yourLists(w) {
+			if err := scaffold.DropResources(w.Root, list, synced); err != nil {
+				return err
+			}
+		}
+	}
+
 	if err := moveAside(w.Root, aside, goes); err != nil {
 		return err
 	}
@@ -330,15 +341,35 @@ func initDocuments(w *workspace.Workspace) (own, applied []string) {
 		own = []string{render.ClusterFile, gates.File, "common", "controlplane", "worker", render.ClassesFolder, render.MachinesFolder}
 	}
 
-	synced := "clusters/" + clusterdir.ClusterName(w)
+	synced, applied := syncedFiles(w)
+	yours := yourLists(w)
 
-	if folder := flux.SyncPath(w); folder != "" {
-		synced = folder
+	for _, list := range scaffold.FluxLists(synced) {
+		if !slices.Contains(yours, list) {
+			applied = append(applied, list)
+		}
 	}
 
 	gone := func(p string) bool { return !workspace.Exists(filepath.Join(w.Root, p)) }
 
-	return slices.DeleteFunc(append(own, scaffold.BootstrapPath(w.Path())), gone), slices.DeleteFunc(fluxFiles(w.Path(), synced), gone)
+	return slices.DeleteFunc(append(own, scaffold.BootstrapPath(w.Path())), gone), slices.DeleteFunc(applied, gone)
+}
+
+// syncedFiles is the folder that Flux syncs, and the files that init may have written for it.
+func syncedFiles(w *workspace.Workspace) (folder string, files []string) {
+	folder = cmp.Or(flux.SyncPath(w), "clusters/"+clusterdir.ClusterName(w))
+
+	return folder, fluxFiles(w.Path(), folder)
+}
+
+// yourLists are the lists of what Flux applies that have something of yours in them. They stay, without
+// init's files.
+func yourLists(w *workspace.Workspace) []string {
+	synced, files := syncedFiles(w)
+
+	return slices.DeleteFunc(scaffold.FluxLists(synced), func(list string) bool {
+		return !workspace.Exists(filepath.Join(w.Root, list)) || scaffold.ListsOnly(w.Root, list, files)
+	})
 }
 
 // moveAside moves those of paths that are there from root to the same places in its folder

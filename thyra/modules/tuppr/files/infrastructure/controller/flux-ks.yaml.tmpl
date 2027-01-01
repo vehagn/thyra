@@ -1,0 +1,14 @@
+# tuppr itself, with its CRDs. Its upgrades wait for this. Thyra reads none of it.
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tuppr
+  namespace: flux-system
+spec:
+  interval: 1h
+  path: ./[[ .InfrastructurePath ]]/tuppr/controller
+  prune: true
+  wait: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

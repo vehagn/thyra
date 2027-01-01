@@ -70,8 +70,8 @@ func TestModulesRender(t *testing.T) {
 
 	for _, want := range []string{"machineconfig/cluster.yaml", "machineconfig/common/install.yaml", "machineconfig/machines/README.md",
 		"bootstrap/README.md", "bootstrap/10-cilium.yaml", "bootstrap/20-flux.yaml", "machineconfig/controlplane/cni.yaml",
-		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md",
-		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "clusters/home/tuppr.yaml",
+		"clusters/home/flux-system/flux-instance.yaml", "clusters/home/README.md", "clusters/home/kustomization.yaml",
+		"machineconfig/controlplane/tuppr-talos-api-access.yaml", "infrastructure/tuppr/controller/flux-ks.yaml",
 		"infrastructure/tuppr/controller/tuppr.yaml", "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml"} {
 		if !strings.Contains(strings.Join(written, "\n"), want) {
 			t.Errorf("%s not written: %v", want, written)
@@ -83,7 +83,10 @@ func TestModulesRender(t *testing.T) {
 	for file, want := range map[string]string{
 		"infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml": "version: v1.35.2",
 		"infrastructure/tuppr/controller/tuppr.yaml":            "tag: " + tuppr.ChartVersion,
-		"clusters/home/tuppr.yaml":                              "path: ./infrastructure/tuppr/upgrades",
+		"infrastructure/tuppr/upgrades/flux-ks.yaml":            "path: ./infrastructure/tuppr/upgrades",
+		"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n" +
+			"  - ../../infrastructure/talos-installer/flux-ks.yaml\n  - ../../infrastructure/tuppr/controller/flux-ks.yaml\n" +
+			"  - ../../infrastructure/tuppr/talos/flux-ks.yaml\n  - ../../infrastructure/tuppr/upgrades/flux-ks.yaml\n",
 	} {
 		data, err := os.ReadFile(filepath.Join(root, file))
 		if err != nil || !strings.Contains(string(data), want) {

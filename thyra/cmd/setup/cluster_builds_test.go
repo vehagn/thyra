@@ -187,7 +187,7 @@ func TestBuildInClusterWithZot(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "clusters/home/tuppr-talos.yaml")) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/talos/flux-ks.yaml")) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 

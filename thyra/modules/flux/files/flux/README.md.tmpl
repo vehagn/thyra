@@ -1,7 +1,10 @@
 # [[ .FluxPath ]]
 
-Everything in this folder is applied to the cluster [[ .Name ]] by [Flux](https://fluxcd.io). This is where to
-put *Kustomizations*, *HelmReleases*, and plain old manifests.
+Everything that `kustomization.yaml` lists is applied to the cluster [[ .Name ]] by [Flux](https://fluxcd.io). This is
+where to put *Kustomizations*, *HelmReleases*, and plain old manifests. Remember to add them to the list.
+
+What other clusters could use as well goes in `[[ .InfrastructurePath ]]/`, with a folder for each part. The `flux-ks.yaml`
+in there tells Flux to apply the rest of the folder, and is listed here.
 
 Flux syncs the folder from the branch [[ .Module.Branch ]] in [[ .Module.URL ]].
 

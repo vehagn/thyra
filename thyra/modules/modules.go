@@ -66,7 +66,8 @@ type Module struct {
 	//	machineconfig/   Talos documents, in the cluster's folder
 	//	bootstrap/       manifests that thyra bootstrap applies once, in alphabetical order
 	//	flux/            what Flux applies, in the folder that it syncs
-	//	infrastructure/  the same, in infrastructure/<name>/, for a Kustomization in flux/ to apply
+	//	infrastructure/  the same, in infrastructure/<name>/. Each flux-ks.yaml in there has the Flux
+	//	                 Kustomization for its folder, and needs a kustomization.yaml that leaves it out
 	//
 	// Those for Flux are only written if the cluster has Flux.
 	Files fs.FS

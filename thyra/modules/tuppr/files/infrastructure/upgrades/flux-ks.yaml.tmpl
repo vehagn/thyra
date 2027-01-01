@@ -1,0 +1,15 @@
+# The version of Kubernetes that tuppr upgrades to
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: tuppr-upgrades
+  namespace: flux-system
+spec:
+  dependsOn:
+    - name: tuppr
+  interval: 1h
+  path: ./[[ .InfrastructurePath ]]/tuppr/upgrades
+  prune: true
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

@@ -1,0 +1,6 @@
+# Everything that Flux applies to the cluster [[ .Name ]], so add your own files here as well. Each flux-ks.yaml
+# says what has to be in place first (dependsOn), so the order doesn't matter.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - flux-system/flux-instance.yaml

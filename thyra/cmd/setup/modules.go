@@ -3,6 +3,7 @@ package setup
 import (
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -236,7 +237,12 @@ func (l Modules) has(name string) bool {
 	return slices.ContainsFunc(l, func(m *modules.Module) bool { return m.Name == name })
 }
 
-// fluxFiles are the modules' files that Flux applies, where it syncs that folder.
+// oldFluxFiles are those that thyra init wrote in the folder that Flux syncs, before each folder in
+// infrastructure/ had a flux-ks.yaml.
+var oldFluxFiles = []string{"talos-installer.yaml", "tuppr.yaml", "tuppr-talos.yaml"}
+
+// fluxFiles are the modules' files that Flux applies, where it syncs that folder. The lists of them
+// aren't among these, since yours may be in there too.
 func fluxFiles(folder, synced string) []string {
 	var out []string
 
@@ -244,10 +250,14 @@ func fluxFiles(folder, synced string) []string {
 		own := m.Part().Paths(scaffold.Values{TalosPath: folder})
 
 		for _, f := range m.Part().Paths(scaffold.Values{TalosPath: folder, FluxPath: synced}) {
-			if !slices.Contains(own, f) {
+			if !slices.Contains(own, f) && !slices.Contains(scaffold.FluxLists(synced), f) {
 				out = append(out, f)
 			}
 		}
+	}
+
+	for _, f := range oldFluxFiles {
+		out = append(out, path.Join(synced, f))
 	}
 
 	return out

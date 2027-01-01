@@ -166,6 +166,35 @@ func TestRestart(t *testing.T) {
 	}
 }
 
+// A list of what Flux applies stays if you've added something of your own to it, without the files that
+// are moved. Those from before there was a flux-ks.yaml are moved as well.
+func TestRestartKeepsYourList(t *testing.T) {
+	t.Parallel()
+
+	w := setUp(t, "machineconfig")
+	list := filepath.Join(w.Root, "clusters/home/kustomization.yaml")
+
+	if _, err := scaffold.AddResources(w.Root, "clusters/home", "clusters/home/apps.yaml", "clusters/home/tuppr.yaml"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := workspace.WritePrivate(filepath.Join(w.Root, "clusters/home/tuppr.yaml"), []byte("old\n")); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := (restart{documents: true, keepKeys: keepAll}).run(&ui.Prompter{Yes: true}, w); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := readFile(t, list); !strings.HasSuffix(got, "\nresources:\n  - apps.yaml\n") {
+		t.Errorf("the list:\n%s", got)
+	}
+
+	if workspace.Exists(filepath.Join(w.Root, "clusters/home/tuppr.yaml")) || !workspace.Exists(filepath.Join(w.Root, "clusters/home/apps.yaml")) {
+		t.Errorf("left %v", there(t, w.Root))
+	}
+}
+
 // What init asks where a cluster is set up already: Enter keeps it. Starting over keeps the
 // keys unless you pick something else, and asks once more where a machine may still run the cluster.
 func TestKeepOrRestart(t *testing.T) {

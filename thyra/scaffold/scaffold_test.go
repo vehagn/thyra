@@ -263,21 +263,17 @@ func TestFolders(t *testing.T) {
 
 // Flux only applies what a kustomization.yaml lists, so ours have to be in there too.
 func TestAddResources(t *testing.T) {
-	files := []string{"clusters/home/README.md", "clusters/home/flux-system/flux-instance.yaml", "clusters/home/tuppr.yaml", "infrastructure/tuppr/x.yaml"}
+	files := []string{"clusters/home/README.md", "clusters/home/flux-system/flux-instance.yaml", "clusters/home/tuppr.yaml", "infrastructure/tuppr/flux-ks.yaml"}
 
 	for name, x := range map[string]struct{ before, after string }{
-		"a list":        {"# Mine\nresources:\n  # The network\n  - cilium.yaml\n", "# Mine\nresources:\n  # The network\n  - cilium.yaml\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
-		"listed":        {"resources: [./tuppr.yaml, flux-system/]\n", "resources: [./tuppr.yaml, flux-system/]\n"},
-		"an empty list": {"kind: Kustomization\nresources: []\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
-		"no list":       {"kind: Kustomization\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n"},
+		"a list":        {"# Mine\nresources:\n  # The network\n  - cilium.yaml\n", "# Mine\nresources:\n  # The network\n  - cilium.yaml\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
+		"listed":        {"resources: [./tuppr.yaml, flux-system/, ../../infrastructure/tuppr/flux-ks.yaml]\n", "resources: [./tuppr.yaml, flux-system/, ../../infrastructure/tuppr/flux-ks.yaml]\n"},
+		"an empty list": {"kind: Kustomization\nresources: []\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
+		"no list":       {"kind: Kustomization\n", "kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - tuppr.yaml\n  - ../../infrastructure/tuppr/flux-ks.yaml\n"},
 	} {
 		root := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(root, "clusters/home"), 0o755); err != nil {
 			t.Fatal(err)
-		}
-
-		if changed, err := AddResources(root, "clusters/home", files...); changed != "" || err != nil {
-			t.Errorf("without a kustomization.yaml: %q, %v", changed, err)
 		}
 
 		file := filepath.Join(root, "clusters/home/kustomization.yaml")
@@ -291,6 +287,116 @@ func TestAddResources(t *testing.T) {
 		}
 
 		if data, _ := os.ReadFile(file); string(data) != x.after {
+			t.Errorf("%s:\n%s", name, data)
+		}
+	}
+}
+
+// fluxPart is a module that Flux applies from infrastructure/.
+func fluxPart(name string) Part {
+	ks := "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: " + name + "\n"
+
+	return Part{Name: name, Files: fstest.MapFS{
+		"infrastructure/flux-ks.yaml":       {Data: []byte(ks)},
+		"infrastructure/kustomization.yaml": {Data: []byte("resources:\n  - app.yaml\n")},
+		"infrastructure/app.yaml":           {Data: []byte("a: b\n")},
+	}}
+}
+
+// A new folder for Flux gets a list with each flux-ks.yaml. One that's there already without a list doesn't
+// get one, since Flux then stops applying what isn't in it.
+func TestFluxLists(t *testing.T) {
+	v := values()
+	v.FluxPath = "clusters/home"
+
+	flux := Part{Name: "flux", Files: fstest.MapFS{
+		"flux/flux-system/flux-instance.yaml": {Data: []byte("a: b\n")},
+		"flux/kustomization.yaml":             {Data: []byte("resources:\n  - flux-system/flux-instance.yaml\n")},
+	}}
+
+	const old = "apiVersion: kustomize.toolkit.fluxcd.io/v1\nkind: Kustomization\nmetadata:\n  name: one\n"
+
+	for _, x := range []struct {
+		name   string
+		before map[string]string
+		want   map[string]string // empty if it isn't there
+	}{
+		{"new", nil, map[string]string{
+			"clusters/home/kustomization.yaml": "resources:\n  - flux-system/flux-instance.yaml\n  - ../../infrastructure/one/flux-ks.yaml\n  - ../../infrastructure/two/flux-ks.yaml\n",
+		}},
+		{"yours without a list", map[string]string{"clusters/home/apps.yaml": "a: b\n"}, map[string]string{
+			"clusters/home/kustomization.yaml": "",
+			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
+				"resources:\n  - ../../../infrastructure/one/flux-ks.yaml\n  - ../../../infrastructure/two/flux-ks.yaml\n",
+		}},
+		{"from before flux-ks.yaml", map[string]string{"clusters/home/one.yaml": old, "infrastructure/one/app.yaml": "mine: too\n"}, map[string]string{
+			"clusters/home/kustomization.yaml":      "",
+			"infrastructure/one/flux-ks.yaml":       "",
+			"infrastructure/one/kustomization.yaml": "",
+			"infrastructure/one/app.yaml":           "mine: too\n",
+			"clusters/home/thyra/kustomization.yaml": "# What Flux applies from the folders in infrastructure/\napiVersion: kustomize.config.k8s.io/v1beta1\nkind: Kustomization\n" +
+				"resources:\n  - ../../../infrastructure/two/flux-ks.yaml\n",
+		}},
+		{"moved", map[string]string{"clusters/home/kustomization.yaml": "resources:\n  - one/flux.yaml\n", "clusters/home/one/flux.yaml": old}, map[string]string{
+			"infrastructure/one/flux-ks.yaml":       "",
+			"infrastructure/one/kustomization.yaml": "resources:\n  - app.yaml\n",
+			"clusters/home/kustomization.yaml":      "resources:\n  - one/flux.yaml\n  - flux-system/flux-instance.yaml\n  - ../../infrastructure/two/flux-ks.yaml\n",
+		}},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			root := t.TempDir()
+
+			for f, data := range x.before {
+				if _, err := writeNew(filepath.Join(root, f), []byte(data)); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// The second time there's nothing left to do.
+			for i := range 2 {
+				written, err := WriteParts(root, v, flux, fluxPart("one"), fluxPart("two"))
+				if err != nil || (len(written) > 0) != (i == 0) {
+					t.Errorf("run %d wrote %v, %v", i+1, written, err)
+				}
+			}
+
+			for f, want := range x.want {
+				if data, _ := os.ReadFile(filepath.Join(root, f)); string(data) != want {
+					t.Errorf("%s:\n%s\nwant:\n%s", f, data, want)
+				}
+			}
+		})
+	}
+}
+
+func TestDropResources(t *testing.T) {
+	files := []string{"clusters/home/flux-system/flux-instance.yaml", "infrastructure/one/flux-ks.yaml"}
+
+	const list = "clusters/home/kustomization.yaml"
+
+	for name, x := range map[string]struct {
+		before, after string
+		only          bool
+	}{
+		"ours":       {"kind: Kustomization\nresources:\n  - flux-system/flux-instance.yaml\n  - ../../infrastructure/one/flux-ks.yaml\n", "kind: Kustomization\nresources: []\n", true},
+		"yours too":  {"resources:\n  # Mine\n  - apps.yaml\n  - ../../infrastructure/one/flux-ks.yaml\n", "resources:\n  # Mine\n  - apps.yaml\n", false},
+		"a patch":    {"resources:\n  - flux-system/flux-instance.yaml\npatches: []\n", "resources: []\npatches: []\n", false},
+		"only yours": {"resources: [apps.yaml]\n", "resources: [apps.yaml]\n", false},
+	} {
+		root := t.TempDir()
+		if _, err := writeNew(filepath.Join(root, list), []byte(x.before)); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := ListsOnly(root, list, files); got != x.only {
+			t.Errorf("%s: only ours %v, want %v", name, got, x.only)
+		}
+
+		if err := DropResources(root, list, files); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+
+		if data, _ := os.ReadFile(filepath.Join(root, list)); string(data) != x.after {
 			t.Errorf("%s:\n%s", name, data)
 		}
 	}

@@ -178,7 +178,7 @@ machineconfig/
   worker/                  Talos documents for the workers
   classes/<class>/         optional: Talos documents for one type of machine
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
-clusters/<name>/           with Flux: what it syncs, including Flux itself
+clusters/<name>/           with Flux: what it syncs, including Flux itself, as listed in kustomization.yaml
 infrastructure/tuppr/      with tuppr and Flux: tuppr and its upgrades
 infrastructure/talos-installer/   optional: the Job that builds the installers in the cluster
 ```
@@ -261,11 +261,28 @@ From here on, Cilium is yours to look after. If you use Flux, you can let it tak
 running is the same as what's in git.
 
 If you say yes to Flux, Thyra creates a *FluxInstance* in `clusters/<name>/flux-system/flux-instance.yaml`. This
-tells the Flux Operator to install Flux, and to sync everything in `clusters/<name>/`. Since the *FluxInstance*
-is in that folder too, you can change Flux itself with a commit.
+tells the Flux Operator to install Flux, and to sync `clusters/<name>/`. Since the *FluxInstance* is in that
+folder too, you can change Flux itself with a commit.
 
-If you already have a `kustomization.yaml` in that folder, Flux only applies what it lists. Thyra therefore adds
-its own files to the list as well.
+Flux applies what's listed in `clusters/<name>/kustomization.yaml`, so remember to add your own files to it. What
+Thyra adds, e.g. tuppr, is in `infrastructure/`
+
+```text
+clusters/home/
+  kustomization.yaml             lists flux-instance.yaml and each flux-ks.yaml
+  flux-system/flux-instance.yaml
+infrastructure/tuppr/controller/
+  flux-ks.yaml                   tells Flux to apply this folder
+  kustomization.yaml             lists what to apply
+  namespace.yaml
+  tuppr.yaml
+```
+
+where each `flux-ks.yaml` also says what has to be in place first. This makes it easy to share the same folders
+between clusters.
+
+If `clusters/<name>/` already has manifests but no `kustomization.yaml`, Flux applies all of them. Thyra leaves it
+like that, and instead puts its own list in `clusters/<name>/thyra/`.
 
 The *FluxInstance* asks for version `2.x`, which means that new releases of Flux are installed automatically. If
 you'd rather decide when to upgrade, you can change this to a specific version.
