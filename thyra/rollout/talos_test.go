@@ -194,7 +194,7 @@ func TestTalosUpgrade(t *testing.T) {
 		"doesn't tell": {machine: &upgraded{exits: -1}, did: []string{pull, pull, install}, err: "didn't say how the installer went"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			l, err := net.Listen("unix", filepath.Join(t.TempDir(), "talos.sock"))
+			l, err := net.Listen("unix", filepath.Join(t.TempDir(), "s")) // macOS only takes about 100 characters
 			if err != nil {
 				t.Fatal(err)
 			}
