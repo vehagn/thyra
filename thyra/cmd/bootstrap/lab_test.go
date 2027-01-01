@@ -818,11 +818,13 @@ func (l *lab) buildISO(ctx context.Context, iso *images.ISO) (string, error) {
 
 	l.isos = append(l.isos, name+" with "+strings.Join(spec.OS.Schematic.Extensions(), " "))
 
+	l.mu.Lock()
 	for _, m := range slices.Concat(l.machines, l.next) {
 		if m.iso == name && m.name == "" {
 			m.token = token
 		}
 	}
+	l.mu.Unlock()
 
 	l.ask()
 

@@ -33,8 +33,12 @@ func (l *lab) startsFromMedium(m *bootedMachine, serial string, meanwhile ...fun
 		waited := false
 
 		for range 300 {
+			l.mu.Lock()
+			token := m.token
+			l.mu.Unlock()
+
 			a := l.store.AskBoot(protocol.Request{
-				UUID: m.uuid, Token: m.token, Start: start, Disks: []protocol.Disk{{Name: "nvme1n1", Model: "KINGSTON", Serial: serial, Bytes: 240e9}},
+				UUID: m.uuid, Token: token, Start: start, Disks: []protocol.Disk{{Name: "nvme1n1", Model: "KINGSTON", Serial: serial, Bytes: 240e9}},
 			}, m.dhcp)
 			if a.Do == protocol.Wait && !waited {
 				waited = true
