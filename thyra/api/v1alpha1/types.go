@@ -21,6 +21,7 @@ package v1alpha1
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -112,7 +113,8 @@ type OSSpec struct {
 	// extensions: name the release built against the kernel its images carry, e.g.
 	// v1.15.0-rc.0 for v1.15.0-heimdall.3.
 	ExtensionsVersion string `yaml:"extensionsVersion,omitempty" json:"extensionsVersion,omitempty"`
-	// Arch of the machines: amd64 (the default) or arm64.
+	// Arch is the architecture of every machine that doesn't say another one (spec.arch in its
+	// Machine): amd64 (the default) or arm64.
 	Arch string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	// Schematic is an Image Factory schematic, as the Factory takes it: the system
 	// extensions and extra kernel arguments. Thyra works out its ID; changing it upgrades
@@ -187,6 +189,9 @@ type MachineSpec struct {
 	// Address is where Thyra reaches the installed machine's Talos API: an IP or a DNS
 	// name. Gates and syncs need it; enrolment does not.
 	Address string `yaml:"address,omitempty" json:"address,omitempty"`
+	// Arch is the machine's architecture, if it isn't the Cluster's (spec.os.arch). Thyra fills it in
+	// when the machine boots.
+	Arch string `yaml:"arch,omitempty" json:"arch,omitempty"`
 	// Classes name folders under classes/ whose documents this machine also gets, after
 	// its role's folder and in the order listed: what a group of machines shares beyond
 	// their role, such as their hardware (classes/odroid-h5/) or a GPU. Their Classes may
@@ -393,6 +398,13 @@ func (s *OSSpec) ArchOrDefault() string {
 	}
 
 	return s.Arch
+}
+
+// WithArch is the spec as a machine of another architecture has it. Empty is the Cluster's own.
+func (s ClusterSpec) WithArch(arch string) *ClusterSpec {
+	s.OS.Arch = cmp.Or(arch, s.OS.Arch)
+
+	return &s
 }
 
 // SerialOrDefault is whether the enrolment URL asks for the serial number.

@@ -68,6 +68,7 @@ type Machine struct {
 	Reasons []string `json:"reasons,omitempty"`
 	// Diff is a unified diff of the redacted render against the last applied one.
 	Diff string `json:"diff,omitempty"`
+	Arch string `json:"arch,omitempty"`
 	// Installer is the installer it installs and upgrades from: its schematic's.
 	Installer string `json:"installer,omitempty"`
 	// Extensions are the official extensions its schematic holds: the Cluster's and
@@ -308,6 +309,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 		Name:       m.Name,
 		Role:       m.Role,
 		Address:    m.Address,
+		Arch:       m.Arch,
 		Action:     ActionNone,
 		Installer:  render.InstallerImage(vars),
 		Extensions: own.Customization.SystemExtensions.OfficialExtensions,

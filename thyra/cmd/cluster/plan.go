@@ -313,9 +313,9 @@ func printInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Plan) 
 		switch {
 		case c.Err != nil: // said above
 		case !c.OK && c.Reinstall:
-			ui.Warn("%s would install from %s, which doesn't exist, so you can't sync yet. %s", strings.Join(c.Machines, ", "), c.Ref, images.InstallerFix(w, c.Ref))
+			ui.Warn("%s would install from %s, which %s, so you can't sync yet. %s", strings.Join(c.Machines, ", "), c.Ref, c.Lacks(), images.InstallerFix(w, c.Ref))
 		case !c.OK:
-			ui.Warn("The installer %s (%s) doesn't exist, and new machines need it. %s", c.Ref, strings.Join(c.Machines, ", "), images.InstallerFix(w, c.Ref))
+			ui.Warn("The installer %s (%s) %s, and new machines need it. %s", c.Ref, strings.Join(c.Machines, ", "), c.Lacks(), images.InstallerFix(w, c.Ref))
 		}
 	}
 }

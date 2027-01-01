@@ -40,6 +40,8 @@ type InstallerTarget struct {
 	// extensions are the machines' own, on top of the Cluster's.
 	extensions []string
 	machines   []string
+	// arches are the architectures that the machines need it for.
+	arches []string
 	// ref is the image the machines pull: repository and Talos version.
 	ref string
 }
@@ -69,7 +71,7 @@ func InstallerTargets(inv *render.Inventory) ([]InstallerTarget, error) {
 		}
 		out = append(out, InstallerTarget{
 			id: s.ID, schematic: inv.Spec.OS.SchematicWith(s.Extensions), extensions: s.Extensions,
-			machines: s.Machines, ref: render.InstallerImage(vars),
+			machines: s.Machines, arches: s.Arches, ref: render.InstallerImage(vars),
 		})
 	}
 
@@ -145,7 +147,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 
-		ok, err := imager.Exists(askCtx, t.ref, registry.Options(w, spec.OS.Installer)...)
+		missing, err := lacking(askCtx, w, t.ref, t.arches)
 
 		switch {
 		case err != nil && o.Unreachable:
@@ -154,7 +156,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 			return nil
 		case err != nil:
 			return noRegistry(w, spec, err)
-		case ok:
+		case len(missing) == 0:
 			ui.OK("%s is already in the registry", ui.Style(ui.Bold, t.ref))
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
@@ -163,15 +165,80 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 			}
 
 			return nil
+		case len(missing) < len(t.arches):
+			// What's there goes into the new image, and gets our signature with it.
+			digest, err := ours(askCtx, w, t.ref)
+			if err != nil {
+				return err
+			}
+
+			if digest == "" {
+				return fmt.Errorf("%s isn't for %s yet, and we can't add that, since it isn't signed with your key. "+
+					"To build it again for %s, use thyra talos installer", t.ref, strings.Join(missing, " or "), strings.Join(t.arches, " and "))
+			}
+
+			ui.Info("%s isn't for %s yet, so we add that", ui.Style(ui.Bold, t.ref), strings.Join(missing, " or "))
+
+			return buildInstaller(ctx, w, spec, t, missing, digest, o)
 		}
 	}
 
-	return buildInstaller(ctx, w, spec, &t.schematic, o)
+	return buildInstaller(ctx, w, spec, t, t.arches, "", o)
 }
 
-// buildInstaller builds the installer for s and pushes it to <pushTo, default
-// spec.os.installer>/<schematic id>, tagged with the Talos version, and signs it.
-func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, o InstallerOptions) error {
+// lacking are the architectures among arches that the registry doesn't have the installer ref for.
+func lacking(ctx context.Context, w *workspace.Workspace, ref string, arches []string) ([]string, error) {
+	have, err := imager.Architectures(ctx, ref, registry.Options(w, ref)...)
+	if err != nil {
+		return nil, err
+	}
+
+	return slices.DeleteFunc(slices.Clone(arches), func(a string) bool { return slices.Contains(have, a) }), nil
+}
+
+// ours is the image that ref names by its digest, if it's signed with the workspace's key, and else empty.
+func ours(ctx context.Context, w *workspace.Workspace, ref string) (string, error) {
+	digest, err := imager.Digest(ctx, ref, registry.Options(w, ref)...)
+	if err != nil {
+		return "", err
+	}
+
+	if signed, err := signedHere(ctx, w, digest, registry.Options(w, ref)...); err != nil || !signed {
+		return "", err
+	}
+
+	return digest, nil
+}
+
+// CheckArch makes sure that the Talos that a cluster runs has images for an architecture. It only asks the
+// registry about one that we don't know of.
+func CheckArch(ctx context.Context, t *v1alpha1.OSSpec) error {
+	d, arch := distro.MustGet(t.Distribution), t.ArchOrDefault()
+	if slices.Contains(d.Architectures, arch) {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+
+	have, err := imager.Architectures(ctx, d.InstallerBase(t.Version))
+
+	switch {
+	case err != nil:
+		return fmt.Errorf("couldn't check if %s %s has images for %s: %w", d.Title, t.Version, arch, err)
+	case len(have) == 0:
+		return fmt.Errorf("there's no %s %s (%s)", d.Title, t.Version, d.InstallerBase(t.Version))
+	case !slices.Contains(have, arch):
+		return fmt.Errorf("%s %s doesn't have images for %s, only for %s", d.Title, t.Version, arch, strings.Join(have, " and "))
+	}
+
+	return nil
+}
+
+// buildInstaller builds an installer for arches and pushes it to <pushTo, default
+// spec.os.installer>/<schematic id>, tagged with the Talos version, and signs it. With the
+// image that with names, it keeps what that has for other architectures; empty is none.
+func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, t InstallerTarget, arches []string, with string, o InstallerOptions) error {
 	base := o.pushTo
 	if base == "" {
 		base = spec.OS.Installer
@@ -181,56 +248,61 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		return errors.New("we need a repository to push the installer to. Set spec.os.installer in cluster.yaml, or use --push-to")
 	}
 
-	id, err := s.ID()
-	if err != nil {
-		return err
+	for _, a := range arches {
+		if err := CheckArch(ctx, &spec.WithArch(a).OS); err != nil {
+			return err
+		}
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.OS.ExtensionsVersionOrDefault(), s)
+	args, err := imager.SchematicArgs(ctx, spec.OS.ExtensionsVersionOrDefault(), &t.schematic)
 	if err != nil {
 		return err
 	}
 
 	d := distro.MustGet(spec.OS.Distribution)
-	b := &imager.Build{
-		Distribution: d.Name, TalosVersion: spec.OS.Version, Arch: spec.OS.ArchOrDefault(), Kind: imager.Installer,
-		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
-		Binary: o.imager,
-		Args:   append([]string{"--base-installer-image", d.InstallerBase(spec.OS.Version)}, args...),
+	kind, what := imager.Installer, "installer"
+
+	if spec.OS.SecureBoot {
+		kind, what = imager.SecureBootInstaller, "Secure Boot installer"
 	}
 
 	// In a pod, .thyra/ is a Secret, which is read-only.
+	out := w.File(workspace.BuildDir, "installer")
 	if o.imager != "" {
-		b.Out = filepath.Join(os.TempDir(), "thyra-installer")
+		out = filepath.Join(os.TempDir(), "thyra-installer")
 	}
 
-	what := "installer"
-	if spec.OS.SecureBoot {
-		b.Kind, what = imager.SecureBootInstaller, "Secure Boot installer"
+	files := make([]string, len(arches))
+
+	for i, arch := range arches {
+		b := &imager.Build{
+			Distribution: d.Name, TalosVersion: spec.OS.Version, Arch: arch, Kind: kind,
+			Out: out + "-" + arch, SecureBootDir: w.File(workspace.SecureBootDir), Binary: o.imager,
+			Args: append([]string{"--base-installer-image", d.InstallerBase(spec.OS.Version)}, args...),
+		}
+		defer os.RemoveAll(b.Out)
+
+		if files[i], err = runImager(ctx, b, fmt.Sprintf("the %s for %s %s on %s", what, d.Title, spec.OS.Version, arch)); err != nil {
+			return err
+		}
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("the %s for %s %s", what, d.Title, spec.OS.Version))
-	if err != nil {
-		return err
-	}
-
-	ref := render.InstallerRepository(base, id) + ":" + spec.OS.Version
+	ref := render.InstallerRepository(base, t.id) + ":" + spec.OS.Version
 
 	sp := ui.Begin("Pushing %s", ref)
 
-	digest, err := imager.Push(ctx, file, ref, registry.Options(w, base)...)
+	digest, err := imager.Push(ctx, files, ref, with, registry.Options(w, base)...)
 	if err != nil {
 		sp.Fail("Couldn't push %s", ref)
 
 		return fmt.Errorf("couldn't push %s: %w", ref, err)
 	}
 
-	os.RemoveAll(b.Out)
 	sp.Succeed("Pushed %s", ui.Style(ui.Bold, ref))
 
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
-	if signed, err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
+	if signed, err := signImage(ctx, w, render.InstallerRepository(base, t.id)+"@"+digest); err != nil {
 		ui.Warn("Couldn't sign it (%v). Try again with %s", err, ui.Code("thyra os sign"))
 	} else {
 		ui.OK("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
@@ -291,11 +363,23 @@ type InstallerCheck struct {
 	// Ref is the installer, and Machines the ones that install from it.
 	Ref      string
 	Machines []string
+	// Arches are the architectures that they need it for, and Missing those that the registry doesn't
+	// have it for.
+	Arches, Missing []string
 	// Reinstall: a machine reinstalls from it in this rollout.
 	Reinstall bool
-	// OK: the registry has it. Err is why we couldn't ask.
+	// OK: the registry has it, for all of them. Err is why we couldn't ask.
 	OK  bool
 	Err error
+}
+
+// Lacks says what's wrong with an installer that the registry doesn't have, or only for other machines.
+func (c InstallerCheck) Lacks() string {
+	if len(c.Missing) < len(c.Arches) {
+		return "isn't for " + strings.Join(c.Missing, " or ") + " yet"
+	}
+
+	return "doesn't exist"
 }
 
 // CheckPlanInstallers asks the registry for each installer the plan's machines install and
@@ -316,6 +400,10 @@ func CheckPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 		}
 
 		out[i].Machines = append(out[i].Machines, m.Name)
+		if !slices.Contains(out[i].Arches, m.Arch) {
+			out[i].Arches = append(out[i].Arches, m.Arch)
+		}
+
 		out[i].Reinstall = out[i].Reinstall || m.Installs()
 	}
 
@@ -329,7 +417,8 @@ func CheckPlanInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 		}
 
 		askCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		out[i].OK, out[i].Err = imager.Exists(askCtx, out[i].Ref, registry.Options(w, out[i].Ref)...)
+		out[i].Missing, out[i].Err = lacking(askCtx, w, out[i].Ref, out[i].Arches)
+		out[i].OK = out[i].Err == nil && len(out[i].Missing) == 0
 
 		if host.NoAnswer(out[i].Err) {
 			silent[registry.Host(out[i].Ref)] = out[i].Err
@@ -412,8 +501,8 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 
 	for _, c := range checks {
 		if c.Err == nil && !c.OK {
-			return fmt.Errorf("%s would install from %s, which doesn't exist. %s, and try again",
-				strings.Join(c.Machines, ", "), c.Ref, InstallerFix(w, c.Ref))
+			return fmt.Errorf("%s would install from %s, which %s. %s, and try again",
+				strings.Join(c.Machines, ", "), c.Ref, c.Lacks(), InstallerFix(w, c.Ref))
 		}
 	}
 

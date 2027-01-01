@@ -263,6 +263,7 @@ func TestNodeAddSaysSettings(t *testing.T) {
 	const want = `
 == Settings
      Every machine gets these settings, unless you pick others for it:
+     arch        amd64 (for another one, use --arch)
      disk        the one that matches disk.transport == "nvme" && disk.model == "KINGSTON SEDC2000BYM8240G"
      port names  lan, ceph
      networks    iot (VLAN 20), br-iot (bridge)

@@ -326,7 +326,7 @@ places. The following are available
 |---|---|
 | `${CLUSTER_NAME}` | the name of the cluster |
 | `${OS_VERSION}` | the version of the OS |
-| `${OS_ARCH}` | the architecture |
+| `${OS_ARCH}` | the architecture of the machine |
 | `${OS_INSTALLER_IMAGE}` | the image to install from |
 | `${SCHEMATIC_ID}` | the ID of the [schematic](images.md#schematics) |
 
