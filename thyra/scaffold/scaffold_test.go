@@ -435,3 +435,25 @@ func TestOSField(t *testing.T) {
 		}
 	}
 }
+
+// cluster.yaml only has the architecture if it isn't the usual one.
+func TestScaffoldArch(t *testing.T) {
+	for arch, want := range map[string]string{"": "", "amd64": "", "arm64": "arm64"} {
+		root := t.TempDir()
+		v := values()
+		v.Arch = arch
+
+		if _, err := Write(root, v); err != nil {
+			t.Fatal(err)
+		}
+
+		inv, err := render.LoadInventory(filepath.Join(root, v.TalosPath))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if got := inv.Spec.OS.Arch; got != want {
+			t.Errorf("%q: arch is %q in cluster.yaml, want %q", arch, got, want)
+		}
+	}
+}

@@ -47,7 +47,8 @@ type Values struct {
 	// KubernetesVersion, with a v: written into cluster.yaml, so that it doesn't move with
 	// Thyra's releases. Default: the one Thyra's Talos library ships.
 	KubernetesVersion string
-	Arch              string
+	// Arch is the machines' architecture. cluster.yaml only says so if it isn't amd64.
+	Arch string
 	// EnrolmentURL is where machines reach Thyra from their boot media.
 	EnrolmentURL string
 	Installer    string

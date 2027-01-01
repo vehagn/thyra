@@ -34,8 +34,11 @@ spec:
     # newest extensions are not always built for that kernel.
     extensionsVersion: [[ .ExtensionsVersion ]]
 [[- end ]]
+[[- if and .Arch (ne .Arch "amd64") ]]
 
+    # The architecture of the machines. Without this it's amd64.
     arch: [[ .Arch ]]
+[[- end ]]
 
     # An Image Factory schematic, as the Factory takes it. Thyra works out its ID, and
     # changing it reinstalls the machines, one at a time. Empty is vanilla Talos. Add what
