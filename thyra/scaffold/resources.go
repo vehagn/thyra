@@ -220,6 +220,68 @@ func onlyManifests(root, folder string) (bool, error) {
 	return some, err
 }
 
+// FluxFile is the file with a kind of manifest among those that Flux applies, relative to root. It's
+// empty if there's none.
+func FluxFile(root, folder, kind string) (string, error) {
+	found := ""
+	if folder == "" {
+		return found, nil
+	}
+
+	for _, in := range []string{folder, InfrastructurePath(folder, "")} {
+		if err := manifests(root, in, func(file string) error {
+			data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+			if err != nil || !bytes.Contains(data, []byte(kind)) {
+				return err
+			}
+
+			// One that isn't YAML has none.
+			docs, _ := yamldoc.Nodes(data)
+
+			for _, doc := range docs {
+				var m struct{ Kind string }
+				if doc.Decode(&m) == nil && m.Kind == kind {
+					found = file
+
+					return fs.SkipAll
+				}
+			}
+
+			return nil
+		}); err != nil || found != "" {
+			return found, err
+		}
+	}
+
+	return found, nil
+}
+
+// RemoveUnchanged removes files of a part's folder in infrastructure/ that are still as the part writes
+// them, so that they can be written in another way.
+func RemoveUnchanged(root string, v Values, p Part, files ...string) error {
+	v = v.withPaths()
+	dest := InfrastructurePath(v.FluxPath, p.Name)
+
+	return walk(p.Files, "infrastructure", v, p.Data, func(rel string, data []byte) error {
+		if !slices.Contains(files, path.Join(dest, rel)) {
+			return nil
+		}
+
+		file := filepath.Join(root, filepath.FromSlash(path.Join(dest, rel)))
+
+		have, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) || err == nil && !bytes.Equal(have, data) {
+			return nil
+		}
+
+		if err != nil {
+			return err
+		}
+
+		return os.Remove(file)
+	})
+}
+
 // fluxApplies has the file of each Flux Kustomization, by its name.
 type fluxApplies map[string]string
 

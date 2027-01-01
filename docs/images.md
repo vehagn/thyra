@@ -234,7 +234,10 @@ There are a few more things to be aware of
 
 - tuppr waits for the nodes and etcd to be healthy, but it doesn't read the
   [health checks](changes.md#health-checks) in `rollout.yaml`. If you have some of your own, e.g. for Ceph, add
-  them to `infrastructure/tuppr/talos/talos-upgrade.yaml` as well.
+  them to the *TalosUpgrade* in `infrastructure/tuppr/config/` as well, which is in `heimdallos-upgrade.yaml` or
+  `talos-upgrade.yaml`.
+- An upgrade of Kubernetes waits for the installer as well, since Flux applies both upgrades together. If a build
+  fails, you have to fix it before you can upgrade Kubernetes.
 - Change the version of Talos and the extensions in separate commits. tuppr only changes the version, so it
   would look for an installer with the old extensions and the new version, which nobody has built.
 - For new extensions, the cluster builds the installer, and you run `thyra sync` to reinstall the machines.

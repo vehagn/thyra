@@ -947,7 +947,7 @@ if [ "$WALK_UPGRADE" = true ]; then
     chart() { yq "select(.kind == \"OCIRepository\") | .spec.$1" "$tuppr/controller/tuppr.yaml"; }
     kubectl apply -f "$tuppr/controller/namespace.yaml"
     helm install tuppr "$(chart url)" --version "$(chart ref.tag)" --namespace system-upgrade --wait --timeout 10m
-    wait_for "tuppr takes a KubernetesUpgrade" 120 kubectl apply -f "$tuppr/upgrades/kubernetes-upgrade.yaml"
+    wait_for "tuppr takes a KubernetesUpgrade" 120 kubectl apply -f "$tuppr/config/kubernetes-upgrade.yaml"
     upgraded() {
       [ "$(kubectl get kubernetesupgrade kubernetes -o jsonpath='{.status.phase}')" != Completed ] || return 0
       kubectl get kubernetesupgrade kubernetes -o yaml

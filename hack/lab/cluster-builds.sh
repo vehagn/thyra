@@ -138,7 +138,7 @@ cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
 "$CONTAINER_CLI" build -q --platform "linux/$LAB_ARCH" --build-arg "TARGETARCH=$LAB_ARCH" -f thyra/Containerfile -t thyra-builds "$dir/image"
 "$CONTAINER_CLI" save thyra-builds -o "$dir/image.tar"
 crane push "$dir/image.tar" "$registry/thyra:lab"
-IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/talos-installer/job.yaml"
+IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/talos-installer/controller/job.yaml"
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
 run talos installer
@@ -189,7 +189,7 @@ step "Flux finds the installer in the registry, so the first build has nothing t
 wait_for "Flux has applied the build" 900 applied talos-installer
 kubectl -n talos-installer logs job/talos-installer | sed 's/^/   | /'
 kubectl -n talos-installer logs job/talos-installer | grep "is already in the registry" > /dev/null || die "the first build didn't find the installer"
-wait_for "tuppr has the version" 900 applied tuppr-talos
+wait_for "tuppr has the version" 900 applied tuppr-config
 [ "$(version)" = "$from" ] || die "tuppr is told to upgrade to $(version)"
 runs "$from"
 

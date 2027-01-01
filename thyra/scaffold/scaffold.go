@@ -9,6 +9,7 @@ package scaffold
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -265,11 +266,18 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 				return written, fmt.Errorf("%s: %w", p.Name, err)
 			}
 
+			listed := len(synced)
+
 			for _, f := range written[before:] {
 				if folder == "flux" || folder == "infrastructure" && path.Base(f) == FluxKustomization {
 					synced = append(synced, f)
 				}
 			}
+
+			// What's in config/ needs what's in controller/, so that's first in the list too.
+			slices.SortStableFunc(synced[listed:], func(a, b string) int {
+				return cmp.Compare(inController(a), inController(b))
+			})
 		}
 	}
 
@@ -279,6 +287,15 @@ func writeParts(root string, v Values, parts []Part, core fs.FS) ([]string, erro
 	}
 
 	return written, err
+}
+
+// inController is 0 for a file in a folder called controller, and 1 for others.
+func inController(file string) int {
+	if path.Base(path.Dir(file)) == "controller" {
+		return 0
+	}
+
+	return 1
 }
 
 // writer writes files that aren't there yet, and lists them in written.

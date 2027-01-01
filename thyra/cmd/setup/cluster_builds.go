@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -73,7 +74,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 		return "", err
 	}
 
-	machines := installer.Machines(flux.SyncPath(w))
+	machines := installer.Machines(w.Root, flux.SyncPath(w))
 	up := strings.Repeat("../", strings.Count(machines, "/"))
 	list := []string{}
 
@@ -109,6 +110,31 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 	}
 
 	return machines, os.WriteFile(file, data, 0o644)
+}
+
+// sayWhatConfigLacks warns if the files that list what's in tuppr's config/ don't have the upgrade of Talos,
+// since we don't write over your changes to them. talos is the file with the upgrade.
+func sayWhatConfigLacks(w *workspace.Workspace, synced, talos string) error {
+	folder := tuppr.ConfigFolder(synced)
+	if path.Dir(talos) != folder {
+		return nil
+	}
+
+	for _, x := range [][2]string{{"kustomization.yaml", path.Base(talos)}, {scaffold.FluxKustomization, installer.Name}} {
+		file, needs := folder+"/"+x[0], x[1]
+
+		data, err := os.ReadFile(filepath.Join(w.Root, filepath.FromSlash(file)))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+
+		if err == nil && !bytes.Contains(data, []byte(needs)) {
+			ui.Warn("We left %s as it was, since you've changed it, but tuppr can't upgrade Talos until it has %s in it", file, needs)
+			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra talos cluster-builds"))
+		}
+	}
+
+	return nil
 }
 
 // buildsOverTLS checks that the cluster can push to the installer's registry. The build doesn't get the
@@ -371,6 +397,22 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 				continue
 			}
 
+			// Until now it only upgraded Kubernetes. Without changes of yours, the files that list what's in
+			// config/ can be written again, with Talos in them too.
+			if m.Name == "tuppr" {
+				before := *c
+				before.ClusterBuilds = false
+
+				if err := m.Setup(asker, &before); err != nil {
+					return err
+				}
+
+				if err := scaffold.RemoveUnchanged(w.Root, c.Values, m.Part(), tuppr.ConfigFolder(synced)+"/kustomization.yaml",
+					tuppr.ConfigFolder(synced)+"/"+scaffold.FluxKustomization); err != nil {
+					return err
+				}
+			}
+
 			if err := m.Setup(asker, c); err != nil {
 				return err
 			}
@@ -389,11 +431,20 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 
 		ui.FileTree(written)
 
+		talos, err := tuppr.TalosFile(w.Root, synced)
+		if err != nil {
+			return err
+		}
+
 		// That file is from before tuppr had to look for installers: it has no login for a private registry,
 		// and tuppr before 0.5.17 can't handle a port in the registry's address.
-		if chart := tuppr.ChartFile(synced); slices.Contains(written, tuppr.TalosFile(synced)) && !slices.Contains(written, chart) {
+		if chart := tuppr.ChartFile(synced); slices.Contains(written, talos) && !slices.Contains(written, chart) {
 			ui.Warn("We left %s as it was, but that tuppr may be too old to upgrade Talos, or have no login for the registry", chart)
 			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra talos cluster-builds"))
+		}
+
+		if err := sayWhatConfigLacks(w, synced, talos); err != nil {
+			return err
 		}
 
 		if err := askPushLogin(ui.NewPrompter(false), w, t.Installer); err != nil {

@@ -68,6 +68,7 @@ type Module struct {
 	//	flux/            what Flux applies, in the folder that it syncs
 	//	infrastructure/  the same, in infrastructure/<name>/. Each flux-ks.yaml in there has the Flux
 	//	                 Kustomization for its folder, and needs a kustomization.yaml that leaves it out
+	//	shared/          templates that the others include. These aren't written
 	//
 	// Those for Flux are only written if the cluster has Flux.
 	Files fs.FS

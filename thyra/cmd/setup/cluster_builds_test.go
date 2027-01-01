@@ -187,7 +187,7 @@ func TestBuildInClusterWithZot(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/talos/flux-ks.yaml")) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/config/heimdallos-upgrade.yaml")) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -235,7 +235,7 @@ func TestListMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return readFile(t, w.Root, installer.Machines("clusters/home"))
+		return readFile(t, w.Root, installer.Machines(w.Root, "clusters/home"))
 	}
 
 	if got := list(); !strings.Contains(got, "files: []") {
@@ -250,8 +250,8 @@ func TestListMachines(t *testing.T) {
 
 	got := list()
 	for _, n := range []string{"node-1", "node-2"} {
-		file := "../../../machineconfig/machines/" + n + ".yaml"
-		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines("clusters/home")), file)) {
+		file := "../../../../machineconfig/machines/" + n + ".yaml"
+		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines(w.Root, "clusters/home")), file)) {
 			t.Errorf("no %s:\n%s", file, got)
 		}
 	}
@@ -262,7 +262,7 @@ func TestListMachines(t *testing.T) {
 
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
+	if file, err := WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines(w.Root, "clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -370,6 +370,166 @@ func TestBuildInClusterKeepsTuppr(t *testing.T) {
 	}
 }
 
+// A repository from before config/ keeps its upgrades where they are, and so does one where you've moved
+// them, since tuppr can't have two of them. What's in config/ gets Talos if you haven't changed it.
+func TestBuildInClusterUpgrades(t *testing.T) {
+	const (
+		folder     = "infrastructure/tuppr/config/"
+		kubernetes = folder + "kubernetes-upgrade.yaml"
+		talos      = folder + "heimdallos-upgrade.yaml"
+		list       = folder + "kustomization.yaml"
+		flux       = folder + "flux-ks.yaml"
+	)
+
+	for name, x := range map[string]struct {
+		change func(t *testing.T, root string)
+		talos  string
+		// has and lacks are what's in the list and in flux-ks.yaml after it.
+		has, lacks []string
+		warns      bool
+	}{
+		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- heimdallos-upgrade.yaml", "- name: talos-installer"}},
+		"changed": {
+			change: func(t *testing.T, root string) {
+				write(t, filepath.Join(root, list), "# Mine\n"+readFile(t, root, list))
+			},
+			talos: talos, has: []string{"# Mine", "- name: talos-installer"}, lacks: []string{"heimdallos-upgrade.yaml"}, warns: true,
+		},
+		"Kubernetes elsewhere": {
+			change: func(t *testing.T, root string) {
+				move(t, root, kubernetes, "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml")
+				remove(t, root, list, flux)
+			},
+			talos: talos, has: []string{"- heimdallos-upgrade.yaml"}, lacks: []string{"kubernetes-upgrade.yaml", "version of Kubernetes"},
+		},
+		"both elsewhere": {
+			change: func(t *testing.T, root string) {
+				move(t, root, kubernetes, "clusters/home/tuppr/kubernetes-upgrade.yaml")
+				remove(t, root, list, flux)
+				write(t, filepath.Join(root, "infrastructure/tuppr/talos/talos-upgrade.yaml"), "kind: TalosUpgrade\n")
+			},
+			talos: "infrastructure/tuppr/talos/talos-upgrade.yaml",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := buildingCluster(t, "--installer", "registry.example.com/talos", "--build-in-cluster=false")
+			t.Chdir(w.Root)
+
+			if images.TupprUpgradesTalos(w) || strings.Contains(readFile(t, w.Root, list)+readFile(t, w.Root, flux), "nstaller") {
+				t.Fatal("tuppr upgrades Talos without builds in the cluster")
+			}
+
+			if x.change != nil {
+				x.change(t, w.Root)
+			}
+
+			said := testkit.CaptureUI(t)
+
+			// There's no cluster to give the keys to, so it stops once the files are there.
+			for range 2 {
+				if err := testkit.Run(CmdClusterBuilds, "--yes"); err == nil {
+					t.Fatal("gave the keys to a cluster that isn't there")
+				}
+			}
+
+			if file, err := tuppr.TalosFile(w.Root, "clusters/home"); file != x.talos || err != nil || !images.TupprUpgradesTalos(w) {
+				t.Errorf("the upgrade of Talos is in %q, want %q (%v)", file, x.talos, err)
+			}
+
+			if got := strings.Contains(said.String(), "since you've changed it"); got != x.warns {
+				t.Errorf("warns: %v, want %v:\n%s", got, x.warns, said)
+			}
+
+			if x.has == nil {
+				if workspace.Exists(filepath.Join(w.Root, folder)) {
+					t.Error("there's a config/ with nothing to do")
+				}
+
+				return
+			}
+
+			got := readFile(t, w.Root, list) + readFile(t, w.Root, flux)
+
+			for _, want := range x.has {
+				if !strings.Contains(got, want) {
+					t.Errorf("no %q in\n%s", want, got)
+				}
+			}
+
+			for _, no := range x.lacks {
+				if strings.Contains(got, no) {
+					t.Errorf("%q in\n%s", no, got)
+				}
+			}
+		})
+	}
+}
+
+// A repository from before controller/ and config/ has the build in one folder, and keeps it there.
+func TestBuildInClusterOldFolder(t *testing.T) {
+	w := buildingCluster(t, "--installer", "registry.example.com/talos")
+	t.Chdir(w.Root)
+
+	const folder = "infrastructure/talos-installer/"
+
+	move(t, w.Root, folder+"controller/job.yaml", folder+"job.yaml")
+	move(t, w.Root, folder+"controller/namespace.yaml", folder+"namespace.yaml")
+	move(t, w.Root, folder+"config/machines/kustomization.yaml", folder+"machines/kustomization.yaml")
+	remove(t, w.Root, folder+"controller/kustomization.yaml", folder+"config/kustomization.yaml")
+
+	if err := testkit.Run(CmdClusterBuilds, "--yes"); err == nil {
+		t.Fatal("gave the keys to a cluster that isn't there")
+	}
+
+	file, err := WriteMachineList(w)
+	if err != nil || file != folder+"machines/kustomization.yaml" || !images.ClusterBuilds(w) {
+		t.Errorf("the list is in %q, %v", file, err)
+	}
+
+	for _, no := range []string{"controller", "config"} {
+		if workspace.Exists(filepath.Join(w.Root, folder, no)) {
+			t.Errorf("%s/ is there too", no)
+		}
+	}
+
+	// thyra reset finds both the old files and the new ones.
+	_, applied := initDocuments(w)
+	for _, want := range []string{folder + "job.yaml", folder + "machines/kustomization.yaml", "infrastructure/tuppr/config/heimdallos-upgrade.yaml"} {
+		if !slices.Contains(applied, want) {
+			t.Errorf("a reset leaves %s: %v", want, applied)
+		}
+	}
+}
+
+func write(t *testing.T, file, data string) {
+	t.Helper()
+
+	if err := workspace.WritePrivate(file, []byte(data)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// move moves a file in root, with its folder if that's empty after it.
+func move(t *testing.T, root, from, to string) {
+	t.Helper()
+	write(t, filepath.Join(root, to), readFile(t, root, from))
+	remove(t, root, from)
+}
+
+func remove(t *testing.T, root string, files ...string) {
+	t.Helper()
+
+	for _, f := range files {
+		if err := os.Remove(filepath.Join(root, f)); err != nil {
+			t.Fatal(err)
+		}
+
+		for dir := filepath.Dir(f); os.Remove(filepath.Join(root, dir)) == nil; {
+			dir = filepath.Dir(dir)
+		}
+	}
+}
+
 func TestImageVersion(t *testing.T) {
 	was := cli.Version
 	defer func() { cli.Version = was }()
@@ -473,7 +633,7 @@ func TestFolderPerTool(t *testing.T) {
 		}
 
 		from := map[string]*regexp.Regexp{filepath.Dir(filepath.Join(w.Root, file)): upwards}
-		if strings.HasPrefix(file, "flux/clusters/home/t") {
+		if filepath.Base(file) == scaffold.FluxKustomization {
 			from[w.Root] = kustomization
 		}
 
@@ -486,7 +646,7 @@ func TestFolderPerTool(t *testing.T) {
 		}
 	}
 
-	if seen < 8 {
+	if seen < 10 {
 		t.Errorf("only %d files are pointed at", seen)
 	}
 

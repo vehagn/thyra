@@ -1,0 +1,14 @@
+[[- if not .Module.Old -]]
+# What the build reads, to know what to build. The name of each ConfigMap ends in a hash of what's in it, so when
+# you change cluster.yaml or a machine, the Job changes as well, and Flux runs it again.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - machines
+
+configMapGenerator:
+  - name: cluster
+    files:
+      - [[ rel (print .InfrastructurePath "/talos-installer/config") .TalosPath ]]/cluster.yaml
+[[ end -]]

@@ -276,9 +276,13 @@ infrastructure/tuppr/controller/
   kustomization.yaml             lists what to apply
   namespace.yaml
   tuppr.yaml
+infrastructure/tuppr/config/
+  flux-ks.yaml
+  kustomization.yaml
+  kubernetes-upgrade.yaml        the version that tuppr upgrades to
 ```
 
-where each `flux-ks.yaml` also says what has to be in place first. This makes it easy to share the same folders
+where each `flux-ks.yaml` also says what has to be in place first, e.g. that `config/` needs `controller/`. This makes it easy to share the same folders
 between clusters.
 
 If `clusters/<name>/` already has manifests but no `kustomization.yaml`, Flux applies all of them. Thyra leaves it

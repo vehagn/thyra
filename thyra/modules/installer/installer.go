@@ -6,6 +6,7 @@ import (
 	"embed"
 	"errors"
 	"io/fs"
+	"path/filepath"
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
@@ -31,11 +32,26 @@ const (
 )
 
 // Job is the build that Flux applies, by the folder that Flux syncs.
-func Job(fluxPath string) string { return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml" }
+func Job(root, fluxPath string) string {
+	if old(root, fluxPath) {
+		return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml"
+	}
+
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/controller/job.yaml"
+}
 
 // Machines is the list of machines for the build, which Thyra keeps up to date.
-func Machines(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
+func Machines(root, fluxPath string) string {
+	if old(root, fluxPath) {
+		return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
+	}
+
+	return scaffold.InfrastructurePath(fluxPath, Name) + "/config/machines/kustomization.yaml"
+}
+
+// old says if the repository is from before controller/ and config/, when all of it was in one folder.
+func old(root, fluxPath string) bool {
+	return workspace.Exists(filepath.Join(root, scaffold.InfrastructurePath(fluxPath, Name), "job.yaml"))
 }
 
 // Image is Thyra's own container image.
@@ -75,6 +91,8 @@ type data struct {
 	Imager, NodeArch string
 	Keys, SecureBoot []Key
 	DockerConfig     string
+	// Old says that the repository has it all in one folder already.
+	Old bool
 }
 
 // New is the module. version is the tag of Thyra's image.
@@ -122,6 +140,7 @@ func New(version string) *modules.Module {
 		}
 
 		c.ClusterBuilds = true
+		d.Old = c.Workspace != nil && old(c.Workspace.Root, c.FluxPath)
 
 		dist := distro.MustGet(c.Distribution)
 		d.Imager, d.NodeArch = dist.ImagerRepository(), ""
