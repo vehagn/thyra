@@ -1,0 +1,56 @@
+# The machines' networks, as you answered in thyra bootstrap --advanced. These are plain Talos
+# documents, so to change them, edit this file, commit it, and run thyra sync. Each machine
+# tries its new networks first, and doesn't reboot. Its own addresses are in its file in machines/.
+#
+# With any of these, Talos only runs DHCP where a DHCPv4Config says so. VMs join a network
+# through its bridge, which you name in a NetworkAttachmentDefinition (Multus) of type bridge.
+[[- range .Links ]]
+---
+[[- with .About ]]
+# [[ . ]]
+[[- end ]]
+apiVersion: v1alpha1
+kind: [[ .Kind ]]
+name: [[ .Name ]]
+[[- with .VLAN ]]
+vlanID: [[ . ]]
+[[- end ]]
+[[- with .Parent ]]
+parent: [[ . ]]
+[[- end ]]
+[[- with .Ports ]]
+links: [[ list . ]]
+[[- end ]]
+[[- if .Up ]]
+up: true
+# mtu: 9000 # for jumbo frames, if your switch supports them
+[[- end ]]
+[[- with .DefaultRoute ]]
+ignoreRoutes: true # the default route stays on [[ . ]]
+[[- end ]]
+[[- with .Gateway ]]
+routes:
+  - gateway: [[ . ]]
+[[- end ]]
+[[- end ]]
+[[- if .Nodes ]]
+---
+[[- if .IPv6 ]]
+# Kubernetes uses the machine's addresses on [[ .Kube ]]. For IPv6 this is only the start of the subnet,
+# to leave out the address that a machine makes up itself if your router announces it.
+[[- else ]]
+# Kubernetes uses the machine's address on [[ .Kube ]].
+[[- end ]]
+apiVersion: v1alpha1
+kind: KubeNodeConfig
+nodeIP:
+  validSubnets: [[ list .Nodes ]]
+[[- end ]]
+[[- if .Pods ]]
+---
+# These are hard to change once the cluster is up.
+apiVersion: v1alpha1
+kind: KubeNetworkConfig
+podSubnets: [[ list .Pods ]]
+serviceSubnets: [[ list .Services ]]
+[[- end ]]

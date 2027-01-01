@@ -1,0 +1,6 @@
+# The cluster's pods have tokens from this endpoint. If the endpoint in cluster.yaml changes, the
+# API server only accepts them as long as this one is named here.
+apiVersion: v1alpha1
+kind: KubeServiceAccountConfig
+issuer:
+  issuerURL: [[ .URL ]]

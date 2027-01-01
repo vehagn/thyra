@@ -11,7 +11,6 @@ import (
 
 	"github.com/siderolabs/talos/pkg/machinery/config"
 	"github.com/siderolabs/talos/pkg/machinery/config/configloader"
-	"go.yaml.in/yaml/v4"
 
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/render"
@@ -169,8 +168,7 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 		delete(w.hw.own, installFile)
 
 		if everywhere {
-			doc := "apiVersion: v1alpha1\nkind: UnattendedInstallConfig\nprovisioning:\n  diskSelector:\n    match: " + sel + "\n"
-			w.hw.own[installFile] = ownDocs{docs: []string{doc}, about: sel}
+			w.hw.own[installFile] = ownDocs{docs: []string{installDoc(sel)}, about: sel}
 
 			ui.OK("Install on %s", ui.Style(ui.Bold, d.ID))
 
@@ -192,31 +190,16 @@ func (b *bootstrapper) selectDisk(w *waitingMachine, d hardware.Disk) error {
 		}
 	}
 
-	w.hw.install = &yaml.Node{}
-
-	if err := w.hw.install.Encode(installPatch{"v1alpha1", "UnattendedInstallConfig", provisioning{celMatch{sel}}}); err != nil {
+	patch, err := decodeDocs(installDoc(sel))
+	if err != nil {
 		return err
 	}
+
+	w.hw.install = &patch[0]
 
 	ui.Item(filepath.Join(render.MachinesFolder, w.name()+".yaml"), sel)
 
 	return nil
-}
-
-// installPatch is the part of Talos's UnattendedInstallConfig that says which disk, for a
-// machine whose disk differs from the others'.
-type installPatch struct {
-	APIVersion   string       `yaml:"apiVersion"`
-	Kind         string       `yaml:"kind"`
-	Provisioning provisioning `yaml:"provisioning"`
-}
-
-type provisioning struct {
-	DiskSelector celMatch `yaml:"diskSelector"`
-}
-
-type celMatch struct {
-	Match string `yaml:"match"`
 }
 
 // disksStand reports whether each machine settled so far installs on the disk settled for

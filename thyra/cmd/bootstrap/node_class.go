@@ -63,12 +63,6 @@ func decodeDocs(docs ...string) ([]yaml.Node, error) {
 	return out, nil
 }
 
-// dropDoc is a patch that takes out a document that comes from common/. Without one there it does
-// nothing.
-func dropDoc(kind, name string) string {
-	return fmt.Sprintf("apiVersion: v1alpha1\nkind: %s\nname: %s\n$patch: delete\n", kind, name)
-}
-
 // isNew reports whether nothing in git says yet what a machine gets: it neither comes back nor
 // takes the place of another.
 func (b *bootstrapper) isNew(name string) (bool, error) {
@@ -298,7 +292,7 @@ func (b *bootstrapper) ownVolumes(w *waitingMachine) (asked bool, err error) {
 	}
 
 	if limited && !slices.ContainsFunc(docs, func(d string) bool { return strings.Contains(d, "\nkind: VolumeConfig\n") }) {
-		drop = append(drop, "# Talos gets all of the disk.\napiVersion: v1alpha1\nkind: VolumeConfig\nname: "+constants.EphemeralPartitionLabel+"\nprovisioning:\n  maxSize: 100%\n")
+		drop = append(drop, talosVolumeDoc("Talos gets all of the disk.", "100%"))
 	}
 
 	if docs = slices.Concat(drop, docs); len(docs) > 0 {

@@ -1,0 +1,19 @@
+[[- if .Raw -]]
+# A partition without a filesystem, at [[ .Path ]].
+[[- else -]]
+# Pods find it in [[ .Path ]].
+[[- end ]]
+[[- if not .Size ]] Without a maxSize it gets all that's left.[[ end ]]
+apiVersion: v1alpha1
+kind: [[ if .Raw ]]Raw[[ else ]]User[[ end ]]VolumeConfig
+name: [[ .Name ]]
+provisioning:
+  diskSelector:
+    match: [[ yaml .Match ]]
+[[- if .Size ]]
+  minSize: [[ .Size ]]
+  maxSize: [[ .Size ]]
+[[- else ]]
+  minSize: 1GB
+[[- end ]]
+[[ .Encryption -]]

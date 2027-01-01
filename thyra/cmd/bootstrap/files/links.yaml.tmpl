@@ -1,0 +1,5 @@
+# Your names for the machines' network ports, by where each one sits (its PCI bus path), so
+# machines with the same hardware get the same names. Use them instead of Talos's own names
+# (e.g. enp1s0) in LinkConfig, VIPs, and the like. Thyra wrote this from [[ .Machine ]]'s hardware.
+# A machine without one of these ports just doesn't get the name.
+[[ .Names -]]

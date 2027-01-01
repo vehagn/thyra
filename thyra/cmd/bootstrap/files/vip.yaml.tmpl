@@ -1,0 +1,6 @@
+# The control planes share this address for the Kubernetes API (the endpoint in cluster.yaml).
+# One of them has it at a time, and another takes over when that one stops.
+apiVersion: v1alpha1
+kind: Layer2VIPConfig
+name: [[ .Address ]]
+link: [[ .Link ]]

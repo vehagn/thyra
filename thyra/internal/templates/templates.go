@@ -32,6 +32,7 @@ func Fill(files fs.FS, file string, data any) ([]byte, error) {
 		"indent": Indent,
 		"join":   strings.Join,
 		"json":   toJSON,
+		"list":   list,
 		"yaml":   toYAML,
 		"rel":    rel,
 		// include is another file in the same place, filled in with the same data.
@@ -92,6 +93,9 @@ func toJSON(v any) (string, error) {
 
 	return string(out), err
 }
+
+// list is a list on one line of YAML, for texts that don't need quotes.
+func list(items []string) string { return "[" + strings.Join(items, ", ") + "]" }
 
 // rel is the way to a folder in the repository from another one.
 func rel(from, to string) (string, error) {

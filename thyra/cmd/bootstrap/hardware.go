@@ -479,15 +479,5 @@ func (b *bootstrapper) suggestWatchdog(machines []*waitingMachine) error {
 		return err
 	}
 
-	const doc = `# The hardware watchdog restarts a machine that hangs, e.g. because of a kernel lockup. Talos
-# pings it, and it restarts the machine once the pings have been gone for the timeout below.
-# Talos loads the driver by itself. A machine without a watchdog runs just as well, though
-# with an error about it in its log.
-apiVersion: v1alpha1
-kind: WatchdogTimerConfig
-device: /dev/watchdog0
-timeout: 1m
-`
-
-	return clusterdir.WriteDoc(b.w, watchdogFile, []byte(doc), "/dev/watchdog0, 1m")
+	return clusterdir.WriteDoc(b.w, watchdogFile, []byte(document("watchdog.yaml", nil)), "/dev/watchdog0, 1m")
 }

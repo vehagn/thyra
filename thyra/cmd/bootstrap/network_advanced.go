@@ -493,87 +493,6 @@ func (n *networks) subnets(to map[string]*others) {
 	}
 }
 
-const networksHead = `# The machines' networks, as you answered in thyra bootstrap --advanced. These are plain Talos
-# documents, so to change them, edit this file, commit it, and run thyra sync. Each machine
-# tries its new networks first, and doesn't reboot. Its own addresses are in its file in machines/.
-#
-# With any of these, Talos only runs DHCP where a DHCPv4Config says so. VMs join a network
-# through its bridge, which you name in a NetworkAttachmentDefinition (Multus) of type bridge.
-`
-
-// common are the documents that every machine gets.
-func (n *networks) common() []byte {
-	if n == nil {
-		return nil
-	}
-
-	var docs []string
-
-	carries := func(link string) bool {
-		return slices.ContainsFunc(n.list, func(x *clusterNetwork) bool { return x.parent == link })
-	}
-
-	for i, x := range n.list {
-		about, routes := "# "+x.about()+"\n", ""
-		if x == n.kube && n.v6 != nil {
-			about = "# " + x.about() + " and " + n.v6.machines.String() + "\n"
-
-			if n.v6.gateway.IsValid() {
-				routes = fmt.Sprintf("routes:\n  - gateway: %s\n", n.v6.gateway)
-			}
-		}
-
-		add := func(format string, args ...any) {
-			docs = append(docs, about+"apiVersion: v1alpha1\nkind: "+fmt.Sprintf(format, args...))
-			about = ""
-		}
-
-		if x.vlan > 0 {
-			vlan := fmt.Sprintf("VLANConfig\nname: %s\nvlanID: %d\nparent: %s\n", x.name, x.vlan, x.parent)
-			if !x.vms { // else they're the bridge's
-				vlan += routes
-			}
-
-			add("%s", vlan)
-		}
-
-		switch {
-		case x.vms:
-			add("BridgeConfig\nname: %s\nlinks: [%s]\n%s", x.link(), x.name, routes)
-		case x.vlan == 0 && i > 0 && (x.machines() || carries(x.name)):
-			add("LinkConfig\nname: %s\nup: true\n# mtu: 9000 # for jumbo frames, if your switch supports them\n%s", x.name, routes)
-		case i == 0 && routes != "":
-			add("LinkConfig\nname: %s\n%s", x.name, routes)
-		}
-
-		switch {
-		case x.dhcp && i == 0:
-			add("DHCPv4Config\nname: %s\n", x.link())
-		case x.dhcp:
-			add("DHCPv4Config\nname: %s\nignoreRoutes: true # the default route stays on %s\n", x.link(), n.list[0].name)
-		}
-	}
-
-	nodes, pods, services := n.kube.subnet.String(), n.pods.String(), n.services.String()
-	uses := "the machine's address on " + n.kube.name
-
-	if n.v6 != nil {
-		nodes, pods, services = nodes+", "+hosts(n.v6.machines).String(), pods+", "+n.v6.pods.String(), services+", "+n.v6.services.String()
-		uses = "the machine's addresses on " + n.kube.name + ". For IPv6 this is only the start of the subnet,\n# to leave out the address that a machine makes up itself if your router announces it"
-	}
-
-	if n.several() || n.v6 != nil {
-		docs = append(docs, fmt.Sprintf("# Kubernetes uses %s.\napiVersion: v1alpha1\nkind: KubeNodeConfig\nnodeIP:\n  validSubnets: [%s]\n", uses, nodes))
-	}
-
-	if !n.running {
-		docs = append(docs, fmt.Sprintf("# These are hard to change once the cluster is up.\napiVersion: v1alpha1\nkind: KubeNetworkConfig\npodSubnets: [%s]\nserviceSubnets: [%s]\n",
-			pods, services))
-	}
-
-	return []byte(networksHead + "---\n" + strings.Join(docs, "---\n"))
-}
-
 // several reports whether the machines have addresses on more than one network. Kubernetes and
 // etcd would each take the first that Talos comes across.
 func (n *networks) several() bool {
@@ -609,25 +528,32 @@ func (n *networks) keep(b *bootstrapper) error {
 	}
 
 	if n.several() || n.v6 != nil {
-		if err := write(clusterdir.EtcdFile, fmt.Sprintf("# etcd uses the machine's address on %s.\napiVersion: v1alpha1\nkind: EtcdMemberConfig\nadvertisedSubnets: [%s]\n",
-			n.kube.name, n.kube.subnet), "etcd uses "+n.kube.name); err != nil {
+		doc := document("etcd.yaml.tmpl", struct {
+			Network string
+			Subnets []string
+		}{n.kube.name, []string{n.kube.subnet.String()}})
+
+		if err := write(clusterdir.EtcdFile, doc, "etcd uses "+n.kube.name); err != nil {
 			return err
 		}
 	}
 
 	if n.vip.IsValid() {
-		lan := n.list[0]
+		link := n.list[0].link()
 
-		if err := write(clusterdir.VIPFile, fmt.Sprintf("# The control planes share this address for the Kubernetes API (the endpoint in cluster.yaml).\n"+
-			"# One of them has it at a time, and another takes over when that one stops.\napiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: %s\nlink: %s\n",
-			n.vip, lan.link()), n.vip.String()+" on "+lan.link()); err != nil {
+		doc := document("vip.yaml.tmpl", struct {
+			Address netip.Addr
+			Link    string
+		}{n.vip, link})
+
+		if err := write(clusterdir.VIPFile, doc, n.vip.String()+" on "+link); err != nil {
 			return err
 		}
 
 		if n.issuer != "" {
-			if err := write(clusterdir.IssuerFile, fmt.Sprintf("# The cluster's pods have tokens from this endpoint. If the endpoint in cluster.yaml changes, the\n"+
-				"# API server only accepts them as long as this one is named here.\napiVersion: v1alpha1\nkind: KubeServiceAccountConfig\nissuer:\n  issuerURL: %s\n",
-				n.issuer), "keeps the pods' tokens valid when the endpoint changes"); err != nil {
+			doc := document("issuer.yaml.tmpl", struct{ URL string }{n.issuer})
+
+			if err := write(clusterdir.IssuerFile, doc, "keeps the pods' tokens valid when the endpoint changes"); err != nil {
 				return err
 			}
 		}

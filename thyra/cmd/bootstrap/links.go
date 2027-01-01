@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v4"
-
 	"github.com/vehagn/thyra/thyra/hardware"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -140,12 +138,12 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 			continue
 		}
 
-		node, err := aliasDoc(alias, fmt.Sprintf("mac(link.permanent_addr) == %q", l.PermanentAddr))
+		patch, err := decodeDocs(aliasDoc(alias, fmt.Sprintf("mac(link.permanent_addr) == %q", l.PermanentAddr)))
 		if err != nil {
 			return err
 		}
 
-		hw.patches = append(hw.patches, node)
+		hw.patches = append(hw.patches, patch...)
 		ui.Warn("%s has no bus path, so %s goes by its MAC address, on %s only", l.Name, alias, name)
 	}
 
@@ -157,22 +155,14 @@ func (b *bootstrapper) nameLinks(ctx context.Context, w *waitingMachine) error {
 		return nil
 	}
 
-	var buf strings.Builder
-
-	buf.WriteString("# Your names for the machines' network ports, by where each one sits (its PCI bus path), so\n")
-	buf.WriteString("# machines with the same hardware get the same names. Use them instead of Talos's own names\n")
-	buf.WriteString("# (e.g. enp1s0) in LinkConfig, VIPs, and the like. Thyra wrote this from " + name + "'s hardware.\n")
-	buf.WriteString("# A machine without one of these ports just doesn't get the name.\n")
-
+	names := make([]string, len(common))
 	for i, l := range common {
-		if i > 0 {
-			buf.WriteString("---\n")
-		}
-
-		buf.WriteString(busAliasDoc(hw.aliases[l.Name], l.BusPath))
+		names[i] = busAliasDoc(hw.aliases[l.Name], l.BusPath)
 	}
 
-	return clusterdir.WriteDoc(b.w, linksFile, []byte(buf.String()), fmt.Sprintf("%d %s", len(common), ui.Plural(len(common), "port name", "port names")))
+	doc := document("links.yaml.tmpl", struct{ Machine, Names string }{name, strings.Join(names, "---\n")})
+
+	return clusterdir.WriteDoc(b.w, linksFile, []byte(doc), fmt.Sprintf("%d %s", len(common), ui.Plural(len(common), "port name", "port names")))
 }
 
 // askLinkNames asks what to call each link. The ports on a machine don't say which link they
@@ -404,22 +394,5 @@ func (b *bootstrapper) linkNames(w *waitingMachine) (map[string]string, error) {
 
 // busAliasDoc is the document that gives the link at a bus path a name.
 func busAliasDoc(name, bus string) string {
-	return fmt.Sprintf("apiVersion: v1alpha1\nkind: LinkAliasConfig\nname: %s\nselector:\n  match: link.bus_path == %q\n", name, bus)
-}
-
-func aliasDoc(name, match string) (yaml.Node, error) {
-	type selector struct {
-		Match string `yaml:"match"`
-	}
-
-	var n yaml.Node
-
-	err := n.Encode(struct {
-		APIVersion string   `yaml:"apiVersion"`
-		Kind       string   `yaml:"kind"`
-		Name       string   `yaml:"name"`
-		Selector   selector `yaml:"selector"`
-	}{"v1alpha1", "LinkAliasConfig", name, selector{match}})
-
-	return n, err
+	return aliasDoc(name, fmt.Sprintf("link.bus_path == %q", bus))
 }

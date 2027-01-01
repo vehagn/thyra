@@ -260,8 +260,7 @@ func (x *partitions) askTalos(p *ui.Prompter, most uint64) error {
 
 	x.left[x.disk.ID] = most - n
 	x.shares[0] = humanize.Bytes(n) + " for Talos"
-	x.docs = append(x.docs, "# Talos's own partition: container images, logs, and etcd's data.\n"+
-		"apiVersion: v1alpha1\nkind: VolumeConfig\nname: "+constants.EphemeralPartitionLabel+"\nprovisioning:\n  maxSize: "+size+"\n")
+	x.docs = append(x.docs, talosVolumeDoc("Talos's own partition: container images, logs, and etcd's data.", size))
 
 	return nil
 }
@@ -370,17 +369,11 @@ func (x *partitions) askVolume(b *bootstrapper, w *waitingMachine, options []ui.
 // add takes room for a volume on a disk, and writes its document: with a size, or for all that's
 // left there.
 func (x *partitions) add(d hardware.Disk, match, name, size string, n uint64, raw bool) {
-	kind, about, encryption := "UserVolumeConfig", "Pods find it in "+filepath.Join(constants.UserVolumeMountPoint, name)+".", x.encryption
-	if raw {
-		kind, about, encryption = "RawVolumeConfig", "A partition without a filesystem, at /dev/disk/by-partlabel/"+constants.RawVolumePrefix+name+".", ""
-	}
-
-	share, sizes := humanize.Bytes(n), "minSize: "+size+"\n  maxSize: "+size
+	share := humanize.Bytes(n)
 
 	switch {
 	case size == "":
-		share, sizes = "the rest", "minSize: 1GB"
-		about += " Without a maxSize it gets all that's left."
+		share = "the rest"
 
 		if n == d.Size {
 			share = "all"
@@ -395,8 +388,21 @@ func (x *partitions) add(d hardware.Disk, match, name, size string, n uint64, ra
 
 	x.left[d.ID] -= n
 	x.names, x.shares = append(x.names, name), append(x.shares, share+" for "+name)
-	x.docs = append(x.docs, fmt.Sprintf("# %s\napiVersion: v1alpha1\nkind: %s\nname: %s\nprovisioning:\n  diskSelector:\n    match: %s\n  %s\n%s",
-		about, kind, name, match, sizes, encryption))
+
+	volume := struct {
+		Name, Match, Size string
+		Raw               bool
+		// Path is where pods find it, and Encryption that of its filesystem.
+		Path, Encryption string
+	}{Name: name, Match: match, Size: size, Raw: raw}
+
+	if raw {
+		volume.Path = "/dev/disk/by-partlabel/" + constants.RawVolumePrefix + name
+	} else {
+		volume.Path, volume.Encryption = filepath.Join(constants.UserVolumeMountPoint, name), x.encryption
+	}
+
+	x.docs = append(x.docs, document("volume.yaml.tmpl", volume))
 }
 
 // forCeph refuses a name that Ceph wouldn't take a raw volume by.
