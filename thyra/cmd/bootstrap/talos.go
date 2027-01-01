@@ -54,7 +54,7 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 		return nil, errors.New("it doesn't show any disks")
 	}
 
-	rep.Watchdogs, rep.TPM = readWatchdogs(ctx, c), readTPM(ctx, c)
+	rep.Watchdogs, rep.TPM, rep.Arch = readWatchdogs(ctx, c), readTPM(ctx, c), readArch(ctx, c)
 
 	hw := &machineHardware{report: rep, aliases: map[string]string{}}
 
@@ -65,6 +65,16 @@ func readHardware(ctx context.Context, keys *secrets.Bundle, name, address strin
 	}
 
 	return hw, nil
+}
+
+// readArch asks a machine for its architecture. Empty is that it doesn't say.
+func readArch(ctx context.Context, c *talosclient.Client) string {
+	resp, err := c.Version(ctx)
+	if err != nil || len(resp.GetMessages()) == 0 {
+		return ""
+	}
+
+	return resp.GetMessages()[0].GetVersion().GetArch()
 }
 
 // readTPM asks a machine whether it has a TPM 2.0, which is the only kind that Talos uses. Nil is that

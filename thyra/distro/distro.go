@@ -48,7 +48,8 @@ type Distribution struct {
 	Version string
 	// Extensions is the siderolabs/extensions release that fits Version. Empty is Version's own.
 	Extensions string
-	// Architectures are those it has images for.
+	// Architectures are those it has images for. For another one we ask its registry, so this can lag
+	// behind (see "Another architecture" in docs/developing.md).
 	Architectures []string
 }
 
@@ -67,6 +68,30 @@ var all = []Distribution{
 
 // All are the distributions, with the one that thyra init suggests first.
 func All() []Distribution { return slices.Clone(all) }
+
+// Architectures are those that Thyra knows, which is every one that a distribution has images for.
+func Architectures() []string {
+	var out []string
+
+	for _, d := range all {
+		for _, a := range d.Architectures {
+			if !slices.Contains(out, a) {
+				out = append(out, a)
+			}
+		}
+	}
+
+	return out
+}
+
+// CheckArch refuses an architecture that Thyra doesn't know.
+func CheckArch(arch string) error {
+	if known := Architectures(); !slices.Contains(known, arch) {
+		return fmt.Errorf("%q has to be either %s", arch, strings.Join(known, " or "))
+	}
+
+	return nil
+}
 
 // Names lists the distributions, the one that thyra init suggests first.
 func Names() []string {

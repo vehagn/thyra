@@ -235,14 +235,16 @@ func (a *asker) versions() (err error) {
 	}
 
 	if len(d.Architectures) > 1 && a.more("arch") {
-		about := map[string]string{"amd64": "x86-64 machines", "arm64": "arm64 machines"}
+		about := map[string]string{"amd64": "most PCs and servers (x86-64)", "arm64": "e.g. a Raspberry Pi, or an Ampere server"}
+
+		ui.Hint("You can add machines of another architecture later")
 
 		var options []ui.Choice
 		for _, arch := range d.Architectures {
 			options = append(options, ui.Choice{Name: arch, About: about[arch]})
 		}
 
-		if o.arch, err = p.Choose("Which architecture?", options, o.arch); err != nil {
+		if o.arch, err = p.Choose("Which architecture do the machines have?", options, o.arch); err != nil {
 			return err
 		}
 	}

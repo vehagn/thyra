@@ -13,7 +13,9 @@ import (
 // Report is one machine's hardware.
 type Report struct {
 	System System
-	CPU    CPU
+	// Arch is its architecture, e.g. arm64. Empty when Talos doesn't say.
+	Arch string
+	CPU  CPU
 	// Memory is in bytes, in so many Modules.
 	Memory  uint64
 	Modules int
