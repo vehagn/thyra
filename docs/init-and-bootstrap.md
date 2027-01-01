@@ -145,8 +145,9 @@ through gives you a cluster that should work fine for most.
 ```mermaid
 %%{init: {"theme": "base", "flowchart": {"curve": "monotoneY", "nodeSpacing": 36, "rankSpacing": 38, "wrappingWidth": 320}, "themeVariables": {"primaryColor": "#f6f3ea", "primaryBorderColor": "#a39c89", "primaryTextColor": "#2e2c27", "lineColor": "#857d69", "edgeLabelBackground": "#f6f3ea", "clusterBkg": "#fbfaf5", "clusterBorder": "#d8d2c2", "titleColor": "#6b6555"}}}%%
 flowchart TD
-  this(["3. Settings"]):::go --> name
-  name("What should the cluster be called?"):::ask --> dist("Which distribution?"):::ask
+  this(["3. Settings"]):::go --> more("Go through the advanced settings too?"):::ask
+  more --> name("What should the cluster be called?"):::ask
+  name --> folder("Which folder should machineconfig/<br/>and bootstrap/ go in?"):::ask --> dist("Which distribution?"):::ask
   dist --> addr("How should the machines<br/>get their addresses?"):::ask
   addr --> url("Which address can the machines<br/>reach Thyra at?"):::ask
   url --> cni("Which CNI?"):::ask
@@ -156,8 +157,9 @@ flowchart TD
   zot --> own{{"Do we need our own installer,<br/>but have no registry cache?"}}
   own -- yes --> repo("Which repository should the installer go to?<br/>Is that repository private?"):::ask --> flux
   own -- no --> flux("Add the Flux Operator?"):::ask
-  flux -- "yes, but there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> built
-  flux -- yes --> built{{"Do we need our own installer?"}}
+  flux -- yes --> synced("Which folder should Flux sync?"):::ask
+  synced -- "there's no remote" --> remote("Where can Flux pull the repository from?"):::ask --> built
+  synced --> built{{"Do we need our own installer?"}}
   built -- yes --> build("Build new installers in the cluster?"):::ask --> tuppr
   built -- no --> tuppr
   flux -- no --> tuppr("Let tuppr upgrade Kubernetes?"):::ask
@@ -170,12 +172,14 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-You can add `--advanced` to get even more questions, which are marked in the second column.
+If you say yes to the advanced settings you get even more questions, which are marked in the second column. You
+can also add `--advanced` to get them right away.
 
-| Question | `--advanced` | Default |
+| Question | Advanced | Default |
 | --- | --- | --- |
 | **Cluster** | | |
 | Name | | the name of the folder |
+| Folder for `machineconfig/` and `bootstrap/` | | the top of the repository |
 | Distribution, either `heimdallos` or `talos` | | `heimdallos` |
 | Versions of the distribution, its extensions, and Kubernetes | yes | the ones this version of Thyra is made for |
 | Architecture, if the distribution has more than one | yes | `amd64` |
@@ -198,9 +202,14 @@ You can add `--advanced` to get even more questions, which are marked in the sec
 | Ordinary pods on control planes | yes | yes |
 | **Add-ons** | | |
 | [Flux Operator](https://fluxcd.control-plane.io/operator/) | | no |
+| Folder that Flux syncs, if you've added it | | `clusters/<name>` |
 | URL that Flux can pull from, if the repository has no remote | | |
 | [Building new installers](images.md#building-in-the-cluster) in the cluster, if we need our own and you've added Flux | | no |
 | tuppr for upgrading Kubernetes | | yes with Flux, otherwise no |
+
+If you'd like a folder for each tool, answer `thyra` to the first question about folders, and e.g.
+`flux/clusters/home` to the one about Flux. What Flux installs then goes in `flux/infrastructure/`. You'll find
+all the folders in the list of settings at the end.
 
 Some of the questions depend on each other. If you've picked HeimdallOS or Secure Boot we have to
 [build our own installer](images.md#your-own-installer), and it has to be kept somewhere. The registry cache is
@@ -228,7 +237,7 @@ flowchart TD
   new -- yes --> write["Write the settings and the files<br/>from each module"] --> other{{Is the installer in another registry?}}
   other -- yes --> login("Which login should the machines use?"):::ask --> push["Check that we can push to it"] --> keys
   other -- no --> keys["Generate the missing keys"]
-  keys --> adv{{Running with --advanced?}}
+  keys --> adv{{Going through the advanced settings?}}
   adv -- yes --> more("Set up VLANs, bridges for VMs,<br/>or a storage network?<br/>Set up partitions for your own data?"):::ask --> done
   adv -- no --> done([Next: thyra bootstrap]):::go
   classDef ask fill:#dde7d3,stroke:#6d8558,color:#26321c
@@ -238,7 +247,7 @@ flowchart TD
 ```
 
 The configuration of the machines goes in `machineconfig/`, whereas what's needed to get Kubernetes going, e.g.
-Cilium and Flux, goes in `bootstrap/`.
+Cilium and Flux, goes in `bootstrap/`. Both are in the folder you picked.
 
 Everything secret goes in `.thyra/`, which git ignores. Keys that are already there are left alone.
 

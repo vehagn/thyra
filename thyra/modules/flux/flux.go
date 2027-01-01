@@ -2,12 +2,15 @@
 package flux
 
 import (
+	"cmp"
 	"context"
 	"embed"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -43,7 +46,8 @@ type data struct {
 // New is the module.
 func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
-	folder, d := "", &data{OperatorVersion: OperatorVersion}
+	// The folder is --flux-path, and answer what you typed instead of the default.
+	folder, answer, d := "", "", &data{OperatorVersion: OperatorVersion}
 
 	return &modules.Module{
 		Name: "flux", Title: "Flux (the Flux Operator)", Stage: modules.Addons,
@@ -53,10 +57,23 @@ func New() *modules.Module {
 			fs.StringVar(&folder, "flux-path", folder, "the folder Flux syncs, with infrastructure/ next to its clusters/ (default: clusters/<name>)")
 		},
 		Question: func(c *modules.Cluster) (string, bool) {
-			return "Add the Flux Operator? (Flux then syncs " + path(folder, c) + "/)", false
+			if folder != "" {
+				return "Add the Flux Operator? (Flux then syncs " + folder + "/)", false
+			}
+
+			return "Add the Flux Operator? (Flux then applies what's in a folder in the repository)", false
 		},
 		Setup: func(ui modules.UI, c *modules.Cluster) error {
-			c.FluxPath, d.Branch = path(folder, c), c.Workspace.Branch()
+			if folder == "" {
+				var err error
+				if answer, err = askFolder(ui, c, answer); err != nil {
+					return err
+				}
+			} else if err := checkFolder(folder, c); err != nil {
+				return fmt.Errorf("--flux-path: %w", err)
+			}
+
+			c.FluxPath, d.Branch = cmp.Or(folder, answer, defaultFolder(c)), c.Workspace.Branch()
 
 			return d.setURL(ui, c)
 		},
@@ -68,12 +85,46 @@ func New() *modules.Module {
 	}
 }
 
-func path(folder string, c *modules.Cluster) string {
-	if folder == "" {
-		return "clusters/" + c.Name
+func defaultFolder(c *modules.Cluster) string { return "clusters/" + c.Name }
+
+// askFolder asks which folder Flux syncs. It's empty for the default, which follows the cluster's name.
+func askFolder(ui modules.UI, c *modules.Cluster, before string) (string, error) {
+	def := defaultFolder(c)
+
+	if ui.Interactive() {
+		ui.Hint("What Flux installs goes in infrastructure/, next to clusters/. To keep them in a folder of their own, type")
+		ui.Hint("e.g. flux/%s, which also gives you flux/infrastructure/", def)
 	}
 
-	return folder
+	folder, err := ui.Ask("Which folder should Flux sync?", cmp.Or(before, def), func(s string) error { return checkFolder(s, c) })
+	if folder = path.Clean(filepath.ToSlash(folder)); err != nil || folder == def {
+		return "", err
+	}
+
+	return folder, nil
+}
+
+// checkFolder checks the folder that Flux syncs. Flux applies all of it, so the machines' configuration
+// and bootstrap/ have to be outside.
+func checkFolder(s string, c *modules.Cluster) error {
+	folder := path.Clean(filepath.ToSlash(s))
+
+	if first, _, _ := strings.Cut(folder, "/"); !filepath.IsLocal(s) || first == workspace.DirName || first == ".git" {
+		return fmt.Errorf("Flux can't sync %q. Use a folder in the repository, e.g. %s", s, defaultFolder(c))
+	}
+
+	for _, other := range []string{path.Clean(filepath.ToSlash(c.TalosPath)), scaffold.BootstrapPath(c.TalosPath)} {
+		if other != "." && (within(folder, other) || within(other, folder)) {
+			return fmt.Errorf("Flux can't sync %s, since it would then apply what's in %s/ too. Use another folder, e.g. %s", s, other, defaultFolder(c))
+		}
+	}
+
+	return nil
+}
+
+// within reports whether folder is outer, or inside of it.
+func within(folder, outer string) bool {
+	return outer == "." || folder == outer || strings.HasPrefix(folder, outer+"/")
 }
 
 func (d *data) setURL(ui modules.UI, c *modules.Cluster) error {

@@ -19,8 +19,8 @@ We start in an empty folder, or in a git repository you already have, by running
 thyra init
 ```
 
-This asks for the name of the cluster, how the machines should get their addresses, and if you want extras like
-Secure Boot, a registry cache, or Flux.
+This asks for the name of the cluster, which folder to put the files in, how the machines should get their
+addresses, and if you want extras like Secure Boot, a registry cache, or Flux.
 
 Before anything is written, you'll see a list of all the settings. If you spot a mistake you can answer no to go
 through the questions again.
@@ -185,7 +185,17 @@ infrastructure/talos-installer/   optional: the Job that builds the installers i
 The files in `machineconfig/` are regular Talos documents, except for `cluster.yaml`, `rollout.yaml`, and the
 ones in `machines/`, which are Thyra's own.
 
-If you'd rather have the files for each tool in a folder of their own, you can move them with
+If you'd rather have the files for each tool in a folder of their own, you can answer `thyra` when `thyra init`
+asks where they should go, and `flux/clusters/home` when it asks which folder Flux should sync. This gives you
+
+```text
+thyra/machineconfig/
+thyra/bootstrap/
+flux/clusters/home/
+flux/infrastructure/
+```
+
+To do the same with flags, run
 
 ```sh
 thyra init --path thyra/machineconfig --flux-operator --flux-path flux/clusters/home
@@ -320,6 +330,9 @@ Nothing is deleted. The files that Thyra created are moved to a folder called `.
 can move them back if you change your mind. Remember to delete the folder at some point, since it contains the
 old keys.
 
+The registry cache is stopped if it runs on your computer. If it was started from another folder, you're asked
+first, since another cluster may be using it.
+
 You're also asked which keys you want to keep, and we recommend keeping all of them. With new keys you can't
 reach the machines from the old cluster any more, and the boot media you've already made stop working. If you use
 Secure Boot, you also have to enrol the new keys on every machine.
@@ -343,7 +356,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 
 | Flag | Default | Description |
 |---|---|---|
-| `--advanced` | | ask more questions, see below |
+| `--advanced` | asks | ask more questions, see below |
 | `--yes` | | use the defaults instead of asking |
 | `--clone <url>` | | clone a repository first |
 | `--branch <name>`, `--new-branch` | the current branch | use another branch, or create it |
@@ -383,7 +396,7 @@ These are only for `thyra bootstrap`
 | `--timeout` | `1h` | how long to wait for the machines at each step |
 | `--allow-unreachable-installer` | | continue even if your computer can't reach the registry with the installer |
 
-With `--advanced` you also get to choose the versions, the time servers, and the other settings that otherwise
+With the advanced settings you also get to choose the versions, the time servers, and the other settings that otherwise
 have a default. Once the machines are running you're asked about [partitions](networks-and-disks.md#partitions)
 and [networks](networks-and-disks.md#networks) as well.
 

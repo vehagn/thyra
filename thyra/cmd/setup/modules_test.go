@@ -341,7 +341,7 @@ const enter = "\n"
 func TestAskDefaults(t *testing.T) {
 	t.Parallel()
 
-	o, c, _ := settle(t, "", "home\n"+strings.Repeat(enter, 9))
+	o, c, _ := settle(t, "", enter+"home\n"+strings.Repeat(enter, 10))
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "zot"}) || c.Name != "home" || !o.pqc || o.zot != "here" ||
 		o.installer != zotAddress(c.Workspace, o)+"/heimdallos/installer" {
@@ -369,12 +369,85 @@ func moduleNames(l Modules) []string {
 func TestAskAgain(t *testing.T) {
 	t.Parallel()
 
-	first := "hoem\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nn\nelsewhere\nnas.example.com\ny\nn\nn\nn\n"
-	o, c, out := settle(t, "https://git.example.com/home.git", first+"home\n"+strings.Repeat(enter, 12))
+	first := "\nhoem\n\ntalos\nstatic\nhttps://192.0.2.6\nflannel\ny\nn\nelsewhere\nnas.example.com\ny\n\nn\nn\nn\n"
+	o, c, out := settle(t, "https://git.example.com/home.git", first+"\nhome\n"+strings.Repeat(enter, 14))
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"flannel", "zot", "flux"}) || c.Name != "home" || !c.StaticAddresses || !c.SecureBoot || c.EncryptDisks ||
 		c.EnrolmentURL != "https://192.0.2.6:8443" || c.Installer != "nas.example.com:5443/talos/installer" || c.FluxPath != "clusters/home" {
 		t.Errorf("modules %v, %+v\n%s", moduleNames(o.modules.on()), c.Values, out)
+	}
+}
+
+// Saying yes to the advanced settings is the same as --advanced, and a no the second time leaves them
+// as you answered them.
+func TestAskAboutAdvanced(t *testing.T) {
+	t.Parallel()
+
+	const settings = "home\n\ntalos\n1.15.1\n\n\n\n\nntp.example.com\n\n\n\n\n\n\n\nn\n\n\n"
+
+	o, c, out := settle(t, "", "y\n"+settings+"\n")
+	if !o.Advanced || c.TalosVersion != "v1.15.1" || !slices.Equal(c.NTPServers, []string{"ntp.example.com"}) || !c.NoControlPlaneWorkloads {
+		t.Errorf("%+v\n%s", c.Values, out)
+	}
+
+	o, c, out = settle(t, "", "y\n"+settings+"n\n"+"n\n"+strings.Repeat(enter, 11))
+	if o.Advanced || c.TalosVersion != "v1.15.1" || !c.NoControlPlaneWorkloads {
+		t.Errorf("the second time: %+v\n%s", c.Values, out)
+	}
+}
+
+// machineconfig/ and bootstrap/ go in the folder you type, and Flux's own go where you want them.
+func TestAskFolders(t *testing.T) {
+	t.Parallel()
+
+	const rest = "talos\n\n\n\n\n\n" // up to Flux
+
+	for _, tc := range []struct {
+		name, answers string
+		args          []string
+		path, flux    string
+		folders       []string
+	}{
+		{"the defaults", "\nhome\n\n" + rest + "y\n\n\n\n", nil, "machineconfig", "clusters/home",
+			[]string{"machineconfig/", "bootstrap/", "clusters/home/", "infrastructure/"}},
+		{"one for each tool", "\nhome\nthyra\n" + rest + "y\nflux/clusters/home\n\n\n", nil, "thyra/machineconfig", "flux/clusters/home",
+			[]string{"thyra/machineconfig/", "thyra/bootstrap/", "flux/clusters/home/", "flux/infrastructure/"}},
+		{"machineconfig/ typed out", "\nhome\n./thyra/machineconfig/\n" + rest + "\n\n\n", nil, "thyra/machineconfig", "",
+			[]string{"thyra/machineconfig/", "thyra/bootstrap/"}},
+		{"only machineconfig", "\nhome\nmachineconfig\n" + rest + "\n\n\n", nil, "machineconfig", "", []string{"machineconfig/", "bootstrap/"}},
+		{"ones that don't work", "\nhome\n/thyra\n../thyra\n.thyra\nthyra\n" + rest + "y\n.\nthyra\nthyra/bootstrap/flux\n/flux\nflux\n\n\n", nil,
+			"thyra/machineconfig", "flux", []string{"thyra/machineconfig/", "thyra/bootstrap/", "flux/", "infrastructure/"}},
+		{"by flag", "\nhome\n" + rest + "y\n\n\n", []string{"--path", "k8s/talos", "--flux-path", "k8s/clusters/home"}, "k8s/talos", "k8s/clusters/home",
+			[]string{"k8s/talos/", "k8s/bootstrap/", "k8s/clusters/home/", "k8s/infrastructure/"}},
+		// The default follows the name, and a folder that you typed stays.
+		{"again", "\nhoem\nthyra\n" + rest + "y\n\n\nn\n" + "\nhome\n\n\n\n\n\n\n\n\n\n\n\n", nil, "thyra/machineconfig", "clusters/home",
+			[]string{"thyra/machineconfig/", "thyra/bootstrap/", "clusters/home/", "infrastructure/"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			o, c, out := settle(t, "https://git.example.com/home.git", tc.answers, tc.args...)
+			a := &asker{o: o, c: c}
+
+			if c.TalosPath != tc.path || c.Workspace.Path() != tc.path || c.FluxPath != tc.flux || !slices.Equal(a.folders(), tc.folders) {
+				t.Errorf("%s in the files, %s in .thyra/, Flux syncs %s, and the list says %v\n%s", c.TalosPath, c.Workspace.Path(), c.FluxPath, a.folders(), out)
+			}
+		})
+	}
+
+	// A folder that has a cluster already isn't for a new one.
+	dir := t.TempDir()
+	if err := workspace.WritePrivate(filepath.Join(dir, "thyra/machineconfig/cluster.yaml"), nil); err != nil {
+		t.Fatal(err)
+	}
+
+	o := &Options{Path: workspace.DefaultPath, set: map[string]bool{}}
+	a := &asker{o: o, w: &workspace.Workspace{Root: dir, Context: &v1alpha1.Context{}}, p: &ui.Prompter{
+		In: bufio.NewReader(strings.NewReader("thyra\nthyra/home\n")), Out: io.Discard, TTY: true,
+	}}
+
+	if err := a.folder(); err != nil || o.Path != "thyra/home/machineconfig" {
+		t.Errorf("%s, %v", o.Path, err)
 	}
 }
 
@@ -383,7 +456,7 @@ func TestAskAgain(t *testing.T) {
 func TestAskFluxWithoutRemote(t *testing.T) {
 	t.Parallel()
 
-	o, c, _ := settle(t, "", "home\ntalos\n\n\n\n\n\n"+"y\n\ngit@github.com:example/home.git\n\n\n")
+	o, c, _ := settle(t, "", "\nhome\n\ntalos\n\n\n\n\n\n"+"y\n\n\ngit@github.com:example/home.git\n\n\n")
 
 	if !slices.Equal(moduleNames(o.modules.on()), []string{"cilium", "flux", "tuppr"}) || c.Installer != "" {
 		t.Errorf("modules %v, installer %q", moduleNames(o.modules.on()), c.Installer)
@@ -422,7 +495,7 @@ func TestTupprWithoutFlux(t *testing.T) {
 func TestAskInstallerElsewhere(t *testing.T) {
 	t.Parallel()
 
-	o, c, _ := settle(t, "", "home\n\n\n\n\n\nnone\nghcr.io/you/talos\n\n\n\n\n")
+	o, c, _ := settle(t, "", "\nhome\n\n\n\n\n\n\nnone\nghcr.io/you/talos\n\n\n\n\n")
 
 	if c.Installer != "ghcr.io/you/talos" || !o.installerLogin || o.modules.on().has("zot") {
 		t.Errorf("installer %q, login %t, modules %v", c.Installer, o.installerLogin, moduleNames(o.modules.on()))
@@ -433,7 +506,7 @@ func TestAskInstallerElsewhere(t *testing.T) {
 func TestAskAdvanced(t *testing.T) {
 	t.Parallel()
 
-	o, c, out := settle(t, "", "home\ntalos\n1.15.1\n1.35.3\narm64\n"+ // the cluster
+	o, c, out := settle(t, "", "home\n\ntalos\n1.15.1\n1.35.3\narm64\n"+ // the cluster
 		"\n\nntp.example.com\n\ny\n"+ // network
 		"\nn\n2\n"+ // security
 		"\n"+ // no cache
@@ -478,7 +551,7 @@ func TestPodEncryption(t *testing.T) {
 	}
 
 	// With Flannel, there's one question less.
-	o, _, out := settle(t, "", "home\ntalos\n\n\n\n"+"\n\n\nflannel\n"+strings.Repeat(enter, 9), "--advanced")
+	o, _, out := settle(t, "", "home\n\ntalos\n\n\n\n"+"\n\n\nflannel\n"+strings.Repeat(enter, 9), "--advanced")
 	if !o.modules.on().has("flannel") || strings.Contains(out, "Encrypt the traffic") {
 		t.Errorf("modules %v\n%s", moduleNames(o.modules.on()), out)
 	}
@@ -508,9 +581,9 @@ func TestEncryptDisks(t *testing.T) {
 		{false, "", []string{"--yes"}},
 		{true, "", []string{"--yes", "--secure-boot"}},
 		{false, "", []string{"--yes", "--secure-boot", "--encrypt-disks=false"}},
-		{false, "home\n" + strings.Repeat(enter, 9), nil},
-		{true, "home\n\n\n\n\ny\n" + strings.Repeat(enter, 5), nil},
-		{false, "home\n\n\n\n\ny\nn\n" + strings.Repeat(enter, 4), nil},
+		{false, "\nhome\n" + strings.Repeat(enter, 10), nil},
+		{true, "\nhome\n\n\n\n\n\ny\n" + strings.Repeat(enter, 5), nil},
+		{false, "\nhome\n\n\n\n\n\ny\nn\n" + strings.Repeat(enter, 4), nil},
 	} {
 		o, c, out := settle(t, "", tc.answers, tc.args...)
 
@@ -544,8 +617,8 @@ func TestSecureBootWithKeptKeys(t *testing.T) {
 		want, tty bool
 		answers   string
 	}{
-		{true, true, "home\n" + strings.Repeat(enter, 10)},
-		{false, true, "home\n\n\n\n\nn\n" + strings.Repeat(enter, 4)},
+		{true, true, "\nhome\n" + strings.Repeat(enter, 11)},
+		{false, true, "\nhome\n\n\n\n\n\nn\n" + strings.Repeat(enter, 4)},
 		{false, false, ""},
 	} {
 		o, _, err := initOptions(t.TempDir())

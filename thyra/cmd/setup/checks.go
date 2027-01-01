@@ -138,11 +138,14 @@ func checkTalosVersion(s string) error {
 }
 
 // checkPath checks the folder in the repository for the cluster's config.
-func checkPath(s string) error {
+func checkPath(s string) error { return checkFolder(s, workspace.DefaultPath) }
+
+// checkFolder checks a folder for the cluster's files. The example is for the error.
+func checkFolder(s, example string) error {
 	first, _, _ := strings.Cut(path.Clean(filepath.ToSlash(s)), "/")
 
 	if !filepath.IsLocal(s) || first == workspace.DirName || first == ".git" {
-		return fmt.Errorf("%q can't hold the cluster's config. Use a folder in the repository, e.g. %s", s, workspace.DefaultPath)
+		return fmt.Errorf("%q can't hold the cluster's config. Use a folder in the repository, e.g. %s", s, example)
 	}
 
 	return nil

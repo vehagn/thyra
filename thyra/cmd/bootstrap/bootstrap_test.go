@@ -93,10 +93,10 @@ func TestInitStartsOver(t *testing.T) {
 		t.Errorf("kept, and wrote %v", written)
 	}
 
-	// Start over with the same keys; the name, Talos, DHCP, Thyra's address, Flannel, no
-	// Secure Boot, no zot, no Flux, no tuppr, and yes to all of it. A post-quantum Talos API isn't asked about: the Talos
+	// Start over with the same keys; nothing advanced, the name, the same folder, Talos, DHCP, Thyra's
+	// address, Flannel, no Secure Boot, no zot, no Flux, no tuppr, and yes to all of it. A post-quantum Talos API isn't asked about: the Talos
 	// secrets that stay have settled that.
-	w, _ = run("2\n\nnew\ntalos\n\nhttps://192.0.2.6:8443\nflannel\n\n\n\n\n\n")
+	w, _ = run("2\n\n\nnew\n\ntalos\n\nhttps://192.0.2.6:8443\nflannel\n\n\n\n\n\n")
 
 	if got := w.Context.Spec.Thyra.URL; got != "https://192.0.2.6:8443" {
 		t.Errorf("Thyra is at %s", got)

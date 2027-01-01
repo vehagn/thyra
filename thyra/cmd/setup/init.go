@@ -37,14 +37,17 @@ We set up the following in the folder's git checkout. If it isn't one yet, we ru
 clone the repository you give with --clone.
 
   .thyra/               the settings for this machine and the cluster's secrets. Git ignores it
-  <path>/cluster.yaml   the cluster, with Talos documents in common/, controlplane/, and worker/
-  bootstrap/            what we install once Kubernetes answers, e.g. Cilium (next to <path>/)
+  machineconfig/        cluster.yaml, and Talos documents in common/, controlplane/, and worker/
+  bootstrap/            what we install once Kubernetes answers, e.g. Cilium
   clusters/<name>/      the folder Flux syncs, and infrastructure/ with what it installs from
                         there (with --flux-operator)
 
+We ask which folder machineconfig/ and bootstrap/ should go in, and which one Flux should sync. With
+flags, --path is the one for machineconfig/ itself, and bootstrap/ goes next to it.
+
 The secrets are the Talos bundle, a private CA for Thyra's certificate, and the Secure Boot keys
 (with --secure-boot). Before we write anything, we show all the settings, and you can go through the
-questions again. Nothing is committed yet. Take a look at <path>/ before you run thyra bootstrap,
+questions again. Nothing is committed yet. Take a look at machineconfig/ before you run thyra bootstrap,
 which asks for what depends on the hardware.
 
 If there's already a cluster here, we show its settings, and ask if you want to keep them or start

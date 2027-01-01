@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -87,9 +88,20 @@ func (o *Options) more(p *ui.Prompter, flag string) bool {
 }
 
 func (a *asker) cluster() (err error) {
-	a.part("The cluster", "name", "distribution")
+	flags := []string{"advanced", "name", "distribution"}
+	if !a.known {
+		flags = append(flags, "path")
+	}
+
+	a.part("The cluster", flags...)
 
 	o, p := a.o, a.p
+
+	if !o.set["advanced"] {
+		if o.Advanced, err = p.YesNo("Go through the advanced settings too? (E.g. versions, install disk, and networks. The defaults are fine for most clusters)", o.Advanced); err != nil {
+			return err
+		}
+	}
 
 	if !o.set["name"] {
 		def := o.name
@@ -104,6 +116,10 @@ func (a *asker) cluster() (err error) {
 
 	if err := checkClusterName(o.name); err != nil {
 		return fmt.Errorf("--name: %w", err)
+	}
+
+	if err := a.folder(); err != nil {
+		return err
 	}
 
 	if !o.set["distribution"] && p.Interactive() {
@@ -130,6 +146,61 @@ func (a *asker) cluster() (err error) {
 		Name: o.name, TalosVersion: o.talosVersion, Arch: o.arch, TalosPath: a.w.Path(),
 		Distribution: o.distribution, ExtensionsVersion: o.extensions, KubernetesVersion: withV(cmp.Or(o.kubeVersion, render.DefaultKubernetesVersion())),
 	}
+
+	return nil
+}
+
+// folder asks where machineconfig/ and bootstrap/ go. They're always beside each other, so it's the
+// folder with both. --path is the one for machineconfig/ itself, which may have another name.
+func (a *asker) folder() error {
+	if a.known { // .thyra/context.yaml has it
+		return nil
+	}
+
+	o := a.o
+
+	if !o.set["path"] && a.p.Interactive() {
+		name := workspace.DefaultPath
+		if clean := path.Clean(filepath.ToSlash(o.Path)); clean != "." {
+			name = path.Base(clean)
+		}
+
+		ui.Hint("The machines' configuration goes in %s/, and what we install once Kubernetes answers in bootstrap/.", name)
+		ui.Hint("To keep them in a folder of their own, type e.g. thyra, which gives you thyra/%s/ and thyra/bootstrap/", name)
+
+		before := path.Dir(filepath.ToSlash(o.Path))
+		in := func(folder string) string {
+			folder = path.Clean(filepath.ToSlash(folder))
+			if path.Base(folder) == name { // thyra/machineconfig is fine, too
+				folder = path.Dir(folder)
+			}
+
+			if folder == before {
+				return o.Path
+			}
+
+			return path.Join(folder, name)
+		}
+
+		folder, err := a.p.AskValid("Which folder should they go in? (A dot is the top of the repository)", before, func(s string) error {
+			if err := checkFolder(s, "thyra"); err != nil {
+				return err
+			}
+
+			if to := in(s); workspace.Exists(filepath.Join(a.w.Root, to, render.ClusterFile)) {
+				return fmt.Errorf("there's already a cluster in %s/. To use that one, press Ctrl-C and run thyra init --path %[1]s", to)
+			}
+
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+
+		o.Path = in(folder)
+	}
+
+	a.w.Context.Spec.Repository.Path = o.Path
 
 	return nil
 }
@@ -492,6 +563,7 @@ func (a *asker) show() {
 
 	rows := [][2]string{
 		{"cluster", o.name},
+		{"folders", strings.Join(a.folders(), ", ")},
 		{"OS", runs},
 		{"Kubernetes", a.c.KubernetesVersion},
 		{"addresses", addresses},
@@ -505,7 +577,8 @@ func (a *asker) show() {
 		rows = append(rows, [2]string{"Talos API", "post-quantum certificates, so you need talosctl 1.15 or later"})
 	}
 
-	if o.Advanced {
+	// Without the advanced settings, they may still come from a flag, or from your answers before.
+	if o.Advanced || o.installDisk != scaffold.DefaultInstallDisk || !o.cpWorkloads {
 		disk := "you pick it for each machine"
 		if o.installDisk != scaffold.DefaultInstallDisk {
 			disk = o.installDisk
@@ -524,6 +597,30 @@ func (a *asker) show() {
 
 		return m.Title
 	})...))
+}
+
+// folders are where the files go in the repository, for those that the cluster gets.
+func (a *asker) folders() []string {
+	talos, synced := a.c.TalosPath, a.c.FluxPath
+	to := []string{talos + "/"}
+
+	var files []string
+	for _, m := range a.o.modules.on() {
+		files = append(files, m.Part().Paths(a.c.Values)...)
+	}
+
+	others := []string{scaffold.BootstrapPath(talos)}
+	if synced != "" {
+		others = append(others, synced, scaffold.InfrastructurePath(synced, ""))
+	}
+
+	for _, f := range others {
+		if f = path.Clean(f) + "/"; slices.ContainsFunc(files, func(file string) bool { return strings.HasPrefix(file, f) }) {
+			to = append(to, f)
+		}
+	}
+
+	return to
 }
 
 // writeSettings writes the new cluster's files. It returns those it wrote.

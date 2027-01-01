@@ -167,7 +167,7 @@ A question and a few files are enough for most modules. If yours needs more, you
 | `Choice` | picking one of several modules, e.g. a CNI |
 | `Ask` | asking in another way than with a yes or no question |
 | `Setup` | asking for more if the answer is yes |
-| `Flags` | more flags than the one that turns it on. With `ui.More` you only ask about one if `--advanced` is used |
+| `Flags` | more flags than the one that turns it on. With `ui.More` you only ask about one if the advanced settings are wanted |
 | `Kubernetes` | anything that has to be done once Kubernetes answers, e.g. creating a *Secret* |
 | `Ready` | holding back the module's file until it can start |
 | `Networks` | what the module needs to support VLANs and bridges |
