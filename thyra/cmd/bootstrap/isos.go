@@ -14,8 +14,8 @@ import (
 )
 
 // isos builds the boot ISOs that are not there yet, by their names: one per machine that is not in
-// machines/ yet, or one that those of the same architecture share. An ISO that exists is used as it is: delete it to have it
-// built again (after a change to the schematic, say).
+// machines/ yet, or one that those of the same architecture share. An ISO that exists is used as it is: delete
+// it to have it built again (after a change to the schematic, say).
 func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]string, error) {
 	missing := b.missing(names)
 
