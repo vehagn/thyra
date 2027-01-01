@@ -40,7 +40,7 @@ do that yourself once you don't need it any more. The machines aren't touched.
     for machines that have the old ones
   · With --keep-keys secure-boot, only the Secure Boot keys are kept. You then don't have to enrol
     new ones on your machines, though you need new boot media
-  · zot is stopped if it runs on this machine
+  · zot is stopped if it runs on this machine. If it was started from another folder, we ask first
   · With --scaffold, the Talos documents (machineconfig/), bootstrap/, and what init wrote for
     Flux are moved as well. thyra init and thyra bootstrap offer the same if they find those`
 
@@ -237,7 +237,9 @@ func (r restart) run(p *ui.Prompter, w *workspace.Workspace) error {
 		}
 	}
 
-	stopZot(w)
+	if err := stopZot(p, w); err != nil {
+		return err
+	}
 
 	// Before anything is in it: the keys may be.
 	if err := ignoreResets(w.Root); err != nil {
@@ -375,30 +377,56 @@ func enrolledMachines(w *workspace.Workspace) []string {
 	return names
 }
 
-// stopZot removes zot's container when thyra runs it here; without podman or docker, or
-// without the container, there is nothing to stop.
-func stopZot(w *workspace.Workspace) {
+// stopZot removes zot's container when Thyra runs it here. One that another checkout started on the
+// same port may be in use, so we ask first. Without podman or docker, there's nothing to stop.
+func stopZot(p *ui.Prompter, w *workspace.Workspace) error {
 	if w.Context.Spec.Zot == nil {
-		return
+		return nil
 	}
 
 	engine, err := imager.Engine()
 	if err != nil {
-		return
+		return nil //nolint:nilerr // then we haven't started it either
 	}
 
-	name := registry.ZotContainer(w)
-	if exec.Command(engine, "inspect", name).Run() != nil {
-		return
+	zots, err := registry.Zots(engine)
+	if err != nil {
+		ui.Warn("Couldn't check if zot is running (%v)", err)
+
+		return nil
 	}
 
-	if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
-		ui.Warn("Couldn't stop zot (container %s): %v %s", name, err, strings.TrimSpace(string(out)))
+	for _, z := range zots {
+		if !z.Of(w) {
+			if !z.InTheWay(w) {
+				continue
+			}
 
-		return
+			ui.Warn("zot is also running here for another folder, %s (container %s, port %s)", z.Dir, z.Name, z.Port)
+			ui.Hint("If a cluster still uses it, its machines have to pull straight from the registries once it's stopped")
+
+			ok, err := p.YesNo("Stop that one too?", z.Dir != "" && !workspace.Exists(z.Dir))
+			if err != nil {
+				return err
+			}
+
+			if !ok {
+				ui.Hint("You can stop it later with %s", ui.Code(engine+" rm -f "+z.Name))
+
+				continue
+			}
+		}
+
+		if out, err := exec.Command(engine, "rm", "-f", z.Name).CombinedOutput(); err != nil {
+			ui.Warn("Couldn't stop zot (container %s): %v %s", z.Name, err, strings.TrimSpace(string(out)))
+
+			continue
+		}
+
+		ui.OK("Stopped zot (container %s)", z.Name)
 	}
 
-	ui.OK("Stopped zot (container %s)", name)
+	return nil
 }
 
 // ignoreResets keeps the folders reset moves .thyra/ to out of git.

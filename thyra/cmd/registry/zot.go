@@ -269,6 +269,106 @@ func ZotContainer(w *workspace.Workspace) string {
 	return "thyra-zot-" + clusterdir.ClusterName(w)
 }
 
+// Zot is a container that Thyra runs zot in on this machine, for this checkout or another one.
+type Zot struct {
+	Name string
+	// Dir is the .thyra/zot folder that it runs with, and Port what it listens on here.
+	Dir, Port string
+}
+
+// Zots are the containers on this machine that Thyra runs zot in.
+func Zots(engine string) ([]Zot, error) {
+	out, err := exec.Command(engine, "ps", "-a", "--filter", "name=thyra-zot-", "--format", "{{.Names}}").Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s ps: %w", engine, err)
+	}
+
+	names := strings.Fields(string(out))
+	if len(names) == 0 {
+		return nil, nil
+	}
+
+	if out, err = exec.Command(engine, append([]string{"container", "inspect"}, names...)...).Output(); err != nil {
+		return nil, fmt.Errorf("%s inspect: %w", engine, err)
+	}
+
+	return parseZots(out)
+}
+
+// parseZots reads what podman inspect or docker inspect says about the containers.
+func parseZots(data []byte) ([]Zot, error) {
+	var containers []struct {
+		Name       string
+		HostConfig struct {
+			Binds        []string
+			PortBindings map[string][]struct{ HostPort string }
+		}
+	}
+
+	if err := json.Unmarshal(data, &containers); err != nil {
+		return nil, err
+	}
+
+	var zots []Zot
+
+	for _, c := range containers {
+		z := Zot{Name: strings.TrimPrefix(c.Name, "/")} // docker has the slash
+
+		for _, b := range c.HostConfig.Binds {
+			if dir, _, ok := strings.Cut(b, ":"+zot.ConfigDir+":"); ok {
+				z.Dir = dir
+			}
+		}
+
+		for _, ports := range c.HostConfig.PortBindings {
+			for _, p := range ports {
+				z.Port = p.HostPort
+			}
+		}
+
+		zots = append(zots, z)
+	}
+
+	return zots, nil
+}
+
+// Of reports whether it's the workspace's own. The name doesn't say so: it has the cluster's, which
+// another checkout may share, and a branch without cluster.yaml doesn't have.
+func (z Zot) Of(w *workspace.Workspace) bool {
+	dir := w.File(workspace.ZotDir)
+	if z.Dir == dir {
+		return true
+	}
+
+	a, errA := os.Stat(z.Dir)
+	b, errB := os.Stat(dir)
+
+	return errA == nil && errB == nil && os.SameFile(a, b)
+}
+
+// InTheWay reports whether it isn't the workspace's own, but has the name or the address of it.
+func (z Zot) InTheWay(w *workspace.Workspace) bool {
+	if z.Of(w) || w.Context.Spec.Zot == nil {
+		return false
+	}
+
+	on, port, err := zot.SplitAddress(w.Context.Spec.Zot.Address)
+
+	return z.Name == ZotContainer(w) || err == nil && z.Port == port && host.IsLocal(on)
+}
+
+// container is the name of the workspace's zot container: the one that is there, or else what we'd call it.
+func container(engine string, w *workspace.Workspace) string {
+	zots, _ := Zots(engine) // without it, the name is the best guess
+	for _, z := range zots {
+		if z.Of(w) {
+			return z.Name
+		}
+	}
+
+	return ZotContainer(w)
+}
+
 // CmdZotUp sets zot up (when it isn't yet, or with flags) and runs it here.
 func CmdZotUp(fs *flag.FlagSet) cli.RunIn {
 	address, upstreams := zotFlags(fs)
@@ -430,7 +530,7 @@ func CmdZotDown(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		name := ZotContainer(w)
+		name := container(engine, w)
 
 		if out, err := exec.Command(engine, "rm", "-f", name).CombinedOutput(); err != nil {
 			return fmt.Errorf("%s rm: %w\n%s", engine, err, strings.TrimSpace(string(out)))
@@ -454,11 +554,13 @@ func CmdZotStatus(fs *flag.FlagSet) cli.RunIn {
 		ui.Say("The machines reach zot at %s", addr)
 
 		if engine, err := imager.Engine(); err == nil {
-			state, err := exec.CommandContext(ctx, engine, "inspect", "-f", "{{.State.Status}}", ZotContainer(w)).Output()
+			name := container(engine, w)
+
+			state, err := exec.CommandContext(ctx, engine, "inspect", "-f", "{{.State.Status}}", name).Output()
 			if err != nil {
 				ui.Info("It isn't running on this computer")
 			} else {
-				ui.Info("It's on this computer, in the container %s (%s)", ZotContainer(w), strings.TrimSpace(string(state)))
+				ui.Info("It's on this computer, in the container %s (%s)", name, strings.TrimSpace(string(state)))
 			}
 		}
 

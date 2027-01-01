@@ -12,6 +12,7 @@ import (
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
+	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
@@ -311,6 +312,64 @@ func TestParseKeepKeys(t *testing.T) {
 	} {
 		if got, err := parseKeepKeys(in); got != want || (err != nil) != (want == "") {
 			t.Errorf("%q: %q, %v", in, got, err)
+		}
+	}
+}
+
+// Starting over stops the zot that runs with this checkout's .thyra/, whatever it's called. One from
+// another folder in its place only goes if you say so, or if that folder is gone.
+func TestStopZot(t *testing.T) {
+	testkit.CaptureUI(t)
+
+	root, elsewhere := t.TempDir(), t.TempDir()
+	w := testkit.NewWorkspace(t, root, "main")
+	w.Context.Spec.Zot = &v1alpha1.ZotSpec{Address: "localhost:5443"}
+
+	for _, dir := range []string{w.File(workspace.ZotDir), elsewhere} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	bin := t.TempDir()
+	removed := filepath.Join(bin, "removed")
+	testkit.WriteScript(t, filepath.Join(bin, "docker"), `case "$1" in
+ps) echo thyra-zot-home ;;
+container) cat `+filepath.Join(bin, "inspect.json")+` ;;
+rm) echo "$3" >> `+removed+` ;;
+esac`)
+	t.Setenv("CONTAINER_CLI", filepath.Join(bin, "docker"))
+
+	for _, tc := range []struct {
+		name, dir, port, answers string
+		yes, want                bool
+	}{
+		{name: "its own", dir: w.File(workspace.ZotDir), port: "5443", want: true},
+		{name: "another folder's, Enter", dir: elsewhere, port: "5443", answers: "\n"},
+		{name: "another folder's, yes", dir: elsewhere, port: "5443", answers: "y\n", want: true},
+		{name: "another folder's, --yes", dir: elsewhere, port: "5443", yes: true},
+		{name: "a folder that is gone", dir: filepath.Join(elsewhere, "gone"), port: "5443", answers: "\n", want: true},
+		{name: "another port", dir: elsewhere, port: "5444"},
+	} {
+		_ = os.Remove(removed)
+
+		inspect := `[{"Name": "/thyra-zot-home", "HostConfig": {"Binds": ["` + tc.dir + `:/etc/zot:ro", "` + tc.dir + `/data:/var/lib/registry"],
+			"PortBindings": {"` + tc.port + `/tcp": [{"HostIp": "", "HostPort": "` + tc.port + `"}]}}}]`
+		if err := os.WriteFile(filepath.Join(bin, "inspect.json"), []byte(inspect), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		p := &ui.Prompter{Yes: tc.yes, In: bufio.NewReader(strings.NewReader(tc.answers)), Out: io.Discard, TTY: true}
+		if err := stopZot(p, w); err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+
+		if got := workspace.Exists(removed); got != tc.want {
+			t.Errorf("%s: stopped %t, want %t", tc.name, got, tc.want)
+		}
+
+		if left, _ := io.ReadAll(p.In); len(left) > 0 {
+			t.Errorf("%s: not asked for %q", tc.name, left)
 		}
 	}
 }
