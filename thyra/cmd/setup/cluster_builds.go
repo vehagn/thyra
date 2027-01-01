@@ -209,7 +209,7 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 		return nil, err
 	}
 
-	if inv.Spec.Talos.SecureBoot && !w.Has(workspace.SecureBootDir) {
+	if inv.Spec.OS.SecureBoot && !w.Has(workspace.SecureBootDir) {
 		return nil, fmt.Errorf("the keys for Secure Boot aren't in %s/%s. Restore them from a backup with thyra restore", workspace.DirName, workspace.SecureBootDir)
 	}
 
@@ -236,10 +236,10 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 		return nil, err
 	}
 
-	if !registry.InZot(w, inv.Spec.Talos.Installer) {
+	if !registry.InZot(w, inv.Spec.OS.Installer) {
 		data["zot-admin-password"] = nil
 
-		if host := registry.Host(inv.Spec.Talos.Installer); !hasPushLogin(w, host) {
+		if host := registry.Host(inv.Spec.OS.Installer); !hasPushLogin(w, host) {
 			ui.Warn("The cluster has no login to push the installers to %s with. Add one with %s, and run %s",
 				host, ui.Code("thyra talos registry-login --push "+host), ui.Code("thyra talos cluster-builds"))
 		}
@@ -335,7 +335,7 @@ Everyone who can push to the repository, or who takes over the cluster, can then
 and sign an operating system that your machines trust. That's why we ask first. If you don't want that,
 keep building the installers here with thyra talos installer.
 
-You need an installer of your own (spec.talos.installer), Flux, and a registry that's always running.
+You need an installer of your own (spec.os.installer), Flux, and a registry that's always running.
 Run it again if you've changed the keys, the registry, or its login.`
 
 // CmdClusterBuilds is thyra talos cluster-builds: have a cluster that's running build its installers,
@@ -349,9 +349,9 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		t := inv.Spec.Talos
+		t := inv.Spec.OS
 		if t.Installer == "" {
-			return errors.New("the machines install from the Image Factory, which builds the installers for you. This is for an installer of your own (spec.talos.installer in cluster.yaml)")
+			return errors.New("the machines install from the Image Factory, which builds the installers for you. This is for an installer of your own (spec.os.installer in cluster.yaml)")
 		}
 
 		if err := buildsOverTLS(w, t.Installer); err != nil {

@@ -358,7 +358,7 @@ func TestHeimdallOS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := inv.Spec.Talos.ExtensionsVersionOrDefault(); got != "v1.15.0-rc.0" {
+	if got := inv.Spec.OS.ExtensionsVersionOrDefault(); got != "v1.15.0-rc.0" {
 		t.Errorf("extensions version %s", got)
 	}
 

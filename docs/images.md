@@ -38,7 +38,7 @@ You'll find it in `cluster.yaml`
 
 ```yaml
 spec:
-  talos:
+  os:
     schematic:
       customization:
         extraKernelArgs:
@@ -101,7 +101,7 @@ if you'd just rather not depend on the Image Factory.
 
 The machines need somewhere to pull the installer from, so we start by picking a repository in a container
 registry. If you use the [registry cache](#registry-cache) this is already taken care of. Otherwise, set
-`spec.talos.installer` in `cluster.yaml` to e.g. `ghcr.io/<you>/talos-installer`.
+`spec.os.installer` in `cluster.yaml` to e.g. `ghcr.io/<you>/talos-installer`.
 
 We can then build and push the installer by running
 
@@ -330,7 +330,7 @@ to do is to commit it and run `thyra sync`.
 If you build your own installer it's also kept in zot, which saves you from having to create an account at
 another registry.
 
-This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.talos.installer`
+This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.os.installer`
 to the new address and run `thyra talos installer` again.
 
 ### A new address
@@ -344,7 +344,7 @@ meantime, and only need the installer in zot to install or upgrade Talos. If it'
 the network you were on before you do either of those.
 
 It's a good idea to reserve the address for your computer in your router. If you can't get the old one back, you
-can move everything to the new one. If the installer is in zot, start by changing `spec.talos.installer` in
+can move everything to the new one. If the installer is in zot, start by changing `spec.os.installer` in
 `cluster.yaml` to the new address. Next, run
 
 ```sh

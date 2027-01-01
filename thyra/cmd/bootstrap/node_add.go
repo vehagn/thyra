@@ -259,7 +259,7 @@ func (b *bootstrapper) saySettings(names []string) error {
 	row("port names", strings.Join(ports, ", ")) // without any, we do ask
 	row("networks", cmp.Or(strings.Join(networks, ", "), "no VLANs or bridges"))
 	row("partitions", cmp.Or(strings.Join(partitions, ", "), "none for your own data"))
-	row("extensions", cmp.Or(strings.Join(b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
+	row("extensions", cmp.Or(strings.Join(b.inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, ", "), "none"))
 	row("watchdog", watchdog)
 
 	if !b.p.Interactive() {

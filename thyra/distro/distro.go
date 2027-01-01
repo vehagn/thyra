@@ -12,7 +12,7 @@ import (
 	"github.com/blang/semver/v4"
 )
 
-// Names of the distributions, as spec.talos.distribution takes them.
+// Names of the distributions, as spec.os.distribution takes them.
 const (
 	Talos      = "talos"
 	HeimdallOS = "heimdallos"
@@ -32,7 +32,7 @@ const (
 
 // Distribution is where a Talos distribution's images come from.
 type Distribution struct {
-	// Name, as spec.talos.distribution takes it.
+	// Name, as spec.os.distribution takes it.
 	Name string
 	// Title, as people write it.
 	Title string

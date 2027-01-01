@@ -60,7 +60,7 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 
 // iso is the boot ISO of a machine, which is built unless it's there already.
 func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
-	path := images.ISOPath(b.w, name, b.inv.Spec.Talos.Version)
+	path := images.ISOPath(b.w, name, b.inv.Spec.OS.Version)
 
 	current, err := images.ISOCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), name, path)
 	if err != nil {

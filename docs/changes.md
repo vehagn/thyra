@@ -138,7 +138,7 @@ To upgrade Talos, we change its version in `cluster.yaml`
 
 ```yaml
 spec:
-  talos:
+  os:
     version: v1.15.1
 ```
 

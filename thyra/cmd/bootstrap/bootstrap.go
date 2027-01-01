@@ -441,7 +441,7 @@ func (b *bootstrapper) registryCache(ctx context.Context) error {
 	}
 
 	if status, err := registry.AskZot(ctx, b.w, spec.Address, "/v2/", zot.MachineUser, pw, nil); err != nil || status != http.StatusOK {
-		if registry.InZot(b.w, b.inv.Spec.Talos.Installer) {
+		if registry.InZot(b.w, b.inv.Spec.OS.Installer) {
 			ui.Warn("zot at %s doesn't answer. Until it does, no machine can install, since the installer is only there", spec.Address)
 		} else {
 			ui.Warn("zot at %s doesn't answer. Until it does, the machines pull straight from the registries", spec.Address)
@@ -469,11 +469,11 @@ func (b *bootstrapper) reload() error {
 }
 
 // installer makes sure the installers the machines install from are there: an
-// installer of our own (Secure Boot, or spec.talos.installer) built and pushed when its
+// installer of our own (Secure Boot, or spec.os.installer) built and pushed when its
 // registry doesn't have it, one per schematic; the Image Factory's registered.
 func (b *bootstrapper) installer(ctx context.Context) error {
 	spec := &b.inv.Spec
-	if spec.Talos.Installer == "" {
+	if spec.OS.Installer == "" {
 		ui.Section("Image Factory")
 		ui.Hint("We tell it which extensions the machines need, so that it can build their installers")
 
@@ -751,10 +751,10 @@ func (b *bootstrapper) done() {
 			"slower, though nothing stops.",
 		}
 
-		if registry.InZot(b.w, b.inv.Spec.Talos.Installer) {
+		if registry.InZot(b.w, b.inv.Spec.OS.Installer) {
 			lines = append(lines,
 				"",
-				"The installer is only in zot ("+b.inv.Spec.Talos.Installer+"),",
+				"The installer is only in zot ("+b.inv.Spec.OS.Installer+"),",
 				"so make sure zot is running (`thyra zot up`) for new machines and upgrades.",
 			)
 		}

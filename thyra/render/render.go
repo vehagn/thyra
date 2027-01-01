@@ -297,7 +297,7 @@ const InstallerImageVar = "TALOS_INSTALLER_IMAGE"
 
 // InstallerImage is the installer machines install and upgrade from, tagged with the
 // Talos version: the Image Factory's metal installer for the schematic, or one of your
-// own (spec.talos.installer, a repository) as the Image Factory lays them out, one
+// own (spec.os.installer, a repository) as the Image Factory lays them out, one
 // repository per schematic: <installer>/<schematic id>. A new set of extensions is a
 // new image, never a tag pushed over, and an upgrade swaps only the tag. With
 // Secure Boot it must be an installer signed with the same keys as the boot media.

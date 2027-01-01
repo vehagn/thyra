@@ -16,7 +16,7 @@ import (
 // showSettings shows what thyra goes by where .thyra/context.yaml and cluster.yaml are there
 // already.
 func showSettings(w *workspace.Workspace, inv *render.Inventory) {
-	spec, t := inv.Spec, inv.Spec.Talos
+	spec, t := inv.Spec, inv.Spec.OS
 
 	runs := t.Version
 	if d, err := distro.Get(t.Distribution); err == nil {

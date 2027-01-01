@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -81,8 +82,8 @@ func TestScaffoldHeimdallOS(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if inv.Spec.Talos.Distribution != "heimdallos" || inv.Spec.Talos.ExtensionsVersion != "v1.15.0-rc.0" {
-		t.Errorf("talos = %+v", inv.Spec.Talos)
+	if inv.Spec.OS.Distribution != "heimdallos" || inv.Spec.OS.ExtensionsVersion != "v1.15.0-rc.0" {
+		t.Errorf("talos = %+v", inv.Spec.OS)
 	}
 }
 
@@ -398,6 +399,39 @@ func TestDropResources(t *testing.T) {
 
 		if data, _ := os.ReadFile(filepath.Join(root, list)); string(data) != x.after {
 			t.Errorf("%s:\n%s", name, data)
+		}
+	}
+}
+
+// Flux's build copies the version out of cluster.yaml, so it has to know what an older one calls it.
+func TestOSField(t *testing.T) {
+	root := t.TempDir()
+	part := Part{Name: "x", Files: fstest.MapFS{"bootstrap/x.yaml.tmpl": {Data: []byte("[[ .OSField ]].version")}}}
+	v := values()
+
+	if _, err := Write(root, v); err != nil {
+		t.Fatal(err)
+	}
+
+	for key, want := range map[string]string{"os": "spec.os.version", "talos": "spec.talos.version"} {
+		data, err := os.ReadFile(filepath.Join(root, "cluster.yaml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		data = regexp.MustCompile(`(?m)^  (os|talos):$`).ReplaceAll(data, []byte("  "+key+":"))
+		if err := os.WriteFile(filepath.Join(root, "cluster.yaml"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		os.Remove(filepath.Join(root, "bootstrap/x.yaml"))
+
+		if _, err := WriteParts(root, v, part); err != nil {
+			t.Fatal(err)
+		}
+
+		if got, err := os.ReadFile(filepath.Join(root, "bootstrap/x.yaml")); err != nil || string(got) != want {
+			t.Errorf("%s: %q, want %q: %v", key, got, want, err)
 		}
 	}
 }

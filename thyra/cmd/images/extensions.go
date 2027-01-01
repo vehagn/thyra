@@ -29,9 +29,14 @@ import (
 
 // The official extensions of a schematic, in cluster.yaml and in a Machine.
 var (
-	clusterExtensionsPath = []string{"talos", "schematic", "customization", "systemExtensions", "officialExtensions"}
-	machineExtensionsPath = []string{"extensions"}
+	schematicExtensionsPath = []string{"schematic", "customization", "systemExtensions", "officialExtensions"}
+	machineExtensionsPath   = []string{"extensions"}
 )
+
+// clusterExtensionsPath is where the spec in a cluster.yaml has the extensions.
+func clusterExtensionsPath(file string) []string {
+	return append([]string{render.OSKey(file)}, schematicExtensionsPath...)
+}
 
 // CmdExtensionsList shows the extensions the cluster's machines get, the installers that
 // carry them, and what each machine runs.
@@ -49,7 +54,7 @@ func CmdExtensionsList(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		ui.Section("Extensions (siderolabs/extensions %s)", inv.Spec.Talos.ExtensionsVersionOrDefault())
+		ui.Section("Extensions (siderolabs/extensions %s)", inv.Spec.OS.ExtensionsVersionOrDefault())
 
 		running := map[string][]string{}
 		if !*offline {
@@ -88,14 +93,14 @@ func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inv
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	ok, err := imager.Exists(ctx, ref, registry.Options(w, inv.Spec.Talos.Installer)...)
+	ok, err := imager.Exists(ctx, ref, registry.Options(w, inv.Spec.OS.Installer)...)
 
 	switch {
 	case err != nil:
 		return ui.Style(ui.Dim, " (we couldn't check if it exists: "+host.DialError(err)+")")
 	case ok:
 		return " " + ui.Style(ui.Green, "✓")
-	case inv.Spec.Talos.Installer == "":
+	case inv.Spec.OS.Installer == "":
 		return " " + ui.Style(ui.Yellow, "(not registered yet, run thyra talos schematic --register)")
 	default:
 		return " " + ui.Style(ui.Yellow, "(not built yet, run thyra talos installer --missing)")
@@ -176,7 +181,7 @@ func CmdExtensionsAvailable(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		inUse := map[string]string{}
-		for _, e := range inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions {
+		for _, e := range inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions {
 			inUse[e] = "every machine"
 		}
 
@@ -206,7 +211,7 @@ func CmdExtensionsAvailable(fs *flag.FlagSet) cli.RunIn {
 var extensionCatalogue = imager.ExtensionNames
 
 func readCatalogue(ctx context.Context, inv *render.Inventory) ([]string, error) {
-	version := inv.Spec.Talos.ExtensionsVersionOrDefault()
+	version := inv.Spec.OS.ExtensionsVersionOrDefault()
 
 	s := ui.Begin("Reading the list of extensions (siderolabs/extensions %s)", version)
 
@@ -304,7 +309,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		ui.Section("Config for the extensions")
 
 		for _, n := range names {
-			if err := writeExtensionConfig(w, o.machine, n, before.Spec.Talos.ExtensionsVersionOrDefault()); err != nil {
+			if err := writeExtensionConfig(w, o.machine, n, before.Spec.OS.ExtensionsVersionOrDefault()); err != nil {
 				return err
 			}
 		}
@@ -320,7 +325,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 			names = append(names, n)
 		}
 
-		file, path := clusterFile, clusterExtensionsPath
+		file, path := clusterFile, clusterExtensionsPath(clusterFile)
 		if o.machine != "" {
 			file, path = clusterdir.MachineFile(dir, o.machine), machineExtensionsPath
 		}
@@ -395,7 +400,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 // machine has now leaves the Machines that listed it on their own.
 func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names []string) error {
 	dir := w.ClusterDir()
-	cluster := inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
+	cluster := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
 
 	if machine == "" {
 		var fresh []string
@@ -413,7 +418,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 		}
 
 		file := clusterdir.ClusterFilePath(w)
-		if err := yamldoc.EditList(file, clusterExtensionsPath, fresh, nil); err != nil {
+		if err := yamldoc.EditList(file, clusterExtensionsPath(file), fresh, nil); err != nil {
 			return err
 		}
 
@@ -475,7 +480,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 // ownName finds what to remove: a name the cluster (or the machine) lists, typed in
 // full or as its last part.
 func ownName(inv *render.Inventory, machine, typed string) (string, error) {
-	cluster := inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
+	cluster := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
 
 	list, where := cluster, "cluster.yaml"
 
@@ -636,5 +641,7 @@ func addPatches(file, docs string) (bool, error) {
 
 // AddClusterExtensions adds official extensions to cluster.yaml, for every machine.
 func AddClusterExtensions(w *workspace.Workspace, names []string) error {
-	return yamldoc.EditList(clusterdir.ClusterFilePath(w), clusterExtensionsPath, names, nil)
+	file := clusterdir.ClusterFilePath(w)
+
+	return yamldoc.EditList(file, clusterExtensionsPath(file), names, nil)
 }

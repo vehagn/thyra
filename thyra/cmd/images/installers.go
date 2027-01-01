@@ -65,10 +65,10 @@ func InstallerTargets(inv *render.Inventory) ([]InstallerTarget, error) {
 
 	for _, s := range schematics {
 		vars := map[string]string{
-			render.VarInstaller: inv.Spec.Talos.Installer, render.VarSchematicID: s.ID, render.VarTalosVersion: inv.Spec.Talos.Version,
+			render.VarInstaller: inv.Spec.OS.Installer, render.VarSchematicID: s.ID, render.VarTalosVersion: inv.Spec.OS.Version,
 		}
 		out = append(out, InstallerTarget{
-			id: s.ID, schematic: inv.Spec.Talos.SchematicWith(s.Extensions), extensions: s.Extensions,
+			id: s.ID, schematic: inv.Spec.OS.SchematicWith(s.Extensions), extensions: s.Extensions,
 			machines: s.Machines, ref: render.InstallerImage(vars),
 		})
 	}
@@ -109,9 +109,9 @@ func EnsureInstallers(ctx context.Context, w *workspace.Workspace, inv *render.I
 
 	spec := &inv.Spec
 
-	if spec.Talos.Installer == "" && o.pushTo == "" {
-		if d := distro.MustGet(spec.Talos.Distribution); !d.HasFactory() {
-			return errors.New("we need a repository to push the installer to. Set spec.talos.installer in cluster.yaml, or use --push-to")
+	if spec.OS.Installer == "" && o.pushTo == "" {
+		if d := distro.MustGet(spec.OS.Distribution); !d.HasFactory() {
+			return errors.New("we need a repository to push the installer to. Set spec.os.installer in cluster.yaml, or use --push-to")
 		}
 
 		for _, t := range targets {
@@ -145,11 +145,11 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 		askCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 
-		ok, err := imager.Exists(askCtx, t.ref, registry.Options(w, spec.Talos.Installer)...)
+		ok, err := imager.Exists(askCtx, t.ref, registry.Options(w, spec.OS.Installer)...)
 
 		switch {
 		case err != nil && o.Unreachable:
-			ui.Warn("We can't reach %s from here (%v). Make sure that %s exists, and that the machines can reach it", registry.Host(spec.Talos.Installer), err, t.ref)
+			ui.Warn("We can't reach %s from here (%v). Make sure that %s exists, and that the machines can reach it", registry.Host(spec.OS.Installer), err, t.ref)
 
 			return nil
 		case err != nil:
@@ -158,7 +158,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 			ui.OK("%s is already in the registry", ui.Style(ui.Bold, t.ref))
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
-			if signed, err := signedHere(askCtx, w, t.ref, registry.Options(w, spec.Talos.Installer)...); err == nil && !signed {
+			if signed, err := signedHere(askCtx, w, t.ref, registry.Options(w, spec.OS.Installer)...); err == nil && !signed {
 				ui.Hint("It isn't signed with your key, though you can do that with %s", ui.Code("thyra talos sign"))
 			}
 
@@ -170,15 +170,15 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 }
 
 // buildInstaller builds the installer for s and pushes it to <pushTo, default
-// spec.talos.installer>/<schematic id>, tagged with the Talos version, and signs it.
+// spec.os.installer>/<schematic id>, tagged with the Talos version, and signs it.
 func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, s *schematic.Schematic, o InstallerOptions) error {
 	base := o.pushTo
 	if base == "" {
-		base = spec.Talos.Installer
+		base = spec.OS.Installer
 	}
 
 	if base == "" {
-		return errors.New("we need a repository to push the installer to. Set spec.talos.installer in cluster.yaml, or use --push-to")
+		return errors.New("we need a repository to push the installer to. Set spec.os.installer in cluster.yaml, or use --push-to")
 	}
 
 	id, err := s.ID()
@@ -186,17 +186,17 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		return err
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), s)
+	args, err := imager.SchematicArgs(ctx, spec.OS.ExtensionsVersionOrDefault(), s)
 	if err != nil {
 		return err
 	}
 
-	d := distro.MustGet(spec.Talos.Distribution)
+	d := distro.MustGet(spec.OS.Distribution)
 	b := &imager.Build{
-		Distribution: d.Name, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.Installer,
+		Distribution: d.Name, TalosVersion: spec.OS.Version, Arch: spec.OS.ArchOrDefault(), Kind: imager.Installer,
 		Out: w.File(workspace.BuildDir, "installer"), SecureBootDir: w.File(workspace.SecureBootDir),
 		Binary: o.imager,
-		Args:   append([]string{"--base-installer-image", d.InstallerBase(spec.Talos.Version)}, args...),
+		Args:   append([]string{"--base-installer-image", d.InstallerBase(spec.OS.Version)}, args...),
 	}
 
 	// In a pod, .thyra/ is a Secret, which is read-only.
@@ -205,16 +205,16 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	}
 
 	what := "installer"
-	if spec.Talos.SecureBoot {
+	if spec.OS.SecureBoot {
 		b.Kind, what = imager.SecureBootInstaller, "Secure Boot installer"
 	}
 
-	file, err := runImager(ctx, b, fmt.Sprintf("the %s for %s %s", what, d.Title, spec.Talos.Version))
+	file, err := runImager(ctx, b, fmt.Sprintf("the %s for %s %s", what, d.Title, spec.OS.Version))
 	if err != nil {
 		return err
 	}
 
-	ref := render.InstallerRepository(base, id) + ":" + spec.Talos.Version
+	ref := render.InstallerRepository(base, id) + ":" + spec.OS.Version
 
 	sp := ui.Begin("Pushing %s", ref)
 
@@ -237,8 +237,8 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 		ui.Hint("%s", signed)
 	}
 
-	if spec.Talos.Installer != base {
-		ui.Warn("The machines pull from %s (spec.talos.installer). Make sure that it's the same repository, only with an address that the machines can reach", spec.Talos.Installer)
+	if spec.OS.Installer != base {
+		ui.Warn("The machines pull from %s (spec.os.installer). Make sure that it's the same repository, only with an address that the machines can reach", spec.OS.Installer)
 	}
 
 	return nil
@@ -247,7 +247,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 // CheckRegistry makes sure that the registry with your own installers answers, before a machine is
 // wiped to install from it.
 func CheckRegistry(ctx context.Context, w *workspace.Workspace, inv *render.Inventory) error {
-	if inv.Spec.Talos.Installer == "" {
+	if inv.Spec.OS.Installer == "" {
 		return nil
 	}
 
@@ -260,7 +260,7 @@ func CheckRegistry(ctx context.Context, w *workspace.Workspace, inv *render.Inve
 	defer cancel()
 
 	for _, t := range targets {
-		if _, err := imager.Exists(ctx, t.ref, registry.Options(w, inv.Spec.Talos.Installer)...); err != nil {
+		if _, err := imager.Exists(ctx, t.ref, registry.Options(w, inv.Spec.OS.Installer)...); err != nil {
 			return noRegistry(w, &inv.Spec, err)
 		}
 	}
@@ -272,7 +272,7 @@ func CheckRegistry(ctx context.Context, w *workspace.Workspace, inv *render.Inve
 // without it, every install would fail later, at the machines, where it is harder to see why.
 func noRegistry(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, err error) error {
 	hint := "Check the address and your login"
-	if registry.InZot(w, spec.Talos.Installer) {
+	if registry.InZot(w, spec.OS.Installer) {
 		hint = registry.ZotFix(w)
 	}
 
@@ -283,7 +283,7 @@ func noRegistry(w *workspace.Workspace, spec *v1alpha1.ClusterSpec, err error) e
 
 	return fmt.Errorf("can't reach %s, which the machines install from (%s). %s, and try again. "+
 		"If the machines can reach it, and the installer is already there, use --allow-unreachable-installer",
-		registry.Host(spec.Talos.Installer), why, hint)
+		registry.Host(spec.OS.Installer), why, hint)
 }
 
 // InstallerCheck is whether the registry has an installer a plan needs.

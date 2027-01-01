@@ -15,7 +15,7 @@ spec:
   # renovate: datasource=docker depName=ghcr.io/siderolabs/kubelet
   kubernetesVersion: [[ .KubernetesVersion ]]
 
-  talos:
+  os:
 [[- if .Distribution ]]
     # [[ .DistributionTitle ]]: a Talos with the same API and machine configuration, whose
     # images come from its own registry.[[ if not .HasFactory ]] It has no Image Factory, so

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"time"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/distro"
 )
@@ -105,6 +107,22 @@ func ClusterPath(root, folder string) string {
 	}
 
 	return beside
+}
+
+// OSKey is what a cluster.yaml calls the part of its spec with what the machines run: os, or talos if an older
+// Thyra wrote it.
+func OSKey(file string) string {
+	var c struct {
+		Spec map[string]yaml.Node `yaml:"spec"`
+	}
+
+	if data, err := os.ReadFile(file); err == nil && yaml.Unmarshal(data, &c) == nil {
+		if _, old := c.Spec["talos"]; old {
+			return "talos"
+		}
+	}
+
+	return "os"
 }
 
 var apiVersion = regexp.MustCompile(`(?m)^apiVersion:.*`)
@@ -206,7 +224,7 @@ func Flatten(cluster *v1alpha1.ClusterSpec, m *v1alpha1.Machine, file string) (M
 		docs[i] = Document{Name: fmt.Sprintf("%s: %s spec.patches[%d]", file, m.Metadata.Name, i), Data: p}
 	}
 
-	own := cluster.Talos.SchematicWith(m.Spec.Extensions)
+	own := cluster.OS.SchematicWith(m.Spec.Extensions)
 
 	id, err := own.ID()
 	if err != nil {
@@ -325,7 +343,7 @@ type Schematic struct {
 // every machine has extensions of its own: new machines install it), then each other
 // one by ID.
 func (inv *Inventory) Schematics() ([]Schematic, error) {
-	id, err := inv.Spec.Talos.SchematicID()
+	id, err := inv.Spec.OS.SchematicID()
 	if err != nil {
 		return nil, err
 	}
@@ -363,18 +381,18 @@ var varNamePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]*$`)
 // Vars are the values for ${NAME} in the Talos documents: the built-in ones from the
 // Cluster, then its own variables.
 func (inv *Inventory) Vars() (map[string]string, error) {
-	id, err := inv.Spec.Talos.SchematicID()
+	id, err := inv.Spec.OS.SchematicID()
 	if err != nil {
 		return nil, fmt.Errorf("%s: schematic: %w", ClusterFile, err)
 	}
 
 	vars := map[string]string{
-		VarTalosVersion: inv.Spec.Talos.Version,
+		VarTalosVersion: inv.Spec.OS.Version,
 		VarSchematicID:  id,
-		VarInstaller:    inv.Spec.Talos.Installer,
+		VarInstaller:    inv.Spec.OS.Installer,
 		VarClusterName:  inv.Cluster.Name,
-		VarArch:         inv.Spec.Talos.ArchOrDefault(),
-		VarSecureBoot:   strconv.FormatBool(inv.Spec.Talos.SecureBoot),
+		VarArch:         inv.Spec.OS.ArchOrDefault(),
+		VarSecureBoot:   strconv.FormatBool(inv.Spec.OS.SecureBoot),
 	}
 	vars[VarInstallerImage] = InstallerImage(vars)
 
@@ -402,14 +420,14 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane>:6443", ClusterFile)
 	case !namePattern.MatchString(inv.Cluster.Name):
 		return fmt.Errorf("%s: %q is not a valid cluster name", ClusterFile, inv.Cluster.Name)
-	case !versionPattern.MatchString(inv.Spec.Talos.Version):
-		return fmt.Errorf("%s: spec.talos.version %q: want e.g. v1.15.0", ClusterFile, inv.Spec.Talos.Version)
+	case !versionPattern.MatchString(inv.Spec.OS.Version):
+		return fmt.Errorf("%s: spec.os.version %q: want e.g. v1.15.0", ClusterFile, inv.Spec.OS.Version)
 	}
 
-	switch inv.Spec.Talos.ArchOrDefault() {
+	switch inv.Spec.OS.ArchOrDefault() {
 	case "amd64", "arm64":
 	default:
-		return fmt.Errorf("%s: spec.talos.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.Talos.Arch)
+		return fmt.Errorf("%s: spec.os.arch %q: want amd64 or arm64", ClusterFile, inv.Spec.OS.Arch)
 	}
 
 	if d := inv.Spec.Enrolment.RestartAfterOrDefault(); d < 0 || d > 5*time.Minute {
@@ -422,7 +440,7 @@ func (inv *Inventory) validate() error {
 		return fmt.Errorf("%s: spec.network.addresses %q: want dhcp or static", ClusterFile, inv.Spec.Network.Addresses)
 	}
 
-	if err := validateDistribution(&inv.Spec.Talos); err != nil {
+	if err := validateDistribution(&inv.Spec.OS); err != nil {
 		return fmt.Errorf("%s: %w", ClusterFile, err)
 	}
 
@@ -444,7 +462,7 @@ func (inv *Inventory) validate() error {
 			return fmt.Errorf("machines: %s has address %q, want an IP or a DNS name", m.Name, m.Address)
 		}
 
-		own := inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions
+		own := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
 
 		for i, e := range m.Extensions {
 			switch {
@@ -479,24 +497,24 @@ func (inv *Inventory) validate() error {
 // validateDistribution checks what the Cluster's distribution needs: an installer of its
 // own without an Image Factory, and an extensions release when HeimdallOS takes official
 // extensions (its own versions are no siderolabs/extensions tags).
-func validateDistribution(t *v1alpha1.TalosSpec) error {
+func validateDistribution(t *v1alpha1.OSSpec) error {
 	d, err := distro.Get(t.Distribution)
 	if err != nil {
-		return fmt.Errorf("spec.talos.%w", err)
+		return fmt.Errorf("spec.os.%w", err)
 	}
 
 	if t.ExtensionsVersion != "" && !versionPattern.MatchString(t.ExtensionsVersion) {
-		return fmt.Errorf("spec.talos.extensionsVersion %q: want e.g. v1.15.0", t.ExtensionsVersion)
+		return fmt.Errorf("spec.os.extensionsVersion %q: want e.g. v1.15.0", t.ExtensionsVersion)
 	}
 
 	if !d.HasFactory() && (t.Installer == "" || strings.HasPrefix(t.Installer, "factory.talos.dev/")) {
-		return fmt.Errorf("spec.talos.installer: %s has no Image Factory, so machines install from an installer of "+
+		return fmt.Errorf("spec.os.installer: %s has no Image Factory, so machines install from an installer of "+
 			"your own: name its repository, e.g. <zot>/%s/installer, and thyra talos installer builds and pushes it", d.Title, d.Name)
 	}
 
 	if d.Name != distro.Talos && t.ExtensionsVersion == "" &&
 		len(t.Schematic.Customization.SystemExtensions.OfficialExtensions) > 0 {
-		return fmt.Errorf("spec.talos.extensionsVersion: %s builds no extensions, so name the siderolabs/extensions "+
+		return fmt.Errorf("spec.os.extensionsVersion: %s builds no extensions, so name the siderolabs/extensions "+
 			"release built for the kernel %s %s carries (%s for %s)",
 			d.Title, d.Title, t.Version, distro.DefaultHeimdallOSExtensions, distro.DefaultHeimdallOSVersion)
 	}

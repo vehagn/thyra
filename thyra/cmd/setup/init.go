@@ -340,7 +340,7 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	if !w.Has(workspace.SecretsBundle) {
-		data, err := keys.ClusterBundle(spec.Talos.Version, pqc)
+		data, err := keys.ClusterBundle(spec.OS.Version, pqc)
 		if err != nil {
 			return err
 		}
@@ -357,9 +357,9 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 		made("cluster-secrets.yaml", what)
 	} else if has := keys.BundleIsPQC(w.File(workspace.SecretsBundle)); pqc && !has {
 		ui.Warn("Ignored --pqc, since .thyra/cluster-secrets.yaml is already there, and the machines trust its CA")
-	} else if has && !keys.PQCSupported(spec.Talos.Version) {
-		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.talos.version in %s to 1.15 or later, or get new ones with thyra reset --keep-keys none",
-			spec.Talos.Version, clusterdir.ClusterFile(w))
+	} else if has && !keys.PQCSupported(spec.OS.Version) {
+		return fmt.Errorf("the Talos secrets in .thyra/ are post-quantum, which Talos %s doesn't support. Set spec.os.version in %s to 1.15 or later, or get new ones with thyra reset --keep-keys none",
+			spec.OS.Version, clusterdir.ClusterFile(w))
 	}
 
 	// From the environment once, then kept: a token in a flag would show in the process list.
@@ -389,7 +389,7 @@ func ensureSecrets(p *ui.Prompter, w *workspace.Workspace, spec *v1alpha1.Cluste
 		made("ca/", "a private CA, which the boot media trust, and Thyra's certificate for "+host)
 	}
 
-	if spec.Talos.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
+	if spec.OS.SecureBoot && !w.Has(workspace.SecureBootDir, keys.UKISigningKey) {
 		if err := keys.SecureBootKeys(w.File(workspace.SecureBootDir), "Talos Secure Boot"); err != nil {
 			return err
 		}

@@ -64,7 +64,7 @@ func CmdRender(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		r := &render.Renderer{Dir: w.ClusterDir(), TalosVersion: inv.Spec.Talos.Version, Vars: vars}
+		r := &render.Renderer{Dir: w.ClusterDir(), TalosVersion: inv.Spec.OS.Version, Vars: vars}
 
 		if *throwaway {
 			r.Secrets, err = render.ThrowawaySecrets(r.TalosVersion)

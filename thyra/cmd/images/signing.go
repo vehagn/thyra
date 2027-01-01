@@ -101,7 +101,7 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 
 // CmdSign is thyra talos sign: sign the installers the registry has already.
 func CmdSign(fs *flag.FlagSet) cli.RunIn {
-	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "the installers' repository, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
+	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "the installers' repository, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.os.installer)")
 
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
 		inv, err := render.LoadInventory(w.ClusterDir())
@@ -111,12 +111,12 @@ func CmdSign(fs *flag.FlagSet) cli.RunIn {
 
 		base := *pushTo
 		if base == "" {
-			base = inv.Spec.Talos.Installer
+			base = inv.Spec.OS.Installer
 		}
 
 		if base == "" {
 			return errors.New("there's nothing to sign, since the machines install from the Image Factory, which signs its own installers. " +
-				"We only sign the installers we've built ourselves (spec.talos.installer)")
+				"We only sign the installers we've built ourselves (spec.os.installer)")
 		}
 
 		targets, err := InstallerTargets(inv)
@@ -129,7 +129,7 @@ func CmdSign(fs *flag.FlagSet) cli.RunIn {
 		missing, signed := 0, 0
 
 		for _, t := range targets {
-			ref := render.InstallerRepository(base, t.id) + ":" + inv.Spec.Talos.Version
+			ref := render.InstallerRepository(base, t.id) + ":" + inv.Spec.OS.Version
 
 			ok, err := imager.Exists(ctx, ref, registry.Options(w, base)...)
 			if err != nil {

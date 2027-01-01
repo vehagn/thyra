@@ -683,7 +683,7 @@ func (n *labNode) Extensions(context.Context) ([]string, error) {
 
 	var out []string
 
-	for _, e := range inv.Spec.Talos.SchematicWith(listed.Extensions).Customization.SystemExtensions.OfficialExtensions {
+	for _, e := range inv.Spec.OS.SchematicWith(listed.Extensions).Customization.SystemExtensions.OfficialExtensions {
 		out = append(out, e[strings.LastIndex(e, "/")+1:])
 	}
 

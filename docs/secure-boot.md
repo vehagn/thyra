@@ -57,7 +57,7 @@ Next, set `secureBoot: true` and the name of your `installer` in `cluster.yaml`
 
 ```yaml
 spec:
-  talos:
+  os:
     secureBoot: true
     installer: ghcr.io/<you>/talos-installer
 ```

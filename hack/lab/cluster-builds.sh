@@ -109,7 +109,7 @@ run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --talos-version
   --cni flannel --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
 # An extension, so that the build has to fetch one, and a kernel argument to see on the machines.
 yq -i '.spec.enrolment.serial = false |
-  .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.lab=1"],
+  .spec.os.schematic.customization = {"extraKernelArgs": ["thyra.lab=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$repo/cluster.yaml"
 
 step "A registry with a login, and a certificate from the cluster's private CA"
@@ -194,8 +194,8 @@ wait_for "tuppr has the version" 900 applied tuppr-config
 runs "$from"
 
 step "A new version in cluster.yaml, and nothing else: $from to $newest"
-VERSION=$newest yq -i '.spec.talos.version = strenv(VERSION)' "$repo/cluster.yaml"
-[ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$repo/cluster.yaml"
+VERSION=$newest yq -i '.spec.os.version = strenv(VERSION)' "$repo/cluster.yaml"
+[ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.os.extensionsVersion = strenv(EXTENSIONS)' "$repo/cluster.yaml"
 git -C "$repo" commit -qam "feat: $WALK_DISTRIBUTION $newest"
 git -C "$repo" push -q origin main
 git -C "$repo" show --stat --format='   %s' HEAD

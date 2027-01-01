@@ -502,7 +502,7 @@ func (x *partitions) sayLeft(disks []hardware.Disk) {
 
 // bootSize is what Talos takes of its disk beside its data: what it boots, and its own config.
 func (b *bootstrapper) bootSize() uint64 {
-	sizes := quirks.New(b.inv.Spec.Talos.Version).PartitionSizes()
+	sizes := quirks.New(b.inv.Spec.OS.Version).PartitionSizes()
 
 	return sizes.UKIEFISize() + sizes.METASize() + sizes.StateSize()
 }

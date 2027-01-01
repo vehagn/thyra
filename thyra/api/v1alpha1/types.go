@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -84,8 +85,10 @@ type ClusterSpec struct {
 	Endpoint string `yaml:"endpoint" json:"endpoint"`
 	// KubernetesVersion, e.g. v1.35.0. Empty: the one Talos ships with.
 	KubernetesVersion string `yaml:"kubernetesVersion,omitempty" json:"kubernetesVersion,omitempty"`
-	// Talos is what the machines run and where it comes from.
-	Talos TalosSpec `yaml:"talos" json:"talos"`
+	// OS is what the machines run and where it comes from.
+	OS OSSpec `yaml:"os" json:"os"`
+	// OldOS is what OS was called until Thyra 0.4. Decode moves it there.
+	OldOS *OSSpec `yaml:"talos,omitempty" json:"-"`
 	// Enrolment is how machines reach Thyra from their boot media.
 	Enrolment EnrolmentSpec `yaml:"enrolment,omitempty" json:"enrolment,omitzero"`
 	// Network is how machines get their addresses.
@@ -96,12 +99,12 @@ type ClusterSpec struct {
 	Variables map[string]string `yaml:"variables,omitempty" json:"variables,omitempty"`
 }
 
-// TalosSpec is the Talos every machine runs.
-type TalosSpec struct {
+// OSSpec is the operating system that every machine runs: a distribution of Talos.
+type OSSpec struct {
 	// Distribution is which Talos: talos (Sidero Labs' Talos Linux, the default) or
 	// heimdallos (HeimdallOS, a community fork with the same API and machine
 	// configuration). It picks where the imager and installer-base come from. HeimdallOS
-	// has no Image Factory, so it needs an installer of your own (spec.talos.installer).
+	// has no Image Factory, so it needs an installer of your own (spec.os.installer).
 	Distribution string `yaml:"distribution,omitempty" json:"distribution,omitempty"`
 	// Version is the one every machine runs, e.g. v1.15.0 or v1.15.0-heimdall.3. A new one
 	// upgrades them, one at a time.
@@ -312,14 +315,14 @@ func (c *Context) typeMeta() *TypeMeta       { return &c.TypeMeta }
 func (c *Context) name() string              { return c.Metadata.Name }
 
 // SchematicID is the Image Factory ID of the cluster's schematic.
-func (s *TalosSpec) SchematicID() (string, error) {
+func (s *OSSpec) SchematicID() (string, error) {
 	return s.Schematic.ID()
 }
 
 // SchematicWith is the cluster's schematic with extra official extensions after its
 // own, those not in it already, sorted: a machine's own schematic. With none it is the
 // cluster's.
-func (s *TalosSpec) SchematicWith(extra []string) schematic.Schematic {
+func (s *OSSpec) SchematicWith(extra []string) schematic.Schematic {
 	out := s.Schematic
 	own := s.Schematic.Customization.SystemExtensions.OfficialExtensions
 
@@ -342,7 +345,7 @@ func (s *TalosSpec) SchematicWith(extra []string) schematic.Schematic {
 }
 
 // DistributionOrDefault is Distribution, talos when empty.
-func (s *TalosSpec) DistributionOrDefault() string {
+func (s *OSSpec) DistributionOrDefault() string {
 	if s.Distribution == "" {
 		return "talos"
 	}
@@ -351,7 +354,7 @@ func (s *TalosSpec) DistributionOrDefault() string {
 }
 
 // ExtensionsVersionOrDefault is the extensions release: ExtensionsVersion, else Version.
-func (s *TalosSpec) ExtensionsVersionOrDefault() string {
+func (s *OSSpec) ExtensionsVersionOrDefault() string {
 	if s.ExtensionsVersion == "" {
 		return s.Version
 	}
@@ -360,7 +363,7 @@ func (s *TalosSpec) ExtensionsVersionOrDefault() string {
 }
 
 // ArchOrDefault is Arch, amd64 when empty.
-func (s *TalosSpec) ArchOrDefault() string {
+func (s *OSSpec) ArchOrDefault() string {
 	if s.Arch == "" {
 		return "amd64"
 	}
@@ -429,8 +432,29 @@ func Decode[T Object](name string, data []byte, kind string, newObj func() T) ([
 			return nil, fmt.Errorf("%s: document %d has no metadata.name", name, i)
 		}
 
+		if c, ok := any(obj).(*Cluster); ok {
+			if err := c.Spec.moveOS(); err != nil {
+				return nil, fmt.Errorf("%s: %w", name, err)
+			}
+		}
+
 		out = append(out, obj)
 	}
+}
+
+// moveOS takes the OS from where it was until Thyra 0.4.
+func (s *ClusterSpec) moveOS() error {
+	if s.OldOS == nil {
+		return nil
+	}
+
+	if !reflect.ValueOf(s.OS).IsZero() {
+		return errors.New("it has both spec.os and spec.talos, which is the old name for the same. Keep spec.os")
+	}
+
+	s.OS, s.OldOS = *s.OldOS, nil
+
+	return nil
 }
 
 // DecodeFile reads one file with Decode.

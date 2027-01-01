@@ -103,8 +103,8 @@ func ConfigureZot(w *workspace.Workspace, address string, extra []string) (strin
 	ups := slices.Clone(spec.Upstreams)
 
 	// The installer's registry too, unless zot is where it lives.
-	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && inv.Spec.Talos.Installer != "" {
-		if h := Host(inv.Spec.Talos.Installer); h != addr && !slices.ContainsFunc(ups, func(s string) bool {
+	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && inv.Spec.OS.Installer != "" {
+		if h := Host(inv.Spec.OS.Installer); h != addr && !slices.ContainsFunc(ups, func(s string) bool {
 			u, _ := zot.ParseUpstream(s)
 			return u.Host == h
 		}) {
@@ -492,7 +492,7 @@ func portFree(ctx context.Context, port string) error {
 	}
 
 	return fmt.Errorf("another program on this machine uses port %s, so zot can't start (%w). %s. You can also give zot another port with "+
-		"thyra zot config --address <host>:<port>. If the installer is in zot, change the port in spec.talos.installer as well", port, err, stop)
+		"thyra zot config --address <host>:<port>. If the installer is in zot, change the port in spec.os.installer as well", port, err, stop)
 }
 
 // AskZot asks zot at address for path with a login, trusting the workspace's CA, and

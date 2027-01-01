@@ -14,11 +14,11 @@ const (
 )
 
 // Cluster is a cluster.yaml for the cluster "test" at endpoint, running Talos version.
-// talos is more YAML for spec.talos, e.g. "installer: registry.example.com/installer".
+// talos is more YAML for spec.os, e.g. "installer: registry.example.com/installer".
 func Cluster(endpoint, version string, talos ...string) string {
 	var b strings.Builder
 
-	fmt.Fprintf(&b, "apiVersion: thyroros.dev/v1alpha1\nkind: Cluster\nmetadata:\n  name: test\nspec:\n  endpoint: %s\n  talos:\n    version: %s\n", endpoint, version)
+	fmt.Fprintf(&b, "apiVersion: thyroros.dev/v1alpha1\nkind: Cluster\nmetadata:\n  name: test\nspec:\n  endpoint: %s\n  os:\n    version: %s\n", endpoint, version)
 
 	for _, t := range talos {
 		for line := range strings.Lines(strings.TrimRight(t, "\n") + "\n") {

@@ -31,7 +31,7 @@ patches:
 replacements:
   - source:
       kind: Cluster
-      fieldPath: spec.talos.version
+      fieldPath: [[ .OSField ]].version
     targets:
       - select:
           kind: TalosUpgrade

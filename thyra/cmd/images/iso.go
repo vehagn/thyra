@@ -143,7 +143,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		return nil, err
 	}
 
-	args, err := imager.SchematicArgs(ctx, spec.Talos.ExtensionsVersionOrDefault(), &spec.Talos.Schematic)
+	args, err := imager.SchematicArgs(ctx, spec.OS.ExtensionsVersionOrDefault(), &spec.OS.Schematic)
 	if err != nil {
 		return nil, err
 	}
@@ -174,15 +174,15 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	}
 
 	b := &imager.Build{
-		Distribution: spec.Talos.Distribution, TalosVersion: spec.Talos.Version, Arch: spec.Talos.ArchOrDefault(), Kind: imager.ISO,
+		Distribution: spec.OS.Distribution, TalosVersion: spec.OS.Version, Arch: spec.OS.ArchOrDefault(), Kind: imager.ISO,
 		Out: w.File(workspace.BuildDir, "iso-"+name), SecureBootDir: w.File(workspace.SecureBootDir),
 	}
 
 	// Secure Boot: a UKI signed with our keys. Its kernel command line, token included, is
 	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
-	if spec.Talos.SecureBoot {
-		if spec.Talos.Installer == "" || strings.HasPrefix(spec.Talos.Installer, "factory.talos.dev/") {
-			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.talos.installer to a repository for it, and build it with thyra talos installer")
+	if spec.OS.SecureBoot {
+		if spec.OS.Installer == "" || strings.HasPrefix(spec.OS.Installer, "factory.talos.dev/") {
+			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.os.installer to a repository for it, and build it with thyra talos installer")
 		}
 
 		b.Kind = imager.SecureBootISO
@@ -335,7 +335,7 @@ func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	enrolURL := spec.Enrolment.URL
 
 	if out == "" {
-		out = ISOPath(w, name, spec.Talos.Version)
+		out = ISOPath(w, name, spec.OS.Version)
 	}
 
 	// Not one of its inputs: an ISO without it works too, and may be on a boot medium already.
@@ -382,10 +382,10 @@ func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 		ui.Hint("A machine that starts from it waits for Thyra even if it's installed, also after a power cut or an upgrade")
 	}
 
-	if spec.Talos.SecureBoot {
-		sid, _ := spec.Talos.SchematicID()
+	if spec.OS.SecureBoot {
+		sid, _ := spec.OS.SchematicID()
 		ui.Hint("If the firmware is in setup mode, it also enrols your Secure Boot keys. The machines then install %s",
-			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.Talos.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.Talos.Version}))
+			render.InstallerImage(map[string]string{"TALOS_INSTALLER": spec.OS.Installer, "SCHEMATIC_ID": sid, "TALOS_VERSION": spec.OS.Version}))
 	}
 
 	return out, nil

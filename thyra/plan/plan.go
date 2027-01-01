@@ -302,7 +302,7 @@ func (p *Planner) machine(r *render.Renderer, inv *render.Inventory, m render.Ma
 	}
 
 	vars = render.MachineVars(vars, m)
-	own := inv.Spec.Talos.SchematicWith(m.Extensions)
+	own := inv.Spec.OS.SchematicWith(m.Extensions)
 
 	pm := Machine{
 		Name:       m.Name,

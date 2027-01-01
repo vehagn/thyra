@@ -172,8 +172,8 @@ func flashImage(arg string) (string, error) {
 		return "", fmt.Errorf("there's no ISO for %s in %s. Build one with thyra node iso %s", arg, w.File(workspace.ISODir), arg)
 	}
 
-	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && slices.Contains(matches, images.ISOPath(w, arg, inv.Spec.Talos.Version)) {
-		return images.ISOPath(w, arg, inv.Spec.Talos.Version), nil
+	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && slices.Contains(matches, images.ISOPath(w, arg, inv.Spec.OS.Version)) {
+		return images.ISOPath(w, arg, inv.Spec.OS.Version), nil
 	}
 
 	return slices.MaxFunc(matches, func(a, b string) int {

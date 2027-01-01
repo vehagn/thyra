@@ -62,7 +62,7 @@ func TestBootstrapNewMachines(t *testing.T) {
 		}
 	}
 
-	if got := b.inv.Spec.Talos.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Contains(got, "siderolabs/intel-ucode") {
+	if got := b.inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Contains(got, "siderolabs/intel-ucode") {
 		t.Errorf("cluster.yaml's extensions: %v", got)
 	}
 

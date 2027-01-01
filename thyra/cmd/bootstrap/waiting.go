@@ -134,7 +134,7 @@ const (
 // before it gets the config it waits with, since it asks for no other one after that: a
 // bootstrap that is interrupted finds it there again (resume).
 func (b *bootstrapper) hold(name, role string, m enrol.Machine) error {
-	keys, err := render.ThrowawaySecrets(b.inv.Spec.Talos.Version)
+	keys, err := render.ThrowawaySecrets(b.inv.Spec.OS.Version)
 	if err != nil {
 		return err
 	}
@@ -444,7 +444,7 @@ func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.
 		cluster.KubernetesVersion = b.kubernetes
 	}
 
-	return &render.Renderer{Dir: b.w.ClusterDir(), TalosVersion: b.inv.Spec.Talos.Version, Vars: vars, Secrets: keys}, cluster, err
+	return &render.Renderer{Dir: b.w.ClusterDir(), TalosVersion: b.inv.Spec.OS.Version, Vars: vars, Secrets: keys}, cluster, err
 }
 
 // waitingConfig is the config a machine waits with, or with network the one it then tries.
@@ -470,7 +470,7 @@ func (b *bootstrapper) waitingConfig(doc *v1alpha1.Machine, keys *secrets.Bundle
 // checkConfigs renders a config for each machine to come, so a mistake in the documents
 // shows before anything is built and booted.
 func (b *bootstrapper) checkConfigs() error {
-	keys, err := render.ThrowawaySecrets(b.inv.Spec.Talos.Version)
+	keys, err := render.ThrowawaySecrets(b.inv.Spec.OS.Version)
 	if err != nil {
 		return err
 	}

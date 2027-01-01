@@ -54,19 +54,22 @@ type Values struct {
 	SecureBoot   bool
 	// EncryptDisks writes common/encryption.yaml.
 	EncryptDisks bool
-	// Distribution is spec.talos.distribution; empty or talos writes none.
+	// Distribution is spec.os.distribution; empty or talos writes none.
 	Distribution string
 	// DistributionTitle, Releases (owner/name on GitHub, for Renovate) and HasFactory
 	// describe it: Write fills them in.
 	DistributionTitle string
 	Releases          string
 	HasFactory        bool
-	// ExtensionsVersion is spec.talos.extensionsVersion; empty writes none.
+	// ExtensionsVersion is spec.os.extensionsVersion; empty writes none.
 	ExtensionsVersion string
 	// TalosPath is the folder in the repository with the Talos documents.
 	TalosPath string
 	// ClusterFile is cluster.yaml, by its path in the repository. Write fills it in.
 	ClusterFile string
+	// OSField is where cluster.yaml says what the machines run: spec.os, or spec.talos in an older one.
+	// Write fills it in.
+	OSField string
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
@@ -130,6 +133,7 @@ func BootstrapPath(talosPath string) string {
 // withPaths fills in the folders that follow from the others.
 func (v Values) withPaths(root string) Values {
 	v.ClusterFile = render.ClusterPath(root, v.TalosPath)
+	v.OSField = "spec." + render.OSKey(filepath.Join(root, filepath.FromSlash(v.ClusterFile)))
 	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath, "")
 
 	return v

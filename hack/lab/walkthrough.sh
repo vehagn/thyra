@@ -372,7 +372,7 @@ step "4. Edit machineconfig/ for the hardware: schematic, serial numbers"
 # wait 90 seconds for one before each ask: enrolment.serial false leaves it out.
 cluster="$repo/cluster.yaml"
 yq -i '.spec.enrolment.serial = false |
-  .spec.talos.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
+  .spec.os.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
 # HeimdallOS has no Image Factory: its installer is the one thyra builds below.
@@ -895,11 +895,11 @@ if [ "$WALK_UPGRADE" = true ]; then
   step "11. An upgrade from $WALK_VERSION to $newest: a new version in cluster.yaml, and thyra sync"
   # Its installer lives in zot itself, as thyra init offers with a cache: thyra pushes it with
   # zot's admin login, the machines pull it with theirs.
-  VERSION=$newest INSTALLER="$LAB_GATEWAY:$zot_port/talos/installer-2" yq -i '.spec.talos.version = strenv(VERSION) |
-    .spec.talos.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
-    .spec.talos.installer = strenv(INSTALLER)' "$cluster"
+  VERSION=$newest INSTALLER="$LAB_GATEWAY:$zot_port/talos/installer-2" yq -i '.spec.os.version = strenv(VERSION) |
+    .spec.os.schematic.customization.extraKernelArgs += ["thyra.walkthrough=upgraded"] |
+    .spec.os.installer = strenv(INSTALLER)' "$cluster"
   # The kernel may be another one, and the extensions have to be built for it.
-  [ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.talos.extensionsVersion = strenv(EXTENSIONS)' "$cluster"
+  [ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.os.extensionsVersion = strenv(EXTENSIONS)' "$cluster"
   run talos installer
   commit "walkthrough: upgrade to $newest"
   run plan

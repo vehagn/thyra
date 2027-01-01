@@ -31,7 +31,7 @@ thyra sync --yes
 each /proc/sys/net/ipv4/tcp_keepalive_time "$((now % 10000 + 100))"
 
 step "A new schematic reinstalls the machines, one at a time"
-ARG="thyra.lab=$now" yq -i '.spec.talos.schematic.customization.extraKernelArgs = [strenv(ARG)]' cluster.yaml
+ARG="thyra.lab=$now" yq -i '.spec.os.schematic.customization.extraKernelArgs = [strenv(ARG)]' cluster.yaml
 thyra talos schematic --register
 commit "feat: another kernel argument"
 thyra sync --yes

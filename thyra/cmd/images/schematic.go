@@ -66,15 +66,15 @@ func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 			return err
 		}
 
-		sid, err := inv.Spec.Talos.SchematicID()
+		sid, err := inv.Spec.OS.SchematicID()
 		if err != nil {
 			return err
 		}
 
 		if *register {
 			// HeimdallOS has no Image Factory: one of your own still takes --factory.
-			if d := distro.MustGet(inv.Spec.Talos.Distribution); !d.HasFactory() && *factory == defaultFactory {
-				return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.talos.installer instead, "+
+			if d := distro.MustGet(inv.Spec.OS.Distribution); !d.HasFactory() && *factory == defaultFactory {
+				return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.os.installer instead, "+
 					"which you can build with thyra talos installer. If you run your own Factory, you can point to it with --factory", d.Title)
 			}
 
@@ -98,7 +98,7 @@ func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 			return nil
 		}
 
-		data, err := inv.Spec.Talos.Schematic.Marshal()
+		data, err := inv.Spec.OS.Schematic.Marshal()
 		if err != nil {
 			return err
 		}
@@ -146,7 +146,7 @@ func registerSchematic(ctx context.Context, factory string, s *schematic.Schemat
 // CmdInstaller builds the installer image from installer-base and the schematic, signed
 // with our keys when the Cluster has secureBoot, and pushes it.
 func CmdInstaller(fs *flag.FlagSet) cli.RunIn {
-	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.talos.installer)")
+	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.os.installer)")
 	missing := fs.Bool("missing", false, "only build the installers that aren't in the registry yet")
 	machine := fs.String("machine", "", "only build the installer for this machine (default: the ones for all machines)")
 	binary := fs.String("imager", "", "run this Talos imager instead of the one in a container. It's for when we're already in the imager's own container, as in the builds in the cluster (thyra talos cluster-builds)")
