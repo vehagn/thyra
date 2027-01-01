@@ -384,6 +384,11 @@ func SayUnchecked(w *workspace.Workspace, checks []InstallerCheck) {
 // InstallerFix says how to make a missing installer.
 func InstallerFix(w *workspace.Workspace, ref string) string {
 	if ClusterBuilds(w) {
+		if classes := unlisted(w); len(classes) > 0 {
+			return fmt.Sprintf("The cluster can't build it, since its list of machines doesn't have the %s %s. Run thyra os cluster-builds to add %s, and push the commit",
+				ui.Plural(len(classes), "class", "classes"), strings.Join(classes, ", "), ui.Plural(len(classes), "it", "them"))
+		}
+
 		return "The cluster builds it once you've pushed the commit, which you can follow with " + followBuild(w) +
 			". If it doesn't, build it here with thyra os installer --missing"
 	}

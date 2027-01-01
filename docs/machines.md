@@ -61,21 +61,42 @@ Thyra this is called a class. If you don't give it a name, the settings go in th
 | `install.yaml` | the disk to install on |
 | `links.yaml` | the names of the network ports |
 | `volumes.yaml` | the partitions |
+| `class.yaml` | the [system extensions](images.md#system-extensions) |
 
-The files in a class are regular Talos documents, so you can add others as well, e.g. a kernel setting that only
-makes sense on machines with a GPU. They're applied on top of the ones in `common/`.
+All of them except `class.yaml` are regular Talos documents, so you can add others as well, e.g. a kernel setting
+that only makes sense on machines with a GPU. They're applied on top of the ones in `common/`.
+
+The last one is Thyra's own, and looks like this
+
+```yaml
+apiVersion: thyroros.dev/v1alpha1
+kind: Class
+metadata:
+  name: gpu
+
+spec:
+  extensions:
+    - siderolabs/i915
+```
+
+You can write it yourself, or have Thyra do it by running `thyra os extensions add i915 --class gpu`. The name has
+to be the same as the folder's. Machines of this type get the extensions on top of the ones in `cluster.yaml`.
+
+Since the extensions are also on the boot ISO, Thyra has to know the type before it builds one. If any of your
+classes have extensions, you're therefore asked which settings a machine should get before you boot it.
 
 A machine can have more than one class. To change which ones it has, edit `classes` in its file in
 `machineconfig/machines/`, and commit the change before running `thyra sync`.
 
-In a script you can pick a class with `--class gpu`.
+In a script you can pick a class with `--class gpu`, both for `thyra node add` and `thyra bootstrap`.
 
 Note that Thyra doesn't ask about VLANs here, since those are the same for the whole cluster. If they depend on
 a port called `storage`, the new machine also needs a port with that name to join them. You'll get a warning if
 it doesn't.
 
-Also note that `thyra bootstrap` assumes that all the machines are alike. If one of them isn't, it's easier to
-leave it out of the bootstrap and add it afterwards.
+Also note that `thyra bootstrap` can't make new classes, since it uses the settings of the first machine for all of
+them. You can pick one that's already there, but if a machine needs settings of its own, it's easier to leave it
+out of the bootstrap and add it afterwards.
 
 ## Replacing a machine
 

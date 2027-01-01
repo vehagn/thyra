@@ -110,6 +110,8 @@ type lab struct {
 	unreached error
 	// starts counts the machines that have started from their boot medium.
 	starts int
+	// isos are the ones that were built, with the extensions on them.
+	isos []string
 }
 
 // h5Disks are the disks of an Odroid H5, as Talos names them.
@@ -802,11 +804,13 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 
 // buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
 // unless that is still installed.
-func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, _ *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
+func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
 	token, err := w.NodeToken(name)
 	if err != nil {
 		return "", err
 	}
+
+	l.isos = append(l.isos, name+" with "+strings.Join(spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, " "))
 
 	for _, m := range slices.Concat(l.machines, l.next) {
 		if m.iso == name && m.name == "" {
@@ -855,9 +859,10 @@ func (l *lab) steps(b *bootstrapper, names []string) error {
 	ctx := context.Background()
 
 	for _, step := range []func() error{
-		b.reload, b.resume,
+		b.reload, b.checkClasses, b.resume,
 		func() error { return b.settleRoles(names) },
 		func() (err error) { names, err = b.comeBack(ctx, names, true); return err },
+		func() error { return b.pickClasses(names) },
 		func() error { _, err := b.addNetworks(ctx); return err },
 		b.checkConfigs,
 		b.commitCluster,

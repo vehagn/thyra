@@ -43,7 +43,7 @@ of system extensions. Next to it is a folder called `machineconfig/` with the co
 
 Take a look at the files before moving on. If a machine needs special firmware for its network card, now is a
 good time to add the [extension](images.md#system-extensions), since the machine won't be able to reach Thyra
-without it.
+without it. If only some of the machines need it, you can put it in a [class](machines.md#different-machines).
 
 ## Bringing up the machines
 
@@ -58,6 +58,8 @@ You can also skip `thyra init` and go straight to this step, in which case you g
 Thyra first asks how many machines you have, and how many of them should be control planes. The control planes
 run etcd, which needs a majority of its members to work. You should therefore have either one or three of them.
 With two, the cluster stops if you lose either one, which is worse than having only one.
+
+If you've made any [classes](machines.md#different-machines), you can pick one for each machine.
 
 Next, it shows which files it's about to commit and suggests a message. You can press Enter to use it, or type
 your own.
@@ -176,15 +178,15 @@ machineconfig/
   common/                  Talos documents for every machine
   controlplane/            Talos documents for the control planes
   worker/                  Talos documents for the workers
-  classes/<class>/         optional: Talos documents for one type of machine
+  classes/<class>/         optional: Talos documents for one type of machine, and its extensions in class.yaml
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
 clusters/<name>/           with Flux: what it syncs, including Flux itself, as listed in kustomization.yaml
 infrastructure/tuppr/      with tuppr and Flux: tuppr and its upgrades
 infrastructure/installer-builder/   optional: the Job that builds the installers in the cluster
 ```
 
-The files in `machineconfig/` are regular Talos documents, except for `rollout.yaml` and the ones in `machines/`.
-These are Thyra's own, as is `cluster.yaml`.
+The files in `machineconfig/` are regular Talos documents, except for `rollout.yaml`, `class.yaml`, and the ones in
+`machines/`. These are Thyra's own, as is `cluster.yaml`.
 
 Before version 0.4.0, `cluster.yaml` was in `machineconfig/`, and Thyra still finds it there. If you have one in
 both places, Thyra stops and asks you to remove one of them. If you move it, and the cluster builds its own
@@ -439,6 +441,7 @@ These are only for `thyra bootstrap`
 |---|---|---|
 | `--nodes 3` or `--nodes a,b,c` | asks | how many machines to wait for, or their names |
 | `--controlplanes` | asks | how many control planes the cluster should have in total |
+| `--class <class>` | asks if you have any | the [type](machines.md#different-machines) of the new machines |
 | `--shared-iso` | | use the same ISO for all the machines, which are then named in the order of their addresses |
 | `--restore-etcd <snapshot>` | | start from a [backup](backup.md#restoring-the-cluster) |
 | `--no-push` | | don't push anything, and leave Flux for the next time you run the bootstrap |

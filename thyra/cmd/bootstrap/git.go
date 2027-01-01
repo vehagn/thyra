@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vehagn/thyra/thyra/cmd/images"
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -27,7 +28,7 @@ func (b *bootstrapper) commitCluster() error {
 // it. It shows what the commit holds first and, on a terminal without --yes, asks for its
 // message: Enter takes the one given here.
 func (b *bootstrapper) commitAndPush(message string, paths ...string) error {
-	list, err := setup.WriteMachineList(b.w)
+	list, err := images.WriteMachineList(b.w)
 	if err != nil {
 		return err
 	}

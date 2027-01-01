@@ -329,8 +329,15 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	var order []string
 
 	for _, w := range machines {
+		doc, err := w.machine()
+		if err != nil {
+			return err
+		}
+
+		has := slices.Concat(have, b.inv.Classes.Extensions(doc.Spec.Classes), doc.Spec.Extensions)
+
 		for _, h := range w.hw.report.Hints() {
-			if slices.Contains(have, h.Extension) || slices.Contains(w.doc.Spec.Extensions, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
+			if slices.Contains(has, h.Extension) || slices.Contains(who[h.Extension], w.name()) {
 				continue
 			}
 
@@ -410,13 +417,30 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 			continue
 		}
 
-		ok, err := b.p.YesNo(fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name()), true)
-		if err != nil {
-			return err
+		// It has just become the first of its type, so the next ones want them as well.
+		question := fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(own, ", "), w.name())
+		if w.hw.made != "" {
+			question = fmt.Sprintf("Add %s for every machine of the type %s? (They then get their own installer)", strings.Join(own, ", "), w.hw.made)
 		}
 
-		if ok {
+		ok, err := b.p.YesNo(question, true)
+
+		switch {
+		case err != nil:
+			return err
+		case !ok:
+		case w.hw.made == "":
 			w.hw.extensions = own
+		default:
+			if err := images.AddClassExtensions(b.w, w.hw.made, own); err != nil {
+				return err
+			}
+
+			ui.Item(b.w.Path(render.ClassesFolder, w.hw.made, render.ClassFile), "extensions "+strings.Join(own, ", "))
+
+			if err := b.reload(); err != nil {
+				return err
+			}
 		}
 	}
 

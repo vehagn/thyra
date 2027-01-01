@@ -1,8 +1,11 @@
 package images
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -12,6 +15,7 @@ import (
 	flag "github.com/spf13/pflag"
 	"go.yaml.in/yaml/v4"
 
+	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/extensions"
@@ -27,10 +31,10 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// The official extensions of a schematic, in cluster.yaml and in a Machine.
+// The official extensions of a schematic in cluster.yaml, and in a Machine or a Class.
 var (
 	schematicExtensionsPath = []string{"schematic", "customization", "systemExtensions", "officialExtensions"}
-	machineExtensionsPath   = []string{"extensions"}
+	extensionsPath          = []string{"extensions"}
 )
 
 // clusterExtensionsPath is where the spec in a cluster.yaml has the extensions.
@@ -230,6 +234,7 @@ func readCatalogue(ctx context.Context, inv *render.Inventory) ([]string, error)
 // extensionsOptions are add's and remove's flags.
 type extensionsOptions struct {
 	machine string
+	class   string
 	noBuild bool
 	yes     bool
 }
@@ -237,33 +242,34 @@ type extensionsOptions struct {
 func extensionsFlags(fs *flag.FlagSet) *extensionsOptions {
 	o := &extensionsOptions{}
 	fs.StringVar(&o.machine, "machine", "", "only for this machine (spec.extensions in its Machine), instead of for every machine (cluster.yaml)")
+	fs.StringVar(&o.class, "class", "", "only for the machines of this class, i.e. a folder in classes/. Their boot ISOs get it too (spec.extensions in its class.yaml)")
 	fs.BoolVar(&o.noBuild, "no-build", false, "don't build the installer now (you can do that later with thyra os installer --missing)")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask")
 
 	return o
 }
 
-// CmdExtensionsAdd adds official extensions to every machine (cluster.yaml) or to one
-// (its Machine), writes the documents some need, and builds the installer.
+// CmdExtensionsAdd adds official extensions to every machine (cluster.yaml), to those of a
+// class (its Class) or to one (its Machine), writes the documents some need, and builds the installer.
 func CmdExtensionsAdd(fs *flag.FlagSet) cli.RunIn {
 	o := extensionsFlags(fs)
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) == 0 {
-			return cli.Missing("the name of an extension", "thyra os extensions add <name>... [--machine <name>]")
+			return cli.Missing("the name of an extension", "thyra os extensions add <name>... [--class <class>] [--machine <name>]")
 		}
 
 		return changeExtensions(ctx, w, pos, nil, o)
 	}
 }
 
-// CmdExtensionsRemove takes official extensions off every machine or off one.
+// CmdExtensionsRemove takes official extensions off every machine, off a class, or off one.
 func CmdExtensionsRemove(fs *flag.FlagSet) cli.RunIn {
 	o := extensionsFlags(fs)
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) == 0 {
-			return cli.Missing("the name of an extension", "thyra os extensions remove <name>... [--machine <name>]")
+			return cli.Missing("the name of an extension", "thyra os extensions remove <name>... [--class <class>] [--machine <name>]")
 		}
 
 		return changeExtensions(ctx, w, nil, pos, o)
@@ -279,9 +285,14 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		return err
 	}
 
-	if o.machine != "" {
-		if _, ok := before.Machine(o.machine); !ok {
-			return cli.UnknownMachine(o.machine, "git", cli.MachineNames())
+	switch _, ok := before.Machine(o.machine); {
+	case o.machine != "" && o.class != "":
+		return errors.New("it's either --machine or --class")
+	case o.machine != "" && !ok:
+		return cli.UnknownMachine(o.machine, "git", cli.MachineNames())
+	case o.class != "":
+		if err := CheckClass(w, o.class); err != nil {
+			return err
 		}
 	}
 
@@ -300,16 +311,22 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 			return err
 		}
 
-		if err := addTo(w, before, o.machine, names); err != nil {
+		if o.class != "" {
+			err = addToClass(w, before, o.class, names)
+		} else {
+			err = addTo(w, before, o.machine, names)
+		}
+
+		if err != nil {
 			return err
 		}
 
-		message = git.CommitMessage(before.Cluster.Name, "feat", "add "+ui.List(names, "extensions")+ui.Prefixed(" to ", o.machine))
+		message = git.CommitMessage(before.Cluster.Name, "feat", "add "+ui.List(names, "extensions")+ui.Prefixed(" to ", cmp.Or(o.machine, o.class)))
 
 		ui.Section("Config for the extensions")
 
 		for _, n := range names {
-			if err := writeExtensionConfig(w, o.machine, n, before.Spec.OS.ExtensionsVersionOrDefault()); err != nil {
+			if err := writeExtensionConfig(w, o, n, before.Spec.OS.ExtensionsVersionOrDefault()); err != nil {
 				return err
 			}
 		}
@@ -317,7 +334,7 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		names := make([]string, 0, len(remove))
 
 		for _, r := range remove {
-			n, err := ownName(before, o.machine, r)
+			n, err := ownName(before, o, r)
 			if err != nil {
 				return err
 			}
@@ -326,8 +343,12 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 		}
 
 		file, path := clusterFile, clusterExtensionsPath(clusterFile)
-		if o.machine != "" {
-			file, path = clusterdir.MachineFile(dir, o.machine), machineExtensionsPath
+
+		switch {
+		case o.machine != "":
+			file, path = clusterdir.MachineFile(dir, o.machine), extensionsPath
+		case o.class != "":
+			file, path = classFile(w, o.class), extensionsPath
 		}
 
 		if err := yamldoc.EditList(file, path, nil, names); err != nil {
@@ -336,14 +357,20 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 
 		ui.Item(w.Rel(file), "without "+strings.Join(names, ", "))
 
-		message = git.CommitMessage(before.Cluster.Name, "chore", "remove "+ui.List(names, "extensions")+ui.Prefixed(" from ", o.machine))
+		message = git.CommitMessage(before.Cluster.Name, "chore", "remove "+ui.List(names, "extensions")+ui.Prefixed(" from ", cmp.Or(o.machine, o.class)))
 
 		for _, n := range names {
-			leftConfig(w, o.machine, n)
+			leftConfig(w, o, n)
 		}
 	}
 
 	after, err := render.LoadInventory(dir)
+	if err != nil {
+		return err
+	}
+
+	// A class may have a class.yaml only now.
+	list, err := WriteMachineList(w)
 	if err != nil {
 		return err
 	}
@@ -381,8 +408,12 @@ func changeExtensions(ctx context.Context, w *workspace.Workspace, add, remove [
 	}
 
 	changed := w.Path()
-	if file := clusterdir.ClusterFile(w); o.machine == "" && !strings.HasPrefix(file, changed+"/") {
+	if file := clusterdir.ClusterFile(w); o.machine == "" && o.class == "" && !strings.HasPrefix(file, changed+"/") {
 		changed = file + " " + changed
+	}
+
+	if list != "" && o.class != "" {
+		changed += " " + list
 	}
 
 	next := []string{"Take a look at the changes, before you commit and sync them by running",
@@ -428,7 +459,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 			var own []string
 
 			for _, n := range fresh {
-				if slices.Contains(m.Extensions, n) {
+				if slices.Contains(m.OwnExtensions, n) {
 					own = append(own, n)
 				}
 			}
@@ -438,7 +469,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 			}
 
 			mf := clusterdir.MachineFile(dir, m.Name)
-			if err := yamldoc.EditList(mf, machineExtensionsPath, nil, own); err != nil {
+			if err := yamldoc.EditList(mf, extensionsPath, nil, own); err != nil {
 				return err
 			}
 
@@ -468,7 +499,7 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 	}
 
 	file := clusterdir.MachineFile(dir, machine)
-	if err := yamldoc.EditList(file, machineExtensionsPath, fresh, nil); err != nil {
+	if err := yamldoc.EditList(file, extensionsPath, fresh, nil); err != nil {
 		return err
 	}
 
@@ -477,39 +508,104 @@ func addTo(w *workspace.Workspace, inv *render.Inventory, machine string, names 
 	return nil
 }
 
-// ownName finds what to remove: a name the cluster (or the machine) lists, typed in
+// classFile is where a class has its Class.
+func classFile(w *workspace.Workspace, class string) string {
+	return w.ClusterDir(render.ClassesFolder, class, render.ClassFile)
+}
+
+// CheckClass refuses a class that isn't there.
+func CheckClass(w *workspace.Workspace, class string) error {
+	have, err := render.Classes(w.ClusterDir())
+	folder := w.Path(render.ClassesFolder) + "/"
+
+	switch {
+	case err != nil || slices.Contains(have, class):
+		return err
+	case len(have) == 0:
+		return fmt.Errorf("there's no class %s, since %s has none yet. Make the folder %s%s/ for it first", class, folder, folder, class)
+	default:
+		return fmt.Errorf("there's no class %s in %s, only %s", class, folder, strings.Join(have, ", "))
+	}
+}
+
+// AddClassExtensions adds extensions to a class, which may not have a Class yet.
+func AddClassExtensions(w *workspace.Workspace, class string, names []string) error {
+	file := classFile(w, class)
+	if workspace.Exists(file) {
+		return yamldoc.EditList(file, extensionsPath, names, nil)
+	}
+
+	return os.WriteFile(file, []byte("# What machines of the class "+class+" get on top of the Talos documents in this folder. The extensions\n"+
+		"# are also on their boot ISOs.\napiVersion: "+v1alpha1.APIVersion+"\nkind: "+v1alpha1.KindClass+"\nmetadata:\n  name: "+class+
+		"\n\nspec:\n  extensions:\n    - "+strings.Join(names, "\n    - ")+"\n"), 0o644)
+}
+
+// addToClass adds the names that the class and the cluster don't have yet to the class.
+func addToClass(w *workspace.Workspace, inv *render.Inventory, class string, names []string) error {
+	var fresh []string
+
+	for _, n := range names {
+		switch {
+		case slices.Contains(inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions, n):
+			ui.Info("Every machine already has %s (cluster.yaml)", n)
+		case slices.Contains(inv.Classes[class].Extensions, n):
+			ui.Info("The class %s already has %s", class, n)
+		default:
+			fresh = append(fresh, n)
+		}
+	}
+
+	if len(fresh) == 0 {
+		return nil
+	}
+
+	ui.Item(w.Rel(classFile(w, class)), "the machines of this class get "+strings.Join(fresh, ", "))
+
+	return AddClassExtensions(w, class, fresh)
+}
+
+// ownName finds what to remove: a name the cluster (or the class, or the machine) lists, typed in
 // full or as its last part.
-func ownName(inv *render.Inventory, machine, typed string) (string, error) {
+func ownName(inv *render.Inventory, o *extensionsOptions, typed string) (string, error) {
 	cluster := inv.Spec.OS.Schematic.Customization.SystemExtensions.OfficialExtensions
 
-	list, where := cluster, "cluster.yaml"
+	machine, list, where := o.machine, cluster, "cluster.yaml"
 
-	if machine != "" {
+	switch {
+	case machine != "":
 		m, _ := inv.Machine(machine)
-		list, where = m.Extensions, machine
+		list, where = m.OwnExtensions, machine
+	case o.class != "":
+		list, where = inv.Classes[o.class].Extensions, "the class "+o.class
 	}
 
 	if n, err := extensions.Resolve(list, []string{typed}); err == nil {
 		return n[0], nil
 	}
 
-	if machine == "" {
+	for _, c := range slices.Sorted(maps.Keys(inv.Classes)) {
+		if _, err := extensions.Resolve(inv.Classes[c].Extensions, []string{typed}); err == nil && o.class == "" {
+			return "", fmt.Errorf("the class %s has %s. To remove it from there, use --class %s", c, typed, c)
+		}
+	}
+
+	if machine == "" && o.class == "" {
 		for _, m := range inv.Machines {
-			if _, err := extensions.Resolve(m.Extensions, []string{typed}); err == nil {
+			if _, err := extensions.Resolve(m.OwnExtensions, []string{typed}); err == nil {
 				return "", fmt.Errorf("only %s has %s. To remove it from there, add --machine %s", m.Name, typed, m.Name)
 			}
 		}
 	} else if _, err := extensions.Resolve(cluster, []string{typed}); err == nil {
-		return "", fmt.Errorf("every machine has %s (cluster.yaml). To remove it from all of them, leave out --machine", typed)
+		return "", fmt.Errorf("every machine has %s (cluster.yaml). To remove it from all of them, leave out --%s", typed, map[bool]string{true: "machine", false: "class"}[machine != ""])
 	}
 
 	return "", fmt.Errorf("%s doesn't have %s. It has %s", where, typed, orNone(list))
 }
 
 // writeExtensionConfig writes the documents an extension needs to do anything: to
-// common/<name>.yaml for every machine, into the Machine's spec.patches for one. What is
-// there already is kept.
-func writeExtensionConfig(w *workspace.Workspace, machine, name, version string) error {
+// common/<name>.yaml for every machine, the same in the folder of a class, and into the Machine's
+// spec.patches for one. What is there already is kept.
+func writeExtensionConfig(w *workspace.Workspace, o *extensionsOptions, name, version string) error {
 	readme := extensions.README(name, version)
 
 	c, ok := extensions.ConfigFor(name)
@@ -525,8 +621,9 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 
 	base := path.Base(name)
 
+	machine := o.machine
 	if machine == "" {
-		file := w.ClusterDir("common", base+".yaml")
+		file := configFile(w, o, base)
 
 		if _, err := os.Stat(file); err == nil {
 			ui.Info("There's already a config for %s in %s, so we'll use that", name, w.Rel(file))
@@ -567,12 +664,21 @@ func writeExtensionConfig(w *workspace.Workspace, machine, name, version string)
 	return nil
 }
 
+// configFile is where every machine, or those of a class, have the documents of an extension.
+func configFile(w *workspace.Workspace, o *extensionsOptions, base string) string {
+	if o.class != "" {
+		return w.ClusterDir(render.ClassesFolder, o.class, base+".yaml")
+	}
+
+	return w.ClusterDir("common", base+".yaml")
+}
+
 // leftConfig points at what configures an extension that is gone.
-func leftConfig(w *workspace.Workspace, machine, name string) {
-	base := path.Base(name)
+func leftConfig(w *workspace.Workspace, o *extensionsOptions, name string) {
+	machine, base := o.machine, path.Base(name)
 
 	if machine == "" {
-		file := w.ClusterDir("common", base+".yaml")
+		file := configFile(w, o, base)
 		if _, err := os.Stat(file); err == nil {
 			ui.Warn("The config for %[2]s is still in %[1]s, so make sure to remove that file in the same commit", w.Rel(file), name)
 		}

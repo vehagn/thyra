@@ -231,7 +231,7 @@ func TestListMachines(t *testing.T) {
 
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
 	list := func() string {
-		if _, err := WriteMachineList(w); err != nil {
+		if _, err := images.WriteMachineList(w); err != nil {
 			t.Fatal(err)
 		}
 
@@ -260,9 +260,33 @@ func TestListMachines(t *testing.T) {
 		t.Errorf("not only machines:\n%s", got)
 	}
 
+	// A class only if it has a Class. One that was written by hand isn't in the list until we've written that again.
+	for _, f := range []string{"gpu/class.yaml", "gpu/install.yaml", "big/install.yaml"} {
+		file := w.ClusterDir(render.ClassesFolder, f)
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := os.WriteFile(file, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if fix := images.InstallerFix(w, "x"); !strings.Contains(fix, "doesn't have the class gpu. Run thyra os cluster-builds to add it") {
+		t.Error(fix)
+	}
+
+	if got := list(); !strings.Contains(got, "- class.gpu.yaml=../../../machineconfig/classes/gpu/class.yaml\n") || strings.Contains(got, "big") || strings.Contains(got, "install") {
+		t.Errorf("the classes:\n%s", got)
+	}
+
+	if fix := images.InstallerFix(w, "x"); !strings.Contains(fix, "The cluster builds it") {
+		t.Error(fix)
+	}
+
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines(w.Root, "clusters/home"))) {
+	if file, err := images.WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines(w.Root, "clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -481,7 +505,7 @@ func TestBuildInClusterOldName(t *testing.T) {
 		t.Error("there are two builds")
 	}
 
-	if file, err := WriteMachineList(w); err != nil || file != "infrastructure/talos-installer/machines/kustomization.yaml" {
+	if file, err := images.WriteMachineList(w); err != nil || file != "infrastructure/talos-installer/machines/kustomization.yaml" {
 		t.Errorf("the list is in %q, %v", file, err)
 	}
 
@@ -607,7 +631,7 @@ func TestFolderPerTool(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := WriteMachineList(w); err != nil {
+	if _, err := images.WriteMachineList(w); err != nil {
 		t.Fatal(err)
 	}
 

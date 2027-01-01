@@ -156,8 +156,15 @@ func ReadDocuments(paths ...string) ([]Document, error) {
 		}
 
 		if tm, err := v1alpha1.Peek(data); err == nil {
-			return nil, fmt.Errorf("%s: %s %s belongs in %s or %s/, not with the Talos documents",
-				p, tm.APIVersion, tm.Kind, ClusterFile, MachinesFolder)
+			where := ClusterFile + " or " + MachinesFolder + "/"
+
+			if tm.Kind == v1alpha1.KindClass {
+				if where = ClassesFolder + "/<class>/" + ClassFile; filepath.Base(p) == ClassFile && filepath.Base(filepath.Dir(filepath.Dir(p))) == ClassesFolder {
+					continue // part of the inventory
+				}
+			}
+
+			return nil, fmt.Errorf("%s: %s %s belongs in %s, not with the Talos documents", p, tm.APIVersion, tm.Kind, where)
 		}
 
 		if !OnlyComments(data) {

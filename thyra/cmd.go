@@ -115,11 +115,11 @@ thyra node add node-4`,
 }
 
 func extensionsGroup() *cobra.Command {
-	return group("extensions", "System extensions for all the machines, or for one of them",
+	return group("extensions", "System extensions for all the machines, for a class, or for one of them",
 		alias("ls", cli.Command("list", "List the extensions and installer of each machine, and what it's running", "", images.CmdExtensionsList)),
 		cli.Command("available [word]", "List the official extensions you can add", "", images.CmdExtensionsAvailable),
-		cli.Command("add <name>...", "Add extensions to every machine, or to one with --machine", "", images.CmdExtensionsAdd),
-		alias("rm", cli.Command("remove <name>...", "Remove extensions from every machine, or from one with --machine", "", images.CmdExtensionsRemove)),
+		cli.Command("add <name>...", "Add extensions to every machine, or only to some with --class or --machine", "", images.CmdExtensionsAdd),
+		alias("rm", cli.Command("remove <name>...", "Remove extensions from every machine, or only from some with --class or --machine", "", images.CmdExtensionsRemove)),
 	)
 }
 

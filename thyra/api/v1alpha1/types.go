@@ -47,6 +47,7 @@ const (
 const (
 	KindCluster       = "Cluster"
 	KindMachine       = "Machine"
+	KindClass         = "Class"
 	KindRolloutPolicy = "RolloutPolicy"
 	KindContext       = "Context"
 )
@@ -191,7 +192,8 @@ type MachineSpec struct {
 	Address string `yaml:"address,omitempty" json:"address,omitempty"`
 	// Classes name folders under classes/ whose documents this machine also gets, after
 	// its role's folder and in the order listed: what a group of machines shares beyond
-	// their role, such as their hardware (classes/odroid-h5/) or a GPU.
+	// their role, such as their hardware (classes/odroid-h5/) or a GPU. Their Classes may
+	// have system extensions as well.
 	Classes []string `yaml:"classes,omitempty" json:"classes,omitempty"`
 	// Extensions are official system extensions (siderolabs/nvidia-..., say) this machine
 	// runs on top of the Cluster's schematic: its hardware's, which the others don't
@@ -205,6 +207,22 @@ type MachineSpec struct {
 	// Talos document (apiVersion v1alpha1 and a kind, or a v1alpha1 patch), written as
 	// Talos documents them. They are kept as written: order, comments and all.
 	Patches []yaml.Node `yaml:"patches,omitempty" json:"-"`
+}
+
+// Class is what machines of a class share besides the Talos documents in its folder. It's in
+// classes/<class>/class.yaml, which a class can also do without.
+type Class struct {
+	TypeMeta `yaml:",inline" json:",inline"`
+	Metadata ObjectMeta `yaml:"metadata" json:"metadata"`
+	Spec     ClassSpec  `yaml:"spec" json:"spec"`
+}
+
+// ClassSpec is what the machines of a class share.
+type ClassSpec struct {
+	// Extensions are official system extensions that the machines run on top of the Cluster's
+	// schematic, in this order. Their boot media have them too, unlike the ones in a Machine:
+	// some hardware can't reach Thyra without, e.g. a network card that needs its firmware.
+	Extensions []string `yaml:"extensions,omitempty" json:"extensions,omitempty"`
 }
 
 // PatchDocuments are the Machine's patches, each as a YAML document.
@@ -309,6 +327,8 @@ func (c *Cluster) typeMeta() *TypeMeta       { return &c.TypeMeta }
 func (c *Cluster) name() string              { return c.Metadata.Name }
 func (m *Machine) typeMeta() *TypeMeta       { return &m.TypeMeta }
 func (m *Machine) name() string              { return m.Metadata.Name }
+func (c *Class) typeMeta() *TypeMeta         { return &c.TypeMeta }
+func (c *Class) name() string                { return c.Metadata.Name }
 func (r *RolloutPolicy) typeMeta() *TypeMeta { return &r.TypeMeta }
 func (r *RolloutPolicy) name() string        { return r.Metadata.Name }
 func (c *Context) typeMeta() *TypeMeta       { return &c.TypeMeta }
@@ -320,8 +340,8 @@ func (s *OSSpec) SchematicID() (string, error) {
 }
 
 // SchematicWith is the cluster's schematic with extra official extensions after its
-// own, those not in it already, sorted: a machine's own schematic. With none it is the
-// cluster's.
+// own, those not in it already, in their order: the schematic of a machine with more than the
+// cluster's. With none it is the cluster's.
 func (s *OSSpec) SchematicWith(extra []string) schematic.Schematic {
 	out := s.Schematic
 	own := s.Schematic.Customization.SystemExtensions.OfficialExtensions
@@ -338,10 +358,17 @@ func (s *OSSpec) SchematicWith(extra []string) schematic.Schematic {
 		return out
 	}
 
-	slices.Sort(add)
 	out.Customization.SystemExtensions.OfficialExtensions = slices.Concat(own, add)
 
 	return out
+}
+
+// WithExtensions is the Cluster with extra extensions in its schematic.
+func (s *ClusterSpec) WithExtensions(extra []string) *ClusterSpec {
+	out := *s
+	out.OS.Schematic = s.OS.SchematicWith(extra)
+
+	return &out
 }
 
 // DistributionOrDefault is Distribution, talos when empty.

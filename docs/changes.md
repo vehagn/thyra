@@ -243,8 +243,9 @@ Talos is immutable, so we can't add a driver to a machine that's already running
 [system extensions](images.md#system-extensions) are instead baked into the image that Talos is installed from,
 together with the kernel arguments.
 
-This means that a machine has to be reinstalled if you change its extensions. `thyra sync` takes care of this,
-and the diagram below shows what happens to each machine. It's the same as for an [upgrade](#upgrades).
+This means that a machine has to be reinstalled if you change its extensions, or the ones in its class.
+`thyra sync` takes care of this, and the diagram below shows what happens to each machine. It's the same as for
+an [upgrade](#upgrades).
 
 ```mermaid
 %%{init: {"theme": "base", "themeVariables": {"primaryColor": "#dde7d3", "primaryBorderColor": "#6d8558", "primaryTextColor": "#26321c", "lineColor": "#857d69", "actorLineColor": "#a39c89", "signalColor": "#857d69", "signalTextColor": "#2e2c27", "labelBoxBkgColor": "#f6f3ea", "labelBoxBorderColor": "#a39c89", "labelTextColor": "#2e2c27", "loopTextColor": "#2e2c27", "noteBkgColor": "#f6f3ea", "noteBorderColor": "#a39c89", "noteTextColor": "#2e2c27", "sequenceNumberColor": "#f6f3ea"}}}%%
