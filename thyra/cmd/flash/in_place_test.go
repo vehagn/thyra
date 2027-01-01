@@ -180,7 +180,11 @@ func TestPickMediumSystemDiskWithoutPartitions(t *testing.T) {
 func TestFlashJobIsPinnedAndPrivileged(t *testing.T) {
 	t.Parallel()
 
-	j := flashJob("node-1.example.com", "node-1", Medium{ID: "mmcblk0", bytes: 58 << 30}, 300<<20, "abc")
+	j, err := flashJob("node-1.example.com", "node-1", Medium{ID: "mmcblk0", bytes: 58 << 30}, 300<<20, "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	p := j.Spec.Template.Spec
 
 	if j.Namespace != "kube-system" || j.GenerateName != "thyra-flash-node-1-" || p.NodeName != "node-1.example.com" || p.RestartPolicy != "Never" {

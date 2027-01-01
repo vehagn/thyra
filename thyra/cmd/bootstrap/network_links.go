@@ -107,13 +107,9 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 		return err
 	}
 
-	main := docs.Over(cmp.Or(w.hw.aliases[w.hw.lease.Link], w.hw.lease.Link))
-	mac := func(link string) string {
-		if l := w.hw.linkCalled(docs.Under(link)); l != nil {
-			return l.PermanentAddr
-		}
-
-		return ""
+	l := &machineLinks{
+		b: b, w: w, docs: docs, subnets: subnets, six: six,
+		main: docs.Over(cmp.Or(w.hw.aliases[w.hw.lease.Link], w.hw.lease.Link)),
 	}
 
 	w.hw.links = nil
@@ -121,18 +117,8 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 		w.tried = nil
 	}
 
-	if w.hw.static == nil {
-		if err := w.moveLan(docs, main); err != nil {
-			return err
-		}
-	}
-
-	if s := w.hw.static; s != nil {
-		if kind := docs.Kind(main); kind != netconfig.LinkKind {
-			s.Alias, s.Kind, s.MAC = main, kind, cmp.Or(mac(main), s.MAC)
-		}
-
-		s.NoDHCP = docs.DHCP(main)
+	if err := l.settleMain(); err != nil {
+		return err
 	}
 
 	m, err := w.machine()
@@ -146,77 +132,17 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 	case nets != nil:
 		nets.subnets(subnets)
 	case len(b.inv.Machines)+len(settled) == 0 && previous == nil && w.tried == nil: // nor an earlier run
-		if err := b.askLostSubnets(docs, main, subnets); err != nil {
+		if err := b.askLostSubnets(docs, l.main, subnets); err != nil {
 			return err
 		}
 	}
 
-	links := []string{main}
-	for _, d := range docs {
-		links = append(links, d.Name)
-	}
+	l.findIPv6(nodes)
 
-	links = append(links, slices.Sorted(maps.Keys(subnets))...)
-
-	// The network of Kubernetes, where the machines have IPv6 addresses as well, if the cluster does.
-	kube, own6 := main, ownIPv6(nodes)
-	if own6.IsValid() && !nodes[0].Contains(w.main().Addr()) {
-		for link, o := range subnets {
-			if o.subnet.Overlaps(nodes[0]) {
-				kube = link
-			}
-		}
-	}
-
-	for i, link := range links {
-		subnet := subnets[link]
-		if slices.Index(links, link) < i || subnet == nil && link != main && !docs.DHCP(link) {
-			continue // it had its turn, or has no address
-		}
-
-		own := netdocs.LinkPatch{APIVersion: "v1alpha1", Kind: docs.Kind(link), Name: link}
-		has := netdocs.LinkPatch{}
-
-		for i := range m.Spec.Patches {
-			if d := netdocs.ReadDoc(&m.Spec.Patches[i]); d.IsLink() && d.Name == link {
-				has.HardwareAddr = cmp.Or(has.HardwareAddr, d.HardwareAddr)
-				has.Addresses = append(has.Addresses, d.Addresses...)
-			}
-		}
-
-		if own.Kind == netconfig.BridgeKind && has.HardwareAddr == "" {
-			own.HardwareAddr = mac(link)
-		}
-
-		has4, has6 := has.Families()
-		if subnet != nil && !has4 {
-			if mac(link) == "" {
-				ui.Warn("%s doesn't have a network port %s, so it doesn't get an address in %s", w.name(), docs.Under(link), subnet.subnet)
-
-				continue
-			}
-
-			a, err := b.askOwnAddress(w, link, subnet)
-			if err != nil {
-				return err
-			}
-
-			own.Addresses = []netdocs.LinkAddress{{Address: netip.PrefixFrom(a, subnet.subnet.Bits()).String()}}
-		}
-
-		if own6.IsValid() && link == kube && !has6 {
-			if d := docs.Find(link); d != nil {
-				for _, gateway := range d.Gateways() {
-					six[gateway] = "The gateway"
-				}
-			}
-
-			a, err := b.askOwnAddress(w, link, &others{subnet: own6, names: six})
-			if err != nil {
-				return err
-			}
-
-			own.Addresses = append(own.Addresses, netdocs.LinkAddress{Address: netip.PrefixFrom(a, machineBits).String()})
+	for _, link := range l.withAddresses() {
+		own, err := l.settle(link, m.Spec.Patches)
+		if err != nil {
+			return err
 		}
 
 		if own.HardwareAddr == "" && own.Addresses == nil {
@@ -232,6 +158,139 @@ func (b *bootstrapper) ownLinks(w *waitingMachine, settled []*waitingMachine, ne
 	}
 
 	return nil
+}
+
+// machineLinks are the links of a machine, while we settle what it has to itself on them.
+type machineLinks struct {
+	b *bootstrapper
+	w *waitingMachine
+	// docs are what common/ says of the links, and main the one that has the machine's main address.
+	docs netdocs.Links
+	main string
+	// subnets are where the other machines have addresses too, by link.
+	subnets map[string]*others
+	// own6 is where the machines have IPv6 addresses, on the link kube. six are the ones taken.
+	own6 netip.Prefix
+	kube string
+	six  map[netip.Addr]string
+}
+
+// mac is that of the machine's port under a link. It's empty if the machine doesn't have that port.
+func (l *machineLinks) mac(link string) string {
+	if port := l.w.hw.linkCalled(l.docs.Under(link)); port != nil {
+		return port.PermanentAddr
+	}
+
+	return ""
+}
+
+// settleMain has the machine's main address on the link that common/ puts it on.
+func (l *machineLinks) settleMain() error {
+	if l.w.hw.static == nil {
+		if err := l.w.moveLan(l.docs, l.main); err != nil {
+			return err
+		}
+	}
+
+	if s := l.w.hw.static; s != nil {
+		if kind := l.docs.Kind(l.main); kind != netconfig.LinkKind {
+			s.Alias, s.Kind, s.MAC = l.main, kind, cmp.Or(l.mac(l.main), s.MAC)
+		}
+
+		s.NoDHCP = l.docs.DHCP(l.main)
+	}
+
+	return nil
+}
+
+// findIPv6 finds out where the machines have IPv6 addresses as well, if the cluster has them: on the
+// network of Kubernetes, which nodes are the subnets of.
+func (l *machineLinks) findIPv6(nodes []netip.Prefix) {
+	l.kube, l.own6 = l.main, ownIPv6(nodes)
+
+	if !l.own6.IsValid() || nodes[0].Contains(l.w.main().Addr()) {
+		return
+	}
+
+	for link, o := range l.subnets {
+		if o.subnet.Overlaps(nodes[0]) {
+			l.kube = link
+		}
+	}
+}
+
+// withAddresses are the links that the machine has an address on, the main one first.
+func (l *machineLinks) withAddresses() []string {
+	all := []string{l.main}
+	for _, d := range l.docs {
+		all = append(all, d.Name)
+	}
+
+	all = append(all, slices.Sorted(maps.Keys(l.subnets))...)
+
+	var out []string
+
+	for _, link := range all {
+		has := link == l.main || l.subnets[link] != nil || l.docs.DHCP(link)
+		if has && !slices.Contains(out, link) {
+			out = append(out, link)
+		}
+	}
+
+	return out
+}
+
+// settle is what the machine has to itself on a link, besides what its documents say already.
+func (l *machineLinks) settle(link string, patches []yaml.Node) (own netdocs.LinkPatch, err error) {
+	own = netdocs.LinkPatch{APIVersion: "v1alpha1", Kind: l.docs.Kind(link), Name: link}
+	has := netdocs.LinkPatch{}
+
+	for i := range patches {
+		if d := netdocs.ReadDoc(&patches[i]); d.IsLink() && d.Name == link {
+			has.HardwareAddr = cmp.Or(has.HardwareAddr, d.HardwareAddr)
+			has.Addresses = append(has.Addresses, d.Addresses...)
+		}
+	}
+
+	mac := l.mac(link)
+	if own.Kind == netconfig.BridgeKind && has.HardwareAddr == "" {
+		own.HardwareAddr = mac
+	}
+
+	ask := func(where *others, bits int) error {
+		a, err := l.b.askOwnAddress(l.w, link, where)
+		if err == nil {
+			own.Addresses = append(own.Addresses, netdocs.LinkAddress{Address: netip.PrefixFrom(a, bits).String()})
+		}
+
+		return err
+	}
+
+	has4, has6 := has.Families()
+
+	if subnet := l.subnets[link]; subnet != nil && !has4 {
+		if mac == "" {
+			ui.Warn("%s doesn't have a network port %s, so it doesn't get an address in %s", l.w.name(), l.docs.Under(link), subnet.subnet)
+
+			return netdocs.LinkPatch{}, nil
+		}
+
+		if err := ask(subnet, subnet.subnet.Bits()); err != nil {
+			return own, err
+		}
+	}
+
+	if l.own6.IsValid() && link == l.kube && !has6 {
+		if d := l.docs.Find(link); d != nil {
+			for _, gateway := range d.Gateways() {
+				l.six[gateway] = "The gateway"
+			}
+		}
+
+		err = ask(&others{subnet: l.own6, names: l.six}, machineBits)
+	}
+
+	return own, err
 }
 
 // ownIPv6 is where the machines have IPv6 addresses that we give them, among the subnets that

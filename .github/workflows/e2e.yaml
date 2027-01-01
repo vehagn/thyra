@@ -54,7 +54,7 @@ jobs:
           git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: Lint the lab scripts
-        run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh
+        run: shellcheck -x hack/*.sh hack/lab/*.sh thyra/imager/flash.sh thyra/cmd/flash/files/flash.sh
       # On its branch before it went to main, or on main before the release. Everything covers short as well.
       - name: Has this commit been tested already?
         id: tested

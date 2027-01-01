@@ -23,6 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
+	"github.com/vehagn/thyra/thyra/zot"
 )
 
 // registryLogin is one RegistryAuthConfig, as .thyra/registry-auth.yaml keeps it.
@@ -283,3 +284,39 @@ func userConfigDir() string {
 
 // UserLogins is the registry logins every cluster's machines get, beside their own.
 func UserLogins() string { return filepath.Join(userConfigDir(), workspace.RegistryAuth) }
+
+// Logins are the logins in the registry-auth files, by registry.
+func Logins(file string) (map[string]zot.Login, error) {
+	data, err := LoginYAML(file)
+	if err != nil {
+		return nil, err
+	}
+
+	return ParseLogins(data)
+}
+
+// ParseLogins are the logins in a registry-auth file's content, by registry. It clears data when
+// it has them.
+func ParseLogins(data []byte) (map[string]zot.Login, error) {
+	defer clear(data)
+
+	out := map[string]zot.Login{}
+
+	docs, err := render.ParseSecretDocuments("registry logins", data)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, d := range docs {
+		var l registryLogin
+		if err := yaml.Unmarshal(d.Data, &l); err != nil {
+			return nil, err
+		}
+
+		if l.Kind == "RegistryAuthConfig" && l.Username != "" {
+			out[l.Name] = zot.Login{Username: l.Username, Password: l.Password}
+		}
+	}
+
+	return out, nil
+}

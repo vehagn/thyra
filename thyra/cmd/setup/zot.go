@@ -126,7 +126,7 @@ func writeZot(w *workspace.Workspace, o *Options) ([]string, error) {
 		address = ""
 	}
 
-	if _, err := registry.ConfigureZotQuietly(w, address); err != nil {
+	if _, err := registry.ConfigureZot(w, address, nil); err != nil {
 		return nil, err
 	}
 

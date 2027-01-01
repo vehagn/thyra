@@ -41,12 +41,14 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 
 		ui.Section("Registry cache in the cluster")
 
-		addr, err := registry.ConfigureZot(w, *address, nil)
+		cache, err := registry.ConfigureZot(w, *address, nil)
 		if err != nil {
 			return err
 		}
 
-		c := zot.InCluster{Address: addr, StorageClass: *storageClass, Size: *size}
+		cache.Say()
+
+		c := zot.InCluster{Address: cache.Address, StorageClass: *storageClass, Size: *size}
 
 		dir := *out
 		if dir == "" {
@@ -105,7 +107,7 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 
 		ui.Box("Next",
 			"Start by committing and pushing "+file+" and "+w.Path("common", registry.MirrorsFile)+".",
-			"Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync` to make the machines use it.",
+			"Once `thyra zot status` says that zot answers at "+c.Address+", run `thyra sync` to make the machines use it.",
 			"If you build your own installer, you also have to push it there with `thyra os installer`.",
 			"Lastly, you can stop the zot on this computer with `thyra zot down`.",
 		)

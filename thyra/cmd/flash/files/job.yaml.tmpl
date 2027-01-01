@@ -1,0 +1,55 @@
+# Writes the ISO to a disk of the machine that it runs on (flash.sh).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: thyra-flash-[[ .Machine ]]-
+  namespace: [[ .Namespace ]]
+  labels: &labels
+    app.kubernetes.io/name: thyra-flash
+    app.kubernetes.io/managed-by: thyra
+spec:
+  backoffLimit: 0 # a second pod would get no ISO
+  ttlSecondsAfterFinished: [[ .KeptFor ]]
+  template:
+    metadata:
+      labels: *labels
+    spec:
+      nodeName: [[ .Node ]] # pinned: no scheduler, no surprises
+      restartPolicy: Never
+      hostPID: true # to read the node's mount table
+      automountServiceAccountToken: false
+      activeDeadlineSeconds: 3600 # not the Job's own deadline, which removes the pod, and its log with it
+      terminationGracePeriodSeconds: 0
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: flash
+          image: [[ .Image ]]
+          command:
+            - sh
+            - -c
+            - [[ json .Script ]]
+            - thyra-flash
+            - [[ json .Disk ]]
+            - "[[ .DiskBytes ]]"
+            - "[[ .ISOBytes ]]"
+            - "[[ .SHA256 ]]"
+          # The ISO comes on stdin, which ends with our connection.
+          stdin: true
+          stdinOnce: true
+          terminationMessagePolicy: FallbackToLogsOnError
+          securityContext:
+            privileged: true
+          # What's written stays in memory until a slow medium has it. Without a limit, that can fill up
+          # a small machine, and Talos then kills the pod that uses the most.
+          resources:
+            limits:
+              memory: 128Mi
+          volumeMounts:
+            - name: dev
+              mountPath: /host/dev
+      volumes:
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory

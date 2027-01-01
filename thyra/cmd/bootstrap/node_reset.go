@@ -9,11 +9,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/siderolabs/talos/pkg/machinery/config/generate/secrets"
 	flag "github.com/spf13/pflag"
 
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/cluster"
 	"github.com/vehagn/thyra/thyra/cmd/flash"
+	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
 	"github.com/vehagn/thyra/thyra/state"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -54,23 +56,13 @@ func CmdNodeReset(fs *flag.FlagSet) cli.RunIn {
 			return cli.WhichMachine(NodeResetUsage)
 		}
 
-		name := pos[0]
-
-		if *wait {
-			set := false
-
-			fs.Visit(func(f *flag.Flag) { set = set || f.Name == "reboot" })
-
-			if set && !*reboot {
-				return errors.New("--wait needs --reboot, since a machine that shuts down never reaches maintenance mode")
-			}
-
-			*reboot = true
+		if *wait && !*reboot && fs.Changed("reboot") {
+			return errors.New("--wait needs --reboot, since a machine that shuts down never reaches maintenance mode")
 		}
 
 		o := rollout.ResetOptions{
 			WipeMode: *wipeMode, SystemLabels: ui.SplitList(*labels), UserDisks: ui.SplitList(*disks),
-			Graceful: *graceful, Reboot: *reboot,
+			Graceful: *graceful, Reboot: *reboot || *wait,
 		}
 
 		if _, err := o.Request(); err != nil {
@@ -96,107 +88,142 @@ func CmdNodeReset(fs *flag.FlagSet) cli.RunIn {
 		}
 		defer l.Close()
 
-		m, ok := l.Result.Inventory.Machine(name)
+		m, ok := l.Result.Inventory.Machine(pos[0])
 
 		switch {
 		case !ok:
-			return cli.UnknownMachine(name, "the last commit", cli.MachineNames())
+			return cli.UnknownMachine(pos[0], "the last commit", cli.MachineNames())
 		case m.Address == "":
-			return fmt.Errorf("there's no address for %s in git, so we can't reach it", name)
+			return fmt.Errorf("there's no address for %s in git, so we can't reach it", pos[0])
 		}
 
-		ui.Section("Reset %s (%s, %s)", name, cli.RoleWords(m.Role), m.Address)
-		ui.Info("This wipes %s", describeWipe(o))
-
-		if o.WipeMode != "user-disks" {
-			if id, words := flash.SystemDisk(ctx, bundle, m); id != "" {
-				ui.Info("Its system disk is %s (%s)", id, words)
-			}
-		}
-
-		switch {
-		case o.Graceful && m.Role == "controlplane":
-			ui.Info("It's drained and leaves etcd first")
-		case o.Graceful:
-			ui.Info("It's drained first")
-		}
-
-		if o.Reboot {
-			ui.Info("Then it reboots")
-		} else {
-			ui.Info("Then it shuts down")
-		}
-
-		if left := len(l.Result.Inventory.ControlPlaneAddresses()) - 1; isControlPlane(m) && o.WipeMode != "user-disks" {
-			switch {
-			case left == 0:
-				ui.Warn("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", name)
-				ui.Hint("You can save a copy of that first with %s", ui.Code("thyra backup"))
-			case left == 1 && !o.Graceful:
-				ui.Warn("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", name)
-			}
-		}
+		r := &nodeReset{o: o, m: m, bundle: bundle, state: l.Planner.State, timeout: *timeout}
+		r.describe(ctx, len(l.Result.Inventory.ControlPlaneAddresses())-1)
 
 		if !*yes {
-			p := ui.NewPrompter(false)
-			if !p.Interactive() {
-				return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", name)
-			}
-
-			p.ForgetTyped()
-
-			ok, err := p.YesNo("Reset "+name+"?", false)
-			if err != nil {
+			if err := r.confirm(); err != nil {
 				return err
 			}
-
-			if !ok {
-				return fmt.Errorf("stopped. %s is left as it is", name)
-			}
 		}
 
-		node, err := rollout.AdminNode(ctx, bundle, m)
-		if err != nil {
-			return fmt.Errorf("%s doesn't answer: %s. It may be turned off, already reset, or in maintenance mode", name, silence(err))
-		}
-		defer node.Close()
-
-		r, ok := node.(rollout.Resetter)
-		if !ok {
-			return errors.New("resets are not supported")
-		}
-
-		if err := r.Reset(ctx, o); err != nil {
-			if o.Graceful {
-				ui.Hint("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", ui.Code("--graceful=false"))
-			}
-
-			return fmt.Errorf("couldn't reset %s: %w", name, err)
-		}
-
-		ui.OK("%s is resetting", name)
-
-		if err := forgetMachine(l.Planner.State, name); err != nil {
+		if err := r.run(ctx); err != nil || !*wait {
 			return err
 		}
 
-		if err := stops(ctx, node, name+" stops and is wiped", *timeout, 5*time.Second); err != nil {
-			return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg", err)
-		}
-
-		if *wait {
-			ui.Info("Waiting for maintenance mode (up to %s)", ui.Duration(*timeout))
-
-			log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-			if err := rollout.WaitForMaintenance(ctx, log, m.Address, *timeout, 5*time.Second); err != nil {
-				return err
-			}
-
-			ui.OK("%s is in maintenance mode", name)
-		}
-
-		return nil
+		return r.maintenance(ctx)
 	}
+}
+
+// nodeReset wipes one machine.
+type nodeReset struct {
+	o       rollout.ResetOptions
+	m       render.Machine
+	bundle  *secrets.Bundle
+	state   state.Dir
+	timeout time.Duration
+}
+
+// describe says what happens to the machine, and what that means for the cluster, which has this many
+// other control planes.
+func (r *nodeReset) describe(ctx context.Context, others int) {
+	ui.Section("Reset %s (%s, %s)", r.m.Name, cli.RoleWords(r.m.Role), r.m.Address)
+	ui.Info("This wipes %s", describeWipe(r.o))
+
+	wipesSystem := r.o.WipeMode != "user-disks"
+	if wipesSystem {
+		if id, words := flash.SystemDisk(ctx, r.bundle, r.m); id != "" {
+			ui.Info("Its system disk is %s (%s)", id, words)
+		}
+	}
+
+	switch {
+	case r.o.Graceful && isControlPlane(r.m):
+		ui.Info("It's drained and leaves etcd first")
+	case r.o.Graceful:
+		ui.Info("It's drained first")
+	}
+
+	if r.o.Reboot {
+		ui.Info("Then it reboots")
+	} else {
+		ui.Info("Then it shuts down")
+	}
+
+	switch {
+	case !isControlPlane(r.m) || !wipesSystem:
+	case others == 0:
+		ui.Warn("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", r.m.Name)
+		ui.Hint("You can save a copy of that first with %s", ui.Code("thyra backup"))
+	case others == 1 && !r.o.Graceful:
+		ui.Warn("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", r.m.Name)
+	}
+}
+
+// confirm asks whether to go on.
+func (r *nodeReset) confirm() error {
+	p := ui.NewPrompter(false)
+	if !p.Interactive() {
+		return fmt.Errorf("we need your OK to reset %s. Run it on a terminal, or pass --yes", r.m.Name)
+	}
+
+	p.ForgetTyped()
+
+	ok, err := p.YesNo("Reset "+r.m.Name+"?", false)
+	if err == nil && !ok {
+		err = fmt.Errorf("stopped. %s is left as it is", r.m.Name)
+	}
+
+	return err
+}
+
+// run has the machine wipe itself, and waits until it stops.
+func (r *nodeReset) run(ctx context.Context) error {
+	name := r.m.Name
+
+	node, err := rollout.AdminNode(ctx, r.bundle, r.m)
+	if err != nil {
+		return fmt.Errorf("%s doesn't answer: %s. It may be turned off, already reset, or in maintenance mode", name, silence(err))
+	}
+	defer node.Close()
+
+	resetter, ok := node.(rollout.Resetter)
+	if !ok {
+		return errors.New("resets are not supported")
+	}
+
+	if err := resetter.Reset(ctx, r.o); err != nil {
+		if r.o.Graceful {
+			ui.Hint("If draining or leaving etcd can't work, e.g. in a broken cluster, try again with %s", ui.Code("--graceful=false"))
+		}
+
+		return fmt.Errorf("couldn't reset %s: %w", name, err)
+	}
+
+	ui.OK("%s is resetting", name)
+
+	if err := forgetMachine(r.state, name); err != nil {
+		return err
+	}
+
+	if err := stops(ctx, node, name+" stops and is wiped", r.timeout, 5*time.Second); err != nil {
+		return fmt.Errorf("%w. To find out why, take a look at its screen, or run talosctl dmesg", err)
+	}
+
+	return nil
+}
+
+// maintenance waits until the machine is in maintenance mode.
+func (r *nodeReset) maintenance(ctx context.Context) error {
+	ui.Info("Waiting for maintenance mode (up to %s)", ui.Duration(r.timeout))
+
+	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if err := rollout.WaitForMaintenance(ctx, log, r.m.Address, r.timeout, 5*time.Second); err != nil {
+		return err
+	}
+
+	ui.OK("%s is in maintenance mode", r.m.Name)
+
+	return nil
 }
 
 // forgetMachine drops a reset machine from the state folder, so the next plan installs it
