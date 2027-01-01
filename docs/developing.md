@@ -266,6 +266,10 @@ The virtual machines have the same architecture as your computer, since emulatin
 
 Both also need `sudo` to create the network.
 
+The exception is `just lab mixed`, which adds an emulated arm64 machine to a cluster on amd64, and then upgrades both
+of them to an installer for the two architectures. It only runs on Linux on amd64, and you can find what it needs at
+the top of `hack/lab/mixed.sh`.
+
 If you have a Mac, but would like to test on amd64, you can set `LAB_HOST` to a Linux machine that you can reach
 with SSH. The lab then copies the checkout there, except for the `.thyra/` folder, and runs on that machine
 instead.
