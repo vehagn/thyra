@@ -177,6 +177,7 @@ func TestInventoryRejects(t *testing.T) {
 		"two clusters":   {"cluster.yaml": cluster + "---\n" + cluster},
 		"bad version":    {"cluster.yaml": testdocs.Cluster("https://x:6443", "1.14")},
 		"bad arch":       {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "arch: riscv64")},
+		"bad own arch":   {"machines/m.yaml": testdocs.Machines(testdocs.M{Name: "a", Role: "worker", UUID: "u1", Arch: "x86"})},
 		"long restart":   {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion) + "\n  enrolment: {restartAfter: 10m}\n"},
 		"bad schematic":  {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "schematic:\n  customisation: {}")},
 		"bad distro":     {"cluster.yaml": testdocs.Cluster("https://x:6443", talosVersion, "distribution: flatcar")},

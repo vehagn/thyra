@@ -51,6 +51,7 @@ func CmdNodeReplace(fs *flag.FlagSet) cli.Run {
 	var o setup.Options
 
 	fs.BoolVar(&o.Reboot, "reboot", false, "install the same machine again. It reboots into its boot medium once it's wiped (we ask if you leave this out, and with --yes the machine turns itself off)")
+	setup.ArchFlag(fs, &o, "that of the machine it replaces")
 	setup.EnrolFlags(fs, &o)
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, wipe the disk the install selector picks, and stop where only you can decide")
 
@@ -59,7 +60,7 @@ func CmdNodeReplace(fs *flag.FlagSet) cli.Run {
 			return cli.WhichMachine(NodeReplaceUsage)
 		}
 
-		return onCluster(ctx, &o, "thyra node replace", names, func(ctx context.Context, b *bootstrapper) error {
+		return onCluster(ctx, &o, "thyra node replace", slices.Concat(names, o.ArchArgs()), func(ctx context.Context, b *bootstrapper) error {
 			return b.replace(ctx, names[0])
 		})
 	}
@@ -142,10 +143,12 @@ func (b *bootstrapper) whoComes(ctx context.Context, l *leaver) error {
 	}
 
 	if b.o.SharedISO {
-		current, err := images.ISOCurrent(ctx, b.w, &b.inv.Spec, b.w.ClusterDir(), workspace.SharedToken, images.ISOPath(b.w, workspace.SharedToken, b.inv.Spec.OS.Version))
+		iso := images.ISOName(workspace.SharedToken, l.m.Arch)
+
+		current, err := images.ISOCurrent(ctx, b.w, b.inv.Spec.WithArch(l.m.Arch), b.w.ClusterDir(), workspace.SharedToken, images.ISOPath(b.w, iso, b.inv.Spec.OS.Version))
 		if err == nil && !current {
 			ui.Warn("The ISO on its boot medium is probably an old one, since the cluster's settings or Talos version have changed")
-			ui.Hint("To write a new one first, while %s still runs, use %s", l.m.Name, ui.Code("thyra node flash "+workspace.SharedToken))
+			ui.Hint("To write a new one first, while %s still runs, use %s", l.m.Name, ui.Code("thyra node flash "+iso))
 		}
 
 		return err
@@ -191,7 +194,7 @@ func (b *bootstrapper) renew(ctx context.Context, l *leaver) error {
 
 	ui.Section("Boot medium")
 
-	iso, err := b.iso(ctx, name)
+	iso, err := b.iso(ctx, name, b.archFor(name))
 	if err != nil {
 		return err
 	}
@@ -309,7 +312,7 @@ func (b *bootstrapper) previous(name string) (*v1alpha1.Machine, error) {
 func inherit(m, previous *v1alpha1.Machine) (left []yaml.Node) {
 	m.Metadata = previous.Metadata
 	m.Spec.Classes, m.Spec.Extensions = previous.Spec.Classes, previous.Spec.Extensions
-	m.Spec.WaitForThyra = previous.Spec.WaitForThyra
+	m.Spec.WaitForThyra, m.Spec.Arch = previous.Spec.WaitForThyra, previous.Spec.Arch
 
 	same, static := m.Spec.UUID == previous.Spec.UUID, netdocs.StaticOf(previous)
 
@@ -398,6 +401,10 @@ func (b *bootstrapper) sayInherited(previous *v1alpha1.Machine) {
 		if len(kept.list) > 0 {
 			ui.OK("%s: %s", kept.what, strings.Join(kept.list, ", "))
 		}
+	}
+
+	if m.Spec.Arch != "" && b.o.Arch == "" {
+		ui.OK("Architecture: %s", m.Spec.Arch)
 	}
 
 	if a := netdocs.StaticOf(previous); a != nil {

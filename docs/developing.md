@@ -181,6 +181,17 @@ Two of the tests check all the modules, so your new one is included automaticall
 nothing is missing, and `TestModulesRender` checks that Talos accepts the configuration when all of them are
 turned on.
 
+## Another architecture
+
+The architectures that Thyra knows are listed for each distribution in `thyra/distro/distro.go`. To add one
+
+- put it in `Architectures` for the distributions which have images for it. Until then, Thyra refuses it.
+- add a `go:generate` line for it in `thyra/bootmedium/bootmedium.go`, which builds the part of Thyra that goes on
+  the boot medium.
+- add the name of its boot loader in `thyra/bootmedium/chooser/efi.go`.
+
+When HeimdallOS has images for arm64, the first step is all that's left.
+
 ## Tests
 
 We can run all the tests with

@@ -413,7 +413,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--distribution` | `heimdallos` | [HeimdallOS](images.md#talos-linux-or-heimdallos), or `talos` for Talos Linux |
 | `--os-version`, `--kubernetes-version` | the ones Thyra is made for | the versions to install |
 | `--extensions-version` | the one that fits | the release to take [system extensions](images.md#system-extensions) from |
-| `--arch` | `amd64` | the architecture, or `arm64` |
+| `--arch` | `amd64` | the architecture of the machines, or `arm64`. You can [add others](machines.md#another-architecture) later |
 | `--addresses` | `dhcp` | how the machines get their [addresses](networks-and-disks.md#addresses), or `static` |
 | `--thyra-url` | this computer, port 8443 | where the machines can reach Thyra |
 | `--cni` | `cilium` | the CNI plugin, or `flannel` |

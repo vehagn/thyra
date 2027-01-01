@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"slices"
+	"strings"
 	"time"
 
 	flag "github.com/spf13/pflag"
@@ -71,6 +71,9 @@ type Options struct {
 	RestoreEtcd string
 	// Classes are the ones that the machines of node add get, instead of a question.
 	Classes []string
+	// Arch is the architecture of the machines that node add and node replace bring. Empty is that of the
+	// one it replaces, or else the cluster's.
+	Arch string
 	// Reboot has the machine that node replace takes out reboot into its boot medium.
 	Reboot bool
 }
@@ -97,7 +100,7 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	})
 	fs.StringVar(&o.talosVersion, "os-version", "", "the version of the OS (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+distro.DefaultTalosVersion()+" for Talos Linux)")
 	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the same version as the OS for Talos Linux)")
-	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, amd64 or arm64")
+	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, "+strings.Join(distro.Architectures(), " or ")+". You can add machines of another one later, with thyra node add --arch")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where the machines can reach Thyra (default: https://<this machine's address>:8443)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "use Secure Boot with your own keys. We make the keys, and sign the boot ISOs and the installer with them (the installer goes to --installer, or else to zot on this machine)")
 	fs.BoolVar(&o.encryptDisks, "encrypt-disks", false, "encrypt Talos's own data on the disks, and your volumes with a filesystem, with a key in each machine's TPM. It's the default with --secure-boot, which it needs, and --encrypt-disks=false leaves the disks unencrypted")
@@ -128,6 +131,20 @@ func EnrolFlags(fs *flag.FlagSet, o *Options) {
 	fs.BoolVar(&o.NoPush, "no-push", false, "commit, but don't push")
 	fs.BoolVar(&o.UnreachableInstaller, "allow-unreachable-installer", false, "continue even if this machine can't reach the installer's registry, as long as the machines can (the installer has to be there already)")
 	fs.DurationVar(&o.Timeout, "timeout", time.Hour, "how long each wait for machines or the cluster may take")
+}
+
+// ArchArgs are the arguments that --arch came from, to run a command again.
+func (o *Options) ArchArgs() []string {
+	if o.Arch == "" {
+		return nil
+	}
+
+	return []string{"--arch", o.Arch}
+}
+
+// ArchFlag adds --arch, for the commands that bring machines to a cluster that's there.
+func ArchFlag(fs *flag.FlagSet, o *Options, def string) {
+	fs.StringVar(&o.Arch, "arch", "", "the architecture of the new machines, "+strings.Join(distro.Architectures(), " or ")+" (default: "+def+")")
 }
 
 // ControlPlanesFlag adds --controlplanes, for the commands that settle roles.
@@ -175,8 +192,8 @@ func (o *Options) Settle(fs *flag.FlagSet, args []string) error {
 		return fmt.Errorf("--addresses is %q, and has to be %s or %s", o.addresses, v1alpha1.AddressesDHCP, v1alpha1.AddressesStatic)
 	}
 
-	if !slices.Contains([]string{"amd64", "arm64"}, o.arch) {
-		return fmt.Errorf("--arch is %q, and has to be amd64 or arm64", o.arch)
+	if err := distro.CheckArch(o.arch); err != nil {
+		return fmt.Errorf("--arch: %w", err)
 	}
 
 	if err := checkPath(o.Path); err != nil {

@@ -31,7 +31,7 @@ func Cluster(endpoint, version string, talos ...string) string {
 
 // M is one machine.
 type M struct {
-	Name, Role, UUID, Address, TokenSHA256 string
+	Name, Role, UUID, Address, Arch, TokenSHA256 string
 	// Classes are its spec.classes.
 	Classes []string
 	// Extensions are its spec.extensions.
@@ -48,6 +48,10 @@ func Machines(ms ...M) string {
 		doc := fmt.Sprintf("apiVersion: thyroros.dev/v1alpha1\nkind: Machine\nmetadata:\n  name: %s\nspec:\n  role: %s\n  uuid: %s\n", m.Name, m.Role, m.UUID)
 		if m.Address != "" {
 			doc += "  address: " + m.Address + "\n"
+		}
+
+		if m.Arch != "" {
+			doc += "  arch: " + m.Arch + "\n"
 		}
 
 		if m.TokenSHA256 != "" {
