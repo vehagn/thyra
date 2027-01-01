@@ -837,7 +837,7 @@ func checkExtensions(ctx context.Context, node Node, want []string) error {
 
 	if missing := MissingExtensions(running, want); len(missing) > 0 {
 		return fmt.Errorf("it came back without %s (it runs %s), which its installer doesn't have. "+
-			"Build it again with thyra talos installer, and then sync again", strings.Join(missing, ", "), orNone(running))
+			"Build it again with thyra os installer, and then sync again", strings.Join(missing, ", "), orNone(running))
 	}
 
 	return nil

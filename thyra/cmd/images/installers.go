@@ -1,7 +1,7 @@
 // Package images makes the Talos images of a cluster: its installers and boot ISOs, the system extensions in
 // them, and the keys that sign them.
 //
-// Its commands are thyra talos extensions, installer, sign, keys and schematic, and thyra node iso.
+// Its commands are thyra os extensions, installer, sign, keys and schematic, and thyra node iso.
 package images
 
 import (
@@ -159,7 +159,7 @@ func ensureInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1
 
 			// Only one thyra built is signed without asking: this one may be anyone's.
 			if signed, err := signedHere(askCtx, w, t.ref, registry.Options(w, spec.OS.Installer)...); err == nil && !signed {
-				ui.Hint("It isn't signed with your key, though you can do that with %s", ui.Code("thyra talos sign"))
+				ui.Hint("It isn't signed with your key, though you can do that with %s", ui.Code("thyra os sign"))
 			}
 
 			return nil
@@ -231,7 +231,7 @@ func buildInstaller(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.
 	// By its digest: that image, even if someone moved the tag meanwhile. The machines can
 	// install from it unsigned too, so this doesn't stop a bootstrap.
 	if signed, err := signImage(ctx, w, render.InstallerRepository(base, id)+"@"+digest); err != nil {
-		ui.Warn("Couldn't sign it (%v). Try again with %s", err, ui.Code("thyra talos sign"))
+		ui.Warn("Couldn't sign it (%v). Try again with %s", err, ui.Code("thyra os sign"))
 	} else {
 		ui.OK("Signed it with the key in %s", workspace.DirName+"/"+workspace.ImageSigningDir)
 		ui.Hint("%s", signed)
@@ -372,7 +372,7 @@ func SayUnchecked(w *workspace.Workspace, checks []InstallerCheck) {
 			ui.Warn("We can't reach %s (%s), which %s would install from. Make sure that the machines can reach it",
 				h, host.DialError(c.Err), strings.Join(waiting, ", "))
 		} else {
-			ui.Info("We can't reach %s (%s), where the installer is. The machines only need it to install or upgrade Talos", h, host.DialError(c.Err))
+			ui.Info("We can't reach %s (%s), where the installer is. The machines only need it to install or upgrade the OS", h, host.DialError(c.Err))
 		}
 
 		if registry.InZot(w, c.Ref) {
@@ -385,14 +385,14 @@ func SayUnchecked(w *workspace.Workspace, checks []InstallerCheck) {
 func InstallerFix(w *workspace.Workspace, ref string) string {
 	if ClusterBuilds(w) {
 		return "The cluster builds it once you've pushed the commit, which you can follow with " + followBuild(w) +
-			". If it doesn't, build it here with thyra talos installer --missing"
+			". If it doesn't, build it here with thyra os installer --missing"
 	}
 
 	if strings.HasPrefix(ref, "factory.talos.dev/") {
-		return "Register its schematic with thyra talos schematic --register"
+		return "Register its schematic with thyra os schematic --register"
 	}
 
-	return "Build and push it with thyra talos installer --missing"
+	return "Build and push it with thyra os installer --missing"
 }
 
 // CheckSyncInstallers stops a sync before it reinstalls a machine from an installer the

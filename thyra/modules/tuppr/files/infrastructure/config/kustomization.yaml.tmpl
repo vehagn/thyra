@@ -1,5 +1,5 @@
 [[- if .Module.Talos -]]
-# tuppr gets the version of Talos from [[ .ClusterFile ]], so you only have to change it there.
+# tuppr gets the version of the OS from [[ .ClusterFile ]], so you only have to change it there.
 # Kustomize can only copy it from a resource, so cluster.yaml has to be one.
 [[ end -]]
 [[- if or .Module.Talos .Module.Kubernetes -]]
@@ -11,7 +11,7 @@ resources:
   - kubernetes-upgrade.yaml
 [[- end ]]
 [[- if .Module.Talos ]]
-  - [[ .Module.Distribution ]]-upgrade.yaml
+  - os-upgrade.yaml
   # Only here so that replacements can read the version from it
   - [[ rel (print .InfrastructurePath "/tuppr/config") .ClusterFile ]]
 
@@ -27,7 +27,7 @@ patches:
         value:
           config.kubernetes.io/local-config: "true"
 
-# Replaces <<placeholder from thyra cluster.yaml>> in [[ .Module.Distribution ]]-upgrade.yaml with the version of Talos
+# Replaces <<placeholder from thyra cluster.yaml>> in os-upgrade.yaml with the version of the OS
 replacements:
   - source:
       kind: Cluster

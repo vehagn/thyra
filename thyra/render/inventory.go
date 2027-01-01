@@ -518,7 +518,7 @@ func validateDistribution(t *v1alpha1.OSSpec) error {
 
 	if !d.HasFactory() && (t.Installer == "" || strings.HasPrefix(t.Installer, "factory.talos.dev/")) {
 		return fmt.Errorf("spec.os.installer: %s has no Image Factory, so machines install from an installer of "+
-			"your own: name its repository, e.g. <zot>/%s/installer, and thyra talos installer builds and pushes it", d.Title, d.Name)
+			"your own: name its repository, e.g. <zot>/%s/installer, and thyra os installer builds and pushes it", d.Title, d.Name)
 	}
 
 	if d.Name != distro.Talos && t.ExtensionsVersion == "" &&

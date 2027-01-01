@@ -210,7 +210,7 @@ func (a *asker) folder() error {
 func (a *asker) versions() (err error) {
 	o, p, d := a.o, a.p, distro.MustGet(a.o.distribution)
 
-	if a.more("talos-version") {
+	if a.more("os-version") {
 		if o.talosVersion, err = p.AskValid("Which "+d.Title+" version?", o.talosVersion, checkTalosVersion); err != nil {
 			return err
 		}
@@ -457,7 +457,7 @@ func (a *asker) images() error {
 				with += ", signed with your keys"
 			}
 
-			ui.Hint("The installer is the image that machines install and upgrade Talos from. We build it")
+			ui.Hint("The installer is the image that machines install and upgrade from. We build it")
 			ui.Hint("%s, and push it to a registry of yours", with)
 
 			var err error
@@ -781,6 +781,6 @@ func checkInstallerRepo(w *workspace.Workspace, repo string, login bool) {
 		ui.OK("The machines pull it with the login in .thyra/%s", workspace.RegistryAuth)
 	case strings.HasPrefix(repo, "ghcr.io/"):
 		ui.Warn("New packages on ghcr.io are private. Make this one public in its settings once we've pushed it,")
-		ui.Warn("or give the machines a login with thyra talos registry-login ghcr.io")
+		ui.Warn("or give the machines a login with thyra os registry-login ghcr.io")
 	}
 }

@@ -19,10 +19,10 @@ spec:
 [[- if .Distribution ]]
     # [[ .DistributionTitle ]]: a Talos with the same API and machine configuration, whose
     # images come from its own registry.[[ if not .HasFactory ]] It has no Image Factory, so
-    # machines install from the installer below, which thyra talos installer builds.[[ end ]]
+    # machines install from the installer below, which thyra os installer builds.[[ end ]]
     distribution: [[ .Distribution ]][[ "\n" ]]
 [[- end ]]
-    # The Talos the machines run. A new version upgrades them, one at a time, the next time
+    # The version the machines run. A new version upgrades them, one at a time, the next time
     # you run thyra sync, or once you've pushed it if the cluster does that (--build-in-cluster).
     # renovate: datasource=github-releases depName=[[ .Releases ]]
     version: [[ .TalosVersion ]]
@@ -41,7 +41,7 @@ spec:
 [[- end ]]
 
     # An Image Factory schematic, as the Factory takes it. Thyra works out its ID, and
-    # changing it reinstalls the machines, one at a time. Empty is vanilla Talos. Add what
+    # changing it reinstalls the machines, one at a time. Empty is without extensions. Add what
     # your hardware needs, for example
     #
     #   schematic:
@@ -60,12 +60,12 @@ spec:
     # Where machines install and upgrade from, without the tag (another one reinstalls
     # them, as a new schematic does).[[ if .HasFactory ]] Empty: the Image Factory's installer for
     # the schematic.[[ end ]] Secure Boot needs your own signed one[[ if not .HasFactory ]], and
-    # [[ .DistributionTitle ]] one of your own in any case[[ end ]] (thyra talos installer
-    # builds and pushes it, which you need to do again for each new version of Talos, unless
+    # [[ .DistributionTitle ]] one of your own in any case[[ end ]] (thyra os installer
+    # builds and pushes it, which you need to do again for each new version of the OS, unless
     # the cluster builds it).
     installer: "[[ .Installer ]]"
 
-    # Secure Boot with your own keys (thyra talos keys): signed boot media and installer.
+    # Secure Boot with your own keys (thyra os keys): signed boot media and installer.
     secureBoot: [[ .SecureBoot ]]
 
   network:

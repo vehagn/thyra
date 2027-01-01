@@ -75,7 +75,7 @@ func CmdSchematic(fs *flag.FlagSet) cli.RunIn {
 			// HeimdallOS has no Image Factory: one of your own still takes --factory.
 			if d := distro.MustGet(inv.Spec.OS.Distribution); !d.HasFactory() && *factory == defaultFactory {
 				return fmt.Errorf("%s doesn't have an Image Factory. The machines install from spec.os.installer instead, "+
-					"which you can build with thyra talos installer. If you run your own Factory, you can point to it with --factory", d.Title)
+					"which you can build with thyra os installer. If you run your own Factory, you can point to it with --factory", d.Title)
 			}
 
 			targets, err := InstallerTargets(inv)
@@ -149,7 +149,7 @@ func CmdInstaller(fs *flag.FlagSet) cli.RunIn {
 	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "repository to push to, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.os.installer)")
 	missing := fs.Bool("missing", false, "only build the installers that aren't in the registry yet")
 	machine := fs.String("machine", "", "only build the installer for this machine (default: the ones for all machines)")
-	binary := fs.String("imager", "", "run this Talos imager instead of the one in a container. It's for when we're already in the imager's own container, as in the builds in the cluster (thyra talos cluster-builds)")
+	binary := fs.String("imager", "", "run this Talos imager instead of the one in a container. It's for when we're already in the imager's own container, as in the builds in the cluster (thyra os cluster-builds)")
 
 	return func(ctx context.Context, w *workspace.Workspace, _ []string) error {
 		// The machines' own extensions matter here, but not the documents in their classes.

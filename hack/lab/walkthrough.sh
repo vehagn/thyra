@@ -356,7 +356,7 @@ distflags=(--distribution "$WALK_DISTRIBUTION" --cni "$WALK_CNI" --addresses "$W
 # then shake hands with ML-DSA certificates.
 pqcflags=()
 [ "$WALK_PQC" = true ] && pqcflags=(--pqc) || pqcflags=(--pqc=false)
-run init --yes --name walkthrough "${distflags[@]}" --talos-version "$WALK_VERSION" --arch "$LAB_ARCH" \
+run init --yes --name walkthrough "${distflags[@]}" --os-version "$WALK_VERSION" --arch "$LAB_ARCH" \
   --thyra-url "https://$LAB_GATEWAY:8443" "${sbflags[@]}" "${pqcflags[@]}"
 if [ "$WALK_PQC" = true ]; then
   # ML-DSA-65's OID, for an openssl that doesn't know the name yet.
@@ -376,18 +376,18 @@ yq -i '.spec.enrolment.serial = false |
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
 # HeimdallOS has no Image Factory: its installer is the one thyra builds below.
-[ "$WALK_DISTRIBUTION" != talos ] || run talos schematic --register
+[ "$WALK_DISTRIBUTION" != talos ] || run os schematic --register
 
 if [ "$own_installer" = true ]; then
   if [ "$WALK_SECUREBOOT" = true ]; then
-    step "Secure Boot: thyra init made the keys; thyra talos installer signs and pushes the installer"
+    step "Secure Boot: thyra init made the keys; thyra os installer signs and pushes the installer"
   else
-    step "$WALK_DISTRIBUTION has no Image Factory: thyra talos installer builds and pushes the installer"
+    step "$WALK_DISTRIBUTION has no Image Factory: thyra os installer builds and pushes the installer"
   fi
   note "a registry on this machine, as the place the machines pull the installer from"
   start_registry
   # The bridge the machines will reach it on doesn't exist yet: push through localhost.
-  run talos installer --push-to "127.0.0.1:$registry_port/talos/installer"
+  run os installer --push-to "127.0.0.1:$registry_port/talos/installer"
 
   step "A registry cache: thyra zot up, in front of every registry and of this one"
   # The machines pull everything through zot, over TLS from the private CA, with zot's own
@@ -900,7 +900,7 @@ if [ "$WALK_UPGRADE" = true ]; then
     .spec.os.installer = strenv(INSTALLER)' "$cluster"
   # The kernel may be another one, and the extensions have to be built for it.
   [ "$WALK_DISTRIBUTION" = talos ] || EXTENSIONS=$newest_extensions yq -i '.spec.os.extensionsVersion = strenv(EXTENSIONS)' "$cluster"
-  run talos installer
+  run os installer
   commit "walkthrough: upgrade to $newest"
   run plan
   run sync --yes
@@ -915,9 +915,9 @@ if [ "$WALK_UPGRADE" = true ]; then
   in_cluster "$WALK_NODES"
   wait_for "a pod on $last still finds what was on its other disk" 120 photos grep "from before" /photos/note
   zot_holds "talos/installer-2" || die "zot doesn't hold the upgrade's installer"
-  note "the upgrade's installer lived in zot, pushed there by thyra talos installer"
+  note "the upgrade's installer lived in zot, pushed there by thyra os installer"
   # What zot's web UI shows: the installer is signed, by a key zot trusts.
-  repo2="talos/installer-2/$(cd "$repo" && thyra talos schematic --id)"
+  repo2="talos/installer-2/$(cd "$repo" && thyra os schematic --id)"
   signatures=$(curl -fsS -G --noproxy '*' --cacert "$repo/.thyra/ca/ca.crt" \
     -u "admin:$(cat "$repo/.thyra/zot/admin-password")" "https://$LAB_GATEWAY:$zot_port/v2/_zot/ext/search" \
     --data-urlencode "query={ExpandedRepoInfo(repo:\"$repo2\"){Images{Tag IsSigned SignatureInfo{IsTrusted}}}}")
@@ -965,8 +965,8 @@ if [ "$WALK_UPGRADE" = true ]; then
 fi
 
 if [ "$WALK_UPGRADE" = true ]; then
-  step "12. One machine's own extension: thyra talos extensions add --machine, and thyra sync reinstalls it alone"
-  run talos extensions add binfmt-misc --machine "$last" --yes
+  step "12. One machine's own extension: thyra os extensions add --machine, and thyra sync reinstalls it alone"
+  run os extensions add binfmt-misc --machine "$last" --yes
   [ "$(yq '.spec.extensions[0]' "$machines/$last.yaml")" = siderolabs/binfmt-misc ] \
     || die "$last's Machine doesn't list siderolabs/binfmt-misc"
   commit "walkthrough: binfmt-misc for $last alone"
@@ -987,7 +987,7 @@ if [ "$WALK_UPGRADE" = true ]; then
       [[ ",$ext," != *,binfmt-misc,* ]] || die "$n runs binfmt-misc, which only $last should: $ext"
     fi
   done
-  run talos extensions list 2>&1 | sed 's/^/   | /'
+  run os extensions list 2>&1 | sed 's/^/   | /'
   note "$last alone runs binfmt-misc, from an installer of its own"
 fi
 

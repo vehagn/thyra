@@ -98,7 +98,7 @@ func New(version string) *modules.Module {
 	m := &modules.Module{
 		Name: Name, Title: "Installer builds", Stage: modules.Addons,
 		Flag: Flag,
-		Usage: "build the installers for new versions of Talos in the cluster, with Flux. This copies the keys they're signed with to the cluster, " +
+		Usage: "build the installers for new versions of the OS in the cluster, with Flux. This copies the keys they're signed with to the cluster, " +
 			"where others may get hold of them (needs --flux-operator)",
 		Files: content, Data: d,
 		Summary: func(*modules.Cluster) string { return "in the cluster, which gets a copy of the signing keys" },
@@ -111,7 +111,7 @@ func New(version string) *modules.Module {
 
 		asked = true
 
-		ui.Hint("The machines upgrade Talos from an installer that we build and sign for each version. The cluster can")
+		ui.Hint("The machines upgrade from an installer that we build and sign for each version. The cluster can")
 		ui.Hint("do that by itself when you change the version in git. It then needs a registry that's always running,")
 		ui.Hint("and a copy of the keys in .thyra/ that sign the installer")
 		Warn(ui, c.SecureBoot)
@@ -165,6 +165,6 @@ func Warn(ui modules.UI, secureBoot bool) {
 		ui.Warn("With the keys, they can sign and push another installer as if it was yours")
 	}
 
-	ui.Warn("If tuppr upgrades Talos, a new version that's pushed is installed without asking you first")
+	ui.Warn("If tuppr upgrades the OS, a new version that's pushed is installed without asking you first")
 	ui.Hint("Read more in https://github.com/vehagn/thyra/blob/main/docs/security.md#keys-in-the-cluster")
 }

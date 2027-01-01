@@ -360,7 +360,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	if !b.p.Interactive() {
-		ui.Hint("You can add one with %s (and --machine <name> for one machine only)", ui.Code("thyra talos extensions add <name>"))
+		ui.Hint("You can add one with %s (and --machine <name> for one machine only)", ui.Code("thyra os extensions add <name>"))
 
 		return nil
 	}

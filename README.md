@@ -111,7 +111,7 @@ The other commands work in much the same way
 | `thyra node remove node-3` | removing a machine for good |
 | `thyra kubeconfig` | getting new credentials for `kubectl`, since they expire after 12 hours |
 | `thyra talosconfig` | the same for `talosctl` |
-| `thyra talos extensions add i915` | adding a system extension, e.g. a driver |
+| `thyra os extensions add i915` | adding a system extension, e.g. a driver |
 | `thyra backup` | backing up the keys and etcd |
 
 You can list all of them with `thyra help`, and add `--help` to any command to read more about it.

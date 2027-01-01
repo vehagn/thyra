@@ -1,8 +1,8 @@
 # Builds the installers that the registry doesn't have yet, signs them and pushes them, as
-# thyra talos installer --missing does on your computer. If they're all there, it's done in seconds.
+# thyra os installer --missing does on your computer. If they're all there, it's done in seconds.
 #
 # The keys and the login for the registry are in the Secret thyra, which thyra bootstrap and
-# thyra talos cluster-builds make from .thyra/. The pod waits for it.
+# thyra os cluster-builds make from .thyra/. The pod waits for it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -52,10 +52,10 @@ spec:
 
       containers:
         - name: build
-          # The tag is only a placeholder. The replacements in kustomization.yaml put the version of Talos there,
+          # The tag is only a placeholder. The replacements in kustomization.yaml put the version of the OS there,
           # which is [[ .OSField ]].version in [[ .ClusterFile ]]. Change it in that file, and not here.
           image: "[[ .Module.Imager ]]:<<placeholder from thyra cluster.yaml>>"
-          command: [/thyra/thyra, talos, installer, --missing, --imager, /bin/imager]
+          command: [/thyra/thyra, os, installer, --missing, --imager, /bin/imager]
           workingDir: /cluster
 
           env:

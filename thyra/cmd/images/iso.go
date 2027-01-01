@@ -182,7 +182,7 @@ func isoBuild(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	// part of what is signed, and the ISO enrols our keys while the firmware is in setup mode.
 	if spec.OS.SecureBoot {
 		if spec.OS.Installer == "" || strings.HasPrefix(spec.OS.Installer, "factory.talos.dev/") {
-			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.os.installer to a repository for it, and build it with thyra talos installer")
+			return nil, errors.New("Secure Boot needs an installer signed with your keys. Set spec.os.installer to a repository for it, and build it with thyra os installer")
 		}
 
 		b.Kind = imager.SecureBootISO

@@ -1,7 +1,7 @@
 // Package setup is thyra init and thyra reset: the questions about a new cluster, what it has, and the files that
 // come of it.
 //
-// It also has the commands that set up more in the repository later: thyra ca, thyra talos cluster-builds, and
+// It also has the commands that set up more in the repository later: thyra ca, thyra os cluster-builds, and
 // thyra zot cluster.
 package setup
 
@@ -142,7 +142,7 @@ func InitWorkspace(p *ui.Prompter, o *Options) (*workspace.Workspace, []string, 
 
 	if workspace.Exists(clusterdir.ClusterFilePath(w)) {
 		ignoredFlags(o, clusterdir.ClusterFile(w)+" is already there. Edit that instead", slices.DeleteFunc(slices.Concat([]string{
-			"name", "distribution", "addresses", "talos-version", "extensions-version", "kubernetes-version", "arch", "secure-boot", "encrypt-disks",
+			"name", "distribution", "addresses", "os-version", "extensions-version", "kubernetes-version", "arch", "secure-boot", "encrypt-disks",
 			"installer", "ntp", "install-disk", "control-plane-workloads",
 		}, o.modules.flagNames()), func(f string) bool { return f == "zot" })...)
 		ignoredFlags(o, "the cluster is already there. Set up zot with thyra zot config instead", "zot")

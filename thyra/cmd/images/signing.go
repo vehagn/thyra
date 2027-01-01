@@ -93,13 +93,13 @@ func trustInZot(ctx context.Context, w *workspace.Workspace, pub *ecdsa.PublicKe
 		return nil
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		// A zot from before thyra had it check signatures.
-		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", ui.Code("thyra zot up"), ui.Code("thyra talos sign"))
+		return fmt.Errorf("zot is running with older settings. Run %s and then %s to fix it", ui.Code("thyra zot up"), ui.Code("thyra os sign"))
 	default:
 		return fmt.Errorf("zot answered %s", resp.Status)
 	}
 }
 
-// CmdSign is thyra talos sign: sign the installers the registry has already.
+// CmdSign is thyra os sign: sign the installers the registry has already.
 func CmdSign(fs *flag.FlagSet) cli.RunIn {
 	pushTo := fs.String("push-to", os.Getenv("TALOS_REGISTRY"), "the installers' repository, when you reach it at another name than the machines do (TALOS_REGISTRY; default spec.os.installer)")
 

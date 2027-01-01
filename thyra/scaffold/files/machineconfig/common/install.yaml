@@ -1,4 +1,4 @@
-# Where a machine installs Talos when it first gets its config from Thyra.
+# Where a machine installs the OS when it first gets its config from Thyra.
 # wipe: true erases the disk the selector picks, so it must match only the OS disk.
 # thyra bootstrap checks it against each new machine's disks before any is touched. Where
 # it doesn't pick exactly one you pick the disk there, and a selector for that one is

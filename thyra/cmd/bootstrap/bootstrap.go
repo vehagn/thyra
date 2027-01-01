@@ -485,7 +485,7 @@ func (b *bootstrapper) installer(ctx context.Context) error {
 		for _, t := range targets {
 			if err := t.Register(ctx, images.FactoryURL()); err != nil {
 				ui.Warn("%s", ui.Capitalise(err.Error()))
-				ui.Hint("Make sure to run %s before the machines install", ui.Code("thyra talos schematic --register"))
+				ui.Hint("Make sure to run %s before the machines install", ui.Code("thyra os schematic --register"))
 			}
 		}
 
@@ -764,7 +764,7 @@ func (b *bootstrapper) done() {
 			"You can also run zot somewhere else, with",
 			"  `thyra zot bundle <folder> --address <host>` on another host, e.g. a NAS",
 			"  `thyra zot cluster --address <IP>` in the cluster",
-			"Next, push the installer there with `thyra talos installer`, commit, and run",
+			"Next, push the installer there with `thyra os installer`, commit, and run",
 			"`thyra sync`.",
 		)
 

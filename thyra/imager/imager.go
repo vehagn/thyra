@@ -165,7 +165,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 	if b.SecureBoot() {
 		if b.SecureBootDir == "" {
-			return "", errors.New("we need the signing keys to build an image for Secure Boot. You can create them with thyra talos keys")
+			return "", errors.New("we need the signing keys to build an image for Secure Boot. You can create them with thyra os keys")
 		}
 
 		if keys, err = filepath.Abs(b.SecureBootDir); err != nil {
@@ -174,7 +174,7 @@ func (b *Build) Run(ctx context.Context) (string, error) {
 
 		for _, f := range SecureBootFiles {
 			if _, err := os.Stat(filepath.Join(keys, f)); err != nil {
-				return "", fmt.Errorf("couldn't read the Secure Boot keys, which you can create with thyra talos keys: %w", err)
+				return "", fmt.Errorf("couldn't read the Secure Boot keys, which you can create with thyra os keys: %w", err)
 			}
 		}
 	}

@@ -78,7 +78,7 @@ func readFile(t *testing.T, elem ...string) string {
 	return string(data)
 }
 
-// The Secret has to be a .thyra/ that thyra talos installer can use, from files alone.
+// The Secret has to be a .thyra/ that thyra os installer can use, from files alone.
 func TestBuildInCluster(t *testing.T) {
 	w := buildingCluster(t, "--installer", "registry.example.com/talos")
 	if got := readFile(t, filepath.Join(w.Root, "clusters/home/README.md")); !strings.Contains(got, "Flux only uses `machineconfig/` for the installer") {
@@ -187,7 +187,7 @@ func TestBuildInClusterWithZot(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/config/heimdallos-upgrade.yaml")) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/config/os-upgrade.yaml")) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -376,7 +376,7 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 	const (
 		folder     = "infrastructure/tuppr/config/"
 		kubernetes = folder + "kubernetes-upgrade.yaml"
-		talos      = folder + "heimdallos-upgrade.yaml"
+		talos      = folder + "os-upgrade.yaml"
 		list       = folder + "kustomization.yaml"
 		flux       = folder + "flux-ks.yaml"
 	)
@@ -388,19 +388,19 @@ func TestBuildInClusterUpgrades(t *testing.T) {
 		has, lacks []string
 		warns      bool
 	}{
-		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- heimdallos-upgrade.yaml", "- name: installer-builder"}},
+		"as init wrote it": {talos: talos, has: []string{"- kubernetes-upgrade.yaml", "- os-upgrade.yaml", "- name: installer-builder"}},
 		"changed": {
 			change: func(t *testing.T, root string) {
 				write(t, filepath.Join(root, list), "# Mine\n"+readFile(t, root, list))
 			},
-			talos: talos, has: []string{"# Mine", "- name: installer-builder"}, lacks: []string{"heimdallos-upgrade.yaml"}, warns: true,
+			talos: talos, has: []string{"# Mine", "- name: installer-builder"}, lacks: []string{"os-upgrade.yaml"}, warns: true,
 		},
 		"Kubernetes elsewhere": {
 			change: func(t *testing.T, root string) {
 				move(t, root, kubernetes, "infrastructure/tuppr/upgrades/kubernetes-upgrade.yaml")
 				remove(t, root, list, flux)
 			},
-			talos: talos, has: []string{"- heimdallos-upgrade.yaml"}, lacks: []string{"kubernetes-upgrade.yaml", "version of Kubernetes"},
+			talos: talos, has: []string{"- os-upgrade.yaml"}, lacks: []string{"kubernetes-upgrade.yaml", "version of Kubernetes"},
 		},
 		"both elsewhere": {
 			change: func(t *testing.T, root string) {

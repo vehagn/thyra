@@ -57,7 +57,7 @@ func resolve(catalogue []string, t string) (string, error) {
 		return "", fmt.Errorf("there's no extension %s. Did you mean %s?", t, strings.Join(s, ", "))
 	}
 
-	return "", fmt.Errorf("there's no extension %s. You can list them all with thyra talos extensions available", t)
+	return "", fmt.Errorf("there's no extension %s. You can list them all with thyra os extensions available", t)
 }
 
 // Suggest is up to three catalogue names close to typed: those that contain it, then

@@ -284,7 +284,7 @@ func canSync(ctx context.Context, w *workspace.Workspace, l *Look, part *plan.Pl
 
 	if slices.ContainsFunc(part.Machines, func(m plan.Machine) bool { return m.Action == plan.ActionUpgrade }) {
 		if images.TupprUpgradesTalos(w) {
-			return errors.New("the cluster upgrades Talos by itself: once you've pushed the commit, it builds the installer, and tuppr upgrades the machines one at a time. " +
+			return errors.New("the cluster upgrades the OS by itself: once you've pushed the commit, it builds the installer, and tuppr upgrades the machines one at a time. " +
 				"You can follow it with kubectl get talosupgrade. Once it's done, run thyra sync if there's anything else to apply")
 		}
 
@@ -307,9 +307,9 @@ func checkTuppr(ctx context.Context, g rollout.Gates) error {
 
 	switch {
 	case err != nil:
-		ui.Warn("We couldn't check if tuppr upgrades Talos in this cluster (%v)", err)
+		ui.Warn("We couldn't check if tuppr upgrades the OS in this cluster (%v)", err)
 	case len(names) > 0:
-		return fmt.Errorf("tuppr upgrades Talos in this cluster, and would move the machines back to the version in its TalosUpgrade (%s). "+
+		return fmt.Errorf("tuppr upgrades the OS in this cluster, and would move the machines back to the version in its TalosUpgrade (%s). "+
 			"Delete that first, both in git and in the cluster, and try again", strings.Join(names, ", "))
 	}
 

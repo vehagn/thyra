@@ -32,7 +32,7 @@ func TestSayUnchecked(t *testing.T) {
 			{Ref: zot + "/installer/a:v1", Machines: []string{"node-1"}, Err: away},
 			{Ref: zot + "/installer/b:v1", Machines: []string{"node-2"}, Err: away},
 		}, []string{
-			"· We can't reach 192.0.2.5:5443 (network is unreachable), where the installer is. The machines only need it to install or upgrade Talos",
+			"· We can't reach 192.0.2.5:5443 (network is unreachable), where the installer is. The machines only need it to install or upgrade the OS",
 			"192.0.2.5 was the address of this computer",
 		}},
 		"about to install": {"", []InstallerCheck{

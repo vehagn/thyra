@@ -1,4 +1,5 @@
-# tuppr upgrades the machines to this version of Talos, one at a time.
+[[- if .Module.Talos -]]
+# tuppr upgrades the machines to this version of the OS, one at a time.
 # https://tuppr.home-operations.com/talos-upgrades/
 #
 # tuppr checks that the nodes and etcd are healthy before each machine, but it doesn't read the gates
@@ -7,10 +8,10 @@
 apiVersion: tuppr.home-operations.com/v1alpha1
 kind: TalosUpgrade
 metadata:
-  name: talos
+  name: os
 spec:
   talos:
-    # This is only a placeholder. The replacements in kustomization.yaml put the version of Talos here,
+    # This is only a placeholder. The replacements in kustomization.yaml put the version of the OS here,
     # which is [[ .OSField ]].version in [[ .ClusterFile ]]. Change it in that file, and not here.
     version: "<<placeholder from thyra cluster.yaml>>"
 [[- with .Module.Talosctl ]]
@@ -22,3 +23,4 @@ spec:
       # renovate: datasource=docker depName=ghcr.io/siderolabs/talosctl
       tag: [[ . ]]
 [[- end ]]
+[[ end -]]

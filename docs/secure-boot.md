@@ -50,7 +50,7 @@ If you've already run `thyra init` without Secure Boot, you can turn it on by ha
 First, create the keys by running
 
 ```sh
-thyra talos keys
+thyra os keys
 ```
 
 Next, set `secureBoot: true` and the name of your `installer` in `cluster.yaml`
@@ -65,7 +65,7 @@ spec:
 and build the installer with
 
 ```sh
-thyra talos installer
+thyra os installer
 ```
 
 Lastly, commit the change. The next boot ISOs are then signed as well. If you also want to encrypt the disks, take
@@ -217,7 +217,7 @@ Since the images are signed by you, nobody else can build the next version. Befo
 [upgrade](changes.md#upgrades), change the version in `cluster.yaml` and run
 
 ```sh
-thyra talos installer
+thyra os installer
 ```
 
 to build an installer for it. Once it's in the registry, you can commit the change and run `thyra sync`.

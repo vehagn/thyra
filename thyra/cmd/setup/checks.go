@@ -67,7 +67,7 @@ func checkRepository(s string) error {
 	}
 
 	if strings.ContainsAny(s, "@") || strings.Contains(s[strings.LastIndex(s, "/")+1:], ":") {
-		return errors.New("Leave out the tag or digest. The Talos version becomes the tag")
+		return errors.New("Leave out the tag or digest. The version of the OS becomes the tag")
 	}
 
 	if _, err := name.NewRepository(s, name.StrictValidation); err != nil {

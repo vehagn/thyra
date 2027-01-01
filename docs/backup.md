@@ -13,7 +13,7 @@ A cluster consists of three parts
 Your git host already has a copy of the first one. `thyra backup` takes care of the other two.
 
 The backup also has the registry logins that you've saved for all of your clusters with
-`thyra talos registry-login --user`, since the machines need them as well.
+`thyra os registry-login --user`, since the machines need them as well.
 
 Note that data your pods keep on volumes isn't included. For that you need something else, e.g.
 [Velero](https://velero.io).

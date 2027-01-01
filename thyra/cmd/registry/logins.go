@@ -1,7 +1,7 @@
 // Package registry is how Thyra and the machines reach the registries: their logins, and zot, the registry
 // cache.
 //
-// Its commands are thyra zot up, down, status, config and bundle, and thyra talos registry-login.
+// Its commands are thyra zot up, down, status, config and bundle, and thyra os registry-login.
 package registry
 
 import (
@@ -210,17 +210,17 @@ func askLogin(p *ui.Prompter, file, host string, l login) error {
 	return nil
 }
 
-// CmdLogin is thyra talos registry-login <host>: keep a login the machines pull
+// CmdLogin is thyra os registry-login <host>: keep a login the machines pull
 // images with (the installer, a mirror such as zot).
 func CmdLogin(fs *flag.FlagSet) cli.Run {
 	username := fs.String("username", "", "user name (asked when not given)")
 	passwordStdin := fs.Bool("password-stdin", false, "read the password or token from standard input")
-	push := fs.Bool("push", false, "save it for the cluster to push installers with, instead of for the machines (see thyra talos cluster-builds)")
+	push := fs.Bool("push", false, "save it for the cluster to push installers with, instead of for the machines (see thyra os cluster-builds)")
 	user := fs.Bool("user", false, "save it in ~/.config/thyra for all your clusters, instead of in .thyra/ for this one")
 
 	return func(_ context.Context, pos []string) error {
 		if len(pos) != 1 {
-			return cli.Missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra talos registry-login <host> [--username <name>] [--password-stdin]")
+			return cli.Missing("a registry, e.g. ghcr.io or zot.example.com:5000", "thyra os registry-login <host> [--username <name>] [--password-stdin]")
 		}
 
 		if *push && *user {

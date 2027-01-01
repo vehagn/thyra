@@ -50,10 +50,10 @@ spec:
 
 The format is the same as the one used by the Image Factory. Each schematic has an ID which is calculated from
 its content, so two clusters with the same extensions also have the same ID. If you're curious about yours, run
-`thyra talos schematic --id`.
+`thyra os schematic --id`.
 
 The Image Factory has to know about a schematic before it can build an installer for it. Thyra registers it
-during the bootstrap, or you can do it yourself with `thyra talos schematic --register`. If you host your own
+during the bootstrap, or you can do it yourself with `thyra os schematic --register`. If you host your own
 Image Factory, set `TALOS_FACTORY_URL` to its address.
 
 ## System extensions
@@ -64,19 +64,19 @@ add a system extension.
 We can search for one by running
 
 ```sh
-thyra talos extensions available intel
+thyra os extensions available intel
 ```
 
 and then add it to all the machines with
 
 ```sh
-thyra talos extensions add i915
+thyra os extensions add i915
 ```
 
 or to just one of them with
 
 ```sh
-thyra talos extensions add zfs --machine node-3
+thyra os extensions add zfs --machine node-3
 ```
 
 This updates the files in `machineconfig/`, and offers to build the new installer. Some extensions don't do
@@ -90,7 +90,7 @@ be [reinstalled](changes.md#reinstalling), which Thyra does one at a time.
 Lastly, we can check which extensions the machines are running with
 
 ```sh
-thyra talos extensions list
+thyra os extensions list
 ```
 
 ## Your own installer
@@ -106,7 +106,7 @@ registry. If you use the [registry cache](#registry-cache) this is already taken
 We can then build and push the installer by running
 
 ```sh
-thyra talos installer
+thyra os installer
 ```
 
 This uses the logins you already have in Docker or podman. The result is called
@@ -123,7 +123,7 @@ By default this happens on your computer. If you'd rather not have to think abou
 If the repository is private, the machines need a login to pull from it. We can add one by running
 
 ```sh
-thyra talos registry-login ghcr.io
+thyra os registry-login ghcr.io
 ```
 
 which saves it in `.thyra/`, and adds it to the configuration of every machine.
@@ -160,7 +160,7 @@ rules:
 
 Talos should then refuse to install anything from that repository unless it's signed with your key.
 
-If you have installers from before Thyra started signing them, you can sign those by running `thyra talos sign`.
+If you have installers from before Thyra started signing them, you can sign those by running `thyra os sign`.
 It signs whatever the registry has at that moment, and shows you the digest. Building the installer again is the only
 way to be sure that it's yours.
 Note that this isn't the same as Secure Boot, where it's the firmware that checks the content of the image.
@@ -189,7 +189,7 @@ For a new cluster, answer yes when `thyra init` asks if it should build new inst
 `--build-in-cluster`. For a cluster you already have, run
 
 ```sh
-thyra talos cluster-builds
+thyra os cluster-builds
 ```
 
 and push the files that it adds to `infrastructure/` and `clusters/`. It asks before it copies the keys.
@@ -219,12 +219,12 @@ If the installers are in zot, the cluster uses the same login as you do. For any
 its own that's allowed to push, which we can add by running
 
 ```sh
-thyra talos registry-login --push ghcr.io
+thyra os registry-login --push ghcr.io
 ```
 
 For GitHub this is a classic token with the `write:packages` scope. The machines never see this login.
 
-If you change the login, the keys, or the registry later on, run `thyra talos cluster-builds` again to give the
+If you change the login, the keys, or the registry later on, run `thyra os cluster-builds` again to give the
 cluster the new ones.
 
 ### Who upgrades the machines
@@ -237,14 +237,13 @@ There are a few more things to be aware of
 
 - tuppr waits for the nodes and etcd to be healthy, but it doesn't read the
   [health checks](changes.md#health-checks) in `rollout.yaml`. If you have some of your own, e.g. for Ceph, add
-  them to the *TalosUpgrade* in `infrastructure/tuppr/config/` as well, which is in `heimdallos-upgrade.yaml` or
-  `talos-upgrade.yaml`.
+  them to the *TalosUpgrade* in `infrastructure/tuppr/config/` as well, which is in `os-upgrade.yaml`.
 - An upgrade of Kubernetes waits for the installer as well, since Flux applies both upgrades together. If a build
   fails, you have to fix it before you can upgrade Kubernetes.
 - Change the version of Talos and the extensions in separate commits. tuppr only changes the version, so it
   would look for an installer with the old extensions and the new version, which nobody has built.
 - For new extensions, the cluster builds the installer, and you run `thyra sync` to reinstall the machines.
-- If you ran `thyra talos cluster-builds` on a cluster that already had tuppr,
+- If you ran `thyra os cluster-builds` on a cluster that already had tuppr,
   `infrastructure/tuppr/controller/tuppr.yaml` is left as it was. tuppr then has no login for a private registry,
   and before version 0.5.17 it can't handle a port in the registry's address, e.g. `zot.example.com:5443`. To get
   the same file as a new cluster, delete it and run the command again.
@@ -331,7 +330,7 @@ If you build your own installer it's also kept in zot, which saves you from havi
 another registry.
 
 This isn't a cached copy, but the only one. If you move zot, you therefore have to change `spec.os.installer`
-to the new address and run `thyra talos installer` again.
+to the new address and run `thyra os installer` again.
 
 ### A new address
 
@@ -349,7 +348,7 @@ can move everything to the new one. If the installer is in zot, start by changin
 
 ```sh
 thyra zot up --address 192.168.1.20
-thyra talos installer
+thyra os installer
 ```
 
 before you commit the changes and run `thyra sync`. Note that a new address for the installer means that Talos is
@@ -371,7 +370,7 @@ If your computer has to use another name for the registry than the machines do, 
 can push the installer with
 
 ```sh
-thyra talos installer --push-to <the name you use>/talos-installer
+thyra os installer --push-to <the name you use>/talos-installer
 ```
 
 and keep the name that the machines use in `cluster.yaml`.

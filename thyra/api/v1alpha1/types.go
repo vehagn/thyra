@@ -123,7 +123,7 @@ type OSSpec struct {
 	// Installer is the repository (without a tag) machines install and upgrade from.
 	// Empty: the Image Factory's metal installer for the schematic. Secure Boot, and a
 	// distribution without an Image Factory (HeimdallOS), need an installer of your own
-	// (thyra talos installer builds and pushes it).
+	// (thyra os installer builds and pushes it).
 	Installer string `yaml:"installer,omitempty" json:"installer,omitempty"`
 	// SecureBoot builds signed boot media with your own keys.
 	SecureBoot bool `yaml:"secureBoot,omitempty" json:"secureBoot,omitempty"`

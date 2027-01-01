@@ -32,8 +32,6 @@ type data struct {
 	ChartVersion string
 	// Talosctl is the version of talosctl that tuppr runs, if that can't be the one of the machines.
 	Talosctl string
-	// Distribution is its name, which the file with the version of Talos is called after.
-	Distribution string
 	// Builds says that the cluster builds its installers, so that tuppr upgrades Talos too.
 	Builds bool
 	// Installer is the Flux Kustomization of those builds.
@@ -50,7 +48,7 @@ func New(talosctl string) *modules.Module {
 	return &modules.Module{
 		Name: "tuppr", Title: "tuppr", Stage: modules.Addons,
 		Flag:  "tuppr",
-		Usage: "let tuppr (github.com/home-operations/tuppr) upgrade Kubernetes, and Talos as well with --build-in-cluster. It gets access to the Talos API, and Flux installs it if you use --flux-operator",
+		Usage: "let tuppr (github.com/home-operations/tuppr) upgrade Kubernetes, and the OS as well with --build-in-cluster. It gets access to the Talos API, and Flux installs it if you use --flux-operator",
 		// Without Flux, nothing installs it, and it would have that access for nothing.
 		Question: func(c *modules.Cluster) (string, bool) {
 			if c.FluxPath == "" {
@@ -59,7 +57,7 @@ func New(talosctl string) *modules.Module {
 
 			what := "Kubernetes"
 			if c.ClusterBuilds {
-				what = "Kubernetes and Talos"
+				what = "Kubernetes and the OS"
 			}
 
 			return "Let tuppr upgrade " + what + "? (It gets full access to the Talos API. Flux installs it)", true
@@ -69,9 +67,7 @@ func New(talosctl string) *modules.Module {
 				ui.Info("Without Flux, you need to install tuppr yourself (see tuppr.home-operations.com/quickstart)")
 			}
 
-			d.Distribution = distro.MustGet(c.Distribution).Name
-
-			if d.Talosctl = ""; d.Distribution != distro.Talos {
+			if d.Talosctl = ""; distro.MustGet(c.Distribution).Name != distro.Talos {
 				d.Talosctl = talosctl
 			}
 
@@ -96,7 +92,7 @@ func New(talosctl string) *modules.Module {
 		},
 		Summary: func(c *modules.Cluster) string {
 			if c.ClusterBuilds {
-				return "upgrades Kubernetes and Talos"
+				return "upgrades Kubernetes and the OS"
 			}
 
 			return "upgrades Kubernetes"

@@ -35,7 +35,7 @@ func TestOutsideARepository(t *testing.T) {
 
 	for _, line := range []string{
 		"plan", "sync", "status", "node list", "node remove node-1", "node reset node-1", "node add node-1", "node address node-1",
-		"render node-1", "kubeconfig", "talosconfig", "backup", "zot status", "talos installer", "talos extensions list",
+		"render node-1", "kubeconfig", "talosconfig", "backup", "zot status", "os installer", "os extensions list",
 	} {
 		if err := dispatch(strings.Fields(line)); err == nil || !strings.HasPrefix(err.Error(), "this isn't a cluster repository") {
 			t.Errorf("thyra %s: %v", line, err)
@@ -51,6 +51,16 @@ func TestUnknownCommand(t *testing.T) {
 	} {
 		if err := dispatch(strings.Fields(line)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("thyra %s: %v, want %q", line, err, want)
+		}
+	}
+}
+
+// thyra os was thyra talos until Thyra 0.4, which scripts and Jobs in a cluster may still run.
+func TestOldNameOfOSCommands(t *testing.T) {
+	for _, args := range [][]string{{"talos"}, {"talos", "installer"}, {"talos", "extensions", "add"}} {
+		c, _, err := newRoot().Find(args)
+		if want := "thyra os" + strings.TrimPrefix(strings.Join(args, " "), "talos"); err != nil || c.CommandPath() != want {
+			t.Errorf("%v: %s, want %s: %v", args, c.CommandPath(), want, err)
 		}
 	}
 }

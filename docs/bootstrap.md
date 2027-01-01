@@ -411,7 +411,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--path` | `machineconfig` | the folder for the configuration, e.g. `thyra/home/machineconfig` if you have several clusters. `bootstrap/` goes next to it |
 | `--name` | the name of the folder | the name of the cluster |
 | `--distribution` | `heimdallos` | [HeimdallOS](images.md#talos-linux-or-heimdallos), or `talos` for Talos Linux |
-| `--talos-version`, `--kubernetes-version` | the ones Thyra is made for | the versions to install |
+| `--os-version`, `--kubernetes-version` | the ones Thyra is made for | the versions to install |
 | `--extensions-version` | the one that fits | the release to take [system extensions](images.md#system-extensions) from |
 | `--arch` | `amd64` | the architecture, or `arm64` |
 | `--addresses` | `dhcp` | how the machines get their [addresses](networks-and-disks.md#addresses), or `static` |

@@ -129,8 +129,8 @@ func sayWhatConfigLacks(w *workspace.Workspace, synced, talos string) error {
 		}
 
 		if err == nil && !bytes.Contains(data, []byte(needs)) {
-			ui.Warn("We left %s as it was, since you've changed it, but tuppr can't upgrade Talos until it has %s in it", file, needs)
-			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra talos cluster-builds"))
+			ui.Warn("We left %s as it was, since you've changed it, but tuppr can't upgrade the OS until it has %s in it", file, needs)
+			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra os cluster-builds"))
 		}
 	}
 
@@ -241,7 +241,7 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 
 		if host := registry.Host(inv.Spec.OS.Installer); !hasPushLogin(w, host) {
 			ui.Warn("The cluster has no login to push the installers to %s with. Add one with %s, and run %s",
-				host, ui.Code("thyra talos registry-login --push "+host), ui.Code("thyra talos cluster-builds"))
+				host, ui.Code("thyra os registry-login --push "+host), ui.Code("thyra os cluster-builds"))
 		}
 	}
 
@@ -324,8 +324,8 @@ func applySecret(ctx context.Context, kube kubernetes.Interface, namespace, name
 	return err
 }
 
-// ClusterBuildsUsage is the help of thyra talos cluster-builds.
-const ClusterBuildsUsage = `usage: thyra talos cluster-builds
+// ClusterBuildsUsage is the help of thyra os cluster-builds.
+const ClusterBuildsUsage = `usage: thyra os cluster-builds
 
 Have the cluster build its installers. When the version of Talos or the extensions change in git,
 Flux starts a build of the installers that the registry doesn't have. They're signed with the same
@@ -333,12 +333,12 @@ keys as the ones you build here, so this copies those keys to a Secret in the cl
 
 Everyone who can push to the repository, or who takes over the cluster, can then get hold of the keys,
 and sign an operating system that your machines trust. That's why we ask first. If you don't want that,
-keep building the installers here with thyra talos installer.
+keep building the installers here with thyra os installer.
 
 You need an installer of your own (spec.os.installer), Flux, and a registry that's always running.
 Run it again if you've changed the keys, the registry, or its login.`
 
-// CmdClusterBuilds is thyra talos cluster-builds: have a cluster that's running build its installers,
+// CmdClusterBuilds is thyra os cluster-builds: have a cluster that's running build its installers,
 // or give it the keys again.
 func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 	yes := fs.Bool("yes", false, "don't ask before copying the keys to the cluster")
@@ -440,8 +440,8 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 		// That file is from before tuppr had to look for installers: it has no login for a private registry,
 		// and tuppr before 0.5.17 can't handle a port in the registry's address.
 		if chart := tuppr.ChartFile(synced); slices.Contains(written, talos) && !slices.Contains(written, chart) {
-			ui.Warn("We left %s as it was, but that tuppr may be too old to upgrade Talos, or have no login for the registry", chart)
-			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra talos cluster-builds"))
+			ui.Warn("We left %s as it was, but that tuppr may be too old to upgrade the OS, or have no login for the registry", chart)
+			ui.Hint("To get a new one, delete the file and run %s again", ui.Code("thyra os cluster-builds"))
 		}
 
 		if err := sayWhatConfigLacks(w, synced, talos); err != nil {
@@ -463,7 +463,7 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		if err := applyInstallerSecrets(ctx, kube, w, ui.Item); err != nil {
-			return fmt.Errorf("couldn't give the cluster the keys (%w). Once it answers, run thyra talos cluster-builds again", err)
+			return fmt.Errorf("couldn't give the cluster the keys (%w). Once it answers, run thyra os cluster-builds again", err)
 		}
 
 		if len(written) > 0 {

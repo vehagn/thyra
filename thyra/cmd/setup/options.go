@@ -83,18 +83,25 @@ func Flags(fs *flag.FlagSet, o *Options, full bool) {
 	fs.StringVar(&o.Path, "path", workspace.DefaultPath, "the folder in the repository for the Talos documents. cluster.yaml and bootstrap/ go next to it")
 	fs.StringVar(&o.repoURL, "repo-url", "", "where Flux pulls the repository from (default: origin)")
 	fs.StringVar(&o.name, "name", "", "the cluster's name (default: the folder's)")
-	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which Talos the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")
+	fs.StringVar(&o.distribution, "distribution", distro.HeimdallOS, "which OS the machines run, either heimdallos (HeimdallOS, a community fork of Talos Linux. It has no Image Factory, so we build the installer, and keep it in --installer, or else in zot on this machine) or talos (Talos Linux from Sidero Labs)")
 
 	o.modules = NewModules(o)
 	o.modules.addFlags(fs)
 	fs.StringVar(&o.addresses, "addresses", v1alpha1.AddressesDHCP, "how the machines get their addresses, either dhcp (reserve one for each machine in your DHCP server) or static (we ask for each machine's address before it installs)")
-	fs.StringVar(&o.talosVersion, "talos-version", "", "the Talos version (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+distro.DefaultTalosVersion()+" for Talos Linux)")
-	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the Talos version for Talos Linux)")
+	fs.SetNormalizeFunc(func(_ *flag.FlagSet, name string) flag.NormalizedName {
+		if name == "talos-version" {
+			name = "os-version" // as it was called until Thyra 0.4
+		}
+
+		return flag.NormalizedName(name)
+	})
+	fs.StringVar(&o.talosVersion, "os-version", "", "the version of the OS (default: "+distro.DefaultHeimdallOSVersion+" for HeimdallOS, "+distro.DefaultTalosVersion()+" for Talos Linux)")
+	fs.StringVar(&o.extensions, "extensions-version", "", "the siderolabs/extensions release that the system extensions come from (default: "+distro.DefaultHeimdallOSExtensions+" for HeimdallOS, the same version as the OS for Talos Linux)")
 	fs.StringVar(&o.arch, "arch", "amd64", "the machines' architecture, amd64 or arm64")
 	fs.StringVar(&o.thyraURL, "thyra-url", "", "where the machines can reach Thyra (default: https://<this machine's address>:8443)")
 	fs.BoolVar(&o.secureBoot, "secure-boot", false, "use Secure Boot with your own keys. We make the keys, and sign the boot ISOs and the installer with them (the installer goes to --installer, or else to zot on this machine)")
 	fs.BoolVar(&o.encryptDisks, "encrypt-disks", false, "encrypt Talos's own data on the disks, and your volumes with a filesystem, with a key in each machine's TPM. It's the default with --secure-boot, which it needs, and --encrypt-disks=false leaves the disks unencrypted")
-	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade Talos from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the Talos version becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
+	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the version of the OS becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
 
 	fs.StringVar(&o.kubeVersion, "kubernetes-version", render.DefaultKubernetesVersion(), "the Kubernetes version that new machines get")
 
@@ -187,7 +194,7 @@ func (o *Options) Settle(fs *flag.FlagSet, args []string) error {
 		version *string
 		check   func(string) error
 	}{
-		{"talos-version", &o.talosVersion, checkTalosVersion}, {"extensions-version", &o.extensions, checkVersion}, {"kubernetes-version", &o.kubeVersion, checkVersion},
+		{"os-version", &o.talosVersion, checkTalosVersion}, {"extensions-version", &o.extensions, checkVersion}, {"kubernetes-version", &o.kubeVersion, checkVersion},
 	} {
 		if !o.set[v.flag] {
 			continue
@@ -211,7 +218,7 @@ func (o *Options) Settle(fs *flag.FlagSet, args []string) error {
 func (o *Options) versionDefaults() {
 	d := distro.MustGet(o.distribution)
 
-	if !o.set["talos-version"] {
+	if !o.set["os-version"] {
 		o.talosVersion = cmp.Or(d.Version, distro.DefaultTalosVersion())
 	}
 

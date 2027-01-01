@@ -106,7 +106,7 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 		ui.Box("Next",
 			"Start by committing and pushing "+file+" and "+w.Path("common", registry.MirrorsFile)+".",
 			"Once `thyra zot status` says that zot answers at "+addr+", run `thyra sync` to make the machines use it.",
-			"If you build your own installer, you also have to push it there with `thyra talos installer`.",
+			"If you build your own installer, you also have to push it there with `thyra os installer`.",
 			"Lastly, you can stop the zot on this computer with `thyra zot down`.",
 		)
 

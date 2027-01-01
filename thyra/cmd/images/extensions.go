@@ -101,9 +101,9 @@ func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inv
 	case ok:
 		return " " + ui.Style(ui.Green, "✓")
 	case inv.Spec.OS.Installer == "":
-		return " " + ui.Style(ui.Yellow, "(not registered yet, run thyra talos schematic --register)")
+		return " " + ui.Style(ui.Yellow, "(not registered yet, run thyra os schematic --register)")
 	default:
-		return " " + ui.Style(ui.Yellow, "(not built yet, run thyra talos installer --missing)")
+		return " " + ui.Style(ui.Yellow, "(not built yet, run thyra os installer --missing)")
 	}
 }
 
@@ -237,7 +237,7 @@ type extensionsOptions struct {
 func extensionsFlags(fs *flag.FlagSet) *extensionsOptions {
 	o := &extensionsOptions{}
 	fs.StringVar(&o.machine, "machine", "", "only for this machine (spec.extensions in its Machine), instead of for every machine (cluster.yaml)")
-	fs.BoolVar(&o.noBuild, "no-build", false, "don't build the installer now (you can do that later with thyra talos installer --missing)")
+	fs.BoolVar(&o.noBuild, "no-build", false, "don't build the installer now (you can do that later with thyra os installer --missing)")
 	fs.BoolVar(&o.yes, "yes", false, "don't ask")
 
 	return o
@@ -250,7 +250,7 @@ func CmdExtensionsAdd(fs *flag.FlagSet) cli.RunIn {
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) == 0 {
-			return cli.Missing("the name of an extension", "thyra talos extensions add <name>... [--machine <name>]")
+			return cli.Missing("the name of an extension", "thyra os extensions add <name>... [--machine <name>]")
 		}
 
 		return changeExtensions(ctx, w, pos, nil, o)
@@ -263,7 +263,7 @@ func CmdExtensionsRemove(fs *flag.FlagSet) cli.RunIn {
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) == 0 {
-			return cli.Missing("the name of an extension", "thyra talos extensions remove <name>... [--machine <name>]")
+			return cli.Missing("the name of an extension", "thyra os extensions remove <name>... [--machine <name>]")
 		}
 
 		return changeExtensions(ctx, w, nil, pos, o)

@@ -150,7 +150,7 @@ If you use HeimdallOS or Secure Boot you have [your own installer](images.md#you
 build it again for the new version by running
 
 ```sh
-thyra talos installer
+thyra os installer
 ```
 
 You can also have the [cluster build it](images.md#building-in-the-cluster). In that case all you have to do is
@@ -324,7 +324,7 @@ places. The following are available
 | Variable | Description |
 |---|---|
 | `${CLUSTER_NAME}` | the name of the cluster |
-| `${OS_VERSION}` | the version of Talos |
+| `${OS_VERSION}` | the version of the OS |
 | `${OS_ARCH}` | the architecture |
 | `${OS_INSTALLER_IMAGE}` | the image to install from |
 | `${SCHEMATIC_ID}` | the ID of the [schematic](images.md#schematics) |

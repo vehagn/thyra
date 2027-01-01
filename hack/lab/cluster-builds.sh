@@ -103,7 +103,7 @@ git -C "$repo" remote add origin "$dir/git/cluster.git"
 
 extensions=()
 [ "$WALK_DISTRIBUTION" = talos ] || extensions=(--extensions-version "$from_extensions")
-run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --talos-version "$from" "${extensions[@]}" --arch "$LAB_ARCH" \
+run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --os-version "$from" "${extensions[@]}" --arch "$LAB_ARCH" \
   --secure-boot --installer "$registry/talos/installer" --build-in-cluster --tuppr \
   --flux-operator --repo-url "http://$services:3000/cluster.git" \
   --cni flannel --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
@@ -130,8 +130,8 @@ jq -n --arg host "$registry" --arg auth "$(printf us:us-password | base64)" '{au
 export SSL_CERT_DIR="$ca"
 yq -n '{"apiVersion": "v1alpha1", "kind": "TrustedRootsConfig", "name": "registry", "certificates": load_str("'"$ca/ca.crt"'")}' \
   > "$repo/machineconfig/common/registry-ca.yaml"
-run talos registry-login "$registry" --username machines --password-stdin <<< machines-password
-run talos registry-login "$registry" --username cluster --password-stdin --push <<< cluster-password
+run os registry-login "$registry" --username machines --password-stdin <<< machines-password
+run os registry-login "$registry" --username cluster --password-stdin --push <<< cluster-password
 
 step "Thyra's container image, from this checkout"
 cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
@@ -141,7 +141,7 @@ crane push "$dir/image.tar" "$registry/thyra:lab"
 IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/installer-builder/job.yaml"
 
 step "The first installer is built here, since there's no cluster yet, and thyra bootstrap does the rest"
-run talos installer
+run os installer
 lab_address add
 (cd "$repo" && exec thyra bootstrap --yes --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
 bootstrap=$!
@@ -168,8 +168,8 @@ applied() {
 }
 job() { kubectl -n installer-builder get job installer-builder -o json; }
 # version: what tuppr is told to upgrade to.
-version() { kubectl get talosupgrade talos -o jsonpath='{.spec.talos.version}'; }
-upgraded() { kubectl get talosupgrade talos -o json | jq -e --arg v "$1" '.spec.talos.version == $v and .status.phase == "Completed"'; }
+version() { kubectl get talosupgrade os -o jsonpath='{.spec.talos.version}'; }
+upgraded() { kubectl get talosupgrade os -o json | jq -e --arg v "$1" '.spec.talos.version == $v and .status.phase == "Completed"'; }
 # runs <version>: both machines do, with Secure Boot and the schematic, and nothing is left to sync.
 runs() {
   local n a list
@@ -200,7 +200,7 @@ git -C "$repo" commit -qam "feat: $WALK_DISTRIBUTION $newest"
 git -C "$repo" push -q origin main
 git -C "$repo" show --stat --format='   %s' HEAD
 if run sync --yes > "$dir/sync.log" 2>&1; then die "thyra sync upgraded Talos too"; fi
-tr -s ' \n' ' ' < "$dir/sync.log" | grep -o "cluster upgrades Talos by itself" || { cat "$dir/sync.log"; die "the refusal didn't say why"; }
+tr -s ' \n' ' ' < "$dir/sync.log" | grep -o "cluster upgrades the OS by itself" || { cat "$dir/sync.log"; die "the refusal didn't say why"; }
 kubectl -n flux-system annotate --overwrite gitrepository flux-system "reconcile.fluxcd.io/requestedAt=$(date +%s)"
 builds_newest() { job | jq -e --arg v ":$newest" '.spec.template.spec.containers[0].image | endswith($v)'; }
 wait_for "Flux has started the build" 600 builds_newest
@@ -213,8 +213,8 @@ until job | jq -e '.status.succeeded == 1' > /dev/null; do
 done
 note "the build took $((SECONDS - start))s"
 kubectl -n installer-builder logs job/installer-builder | sed 's/^/   | /'
-crane ls "$registry/talos/installer/$(cd "$repo" && thyra talos schematic --id)"
-run talos installer --missing > "$dir/missing.log" 2>&1
+crane ls "$registry/talos/installer/$(cd "$repo" && thyra os schematic --id)"
+run os installer --missing > "$dir/missing.log" 2>&1
 sed 's/^/   | /' "$dir/missing.log"
 grep -q "is already in the registry" "$dir/missing.log" || die "the cluster didn't push the installer"
 ! grep -q "isn't signed" "$dir/missing.log" || die "the installer isn't signed with our key"
@@ -223,8 +223,8 @@ wait_for "tuppr has upgraded both machines to $newest" 1800 upgraded "$newest"
 kubectl wait --for=condition=Ready nodes --all --timeout=5m
 runs "$newest"
 
-step "thyra talos cluster-builds gives the cluster the keys again, and changes nothing in git"
-run talos cluster-builds
+step "thyra os cluster-builds gives the cluster the keys again, and changes nothing in git"
+run os cluster-builds
 [ -z "$(git -C "$repo" status --porcelain)" ] || die "it changed files: $(git -C "$repo" status --short)"
 
 step "Done"

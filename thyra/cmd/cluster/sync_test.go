@@ -127,7 +127,7 @@ func TestSyncWhereTupprUpgrades(t *testing.T) {
 	}
 
 	up := &plan.Plan{Machines: []plan.Machine{{Name: "node-1", Action: plan.ActionUpgrade}}}
-	if err := canSync(t.Context(), w, &Look{}, up); err == nil || !strings.Contains(err.Error(), "the cluster upgrades Talos by itself") {
+	if err := canSync(t.Context(), w, &Look{}, up); err == nil || !strings.Contains(err.Error(), "the cluster upgrades the OS by itself") {
 		t.Errorf("thyra sync upgrades Talos too: %v", err)
 	}
 }

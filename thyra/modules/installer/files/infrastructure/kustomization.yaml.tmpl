@@ -1,9 +1,9 @@
 # The build takes everything from [[ .ClusterFile ]] and [[ .TalosPath ]]/machines/, so there's
-# nothing to change here when you upgrade Talos. To see what comes out of this, run
+# nothing to change here when you upgrade the OS. To see what comes out of this, run
 # kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/installer-builder
 #
 # cluster.yaml is used in two ways. The build reads the whole file to know what to build, and gets it from a
-# ConfigMap. The Job's image also has to have the same version as Talos. Kustomize can only copy that from a
+# ConfigMap. The Job's image also has to have the same version as the OS. Kustomize can only copy that from a
 # resource, so cluster.yaml has to be one of those as well.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -35,7 +35,7 @@ patches:
         value:
           config.kubernetes.io/local-config: "true"
 
-# Replaces <<placeholder from thyra cluster.yaml>> in job.yaml with the version of Talos
+# Replaces <<placeholder from thyra cluster.yaml>> in job.yaml with the version of the OS
 replacements:
   - source:
       kind: Cluster

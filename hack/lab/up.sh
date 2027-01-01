@@ -19,7 +19,7 @@ go generate -C thyra ./bootmedium
 go build -C thyra -o "$LAB_DIR/thyra" .
 repo="$LAB_DIR/cluster" log="$LAB_DIR/bootstrap.log"
 
-"$LAB_DIR/thyra" init "$repo" --yes --name lab --distribution talos --talos-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
+"$LAB_DIR/thyra" init "$repo" --yes --name lab --distribution talos --os-version "$TALOS_VERSION" --arch "$LAB_ARCH" \
   --cni flannel --thyra-url "https://$LAB_GATEWAY:$LAB_THYRA_PORT" --install-disk 'disk.transport == "virtio"'
 git -C "$repo" config user.name "Thyra lab"
 git -C "$repo" config user.email lab@example.com
