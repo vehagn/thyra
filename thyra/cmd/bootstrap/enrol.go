@@ -29,8 +29,8 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// isos builds the boot ISOs that are not there yet: one per machine that is not in
-// machines/ yet, or one shared. An ISO that exists is used as it is: delete it to have it
+// isos builds the boot ISOs that are not there yet, by their names: one per machine that is not in
+// machines/ yet, or one that those of the same architecture share. An ISO that exists is used as it is: delete it to have it
 // built again (after a change to the schematic, say).
 func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]string, error) {
 	missing := b.missing(names)
@@ -42,32 +42,38 @@ func (b *bootstrapper) isos(ctx context.Context, names []string) (map[string]str
 
 	ui.Section("Boot media")
 
-	if b.o.SharedISO {
-		missing = []string{workspace.SharedToken}
-	}
-
 	for _, n := range missing {
-		path, err := b.iso(ctx, n)
+		arch := b.archFor(n)
+		if b.o.SharedISO {
+			n = workspace.SharedToken
+		}
+
+		iso := images.ISOName(n, arch)
+		if isos[iso] != "" {
+			continue
+		}
+
+		path, err := b.iso(ctx, n, arch)
 		if err != nil {
 			return nil, err
 		}
 
-		isos[n] = path
+		isos[iso] = path
 	}
 
 	return isos, nil
 }
 
-// iso is the boot ISO of a machine, which is built unless it's there already. It has the extensions of
-// the machine's classes too.
-func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
-	classes, err := b.isoClasses(name)
+// iso is the boot ISO of a machine with an architecture, which is built unless it's there already. It has
+// the extensions of the machine's classes too.
+func (b *bootstrapper) iso(ctx context.Context, name, arch string) (string, error) {
+	classes, err := b.isoClasses(name, arch)
 	if err != nil {
 		return "", err
 	}
 
-	spec := images.ISOSpec(b.inv, name, classes)
-	path := images.ISOPath(b.w, name, spec.OS.Version)
+	spec := images.ISOSpec(b.inv, name, arch, classes)
+	path := images.ISOPath(b.w, images.ISOName(name, arch), spec.OS.Version)
 
 	current, err := images.ISOCurrent(ctx, b.w, spec, b.w.ClusterDir(), name, path)
 	if err != nil {
@@ -89,13 +95,13 @@ func (b *bootstrapper) iso(ctx context.Context, name string) (string, error) {
 
 // isoClasses are the classes of the machines that an ISO is for: all of them if they share it, also those
 // that started from it before, so that the next machine doesn't need another one.
-func (b *bootstrapper) isoClasses(name string) ([]string, error) {
+func (b *bootstrapper) isoClasses(name, arch string) ([]string, error) {
 	names := []string{name}
 
 	var out []string
 
 	if name == workspace.SharedToken {
-		shared, err := images.SharedClasses(b.w, b.inv)
+		shared, err := images.SharedClasses(b.w, b.inv, arch)
 		if err != nil {
 			return nil, err
 		}
@@ -148,6 +154,10 @@ func (b *bootstrapper) startThyra() error {
 // wiped yet: that they can reach Thyra, and the registry with the installer. A machine that is wiped
 // without them has nowhere to go.
 func (b *bootstrapper) canInstall(ctx context.Context) error {
+	if err := images.CheckArch(ctx, &b.inv.Spec.WithArch(b.o.Arch).OS); err != nil {
+		return err
+	}
+
 	if err := b.reached(ctx); err != nil {
 		if ctx.Err() != nil || !b.p.Interactive() {
 			return err

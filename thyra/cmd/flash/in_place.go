@@ -312,7 +312,7 @@ func cmdFlashInPlace(ctx context.Context, name, want, confirm string) error {
 		return err
 	}
 
-	iso, err := images.BuildISO(ctx, w, images.ISOSpec(inv, name, m.Classes), w.ClusterDir(), name, "")
+	iso, err := images.BuildISO(ctx, w, images.ISOSpec(inv, name, m.Arch, m.Classes), w.ClusterDir(), name, "")
 	if err != nil {
 		return err
 	}

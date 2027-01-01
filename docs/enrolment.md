@@ -176,7 +176,8 @@ thyra node iso node-1 --new-token
 
 This builds an ISO with a new token, and puts the hash of it in the *Machine*. Commit that, and write the ISO to
 the boot medium you're going to use from now on. For an ISO that the machines share (`--shared-iso`), use
-`shared` as the name.
+`shared` as the name. The one for [another architecture](machines.md#another-architecture) has the same token, so
+build that again too, with `thyra node iso shared --arch arm64`.
 
 ### Without taking it out
 

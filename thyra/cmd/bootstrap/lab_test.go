@@ -61,6 +61,8 @@ type bootedMachine struct {
 	// dhcp is its address until a config gives it another.
 	address, dhcp string
 	disks         []hardware.Disk
+	// arch is its architecture, if not amd64.
+	arch string
 
 	// volumes are what became of the ones its config has, by their labels, and cleared the disks
 	// that it wiped for them.
@@ -108,6 +110,8 @@ type lab struct {
 	kubernetes string
 	// unreached is why the machines can't reach Thyra.
 	unreached error
+	// isoFiles are the ISOs that were built, with their architecture.
+	isoFiles []string
 	// starts counts the machines that have started from their boot medium.
 	starts int
 	// isos are the ones that were built, with the extensions on them.
@@ -445,6 +449,7 @@ func (l *lab) look(_ context.Context, keys *secrets.Bundle, name, address string
 		return nil, err
 	}
 
+	rep.Arch = cmp.Or(m.arch, "amd64")
 	rep.System.UUID, rep.Disks, rep.Watchdogs = m.uuid, m.disks, []hardware.Watchdog{{Device: "/dev/watchdog0", Identity: "wdat_wdt"}}
 
 	cfg, err := configloader.NewFromBytes(m.config)
@@ -805,6 +810,8 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 // buildISO is a file with the token. You write it to the boot medium of the machine that it's for,
 // unless that is still installed.
 func (l *lab) buildISO(_ context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, _, name, path string) (string, error) {
+	l.isoFiles = append(l.isoFiles, filepath.Base(path)+" for "+spec.OS.ArchOrDefault())
+
 	token, err := w.NodeToken(name)
 	if err != nil {
 		return "", err

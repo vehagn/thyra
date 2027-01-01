@@ -262,7 +262,7 @@ func TestChangeClassExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := ISOSpec(inv, "node-1", []string{"nas"}).OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/lldpd", "siderolabs/i915"}) {
+	if got := ISOSpec(inv, "node-1", "amd64", []string{"nas"}).OS.Schematic.Customization.SystemExtensions.OfficialExtensions; !slices.Equal(got, []string{"siderolabs/lldpd", "siderolabs/i915"}) {
 		t.Errorf("its ISO has %v", got)
 	}
 }

@@ -104,7 +104,7 @@ func TestBootstrapClassFlag(t *testing.T) {
 	}
 
 	// The ISO still fits when a machine of no class shares it.
-	if classes, err := b.isoClasses(workspace.SharedToken); err != nil || !slices.Contains(classes, "odroid-h5") {
+	if classes, err := b.isoClasses(workspace.SharedToken, "amd64"); err != nil || !slices.Contains(classes, "odroid-h5") {
 		t.Errorf("the next one would have the classes %v: %v", classes, err)
 	}
 }
@@ -161,7 +161,7 @@ func TestNodeAddClassExtensions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if classes, err := b.isoClasses("node-2"); err != nil || !slices.Equal(classes, []string{"odroid-h5"}) {
+	if classes, err := b.isoClasses("node-2", "amd64"); err != nil || !slices.Equal(classes, []string{"odroid-h5"}) {
 		t.Errorf("its next ISO is for %v: %v", classes, err)
 	}
 }

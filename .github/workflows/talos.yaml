@@ -23,7 +23,7 @@ on:
       run:
         description: What to run
         type: choice
-        options: [everything, short, lab, networks, ipv6, upgrades, machines]
+        options: [everything, short, lab, mixed, networks, ipv6, upgrades, machines]
       nodes:
         description: Number of VMs
         default: "3"

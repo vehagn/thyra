@@ -24,6 +24,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/cmd/cli"
 	"github.com/vehagn/thyra/thyra/cmd/images"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -169,7 +170,12 @@ func flashImage(arg string) (string, error) {
 
 	matches, _ := filepath.Glob(w.File(workspace.ISODir, arg+"-v*.iso"))
 	if len(matches) == 0 {
-		return "", fmt.Errorf("there's no ISO for %s in %s. Build one with thyra node iso %s", arg, w.File(workspace.ISODir), arg)
+		build := arg
+		if arch, ok := strings.CutPrefix(arg, workspace.SharedToken+"-"); ok && distro.CheckArch(arch) == nil {
+			build = workspace.SharedToken + " --arch " + arch
+		}
+
+		return "", fmt.Errorf("there's no ISO for %s in %s. Build one with thyra node iso %s", arg, w.File(workspace.ISODir), build)
 	}
 
 	if inv, err := render.LoadInventory(w.ClusterDir()); err == nil && slices.Contains(matches, images.ISOPath(w, arg, inv.Spec.OS.Version)) {

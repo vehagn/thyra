@@ -22,6 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/bootmedium"
 	"github.com/vehagn/thyra/thyra/bootmedium/protocol"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
+	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/enrol"
 	"github.com/vehagn/thyra/thyra/imager"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
@@ -36,15 +37,22 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 	out := fs.String("out", "", "where to write the ISO (default .thyra/iso/<name>-<version>.iso)")
 	fresh := fs.Bool("new-token", false, "give the machine a new token first, so that older ISOs of it stop working")
 	classes := fs.StringSlice("class", nil, "the type of a new machine, i.e. a folder in classes/, so that the ISO gets the extensions of that type (several with commas). One that's in machines/ already has its own")
+	arch := fs.String("arch", "", "the machine's architecture, "+strings.Join(distro.Architectures(), " or ")+" (default: what its file in machines/ says, or else the cluster's)")
 
 	return func(ctx context.Context, w *workspace.Workspace, pos []string) error {
 		if len(pos) != 1 {
-			return cli.Missing("the name of a machine", "thyra node iso <name> [--class <class>] [--out <file>] [--new-token]")
+			return cli.Missing("the name of a machine", "thyra node iso <name> [--class <class>] [--arch <architecture>] [--out <file>] [--new-token]")
 		}
 
 		inv, err := render.LoadInventory(w.ClusterDir())
 		if err != nil {
 			return err
+		}
+
+		if *arch == "" {
+			*arch = machineArch(w, inv, pos[0])
+		} else if err := distro.CheckArch(*arch); err != nil {
+			return fmt.Errorf("--arch: %w", err)
 		}
 
 		of := *classes
@@ -55,7 +63,7 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 		case ok:
 			of = m.Classes
 		case pos[0] == workspace.SharedToken:
-			shared, err := SharedClasses(w, inv)
+			shared, err := SharedClasses(w, inv, *arch)
 			if err != nil {
 				return err
 			}
@@ -75,7 +83,7 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 			}
 		}
 
-		if _, err := BuildISO(ctx, w, ISOSpec(inv, pos[0], of), w.ClusterDir(), pos[0], *out); err != nil {
+		if _, err := BuildISO(ctx, w, ISOSpec(inv, pos[0], *arch, of), w.ClusterDir(), pos[0], *out); err != nil {
 			return err
 		}
 
@@ -87,6 +95,20 @@ func CmdNodeISO(fs *flag.FlagSet) cli.RunIn {
 
 		return err
 	}
+}
+
+// machineArch is the architecture of a machine, as far as we know: what its Machine says, also when it's on
+// its way out of the cluster to be installed again, or else the Cluster's.
+func machineArch(w *workspace.Workspace, inv *render.Inventory, name string) string {
+	if m, ok := inv.Machine(name); ok {
+		return m.Arch
+	}
+
+	if m, err := clusterdir.ReadMachine(w.File(workspace.WaitingDir, name, workspace.PreviousFile)); err == nil && m.Spec.Arch != "" {
+		return m.Spec.Arch
+	}
+
+	return inv.Spec.OS.ArchOrDefault()
 }
 
 // newToken gives an ISO a new token, and puts its hash in the Machines that had the old one.
@@ -148,19 +170,19 @@ func newToken(w *workspace.Workspace, inv *render.Inventory, name string) error 
 	return nil
 }
 
-// ISOSpec is the Cluster with the extensions that go on the ISO of a machine with these classes. The ones
-// that are only in its Machine aren't on there, since it has started without them before.
-func ISOSpec(inv *render.Inventory, name string, classes []string) *v1alpha1.ClusterSpec {
+// ISOSpec is the Cluster with the architecture of a machine with these classes, and the extensions that go
+// on its ISO. The ones that are only in its Machine aren't on there, since it has started without them before.
+func ISOSpec(inv *render.Inventory, name, arch string, classes []string) *v1alpha1.ClusterSpec {
 	extensions := inv.Classes.Extensions(classes)
 	if name == workspace.SharedToken { // the same ISO whatever order the machines come in
 		slices.Sort(extensions)
 	}
 
-	return inv.Spec.WithExtensions(extensions)
+	return inv.Spec.WithArch(arch).WithExtensions(extensions)
 }
 
-// SharedClasses are the classes of the machines that started from the shared ISO.
-func SharedClasses(w *workspace.Workspace, inv *render.Inventory) ([]string, error) {
+// SharedClasses are the classes of the machines that started from the shared ISO of an architecture.
+func SharedClasses(w *workspace.Workspace, inv *render.Inventory, arch string) ([]string, error) {
 	token, err := w.ReadSecret(filepath.Join(workspace.NodesDir, workspace.SharedToken+".token"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
@@ -173,7 +195,7 @@ func SharedClasses(w *workspace.Workspace, inv *render.Inventory) ([]string, err
 	var out []string
 
 	for _, m := range inv.Machines {
-		if m.TokenSHA256 == workspace.SHA256(token) {
+		if m.TokenSHA256 == workspace.SHA256(token) && m.Arch == arch {
 			out = append(out, m.Classes...)
 		}
 	}
@@ -181,7 +203,17 @@ func SharedClasses(w *workspace.Workspace, inv *render.Inventory) ([]string, err
 	return out, nil
 }
 
-// ISOPath is where a machine's ISO goes by default.
+// ISOName is what the ISO of a machine goes by. The machines only share one with those of the same
+// architecture, so the shared one for another than amd64 has that in its name.
+func ISOName(name, arch string) string {
+	if name == workspace.SharedToken && arch != "amd64" {
+		return name + "-" + arch
+	}
+
+	return name
+}
+
+// ISOPath is where an ISO goes by default, by its ISOName.
 func ISOPath(w *workspace.Workspace, name, version string) string {
 	return w.File(workspace.ISODir, name+"-"+version+".iso")
 }
@@ -382,8 +414,12 @@ func mediumHostname(name string) string {
 }
 
 // BuildISO builds a machine's boot ISO into out (default .thyra/iso/<name>-<version>.iso),
-// with a fingerprint of its inputs beside it.
+// with a fingerprint of its inputs beside it. It's for the architecture in spec.
 func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.ClusterSpec, dir, name, out string) (string, error) {
+	if err := CheckArch(ctx, &spec.OS); err != nil {
+		return "", err
+	}
+
 	b, err := isoBuild(ctx, w, spec, dir, name)
 	if err != nil {
 		return "", err
@@ -392,7 +428,7 @@ func BuildISO(ctx context.Context, w *workspace.Workspace, spec *v1alpha1.Cluste
 	enrolURL := spec.Enrolment.URL
 
 	if out == "" {
-		out = ISOPath(w, name, spec.OS.Version)
+		out = ISOPath(w, ISOName(name, spec.OS.ArchOrDefault()), spec.OS.Version)
 	}
 
 	// Not one of its inputs: an ISO without it works too, and may be on a boot medium already.

@@ -22,6 +22,12 @@ status:
 e2e:
     hack/lab/e2e.sh
 
+# Needs Linux on amd64 with KVM, and QEMU for arm64 (hack/lab/mixed.sh lists it all).
+#
+# Set up a lab with one machine, and add an emulated arm64 one to it
+mixed:
+    hack/lab/mixed.sh
+
 # Remove the lab's VMs and cluster
 destroy:
     hack/lab/destroy.sh

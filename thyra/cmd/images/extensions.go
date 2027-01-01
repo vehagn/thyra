@@ -17,7 +17,6 @@ import (
 
 	"github.com/vehagn/thyra/thyra/api/v1alpha1"
 	"github.com/vehagn/thyra/thyra/cmd/cli"
-	"github.com/vehagn/thyra/thyra/cmd/registry"
 	"github.com/vehagn/thyra/thyra/extensions"
 	"github.com/vehagn/thyra/thyra/git"
 	"github.com/vehagn/thyra/thyra/imager"
@@ -74,7 +73,7 @@ func CmdExtensionsList(fs *flag.FlagSet) cli.RunIn {
 			}
 
 			ui.Item(t.whose(), what)
-			ui.Hint("installer %s%s", t.ref, installerState(ctx, w, inv, t.ref, *offline))
+			ui.Hint("installer %s%s", t.ref, installerState(ctx, w, inv, t, *offline))
 
 			for _, name := range t.machines {
 				if r, ok := running[name]; ok {
@@ -89,7 +88,7 @@ func CmdExtensionsList(fs *flag.FlagSet) cli.RunIn {
 
 // installerState says whether the registry has an installer: " ✓", " (missing: ...)",
 // or nothing when it can't tell.
-func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inventory, ref string, offline bool) string {
+func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inventory, t InstallerTarget, offline bool) string {
 	if offline {
 		return ""
 	}
@@ -97,15 +96,17 @@ func installerState(ctx context.Context, w *workspace.Workspace, inv *render.Inv
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
-	ok, err := imager.Exists(ctx, ref, registry.Options(w, inv.Spec.OS.Installer)...)
+	missing, err := lacking(ctx, w, t.ref, t.arches)
 
 	switch {
 	case err != nil:
 		return ui.Style(ui.Dim, " (we couldn't check if it exists: "+host.DialError(err)+")")
-	case ok:
+	case len(missing) == 0:
 		return " " + ui.Style(ui.Green, "✓")
 	case inv.Spec.OS.Installer == "":
 		return " " + ui.Style(ui.Yellow, "(not registered yet, run thyra os schematic --register)")
+	case len(missing) < len(t.arches):
+		return " " + ui.Style(ui.Yellow, "(not built for "+strings.Join(missing, " or ")+" yet, run thyra os installer --missing)")
 	default:
 		return " " + ui.Style(ui.Yellow, "(not built yet, run thyra os installer --missing)")
 	}

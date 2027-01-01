@@ -275,7 +275,7 @@ func TestEtcd(t *testing.T) {
 func serve(t *testing.T, machines machineapi.MachineServiceServer) *client.Client {
 	t.Helper()
 
-	socket := filepath.Join(t.TempDir(), "talos.sock")
+	socket := filepath.Join(t.TempDir(), "s") // macOS only takes about 100 characters
 
 	l, err := net.Listen("unix", socket)
 	if err != nil {

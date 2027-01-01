@@ -40,6 +40,9 @@ you've added before (a class), or a disk, partitions, and port names of its own.
 before you say yes. Lastly, we commit a file for each in machines/, and hand the machines their
 configs. Once it's done, they should all be Ready, with any new control planes in etcd.
 
+A machine may have another architecture than the others, which you tell us with --arch. Its boot
+ISO and installer are then built for that.
+
 The other machines are left alone, though changes you've committed for them still wait for
 thyra sync. If it's interrupted, you can run it again to continue.`
 
@@ -49,6 +52,7 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 
 	setup.ControlPlanesFlag(fs, &o)
 	setup.ClassFlag(fs, &o)
+	setup.ArchFlag(fs, &o, "the cluster's")
 	setup.EnrolFlags(fs, &o)
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, take every default, and wipe the disk the install selector picks")
 
@@ -61,7 +65,7 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 			return err
 		}
 
-		return onCluster(ctx, &o, "thyra node add", slices.Concat(names, o.ClassArgs()), func(ctx context.Context, b *bootstrapper) error {
+		return onCluster(ctx, &o, "thyra node add", slices.Concat(names, o.ClassArgs(), o.ArchArgs()), func(ctx context.Context, b *bootstrapper) error {
 			return b.add(ctx, names)
 		})
 	}
@@ -69,6 +73,12 @@ func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 
 // onCluster runs one of the node commands on the workspace's cluster.
 func onCluster(ctx context.Context, o *setup.Options, cmd string, args []string, run func(context.Context, *bootstrapper) error) error {
+	if o.Arch != "" {
+		if err := distro.CheckArch(o.Arch); err != nil {
+			return fmt.Errorf("--arch: %w", err)
+		}
+	}
+
 	w, err := workspace.Find(".")
 	if err != nil {
 		return err
@@ -250,6 +260,14 @@ func (b *bootstrapper) saySettings(names []string) error {
 		watchdog = "yes"
 	}
 
+	// Most clusters have one architecture, and HeimdallOS only has images for one.
+	arch := b.archFor(names[0])
+	if arch == b.inv.Spec.OS.ArchOrDefault() && len(distro.MustGet(b.inv.Spec.OS.Distribution).Architectures) < 2 {
+		arch = ""
+	} else if b.o.Arch == "" {
+		arch += " (for another one, use --arch)"
+	}
+
 	ui.Section("Settings")
 	if len(b.o.Classes) > 0 {
 		ui.Hint("New machines of this type get these settings:")
@@ -258,6 +276,7 @@ func (b *bootstrapper) saySettings(names []string) error {
 		ui.Hint("Every machine gets these settings, unless you pick others for it:")
 	}
 
+	row("arch", arch)
 	row("disk", "the one that matches "+disk)
 	row("port names", strings.Join(ports, ", ")) // without any, we do ask
 	row("networks", cmp.Or(strings.Join(networks, ", "), "no VLANs or bridges"))

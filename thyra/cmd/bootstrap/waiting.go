@@ -257,7 +257,33 @@ func (b *bootstrapper) newMachine(name, role string, m enrol.Machine) (*v1alpha1
 		inherit(doc, previous)
 	}
 
+	b.setArch(doc, b.o.Arch)
+
 	return doc, err
+}
+
+// setArch has a Machine say its architecture, if it's known and isn't the Cluster's.
+func (b *bootstrapper) setArch(m *v1alpha1.Machine, arch string) {
+	switch arch {
+	case "":
+	case b.inv.Spec.OS.ArchOrDefault():
+		m.Spec.Arch = ""
+	default:
+		m.Spec.Arch = arch
+	}
+}
+
+// archFor is the architecture that a machine's boot ISO is for: that of --arch, or of the one it takes
+// the place of, or the Cluster's.
+func (b *bootstrapper) archFor(name string) string {
+	m := &v1alpha1.Machine{}
+	if previous, err := b.previous(name); err == nil && previous != nil {
+		m.Spec.Arch = previous.Spec.Arch
+	}
+
+	b.setArch(m, b.o.Arch)
+
+	return cmp.Or(m.Spec.Arch, b.inv.Spec.OS.ArchOrDefault())
 }
 
 // saveWaiting keeps a machine that waits for a later run.
@@ -547,6 +573,13 @@ func (b *bootstrapper) meet(ctx context.Context, machines []*waitingMachine) err
 	for _, w := range machines {
 		var err error
 		if w.hw, err = b.answers(ctx, w); err != nil {
+			return err
+		}
+
+		// What it says itself counts, whatever it was expected to be.
+		b.setArch(w.doc, w.hw.report.Arch)
+
+		if err := b.saveWaiting(w); err != nil {
 			return err
 		}
 	}

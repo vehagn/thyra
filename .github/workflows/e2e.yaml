@@ -3,8 +3,8 @@ name: e2e
 # What talos.yaml and heimdallos.yaml run, and thyra.yaml before a release: Thyra on VMs with KVM on the runner, no nesting (hack/lab/,
 # docs/developing.md, "Test lab"). `lab` does a quick round on Talos Linux. `walkthrough` does most of what
 # thyra can as a new user would, with Secure Boot on, in parts side by side, or only the start
-# that they share (short). In `cluster-builds` a cluster on HeimdallOS builds its own installers. `quick`
-# needs no VMs. Neither a push to main nor a release starts the VMs for a commit that has been through the
+# that they share (short). In `mixed` an arm64 machine joins a cluster on amd64. In `cluster-builds` a
+# cluster on HeimdallOS builds its own installers. `quick` needs no VMs. Neither a push to main nor a release starts the VMs for a commit that has been through the
 # same before.
 on:
   workflow_call:
@@ -14,7 +14,7 @@ on:
         type: string
         required: true
       run:
-        description: everything, or only short, lab, cluster-builds, or a part of the walkthrough
+        description: everything, or only short, lab, mixed, cluster-builds, or a part of the walkthrough
         type: string
         default: everything
       nodes:
@@ -203,6 +203,64 @@ jobs:
         if: always()
         run: df -h /; just lab walkthrough destroy || true
 
+  # An emulated arm64 machine joins a cluster on amd64, and they upgrade to an installer for both.
+  mixed:
+    needs: quick
+    if: ${{ !needs.quick.outputs.tested && inputs.distribution == 'talos' && contains(fromJSON('["everything", "mixed"]'), inputs.run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      # The imager needs a privileged container with loop devices: the runner's Docker.
+      CONTAINER_CLI: docker
+    steps:
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git fetch -q --depth=1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: thyra/go.mod
+          # The module is in thyra/, not at the top, so say where the cache key comes from.
+          cache-dependency-path: thyra/go.sum
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install QEMU, dnsmasq, talosctl, just, yq and crane
+        run: |
+          hack/lab/apt-install.sh qemu-system-x86 qemu-system-arm qemu-efi-aarch64 qemu-utils ovmf dnsmasq-base zstd
+          fetch() { curl -fsSL "$1" -o "$3" && echo "$2  $3" | sha256sum -c -; }
+          gh=https://github.com
+          fetch "$gh/siderolabs/talos/releases/download/$TALOS_VERSION/talosctl-linux-amd64" "$TALOSCTL_SHA256" talosctl
+          fetch "$gh/mikefarah/yq/releases/download/$YQ_VERSION/yq_linux_amd64" "$YQ_SHA256" yq
+          fetch "$gh/casey/just/releases/download/$JUST_VERSION/just-$JUST_VERSION-x86_64-unknown-linux-musl.tar.gz" "$JUST_SHA256" "$RUNNER_TEMP/just.tgz"
+          fetch "$gh/google/go-containerregistry/releases/download/$CRANE_VERSION/go-containerregistry_Linux_x86_64.tar.gz" "$CRANE_SHA256" "$RUNNER_TEMP/crane.tgz"
+          # Not into the checkout: it has a just/ folder of recipe modules.
+          tar -xzf "$RUNNER_TEMP/just.tgz" -C "$RUNNER_TEMP" just
+          tar -xzf "$RUNNER_TEMP/crane.tgz" -C "$RUNNER_TEMP" crane
+          sudo install talosctl yq "$RUNNER_TEMP/just" "$RUNNER_TEMP/crane" /usr/local/bin/ && rm talosctl yq
+      - name: An arm64 machine in an amd64 cluster
+        run: just lab mixed
+      - name: Collect logs
+        if: failure() || cancelled()
+        run: |
+          mkdir -p logs
+          sudo cp build/lab/*.log build/lab/cluster/.thyra/state/thyra.log logs/ 2>/dev/null || true
+          sudo find build/lab/state -name '*.log' -exec cp {} logs/ \; 2>/dev/null || true
+          sudo chown -R "$USER" logs
+          for f in logs/*.log; do echo "::group::$f"; tail -n 150 "$f"; echo "::endgroup::"; done
+      - uses: actions/upload-artifact@v7
+        if: failure() || cancelled()
+        with:
+          name: mixed-logs
+          path: logs/
+      - name: Destroy
+        if: always()
+        run: just lab destroy || true
+
   # A cluster that builds its own installers, and upgrades itself when the version changes in git.
   cluster-builds:
     needs: quick
@@ -263,7 +321,7 @@ jobs:
 
   # One check that says it all, and what `quick` looks for.
   everything:
-    needs: [lab, walkthrough, cluster-builds]
+    needs: [lab, mixed, walkthrough, cluster-builds]
     if: ${{ inputs.run == 'everything' && needs.walkthrough.result == 'success' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     steps:

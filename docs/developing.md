@@ -181,6 +181,17 @@ Two of the tests check all the modules, so your new one is included automaticall
 nothing is missing, and `TestModulesRender` checks that Talos accepts the configuration when all of them are
 turned on.
 
+## Another architecture
+
+The architectures that Thyra knows are listed for each distribution in `thyra/distro/distro.go`. To add one
+
+- put it in `Architectures` for the distributions which have images for it. Until then, Thyra refuses it.
+- add a `go:generate` line for it in `thyra/bootmedium/bootmedium.go`, which builds the part of Thyra that goes on
+  the boot medium.
+- add the name of its boot loader in `thyra/bootmedium/chooser/efi.go`.
+
+When HeimdallOS has images for arm64, the first step is all that's left.
+
 ## Tests
 
 We can run all the tests with
@@ -254,6 +265,10 @@ The virtual machines have the same architecture as your computer, since emulatin
 | Linux on x86_64 | amd64 | `/dev/kvm`, QEMU, talosctl, just, yq, go, podman or docker, and sudo without a password |
 
 Both also need `sudo` to create the network.
+
+The exception is `just lab mixed`, which adds an emulated arm64 machine to a cluster on amd64, and then upgrades both
+of them to an installer for the two architectures. It only runs on Linux on amd64, and you can find what it needs at
+the top of `hack/lab/mixed.sh`.
 
 If you have a Mac, but would like to test on amd64, you can set `LAB_HOST` to a Linux machine that you can reach
 with SSH. The lab then copies the checkout there, except for the `.thyra/` folder, and runs on that machine
