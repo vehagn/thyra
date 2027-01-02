@@ -22,7 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/yamldoc"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/ui"
@@ -32,9 +32,9 @@ import (
 
 // installerModule is the module for building the installers in the cluster.
 func installerModule() *modules.Module {
-	m := installer.New(imageVersion())
+	m := installerbuilder.New(imageVersion())
 	m.Here = func(w *workspace.Workspace) (string, bool) { return "", images.ClusterBuilds(w) }
-	m.Generated = func(fluxPath string) []string { return []string{installer.Machines(fluxPath)} }
+	m.Generated = func(fluxPath string) []string { return []string{installerbuilder.Machines(fluxPath)} }
 	m.Written = func(c *modules.Cluster) ([]string, error) {
 		file, err := images.WriteMachineList(c.Workspace)
 
@@ -82,11 +82,11 @@ func applyInstallerSecrets(ctx context.Context, kube kubernetes.Interface, w *wo
 		return err
 	}
 
-	if err := applySecret(ctx, kube, installer.Name, installer.SecretName, data); err != nil {
+	if err := applySecret(ctx, kube, installerbuilder.Name, installerbuilder.SecretName, data); err != nil {
 		return err
 	}
 
-	done(installer.Name+"/"+installer.SecretName, "the keys and the login that the cluster builds the installers with")
+	done(installerbuilder.Name+"/"+installerbuilder.SecretName, "the keys and the login that the cluster builds the installers with")
 
 	if !images.TupprUpgradesTalos(w) {
 		return nil
@@ -134,7 +134,7 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 
 	data := map[string][]byte{}
 
-	for _, k := range installer.Keys {
+	for _, k := range installerbuilder.Keys {
 		if data[k.Key], err = readIfThere(w.File(filepath.FromSlash(k.Path))); err != nil {
 			return nil, err
 		}
@@ -164,7 +164,7 @@ func buildSecret(w *workspace.Workspace) (map[string][]byte, error) {
 		return nil, err
 	}
 
-	data[installer.DockerConfig], err = dockerConfig(push)
+	data[installerbuilder.DockerConfig], err = dockerConfig(push)
 
 	return data, err
 }

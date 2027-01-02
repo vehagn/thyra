@@ -615,7 +615,7 @@ func (a *asker) folders() []string {
 
 	others := []string{scaffold.BootstrapPath(talos)}
 	if synced != "" {
-		others = append(others, synced, scaffold.InfrastructurePath(synced, ""))
+		others = append(others, synced, scaffold.InfrastructurePath(synced))
 	}
 
 	for _, f := range others {

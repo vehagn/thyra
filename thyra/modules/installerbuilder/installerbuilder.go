@@ -1,6 +1,6 @@
-// Package installer is the module that builds the installers in the cluster. Flux starts a Job
+// Package installerbuilder is the module that builds the installers in the cluster. Flux starts a Job
 // for it when the version of Talos or the extensions change in git.
-package installer
+package installerbuilder
 
 import (
 	"embed"
@@ -25,14 +25,19 @@ const (
 	SecretName = "thyra"
 )
 
+// folder is where its files go, by the folder that Flux syncs.
+func folder(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath) + "/system/" + Name
+}
+
 // Job is the build that Flux applies.
 func Job(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/job.yaml"
+	return folder(fluxPath) + "/job.yaml"
 }
 
 // Machines is the list of machines for the build, which Thyra keeps up to date.
 func Machines(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/machines/kustomization.yaml"
+	return folder(fluxPath) + "/machines/kustomization.yaml"
 }
 
 // Image is Thyra's own container image.

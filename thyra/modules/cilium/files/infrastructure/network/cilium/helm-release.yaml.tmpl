@@ -1,0 +1,35 @@
+# Cilium, which [[ .BootstrapPath ]]/10-cilium.yaml has installed already, since Flux can't start without a network.
+# Flux takes over that install, so the release has the same name, namespace, and values. From then on this file is
+# the one that counts.
+#
+# The values are what Talos needs: no cgroup automount, the capabilities that Talos allows, and the Kubernetes API
+# through KubePrism (localhost:7445), since there's no kube-proxy.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: cilium
+  namespace: kube-system
+spec:
+  interval: 12h
+  url: oci://quay.io/cilium/charts/cilium
+  ref:
+    # renovate: datasource=docker depName=quay.io/cilium/charts/cilium
+    tag: [[ .Module.ChartVersion ]]
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: cilium
+  namespace: kube-system
+spec:
+  interval: 1h
+
+  chartRef:
+    kind: OCIRepository
+    name: cilium
+
+  values:
+[[ indent 4 (include "values.yaml.tmpl") ]]

@@ -220,11 +220,11 @@ func onlyManifests(root, folder string) (bool, error) {
 	return some, err
 }
 
-// RemoveUnchanged removes files of a part's folder in infrastructure/ that are still as the part writes
+// RemoveUnchanged removes files of a part in infrastructure/ that are still as the part writes
 // them, so that they can be written in another way.
 func RemoveUnchanged(root string, v Values, p Part, files ...string) error {
 	v = v.withPaths()
-	dest := InfrastructurePath(v.FluxPath, p.Name)
+	dest := InfrastructurePath(v.FluxPath)
 
 	return walk(p.Files, "infrastructure", v, p.Data, func(rel string, data []byte) error {
 		if !slices.Contains(files, path.Join(dest, rel)) {
@@ -305,12 +305,13 @@ func spaceGroups(list []byte, added []string) []byte {
 	return []byte(out.String())
 }
 
-// moduleOf is the folder in infrastructure/ that a file is in, or the file itself elsewhere.
+// moduleOf is the category and folder in infrastructure/ that a file is in, or the file itself elsewhere.
 func moduleOf(file string) string {
 	if _, rest, ok := strings.Cut(file, "infrastructure/"); ok {
+		category, rest, _ := strings.Cut(rest, "/")
 		module, _, _ := strings.Cut(rest, "/")
 
-		return module
+		return category + "/" + module
 	}
 
 	return file

@@ -204,10 +204,10 @@ Upgrading the machines you already have is instead a job for [tuppr](https://git
 which is a small controller that runs in the cluster.
 
 You can add it by saying yes when `thyra init` asks, or with `--tuppr`. If you use Flux, you'll find the
-manifests in `infrastructure/tuppr/`. Without Flux, Thyra only gives tuppr access to the Talos API, and
+manifests in `infrastructure/system/tuppr/`. Without Flux, Thyra only gives tuppr access to the Talos API, and
 installing it is left as an exercise to the reader.
 
-The version is in a *KubernetesUpgrade* in `infrastructure/tuppr/config/kubernetes-upgrade.yaml`. To upgrade,
+The version is in a *KubernetesUpgrade* in `infrastructure/system/tuppr/config/kubernetes-upgrade.yaml`. To upgrade,
 we change it there, as well as in `cluster.yaml`, and push the change. Flux should then pick it up, and tuppr
 takes it from there. Make sure to keep the two the same, otherwise your next machine starts out with an old
 version.

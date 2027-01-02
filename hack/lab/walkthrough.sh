@@ -943,8 +943,8 @@ if [ "$WALK_UPGRADE" = true ]; then
   kubelets "$WALK_KUBERNETES" || die "thyra sync upgraded Kubernetes: $(kubectl get nodes)"
 
   if [ "$WALK_TUPPR" = true ]; then
-    tuppr="$WALK_DIR/flux/infrastructure/tuppr"
-    chart() { yq "select(.kind == \"OCIRepository\") | .spec.$1" "$tuppr/controller/tuppr.yaml"; }
+    tuppr="$WALK_DIR/flux/infrastructure/system/tuppr"
+    chart() { yq "select(.kind == \"OCIRepository\") | .spec.$1" "$tuppr/controller/helm-release.yaml"; }
     kubectl apply -f "$tuppr/controller/namespace.yaml"
     helm install tuppr "$(chart url)" --version "$(chart ref.tag)" --namespace system-upgrade --wait --timeout 10m
     wait_for "tuppr takes a KubernetesUpgrade" 120 kubectl apply -f "$tuppr/config/kubernetes-upgrade.yaml"

@@ -1,6 +1,6 @@
 # The build takes everything from [[ .ClusterFile ]] and [[ .TalosPath ]]/, so there's
 # nothing to change here when you upgrade the OS. To see what comes out of this, run
-# kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/installer-builder
+# kubectl kustomize --load-restrictor LoadRestrictionsNone [[ .InfrastructurePath ]]/system/installer-builder
 #
 # cluster.yaml is used in two ways. The build reads the whole file to know what to build, and gets it from a
 # ConfigMap. The Job's image also has to have the same version as the OS. Kustomize can only copy that from a
@@ -14,14 +14,14 @@ resources:
   - job.yaml
   - machines
   # Only here so that replacements can read the version from it
-  - [[ rel (print .InfrastructurePath "/installer-builder") .ClusterFile ]]
+  - [[ rel (print .InfrastructurePath "/system/installer-builder") .ClusterFile ]]
 
 # The build's own copy. The name of the ConfigMap ends in a hash of what's in it, so when you change
 # cluster.yaml, the Job changes as well, and Flux runs it again.
 configMapGenerator:
   - name: cluster
     files:
-      - [[ rel (print .InfrastructurePath "/installer-builder") .ClusterFile ]]
+      - [[ rel (print .InfrastructurePath "/system/installer-builder") .ClusterFile ]]
 
 # Kubernetes doesn't know what this Cluster CRD is, since it's Thyra's own. With local-config, Kustomize leaves it out
 # of what Flux applies.

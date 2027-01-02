@@ -106,7 +106,7 @@ extensions=()
 run init --yes --name builds --distribution "$WALK_DISTRIBUTION" --os-version "$from" "${extensions[@]}" --arch "$LAB_ARCH" \
   --secure-boot --installer "$registry/talos/installer" --build-in-cluster --tuppr \
   --flux-operator --repo-url "http://$services:3000/cluster.git" \
-  --cni flannel --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
+  --cni cilium --thyra-url "https://$LAB_GATEWAY:8443" --install-disk 'disk.transport == "virtio"'
 # A kernel argument to see on the machines, and an extension, so that the build has to fetch one. The extension
 # comes from a class, which the build in the cluster has to know about too.
 yq -i '.spec.enrolment.serial = false | .spec.os.schematic.customization.extraKernelArgs = ["thyra.lab=1"]' "$repo/cluster.yaml"
@@ -139,7 +139,7 @@ cp "$dir/bin/thyra" "$dir/image/thyra-linux-$LAB_ARCH"
 "$CONTAINER_CLI" build -q --platform "linux/$LAB_ARCH" --build-arg "TARGETARCH=$LAB_ARCH" -f thyra/Containerfile -t thyra-builds "$dir/image"
 "$CONTAINER_CLI" save thyra-builds -o "$dir/image.tar"
 crane push "$dir/image.tar" "$registry/thyra:lab"
-IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/installer-builder/job.yaml"
+IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image = strenv(IMAGE)' "$repo/infrastructure/system/installer-builder/job.yaml"
 
 step "thyra bootstrap builds the first installer here, since there's no cluster yet"
 lab_address add
@@ -184,6 +184,22 @@ runs() {
   list=$(cd "$repo" && thyra node list --output json)
   jq -e 'length == 2 and all(.[]; .state == "Ready" and .plan == "none")' <<< "$list" > /dev/null || die "want 2 machines with nothing to sync: $list"
 }
+
+# by_flux <HelmRelease> <namespace> <deployment>: it took over what the bootstrap installed.
+by_flux() {
+  kubectl -n "$2" get helmrelease "$1" -o json | jq -e 'any(.status.conditions[]; .type == "Ready" and .status == "True")' \
+    && kubectl -n "$2" get deployment "$3" -o json | jq -e '.metadata.labels["helm.toolkit.fluxcd.io/name"] == "'"$1"'" and .status.readyReplicas == .spec.replicas'
+}
+
+step "Flux takes over Cilium and the Flux Operator"
+wait_for "Flux has applied Cilium" 900 applied cilium
+wait_for "Cilium is its HelmRelease's" 60 by_flux cilium kube-system cilium-operator
+wait_for "Flux has applied the Flux Operator" 900 applied flux-operator
+wait_for "the operator is its HelmRelease's" 60 by_flux flux-operator flux-system flux-operator
+! kubectl -n flux-system get resourceset flux-operator 2> /dev/null || die "the operator still updates itself"
+kubectl -n flux-system wait --for=condition=Ready fluxinstance/flux --timeout=5m
+kubectl -n kube-system rollout status daemonset/cilium --timeout=5m
+kubectl get helmreleases -A
 
 step "Flux finds the installer in the registry, so the first build has nothing to do"
 wait_for "Flux has applied the build" 900 applied installer-builder

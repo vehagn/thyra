@@ -4,6 +4,7 @@ package cilium
 import (
 	"embed"
 	"io/fs"
+	"strings"
 
 	flag "github.com/spf13/pflag"
 
@@ -17,7 +18,7 @@ var files embed.FS
 //go:embed networks.yaml.tmpl
 var networkValues embed.FS
 
-// Version is what the install Job installs.
+// Version is what the install Job installs, and what Flux takes over with.
 // renovate: datasource=github-releases depName=cilium/cilium
 const Version = "v1.20.6"
 
@@ -27,13 +28,15 @@ const CLIVersion = "v0.20.3"
 
 type data struct {
 	Version, CLIVersion string
-	PodEncryption       bool
+	// ChartVersion is the same version, as the chart has it.
+	ChartVersion  string
+	PodEncryption bool
 }
 
 // New is the module.
 func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
-	d := &data{Version: Version, CLIVersion: CLIVersion}
+	d := &data{Version: Version, CLIVersion: CLIVersion, ChartVersion: strings.TrimPrefix(Version, "v")}
 
 	return &modules.Module{
 		Name: "cilium", Title: "Cilium", About: "Cilium " + Version + ", which also replaces kube-proxy",

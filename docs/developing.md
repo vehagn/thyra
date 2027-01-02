@@ -153,7 +153,10 @@ The first folder in `files/` decides where a file ends up
 | `machineconfig/` | the folder of that name, as Talos documents for `common/`, `controlplane/` or `worker/` |
 | `bootstrap/` | `bootstrap/` next to the cluster's folder, which `thyra bootstrap` applies once, in alphabetical order |
 | `flux/` | the folder that Flux syncs, if the cluster has Flux |
-| `infrastructure/` | `infrastructure/<module>/` next to `clusters/`. Each `flux-ks.yaml` in there is added to the list of what Flux applies |
+| `infrastructure/` | `infrastructure/<category>/<name>/` next to `clusters/`, e.g. `network/cilium/`. Each `flux-ks.yaml` in there is added to the list of what Flux applies |
+
+If two of your files have something in common, you can put it in a file outside of these folders and `include` it
+in both. Cilium does this with its settings, which are the same in `bootstrap/` and `infrastructure/`.
 
 Files ending in `.tmpl` are [templates](#templates). You can use the settings of the cluster, e.g. `[[ .Name ]]`,
 as well as what the module has in `Data`, e.g. `[[ .Module.Version ]]`.

@@ -180,8 +180,12 @@ func (n *networks) next(b *bootstrapper) {
 
 	changes := n.changes(b.w)
 
+	if len(n.released) > 0 {
+		step("Push the commit, so that Flux gives the new values to %s", strings.Join(n.released, " and "))
+	}
+
 	for _, x := range changes {
-		if x.Values != "" {
+		if x.Values != "" && !slices.Contains(n.released, x.of.Title) {
 			step("Give %s these values, either in its HelmRelease or with\n          %s", x.of.Title, ui.Code(x.Upgrade))
 			ui.Say("\n%s\n", indent(indent(x.Values)))
 			ui.Say("        Then restart it with %s", ui.Code(x.Restart))

@@ -1,7 +1,7 @@
 # The Flux Operator and Flux, started once: the Job runs `flux-operator install` with the
-# FluxInstance in [[ .FluxPath ]]/flux-system/flux-instance.yaml (a copy, below). The operator
-# then keeps itself up to date from its signed distribution artifact, and Flux syncs
-# [[ .FluxPath ]]/, that FluxInstance included, from then on.
+# FluxInstance in [[ .FluxPath ]]/flux-system/flux-instance.yaml (a copy, below). Flux then syncs
+# [[ .FluxPath ]]/, that FluxInstance included, and upgrades the operator with the HelmRelease in
+# [[ .InfrastructurePath ]]/gitops/flux-operator/.
 #
 # thyra bootstrap applies this once, after Cilium, when Kubernetes answers. By hand it is
 # `kubectl apply -f` of this file, or `flux-operator install -f [[ .FluxPath ]]/flux-system/flux-instance.yaml`.
@@ -55,6 +55,7 @@ spec:
             - flux-operator
             - install
             - --instance-file=/instance/flux-instance.yaml
+            - --auto-update=false # Flux does that, from git
             - --timeout=10m
           volumeMounts:
             - name: instance

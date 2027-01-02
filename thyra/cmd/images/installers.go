@@ -22,7 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/host"
 	"github.com/vehagn/thyra/thyra/internal/schematic"
 	"github.com/vehagn/thyra/thyra/modules/flux"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/plan"
 	"github.com/vehagn/thyra/thyra/render"
@@ -511,12 +511,12 @@ func CheckSyncInstallers(ctx context.Context, w *workspace.Workspace, p *plan.Pl
 
 // followBuild is the command that shows how the build in the cluster goes.
 func followBuild(w *workspace.Workspace) string {
-	return "kubectl -n " + installer.Name + " logs -f job/" + installer.Name
+	return "kubectl -n " + installerbuilder.Name + " logs -f job/" + installerbuilder.Name
 }
 
 // ClusterBuilds reports whether the cluster builds its installers.
 func ClusterBuilds(w *workspace.Workspace) bool {
-	return workspace.Exists(filepath.Join(w.Root, installer.Job(flux.SyncPath(w))))
+	return workspace.Exists(filepath.Join(w.Root, installerbuilder.Job(flux.SyncPath(w))))
 }
 
 // TupprUpgradesTalos reports whether tuppr upgrades Talos to the version in git, once the cluster has

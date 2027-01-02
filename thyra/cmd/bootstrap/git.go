@@ -72,7 +72,7 @@ func (b *bootstrapper) clusterPaths() []string {
 	}
 
 	for _, m := range setup.NewModules(&b.o.Options) {
-		maybe = append(maybe, scaffold.InfrastructurePath(synced, m.Name))
+		maybe = append(maybe, m.Folders(synced)...)
 	}
 
 	for _, f := range maybe {

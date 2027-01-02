@@ -63,8 +63,8 @@ type Values struct {
 	// BootstrapPath is the folder of manifests thyra bootstrap applies once, when
 	// Kubernetes answers: Cilium's and Flux's install. Write fills it in.
 	BootstrapPath string
-	// InfrastructurePath is the folder that has one for each module that Flux applies from there.
-	// Write fills it in.
+	// InfrastructurePath is the folder of what Flux installs, with one for each category and a module in
+	// there, e.g. network/cilium. Write fills it in.
 	InfrastructurePath string
 	// FluxPath is the folder that Flux syncs, e.g. clusters/<name>. Empty without Flux.
 	FluxPath string
@@ -82,10 +82,10 @@ type Values struct {
 
 // Part is what one module adds to the repository.
 type Part struct {
-	// Name is the module's, and of its folder in infrastructure/.
+	// Name is the module's.
 	Name string
 	// Files are its files. The folder at the top says where each goes: machineconfig/, bootstrap/, flux/ or
-	// infrastructure/.
+	// infrastructure/. A file that isn't in one of those is only there for the others to include.
 	Files fs.FS
 	// Data is what its templates have as .Module, next to the Values.
 	Data any
@@ -97,21 +97,21 @@ func (p Part) places(v Values) map[string]string {
 	to := map[string]string{"machineconfig": v.TalosPath, "bootstrap": BootstrapPath(v.TalosPath)}
 
 	if v.FluxPath != "" {
-		to["flux"], to["infrastructure"] = v.FluxPath, InfrastructurePath(v.FluxPath, p.Name)
+		to["flux"], to["infrastructure"] = v.FluxPath, InfrastructurePath(v.FluxPath)
 	}
 
 	return to
 }
 
-// InfrastructurePath is the folder that Flux applies a module from: infrastructure/ beside
-// clusters/, if the folder that Flux syncs is in one, and otherwise at the repository's root.
-func InfrastructurePath(fluxPath, module string) string {
+// InfrastructurePath is the folder of what Flux installs: infrastructure/ beside clusters/, if the
+// folder that Flux syncs is in one, and otherwise at the repository's root.
+func InfrastructurePath(fluxPath string) string {
 	root := "."
 	if clusters := path.Dir(path.Clean(fluxPath)); path.Base(clusters) == "clusters" {
 		root = path.Dir(clusters)
 	}
 
-	return path.Join(root, "infrastructure", module)
+	return path.Join(root, "infrastructure")
 }
 
 // BootstrapPath is the folder, from the repository's root, of what thyra bootstrap applies to a new
@@ -146,7 +146,7 @@ func (v Values) withDefaults() (Values, error) {
 // withPaths fills in the folders that follow from the others.
 func (v Values) withPaths() Values {
 	v.ClusterFile = render.ClusterPath(v.TalosPath)
-	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath, "")
+	v.BootstrapPath, v.InfrastructurePath = BootstrapPath(v.TalosPath), InfrastructurePath(v.FluxPath)
 
 	return v
 }

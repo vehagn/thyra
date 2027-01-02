@@ -1,8 +1,10 @@
 package bootstrap
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"net/netip"
 	"os"
@@ -20,6 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/cmd/setup"
 	"github.com/vehagn/thyra/thyra/internal/clusterdir"
 	"github.com/vehagn/thyra/thyra/modules"
+	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/netdocs"
 	"github.com/vehagn/thyra/thyra/ui"
 	"github.com/vehagn/thyra/thyra/workspace"
@@ -43,6 +46,8 @@ type networks struct {
 	beside netip.Addr
 	// issuer is the endpoint that a running cluster's pods have tokens from.
 	issuer string
+	// released are the modules whose HelmRelease has the values for the networks.
+	released []string
 }
 
 // clusterNetwork is a network that every machine has: a link of its own, or a VLAN on one.
@@ -623,38 +628,71 @@ func indent(text string) string {
 	return "    " + strings.ReplaceAll(strings.TrimSuffix(text, "\n"), "\n", "\n    ")
 }
 
+// addValues adds values to those in a file, before the ones that are there. It says no to a file that
+// isn't there, that isn't as we wrote it, or that sets some of them already.
+func addValues(root, file, values string) (bool, error) {
+	if file == "" {
+		return false, nil
+	}
+
+	file = filepath.Join(root, filepath.FromSlash(file))
+
+	data, err := os.ReadFile(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+
+	at := valuesStart.FindAllIndex(data, -1)
+	if len(at) != 1 || slices.ContainsFunc(topKeys.FindAllStringSubmatch(values, -1), func(key []string) bool {
+		return bytes.Contains(data, []byte("\n    "+key[1]+":"))
+	}) {
+		return false, nil
+	}
+
+	return true, os.WriteFile(file, slices.Insert(data, at[0][1], []byte(indent(values)+"\n")...), 0o644)
+}
+
+// valuesStart is the line above a chart's values, in the ConfigMap for the install Job or in a HelmRelease.
+var valuesStart = regexp.MustCompile(`(?m)^  values(:|\.yaml: \|)\n`)
+
 // topKeys are the keys at the top of a YAML document.
 var topKeys = regexp.MustCompile(`(?m)^(\w+):`)
 
-// setValues puts the values that modules need into their file in bootstrap/, or shows them where
-// that isn't what installs them, or has such values already. A cluster that runs needs them by hand
-// (next).
+// setValues puts the values that modules need into the files that install them: the one in bootstrap/, and
+// the HelmRelease if there's Flux. It shows them for a file that isn't as we wrote it, or has such values
+// already. A cluster that runs without Flux needs them by hand (next).
 func (n *networks) setValues(b *bootstrapper) error {
-	const at = "  values.yaml: |\n"
-
 	for _, x := range n.changes(b.w) {
 		if x.Values == "" {
 			continue
 		}
 
-		file := x.of.BootstrapFile(b.w.Path())
-		data, err := os.ReadFile(filepath.Join(b.w.Root, file))
+		install, release := x.of.ValueFiles(b.w.Path(), flux.SyncPath(b.w))
 
-		if err != nil || strings.Count(string(data), at) != 1 || slices.ContainsFunc(topKeys.FindAllStringSubmatch(x.Values, -1), func(key []string) bool {
-			return strings.Contains(string(data), "\n    "+key[1]+":")
-		}) {
-			if !n.running {
-				ui.Warn("%s needs these values for the networks. Add them where you keep its other values:", x.of.Title)
-				ui.Say("%s", indent(x.Values))
-			}
-
-			continue
+		installs, err := addValues(b.w.Root, install, x.Values)
+		if err != nil {
+			return err
 		}
 
-		ui.Item(file, x.of.Title+"'s values for the networks")
-
-		if err := os.WriteFile(filepath.Join(b.w.Root, file), []byte(strings.Replace(string(data), at, at+indent(x.Values)+"\n", 1)), 0o644); err != nil {
+		released, err := addValues(b.w.Root, release, x.Values)
+		if err != nil {
 			return err
+		}
+
+		if installs {
+			ui.Item(install, x.of.Title+"'s values for the networks")
+		}
+
+		if released {
+			ui.Item(release, "the same, for Flux")
+			n.released = append(n.released, x.of.Title)
+		}
+
+		if !n.running && (!installs || release != "" && !released) {
+			ui.Warn("%s needs these values for the networks. Add them where you keep its other values:", x.of.Title)
+			ui.Say("%s", indent(x.Values))
 		}
 	}
 

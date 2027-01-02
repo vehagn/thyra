@@ -11,6 +11,7 @@ import (
 	"context"
 	"io/fs"
 	"net/netip"
+	"path"
 	"path/filepath"
 	"slices"
 
@@ -84,10 +85,12 @@ type Module struct {
 	//	machineconfig/   Talos documents, in the cluster's folder
 	//	bootstrap/       manifests that thyra bootstrap applies once, in alphabetical order
 	//	flux/            what Flux applies, in the folder that it syncs
-	//	infrastructure/  the same, in infrastructure/<name>/. Each flux-ks.yaml in there has the Flux
-	//	                 Kustomization for its folder, and needs a kustomization.yaml that leaves it out
+	//	infrastructure/  the same, in infrastructure/<category>/<name>/, e.g. network/cilium. Each flux-ks.yaml
+	//	                 in there has the Flux Kustomization for its folder, and needs a kustomization.yaml
+	//	                 that leaves it out
 	//
-	// Those for Flux are only written if the cluster has Flux.
+	// Those for Flux are only written if the cluster has Flux. A file that isn't in one of these folders is
+	// for the templates, which can include it.
 	Files fs.FS
 	// Data is .Module in the templates.
 	Data any
@@ -178,8 +181,8 @@ type Networks struct {
 
 // NetworkChange is what a module needs for the networks.
 type NetworkChange struct {
-	// Values are Helm values, in YAML. A new cluster gets them in the module's file in bootstrap/,
-	// in the ConfigMap with values.yaml.
+	// Values are Helm values, in YAML. They go in the module's file in bootstrap/, in the ConfigMap with
+	// values.yaml, and in its helm-release.yaml for Flux.
 	Values string
 	// ControlPlane are Talos documents for the control planes, in a file named after the module.
 	ControlPlane string
@@ -227,6 +230,20 @@ func (m *Module) FluxFiles(talosPath, fluxPath string) []string {
 	})
 }
 
+// Folders are the module's in infrastructure/, by the folder that Flux syncs.
+func (m *Module) Folders(fluxPath string) []string {
+	if m.Files == nil {
+		return nil
+	}
+
+	folders, _ := fs.Glob(m.Files, "infrastructure/*/*")
+	for i, f := range folders {
+		folders[i] = path.Join(path.Dir(scaffold.InfrastructurePath(fluxPath)), f)
+	}
+
+	return folders
+}
+
 // File is the module's file that shows that a repository has it, relative to root. Empty if there's
 // none. What Flux applies doesn't count, since that's yours to move.
 func (m *Module) File(root, folder string) string {
@@ -237,6 +254,18 @@ func (m *Module) File(root, folder string) string {
 	}
 
 	return ""
+}
+
+// ValueFiles are its files with the values for its Helm chart: the one in bootstrap/ that installs it, and the
+// HelmRelease that Flux takes over with. Either is empty without one.
+func (m *Module) ValueFiles(talosPath, fluxPath string) (install, release string) {
+	for _, f := range m.FluxFiles(talosPath, fluxPath) {
+		if path.Base(f) == "helm-release.yaml" {
+			release = f
+		}
+	}
+
+	return m.BootstrapFile(talosPath), release
 }
 
 // BootstrapFile is its file in bootstrap/, if it has one.

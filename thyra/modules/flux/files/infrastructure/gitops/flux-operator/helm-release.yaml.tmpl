@@ -1,0 +1,29 @@
+# The Flux Operator, which looks after Flux. [[ .BootstrapPath ]]/20-flux.yaml has installed it already, and Flux takes
+# over from there, so that you can upgrade it and change its settings here. What the operator does with Flux is in
+# [[ .FluxPath ]]/flux-system/flux-instance.yaml.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: flux-operator
+  namespace: flux-system
+spec:
+  interval: 12h
+  url: oci://ghcr.io/controlplaneio-fluxcd/charts/flux-operator
+  ref:
+    # renovate: datasource=docker depName=ghcr.io/controlplaneio-fluxcd/charts/flux-operator
+    tag: [[ .Module.ChartVersion ]]
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: flux-operator
+  namespace: flux-system
+spec:
+  interval: 1h
+
+  chartRef:
+    kind: OCIRepository
+    name: flux-operator

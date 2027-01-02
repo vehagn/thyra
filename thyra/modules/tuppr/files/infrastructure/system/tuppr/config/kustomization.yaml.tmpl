@@ -10,7 +10,7 @@ resources:
 [[- if .Module.Builds ]]
   - os-upgrade.yaml
   # Only here so that replacements can read the version from it
-  - [[ rel (print .InfrastructurePath "/tuppr/config") .ClusterFile ]]
+  - [[ rel (print .InfrastructurePath "/system/tuppr/config") .ClusterFile ]]
 
 # Kubernetes doesn't know what this Cluster CRD is, since it's Thyra's own. With local-config, Kustomize leaves it out
 # of what Flux applies.

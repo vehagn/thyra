@@ -3,13 +3,18 @@ package bootstrap
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	"go.yaml.in/yaml/v4"
+
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/modules/cilium"
+	"github.com/vehagn/thyra/thyra/modules/flux"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
@@ -119,6 +124,49 @@ func TestValuesInAnotherFolder(t *testing.T) {
 
 	if values := testkit.CiliumValues(t, filepath.Join(w.Root, "thyra")); fmt.Sprint(values["ipv6"]) != "map[enabled:true]" {
 		t.Errorf("Cilium's ipv6 is %v", values["ipv6"])
+	}
+}
+
+// A cluster with Flux has the values twice, since Flux would undo those that only the install has.
+func TestValuesForFlux(t *testing.T) {
+	t.Parallel()
+
+	w := testkit.NewWorkspace(t, t.TempDir(), "main")
+
+	v := scaffold.Values{Name: "home", TalosVersion: "v1.15.0", Arch: "amd64", TalosPath: w.Path(), FluxPath: "clusters/home"}
+	if _, err := scaffold.Write(w.Root, v, cilium.New().Part(), flux.New().Part()); err != nil {
+		t.Fatal(err)
+	}
+
+	const release = "infrastructure/network/cilium/helm-release.yaml"
+
+	n := &networks{list: []*clusterNetwork{{name: "lan"}}, v6: &ipv6{}, running: true}
+	for range 2 { // the second time it has them already
+		if err := n.setValues(&bootstrapper{w: w}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	data, err := os.ReadFile(filepath.Join(w.Root, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var got struct {
+		Spec struct{ Values map[string]any }
+	}
+
+	docs := strings.Split(string(data), "\n---\n")
+	if err := yaml.Unmarshal([]byte(docs[len(docs)-1]), &got); err != nil {
+		t.Fatal(err)
+	}
+
+	if want := testkit.CiliumValues(t, w.Root); fmt.Sprint(want["ipv6"]) != "map[enabled:true]" || !reflect.DeepEqual(got.Spec.Values, want) {
+		t.Errorf("Flux gives Cilium %v, and it was installed with %v", got.Spec.Values, want)
+	}
+
+	if !slices.Equal(n.released, []string{"Cilium"}) {
+		t.Errorf("Flux gives the values to %v", n.released)
 	}
 }
 

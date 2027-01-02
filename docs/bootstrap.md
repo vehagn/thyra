@@ -182,8 +182,11 @@ machineconfig/
   classes/<class>/         optional: Talos documents for one type of machine, and its extensions in class.yaml
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
 clusters/<name>/           with Flux: what it syncs, including Flux itself, as listed in kustomization.yaml
-infrastructure/tuppr/      with tuppr and Flux: tuppr and its upgrades
-infrastructure/installer-builder/   optional: the Job that builds the installers in the cluster
+infrastructure/             with Flux: what it installs, in a folder for each category
+  network/cilium/          Cilium
+  gitops/flux-operator/    the Flux Operator
+  system/tuppr/            with tuppr: tuppr and its upgrades
+  system/installer-builder/   optional: the Job that builds the installers in the cluster
 ```
 
 The files in `machineconfig/` are regular Talos documents, except for `rollout.yaml`, `class.yaml`, and the ones in
@@ -257,8 +260,9 @@ Each file is only applied once, and the names of the ones that are done are kept
 `thyra-bootstrap` in the `kube-system` namespace. If you change a file afterwards you have to apply it yourself
 with `kubectl apply`.
 
-From here on, Cilium is yours to look after. If you use Flux, you can let it take over by creating a
-*HelmRelease* called `cilium` in `kube-system` with the same values.
+From here on, Cilium is yours to look after. If you use Flux, it takes over both Cilium and the Flux Operator from
+what's in `infrastructure/`, so you can upgrade them and change their settings with a commit. Without Flux, you can
+do the same with `cilium upgrade`.
 
 ## Flux
 
@@ -270,25 +274,40 @@ tells the Flux Operator to install Flux, and to sync `clusters/<name>/`. Since t
 folder too, you can change Flux itself with a commit.
 
 Flux applies what's listed in `clusters/<name>/kustomization.yaml`, so remember to add your own files to it. What
-Thyra adds, e.g. tuppr, is in `infrastructure/`
+Thyra adds is in `infrastructure/`, grouped by category
 
 ```text
 clusters/home/
   kustomization.yaml             lists flux-instance.yaml and each flux-ks.yaml
   flux-system/flux-instance.yaml
-infrastructure/tuppr/controller/
+infrastructure/network/cilium/
   flux-ks.yaml                   tells Flux to apply this folder
   kustomization.yaml             lists what to apply
+  helm-release.yaml              the version of Cilium, and its settings
+infrastructure/gitops/flux-operator/
+  flux-ks.yaml
+  kustomization.yaml
+  helm-release.yaml
+infrastructure/system/tuppr/controller/
+  flux-ks.yaml
+  kustomization.yaml
   namespace.yaml
-  tuppr.yaml
-infrastructure/tuppr/config/
+  helm-release.yaml
+infrastructure/system/tuppr/config/
   flux-ks.yaml
   kustomization.yaml
   kubernetes-upgrade.yaml        the version that tuppr upgrades to
 ```
 
-where each `flux-ks.yaml` also says what has to be in place first, e.g. that `config/` needs `controller/`. This makes it easy to share the same folders
-between clusters.
+where each `flux-ks.yaml` also says what has to be in place first, e.g. that `config/` needs `controller/`. This
+makes it easy to share the same folders between clusters.
+
+Cilium and the Flux Operator are already running when Flux starts, since it can't do without them. Flux therefore
+takes over what `bootstrap/` installed, instead of installing them once more. If you take one of them off the list
+in `kustomization.yaml`, Flux stops looking after it, but leaves it running.
+
+Cilium's operator only runs in one copy to begin with, since two of them need a machine each. Once you have more
+than one, you can change `replicas` in its `helm-release.yaml` to 2.
 
 If `clusters/<name>/` already has manifests but no `kustomization.yaml`, Flux applies all of them. Thyra leaves it
 like that, and instead puts its own list in `clusters/<name>/thyra/`.

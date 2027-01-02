@@ -1,0 +1,18 @@
+# The Flux Operator, which Flux upgrades to the version in git
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: flux-operator
+  namespace: flux-system
+spec:
+  interval: 1h
+  timeout: 10m
+  path: ./[[ .InfrastructurePath ]]/gitops/flux-operator
+  prune: true
+  # Leaves the operator running if you take it off the list of what Flux applies
+  deletionPolicy: Orphan
+  wait: true
+
+  sourceRef:
+    kind: GitRepository
+    name: flux-system

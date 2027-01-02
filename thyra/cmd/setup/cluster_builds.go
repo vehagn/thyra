@@ -18,7 +18,7 @@ import (
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
 	"github.com/vehagn/thyra/thyra/modules/flux"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/rollout"
@@ -76,7 +76,7 @@ func CmdClusterBuilds(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		if len(written) > 0 {
-			ui.Box("Next", "Commit and push "+scaffold.InfrastructurePath(b.synced, "")+"/ and "+b.synced+"/.",
+			ui.Box("Next", "Commit and push "+scaffold.InfrastructurePath(b.synced)+"/ and "+b.synced+"/.",
 				"Flux then starts the first build, which has nothing to do if the installer is already there.")
 		}
 
@@ -131,7 +131,7 @@ func (b *clusterBuilds) agreed(yes bool) (bool, error) {
 		return true, nil
 	}
 
-	installer.Warn(b.ui, b.cluster.SecureBoot)
+	installerbuilder.Warn(b.ui, b.cluster.SecureBoot)
 
 	p := ui.NewPrompter(yes)
 	if !yes && !p.Interactive() {
@@ -155,7 +155,7 @@ func (b *clusterBuilds) write() ([]string, error) {
 
 	for _, m := range NewModules(&Options{}) {
 		switch {
-		case m.Name == installer.Name:
+		case m.Name == installerbuilder.Name:
 		case m.Name == tuppr.Name && hasTuppr:
 			if err := b.forgetLists(m); err != nil {
 				return nil, err
@@ -214,7 +214,7 @@ func (b *clusterBuilds) sayWhatTupprLacks(written []string) error {
 
 	for _, x := range []struct{ file, needs string }{
 		{"kustomization.yaml", path.Base(tuppr.TalosFile(b.synced))},
-		{scaffold.FluxKustomization, installer.Name},
+		{scaffold.FluxKustomization, installerbuilder.Name},
 	} {
 		file := tuppr.ConfigFolder(b.synced) + "/" + x.file
 

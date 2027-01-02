@@ -28,7 +28,7 @@ import (
 //go:embed files
 var files embed.FS
 
-// OperatorVersion is what the install Job installs.
+// OperatorVersion is what the install Job installs, and the version of the chart that Flux takes over with.
 // renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
 const OperatorVersion = "v0.65.0"
 
@@ -36,7 +36,7 @@ const OperatorVersion = "v0.65.0"
 const namespace = "flux-system"
 
 type data struct {
-	OperatorVersion string
+	OperatorVersion, ChartVersion string
 	// URL and Branch are what it syncs.
 	URL, Branch string
 	// PullSecret names the Secret with its SSH key, or with the token for a private repository.
@@ -52,7 +52,7 @@ func (d *data) ClusterBuilds() bool { return d.cluster != nil && d.cluster.Clust
 func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
 	// The folder is --flux-path, and answer what you typed instead of the default.
-	folder, answer, d := "", "", &data{OperatorVersion: OperatorVersion}
+	folder, answer, d := "", "", &data{OperatorVersion: OperatorVersion, ChartVersion: strings.TrimPrefix(OperatorVersion, "v")}
 	key := &keyChoice{}
 
 	return &modules.Module{

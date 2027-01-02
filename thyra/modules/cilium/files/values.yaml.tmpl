@@ -1,0 +1,22 @@
+ipam:
+  mode: kubernetes
+kubeProxyReplacement: true
+k8sServiceHost: localhost
+k8sServicePort: 7445
+cgroup:
+  autoMount:
+    enabled: false
+  hostRoot: /sys/fs/cgroup
+securityContext:
+  capabilities:
+    ciliumAgent: [CHOWN, KILL, NET_ADMIN, NET_RAW, IPC_LOCK, SYS_ADMIN, SYS_RESOURCE, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    cleanCiliumState: [NET_ADMIN, SYS_ADMIN, SYS_RESOURCE]
+[[- if .Module.PodEncryption ]]
+encryption: # traffic between pods on different machines
+  enabled: true
+  type: wireguard
+[[- end ]]
+operator:
+  replicas: 1 # each one needs a machine of its own, so use 2 once there are more machines
+  rollOutPods: true
+rollOutCiliumPods: true # restarts Cilium when its settings change, or else it keeps the old ones

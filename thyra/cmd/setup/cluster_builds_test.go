@@ -22,7 +22,7 @@ import (
 	"github.com/vehagn/thyra/thyra/internal/testkit"
 	"github.com/vehagn/thyra/thyra/keys"
 	"github.com/vehagn/thyra/thyra/modules"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/modules/tuppr"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/scaffold"
@@ -85,7 +85,7 @@ func TestBuildInCluster(t *testing.T) {
 		t.Errorf("Flux's README:\n%s", got)
 	}
 
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).Has(installer.Name) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !Installed(w).Has(installerbuilder.Name) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -116,10 +116,10 @@ func TestBuildInCluster(t *testing.T) {
 		return s
 	}
 
-	s := secret(installer.Name, installer.SecretName)
+	s := secret(installerbuilder.Name, installerbuilder.SecretName)
 	pod := t.TempDir()
 
-	for _, k := range installer.Keys {
+	for _, k := range installerbuilder.Keys {
 		data, ok := s.Data[k.Key]
 		if !ok {
 			t.Errorf("no %s, so the pod wouldn't start", k.Key)
@@ -170,7 +170,7 @@ func TestBuildInCluster(t *testing.T) {
 		data []byte
 		want string
 	}{
-		{s.Data[installer.DockerConfig], "cm9ib3Q6aHVudGVyMg=="},
+		{s.Data[installerbuilder.DockerConfig], "cm9ib3Q6aHVudGVyMg=="},
 		{secret(tuppr.Namespace, tuppr.RegistrySecret).Data["config.json"], "cmVhZGVyOmh1bnRlcjI="},
 	} {
 		var cfg struct {
@@ -187,7 +187,7 @@ func TestBuildInClusterWithZot(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 
 	w := buildingCluster(t, "--zot", "nas.example.com")
-	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/tuppr/config/os-upgrade.yaml")) {
+	if !images.ClusterBuilds(w) || !images.TupprUpgradesTalos(w) || !workspace.Exists(filepath.Join(w.Root, "infrastructure/system/tuppr/config/os-upgrade.yaml")) {
 		t.Fatal("the cluster doesn't build its installers, or tuppr doesn't upgrade to them")
 	}
 
@@ -235,7 +235,7 @@ func TestListMachines(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		return readFile(t, w.Root, installer.Machines("clusters/home"))
+		return readFile(t, w.Root, installerbuilder.Machines("clusters/home"))
 	}
 
 	if got := list(); !strings.Contains(got, "files: []") {
@@ -250,8 +250,8 @@ func TestListMachines(t *testing.T) {
 
 	got := list()
 	for _, n := range []string{"node-1", "node-2"} {
-		file := "../../../machineconfig/machines/" + n + ".yaml"
-		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installer.Machines("clusters/home")), file)) {
+		file := "../../../../machineconfig/machines/" + n + ".yaml"
+		if !strings.Contains(got, "- "+file+"\n") || !workspace.Exists(filepath.Join(w.Root, filepath.Dir(installerbuilder.Machines("clusters/home")), file)) {
 			t.Errorf("no %s:\n%s", file, got)
 		}
 	}
@@ -276,7 +276,7 @@ func TestListMachines(t *testing.T) {
 		t.Error(fix)
 	}
 
-	if got := list(); !strings.Contains(got, "- class.gpu.yaml=../../../machineconfig/classes/gpu/class.yaml\n") || strings.Contains(got, "big") || strings.Contains(got, "install") {
+	if got := list(); !strings.Contains(got, "- class.gpu.yaml=../../../../machineconfig/classes/gpu/class.yaml\n") || strings.Contains(got, "big") || strings.Contains(got, "install") {
 		t.Errorf("the classes:\n%s", got)
 	}
 
@@ -286,7 +286,7 @@ func TestListMachines(t *testing.T) {
 
 	// Not in a repository that has no use for it.
 	other := &workspace.Workspace{Root: t.TempDir(), Context: w.Context}
-	if file, err := images.WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installer.Machines("clusters/home"))) {
+	if file, err := images.WriteMachineList(other); file != "" || err != nil || workspace.Exists(filepath.Join(other.Root, installerbuilder.Machines("clusters/home"))) {
 		t.Errorf("wrote %q, %v", file, err)
 	}
 }
@@ -397,8 +397,8 @@ func TestBuildInClusterKeepsTuppr(t *testing.T) {
 // tuppr's config/ gets the upgrade of Talos too, if you haven't changed what's in there.
 func TestBuildInClusterUpgrades(t *testing.T) {
 	const (
-		list = "infrastructure/tuppr/config/kustomization.yaml"
-		flux = "infrastructure/tuppr/config/flux-ks.yaml"
+		list = "infrastructure/system/tuppr/config/kustomization.yaml"
+		flux = "infrastructure/system/tuppr/config/flux-ks.yaml"
 	)
 
 	for name, x := range map[string]struct {
@@ -590,7 +590,7 @@ func TestFolderPerTool(t *testing.T) {
 	}
 
 	own, applied := initDocuments(w)
-	if !slices.Equal(own, []string{"thyra/machineconfig", "thyra/cluster.yaml", "thyra/bootstrap"}) || !slices.Contains(applied, "flux/infrastructure/tuppr/controller/tuppr.yaml") {
+	if !slices.Equal(own, []string{"thyra/machineconfig", "thyra/cluster.yaml", "thyra/bootstrap"}) || !slices.Contains(applied, "flux/infrastructure/system/tuppr/controller/helm-release.yaml") {
 		t.Errorf("starting over moves %v and %v", own, applied)
 	}
 }

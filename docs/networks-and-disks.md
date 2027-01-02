@@ -173,8 +173,8 @@ The answers end up as Talos documents in `machineconfig/`, so you can change the
 | `controlplane/issuer.yaml` | the old endpoint, if it has changed |
 | `machines/<name>.yaml` | the addresses of each machine |
 
-Cilium also needs a few settings to work with this, which Thyra adds to `bootstrap/10-cilium.yaml`. If you let
-Flux take over Cilium, make sure to copy them to your *HelmRelease*.
+Cilium also needs a few settings to work with this, which Thyra adds to `bootstrap/10-cilium.yaml`. If you use
+Flux, they're also added to the *HelmRelease* in `infrastructure/network/cilium/`.
 
 ### Virtual machines
 
@@ -228,9 +228,10 @@ can't be changed any more.
 All the machines have to be turned on for this. Nothing happens to them yet, though, as Thyra only commits the
 new configuration and tells you what to do next.
 
-We first have to give Cilium its new settings, either in the *HelmRelease* or with `cilium upgrade`, and then
-restart it. The order matters, since a machine's address might move from its port to a bridge. If Cilium doesn't
-know where to look, the pods on that machine lose contact with the outside world.
+We first have to give Cilium its new settings. If you use Flux, they're in the *HelmRelease* already, so all you
+have to do is to push the commit. Otherwise, use `cilium upgrade` and restart Cilium. The order matters, since a
+machine's address might move from its port to a bridge. If Cilium doesn't know where to look, the pods on that
+machine lose contact with the outside world.
 
 Next, we run `thyra sync` to change the networks. The machines don't have to restart. If you use Flannel instead
 of Cilium, and virtual machines can now join `lan`, you have to restart Flannel afterwards.
@@ -278,10 +279,9 @@ Lastly, the extra networks you add with Multus are outside of Cilium's reach.
 ### Turning it on later
 
 If the cluster is already running, add the settings above to the *HelmRelease* for Cilium, or use
-`cilium upgrade`. We can then restart Cilium and check the result by running
+`cilium upgrade`. Once Cilium has restarted, we can check the result by running
 
 ```sh
-kubectl -n kube-system rollout restart daemonset/cilium
 kubectl -n kube-system exec daemonset/cilium -- cilium-dbg encrypt status
 ```
 

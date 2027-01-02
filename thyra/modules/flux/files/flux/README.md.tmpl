@@ -3,13 +3,14 @@
 Everything that `kustomization.yaml` lists is applied to the cluster [[ .Name ]] by [Flux](https://fluxcd.io). This is
 where to put *Kustomizations*, *HelmReleases*, and plain old manifests. Remember to add them to the list.
 
-What other clusters could use as well goes in `[[ .InfrastructurePath ]]/`, with a folder for each part. The `flux-ks.yaml`
-in there tells Flux to apply the rest of the folder, and is listed here.
+What other clusters could use as well goes in `[[ .InfrastructurePath ]]/`, grouped by category, e.g.
+`gitops/flux-operator/`. The `flux-ks.yaml` in there tells Flux to apply the rest of the folder, and is listed here.
 
 Flux syncs the folder from the branch [[ .Module.Branch ]] in [[ .Module.URL ]].
 
 Flux also looks after itself, so to change how it's set up you can edit `flux-system/flux-instance.yaml` and
-commit it. The file `[[ .BootstrapPath ]]/20-flux.yaml` is only used to get it started.
+commit it. To upgrade the operator that does this, change its version in `[[ .InfrastructurePath ]]/gitops/flux-operator/`.
+The file `[[ .BootstrapPath ]]/20-flux.yaml` is only used to get it started.
 
 [[ if .Module.ClusterBuilds -]]
 Thyra doesn't use this folder. Flux only uses `[[ .TalosPath ]]/` for the installer, which takes its version and

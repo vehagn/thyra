@@ -9,7 +9,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/distro"
 	"github.com/vehagn/thyra/thyra/modules"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
@@ -41,7 +41,7 @@ type data struct {
 // New is the module.
 func New() *modules.Module {
 	content, _ := fs.Sub(files, "files")
-	d := &data{ChartVersion: ChartVersion, Installer: installer.Name}
+	d := &data{ChartVersion: ChartVersion, Installer: installerbuilder.Name}
 
 	return &modules.Module{
 		Name: Name, Title: "tuppr", Stage: modules.Addons,
@@ -84,9 +84,14 @@ func New() *modules.Module {
 	}
 }
 
+// folder is where its files go, by the folder that Flux syncs.
+func folder(fluxPath string) string {
+	return scaffold.InfrastructurePath(fluxPath) + "/system/" + Name
+}
+
 // ConfigFolder has what tuppr upgrades to, by the folder that Flux syncs.
 func ConfigFolder(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/config"
+	return folder(fluxPath) + "/config"
 }
 
 // TalosFile is the TalosUpgrade, if tuppr upgrades Talos, by the folder that Flux syncs.
@@ -96,5 +101,5 @@ func TalosFile(fluxPath string) string {
 
 // ChartFile has the version of tuppr that Flux installs, and its settings.
 func ChartFile(fluxPath string) string {
-	return scaffold.InfrastructurePath(fluxPath, Name) + "/controller/tuppr.yaml"
+	return folder(fluxPath) + "/controller/helm-release.yaml"
 }

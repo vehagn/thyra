@@ -10,7 +10,7 @@ import (
 
 	"github.com/vehagn/thyra/thyra/internal/templates"
 	"github.com/vehagn/thyra/thyra/modules/flux"
-	"github.com/vehagn/thyra/thyra/modules/installer"
+	"github.com/vehagn/thyra/thyra/modules/installerbuilder"
 	"github.com/vehagn/thyra/thyra/render"
 	"github.com/vehagn/thyra/thyra/workspace"
 )
@@ -28,7 +28,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 		return "", err
 	}
 
-	out := installer.Machines(flux.SyncPath(w))
+	out := installerbuilder.Machines(flux.SyncPath(w))
 	folder := strings.Repeat("../", strings.Count(out, "/")) + filepath.ToSlash(w.Path())
 
 	var list []string
@@ -62,7 +62,7 @@ func WriteMachineList(w *workspace.Workspace) (string, error) {
 // unlisted are the classes that have a Class which the build in the cluster doesn't get, since it was written
 // by hand.
 func unlisted(w *workspace.Workspace) []string {
-	list, _ := os.ReadFile(filepath.Join(w.Root, installer.Machines(flux.SyncPath(w))))
+	list, _ := os.ReadFile(filepath.Join(w.Root, installerbuilder.Machines(flux.SyncPath(w))))
 
 	return slices.DeleteFunc(classesWithFile(w), func(class string) bool { return bytes.Contains(list, []byte(render.BuildClass(class)+"=")) })
 }
