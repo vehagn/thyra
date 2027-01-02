@@ -1,9 +1,11 @@
 package bootstrap
 
 import (
+	"cmp"
 	"errors"
 	"net"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -99,36 +101,56 @@ func TestNoWipeWithoutUs(t *testing.T) {
 func TestReachThyra(t *testing.T) {
 	t.Parallel()
 
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	here := l.Addr().String()
-	_ = l.Close()
-
 	for name, c := range map[string]struct {
-		url, certFor, want string
+		url, certFor, want string // without a url, it's the address that Thyra listens on
 	}{
-		"here":                {"https://" + here, "127.0.0.1", ""},
+		"here":                {"", "127.0.0.1", ""},
 		"elsewhere":           {"https://127.0.0.1:1", "127.0.0.1", "(connection refused). Make sure that the address leads to this computer"},
-		"another certificate": {"https://" + here, "192.0.2.5", "make another certificate with thyra ca 127.0.0.1"},
+		"another certificate": {"", "192.0.2.5", "make another certificate with thyra ca 127.0.0.1"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := testkit.NewWorkspace(t, t.TempDir(), "main")
-			w.Context.Spec.Thyra.Listen = here
 
 			if err := keys.PrivateCA(w.File(workspace.CADir), keys.ECDSAP256, c.certFor); err != nil {
 				t.Fatal(err)
 			}
 
-			b := newBootstrapper(w, &ui.Prompter{}, nil, "thyra node add")
-			b.inv = &render.Inventory{Spec: v1alpha1.ClusterSpec{Enrolment: v1alpha1.EnrolmentSpec{URL: c.url}}}
+			reach := func() error {
+				here := freeAddress(t)
+				w.Context.Spec.Thyra.Listen = here
 
-			err := b.reachThyra(t.Context())
+				b := newBootstrapper(w, &ui.Prompter{}, nil, "thyra node add")
+				b.inv = &render.Inventory{Spec: v1alpha1.ClusterSpec{Enrolment: v1alpha1.EnrolmentSpec{URL: cmp.Or(c.url, "https://"+here)}}}
+
+				return b.reachThyra(t.Context())
+			}
+
+			// Another test may take the address before Thyra does.
+			err := reach()
+			for range 20 {
+				if !errors.Is(err, syscall.EADDRINUSE) {
+					break
+				}
+
+				err = reach()
+			}
+
 			if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
 				t.Errorf("we said %v, want %q", err, c.want)
 			}
 		})
 	}
+}
+
+// freeAddress is an address on this machine that nothing listens on, for now.
+func freeAddress(t *testing.T) string {
+	t.Helper()
+
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+
+	return l.Addr().String()
 }
