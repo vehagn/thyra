@@ -33,7 +33,7 @@ import (
 
 // flashJobImage runs the write on the node: dd, blockdev, sha256sum and nothing else.
 // renovate: datasource=docker depName=docker.io/library/busybox
-const flashJobImage = "docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028"
+const flashJobImage = "docker.io/library/busybox:1.38.0@sha256:850f8d5ddea5167d5818f023fbbf809d9dcffc9d3c844e597e26b27b401ab7d5"
 
 // flashNamespace is where the Job runs: Talos exempts kube-system from Pod Security,
 // and writing a raw disk needs a privileged pod.

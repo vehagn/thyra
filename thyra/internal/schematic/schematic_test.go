@@ -7,7 +7,7 @@ package schematic
 import (
 	"testing"
 
-	"gopkg.in/yaml.v2"
+	"go.yaml.in/yaml/v4"
 )
 
 // IDs the Image Factory returned for these schematics.
