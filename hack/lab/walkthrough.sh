@@ -150,7 +150,7 @@ reply() {
       fi ;;
     "What should VLAN "*) answer=iot ;;
     # A machine that joins, and differs from the others.
-    "Which settings should "*) answer=different ;;
+    "Which extra settings should "*) answer=custom ;;
     "Should "*" get the same partitions as the others?"*) answer=n ;;
     "What should this type of machine be called?"*) answer=roomy ;;
     "What should "*" be called?"*"[lan]"*) ;;

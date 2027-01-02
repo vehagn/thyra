@@ -97,7 +97,7 @@ func TestNodeAddDifferent(t *testing.T) {
 	if err := l.add([]string{"node-2"}, anyWorker, ownSettings,
 		theSamsung, otherVolumes, "500GB", "data", onTheInstall, allOfIt, aFilesystem, noVolume,
 		fromTheList, nameLAN, nameStorage,
-		"same", "GPU", "n", "gpu",
+		"none", "GPU", "n", "gpu",
 		noExtension, wipe, commitMachines); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -152,7 +152,7 @@ func TestNodeAddDifferent(t *testing.T) {
 
 	check("node-3", l.machines[2])
 
-	if s := out.String(); !strings.Contains(s, "2. gpu        machineconfig/classes/gpu/, like node-2\n") {
+	if s := out.String(); !strings.Contains(s, "2. gpu     machineconfig/classes/gpu/, like node-2\n") {
 		t.Errorf("it doesn't offer the class:\n%s", s)
 	}
 

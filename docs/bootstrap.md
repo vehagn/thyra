@@ -60,7 +60,7 @@ etcd, which needs a majority of its members to work. You should therefore have e
 two, the cluster stops if you lose either one, which is worse than having only one.
 
 If you've made any [classes](machines.md#different-machines), you can pick one or more for each machine.
-If you only have one and it has extensions, pressing Enter picks it.
+If you only have one, pressing Enter picks it.
 
 Next, it shows which files it's about to commit and suggests a message. You can press Enter to use it, or type
 your own.

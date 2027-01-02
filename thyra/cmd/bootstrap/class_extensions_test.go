@@ -78,6 +78,30 @@ func TestBootstrapClass(t *testing.T) {
 	}
 }
 
+// The only class is the default in a new cluster, also if it has no extensions yet.
+func TestBootstrapOnlyClass(t *testing.T) {
+	t.Parallel()
+
+	l := newLab(t, false, 1)
+	l.withClass()
+	l.write("machineconfig/classes/odroid-h5/class.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"10\"\n")
+
+	for answer, want := range map[string][]string{"": {"odroid-h5"}, "none": nil} {
+		b := l.bootstrapper("thyra bootstrap", answer)
+		if err := b.reload(); err != nil {
+			t.Fatal(err)
+		}
+
+		if err := b.pickClasses([]string{"node-1"}); err != nil {
+			t.Fatal(err)
+		}
+
+		if got := b.picked["node-1"].classes; !slices.Equal(got, want) {
+			t.Errorf("%q picks %v, want %v", answer, got, want)
+		}
+	}
+}
+
 // The class is known from --class too, also if the machines share their ISO.
 func TestBootstrapClassFlag(t *testing.T) {
 	t.Parallel()
@@ -184,7 +208,7 @@ func TestNodeAddSeveralClasses(t *testing.T) {
 	l.git("add", ".")
 	l.git("commit", "-qm", "classes")
 
-	const both, bothAndDifferent, dontWipe = "odroid-h5,nas", "3,2, different", "n"
+	const both, bothAndDifferent, dontWipe = "odroid-h5,nas", "3,2, custom", "n"
 
 	if err := l.add([]string{"node-2"}, anyWorker, bothAndDifferent,
 		theSamsung, noVolume, withoutLimits, fromTheList, nameLAN, nameCeph, onlyThisOne, dontWipe); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {

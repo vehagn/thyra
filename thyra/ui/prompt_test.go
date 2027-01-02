@@ -37,18 +37,18 @@ func TestDecisions(t *testing.T) {
 func TestChooseSeveral(t *testing.T) {
 	t.Parallel()
 
-	options := []Choice{{Name: "same", Alone: true}, {Name: "h5"}, {Name: "gpu"}, {Name: "different"}}
+	options := []Choice{{Name: "none", Alone: true}, {Name: "h5"}, {Name: "gpu"}, {Name: "custom"}}
 
 	for in, want := range map[string]string{
-		"\n": "same", "": "same", "2\n": "h5", "2,3\n": "h5 gpu", "gpu, h5\n": "gpu h5", "3 different,\n": "gpu different",
+		"\n": "none", "": "none", "2\n": "h5", "2,3\n": "h5 gpu", "gpu, h5\n": "gpu h5", "3 custom,\n": "gpu custom",
 		// Asked again until the answer makes sense.
-		"1,2\n3\n": "gpu", "2,h5\n3\n": "gpu", "2,5\n3\n": "gpu", ",\n3\n": "gpu", "1\n": "same",
+		"1,2\n3\n": "gpu", "2,h5\n3\n": "gpu", "2,5\n3\n": "gpu", ",\n3\n": "gpu", "1\n": "none",
 	} {
 		var out strings.Builder
 
 		p := &Prompter{In: bufio.NewReader(strings.NewReader(in)), Out: &out, TTY: true}
 
-		got, err := p.ChooseSeveral("Which?", options, []string{"same"})
+		got, err := p.ChooseSeveral("Which?", options, []string{"none"})
 		if s := strings.Join(got, " "); s != want || err != nil {
 			t.Errorf("%q: %q, %v; want %q", in, s, err, want)
 		}

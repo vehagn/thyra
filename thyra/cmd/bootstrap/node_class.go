@@ -24,8 +24,8 @@ import (
 
 // What a new machine can get instead of the settings of a class, or on top of them.
 const (
-	sameSettings = "same"
-	ownSettings  = "different"
+	noSettings  = "none"
+	ownSettings = "custom"
 )
 
 // settings are what a new machine gets on top of what every machine does: those of its classes, in
@@ -38,7 +38,7 @@ type settings struct {
 // newSettings are the ones that were picked by name.
 func newSettings(picks []string) settings {
 	return settings{
-		classes: slices.DeleteFunc(slices.Clone(picks), func(p string) bool { return p == sameSettings || p == ownSettings }),
+		classes: slices.DeleteFunc(slices.Clone(picks), func(p string) bool { return p == noSettings || p == ownSettings }),
 		differs: slices.Contains(picks, ownSettings),
 	}
 }
@@ -51,7 +51,7 @@ func (s settings) names() []string {
 	}
 
 	if len(names) == 0 {
-		return []string{sameSettings}
+		return []string{noSettings}
 	}
 
 	return names
@@ -141,7 +141,7 @@ func (b *bootstrapper) pickClasses(names []string) error {
 
 	// The first machines of a cluster with one class are most likely of that class, and may not reach us
 	// without its extensions.
-	if len(b.inv.Machines) == 0 && len(classes) == 1 && len(b.inv.Classes[classes[0]].Extensions) > 0 {
+	if len(b.inv.Machines) == 0 && len(classes) == 1 {
 		def.classes = classes
 	}
 
@@ -162,7 +162,7 @@ func (b *bootstrapper) pickClasses(names []string) error {
 				ui.Section("Settings")
 			}
 
-			ui.Hint("The boot medium gets the extensions that go with the settings you pick")
+			ui.Hint("What's in a class comes on top of the settings that every machine gets. The boot medium gets its extensions too")
 		}
 
 		pick, err := b.askSettings(n, classes, def, nil)
@@ -220,7 +220,7 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 // askSettings asks which settings a machine gets. Only one that joins a cluster can have its own,
 // since a bootstrap takes the first machine's for every one.
 func (b *bootstrapper) askSettings(name string, classes []string, def settings, settled []*waitingMachine) (settings, error) {
-	options := []ui.Choice{{Name: sameSettings, About: "what every machine gets", Alone: true}}
+	options := []ui.Choice{{Name: noSettings, About: "only what every machine gets", Alone: true}}
 	if b.adding {
 		options[0].About += ", as listed under Settings"
 	}
@@ -233,7 +233,7 @@ func (b *bootstrapper) askSettings(name string, classes []string, def settings, 
 		options = append(options, ui.Choice{Name: ownSettings, About: "we ask about its disk, partitions, and port names"})
 	}
 
-	picks, err := b.p.ChooseSeveral("Which settings should "+name+" get?", options, def.names())
+	picks, err := b.p.ChooseSeveral("Which extra settings should "+name+" get?", options, def.names())
 
 	return newSettings(picks), err
 }
@@ -411,7 +411,7 @@ func (b *bootstrapper) nameClass(w *waitingMachine) error {
 			return nil
 		case slices.Contains(classes, v):
 			return fmt.Errorf("%s already exists", v)
-		case v == sameSettings || v == ownSettings: // of pickSettings
+		case v == noSettings || v == ownSettings: // of pickSettings
 			return fmt.Errorf("Pick another name than %s", v)
 		case v == "y" || v == "n" || v == "yes" || v == "no":
 			return errors.New("Type a name, or press Enter")

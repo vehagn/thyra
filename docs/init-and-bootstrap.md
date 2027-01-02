@@ -290,7 +290,7 @@ flowchart TD
   choice -- no --> alive{{Do all the installed machines answer?}}
   alive -- no --> wiped("Was it wiped?"):::ask --> class
   alive -- yes --> class{{"Do you have any classes?"}}
-  class -- yes --> type("Which settings should<br/>each new machine get?"):::ask --> adv
+  class -- yes --> type("Which extra settings should<br/>each new machine get?"):::ask --> adv
   class -- no --> adv{{"Running cluster with --advanced?"}}
   adv -- no --> on(["7. Booting the machines"]):::go
   adv -- yes --> nets(["6. Networks in a running cluster"]):::go
