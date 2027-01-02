@@ -62,6 +62,18 @@ lab_address() {
   fi
 }
 
+# lab_rollout <repository>: a changed machine has to be ready for 5 seconds before the next one, not 30.
+lab_rollout() {
+  cat > "$1/machineconfig/rollout.yaml" <<YAML
+apiVersion: thyroros.dev/v1alpha1
+kind: RolloutPolicy
+metadata:
+  name: rollout
+spec:
+  readyFor: 5s
+YAML
+}
+
 lab_talosctl_cluster() {
   lab_sudo talosctl cluster "$@" --name "$LAB_NAME" --state "$LAB_DIR/state"
 }

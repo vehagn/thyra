@@ -13,7 +13,7 @@
 # comes back from a backup (thyra backup and restore), in a new clone of its repository.
 #
 # WALK_PART picks a part of all this, so that CI can go through them side by side. All of them start with steps
-# 1 to 8. networks goes on with 9, 10, 14 and 17, upgrades with 11 and 12, and machines with 13 to 16.
+# 1 to 8. networks goes on with 9, 10, 14 and 17, upgrades with 11 and 12, machines with 13, and disks with 14 to 16.
 # short stops after step 8, and ipv6 after step 10. Without the upgrades, the machines start on the newest versions.
 #
 # This uses nothing but the CLI as a user runs it, in a repository of its own. The only things a
@@ -26,7 +26,7 @@
 # we look for a secret on them the way someone who took them out would.
 #
 # Needs Linux on amd64 with KVM, QEMU with OVMF, swtpm, talosctl, go, crane, yq, jq, git,
-# openssl, kubectl and a container engine. Settings: WALK_PART (all, short, networks, ipv6, upgrades, or machines),
+# openssl, kubectl and a container engine. Settings: WALK_PART (all, short, networks, ipv6, upgrades, machines, or disks),
 # WALK_NODES (3; the last one is the one that joins later, so at least 2), WALK_SECUREBOOT (true),
 # WALK_UPGRADE (true, unless the installer is the Image Factory's: start on older versions,
 # WALK_FROM and Kubernetes WALK_KUBERNETES, and upgrade from them; one machine then gets an extension
@@ -54,9 +54,9 @@ WALK_NAME=${WALK_NAME:-walk}
 WALK_PART=${WALK_PART:-all}
 case $WALK_PART in
   all | upgrades) ;;
-  short | networks | machines) WALK_UPGRADE=false ;;
+  short | networks | machines | disks) WALK_UPGRADE=false ;;
   ipv6) WALK_UPGRADE=false WALK_ADVANCED=start ;;
-  *) die "WALK_PART is $WALK_PART: want all, short, networks, ipv6, upgrades, or machines" ;;
+  *) die "WALK_PART is $WALK_PART: want all, short, networks, ipv6, upgrades, machines, or disks" ;;
 esac
 # part <name...>: we go through one of these parts.
 part() { [ "$WALK_PART" = all ] || [[ " $* " == *" $WALK_PART "* ]]; }
@@ -197,14 +197,19 @@ reply() {
 # machine <address>: what talosctl knows of a VM.
 machine() { lab_sudo cat "$vms/state.yaml" | VM=$1 yq '.clusterinfo.nodes[] | select(.ips[] == strenv(VM))'; }
 vm_name() { machine "$1" | yq .name; }
+# mmc_of <address>: its mmc disk.
+mmc_of() { talosctl -n "$1" -e "$1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id'; }
 # blank_mmc <address>: wipe its mmc disk, so that its firmware finds nothing there.
 blank_mmc() { lab_sudo dd if=/dev/zero of="$vms/$(vm_name "$1")-1.disk" bs=1M count=512 conv=notrunc status=none; }
 # volume <address> <volume> <field>: what Talos says of one.
 volume() { talosctl -n "$1" -e "$1" get volumestatus "$2" -o json | jq -r ".spec.$3"; }
-# on_disk <address> <disk> <text>: how often a VM's disk has it, for someone who takes the disk out.
+# on_disk <address> <disk> <text...>: which of these a VM's disk has, for someone who takes the disk out.
 on_disk() {
+  local file
+  file="$(vm_name "$1")-$2.disk"
+  shift 2
   # tar leaves out what the VM has never written, which is most of it.
-  lab_sudo tar -cSf - -C "$vms" "$(vm_name "$1")-$2.disk" | LC_ALL=C tr -s '\0' '\n' | LC_ALL=C grep -acF -- "$3" || true
+  lab_sudo tar -cSf - -C "$vms" "$file" | LC_ALL=C tr -s '\0' '\n' | LC_ALL=C grep -aoF "${@/#/--regexp=}" | sort -u || true
 }
 # pull <in|out>: node-1's cable WALK_CABLE, through its QEMU monitor. Which VM node-1 is, only
 # its address says: talosctl lists them in the order they came up, and leaves the last one off.
@@ -374,6 +379,7 @@ cluster="$repo/cluster.yaml"
 yq -i '.spec.enrolment.serial = false |
   .spec.os.schematic.customization = {"extraKernelArgs": ["thyra.walkthrough=1"],
     "systemExtensions": {"officialExtensions": ["siderolabs/util-linux-tools"]}}' "$cluster"
+lab_rollout "$repo"
 sed -n '/^spec:/,$p' "$cluster" | grep -v '^ *#' | sed 's/^/   /'
 # HeimdallOS has no Image Factory: its installer is the one thyra builds below.
 [ "$WALK_DISTRIBUTION" != talos ] || run os schematic --register
@@ -592,17 +598,22 @@ booted() {
 step "Check: what the machines booted"
 for a in "${addrs[@]}"; do booted "$a"; done
 
-# This takes about a minute for each machine, so only one of the parts does it.
-if [ "$WALK_SECUREBOOT" = true ] && part machines; then
+# This takes about a minute, so only one of the parts does it.
+if [ "$WALK_SECUREBOOT" = true ] && part disks; then
   step "Check: the machines' secrets can't be read from their disks"
   secret=$(yq .trustdinfo.token "$repo/.thyra/cluster-secrets.yaml")
-  for a in "${addrs[@]}"; do
+  unreadable() {
+    local a=$1 found
     # That it's in the config as it is, and that we find what isn't encrypted, or this would prove nothing.
     [ "$(talosctl -n "$a" -e "$a" get machineconfig v1alpha1 -o yaml | grep -cF "$secret")" -gt 0 ] || die "$a's config doesn't have the token"
-    [ "$(on_disk "$a" 0 thyra.walkthrough=1)" -gt 0 ] || die "$a's disk doesn't have its kernel arguments, so we can't search it"
-    [ "$(on_disk "$a" 0 "$secret")" = 0 ] || die "$a's config can be read from its disk"
+    found=$(on_disk "$a" 0 thyra.walkthrough=1 "$secret")
+    [[ "$found" == *thyra.walkthrough=1* ]] || die "$a's disk doesn't have its kernel arguments, so we can't search it"
+    [[ "$found" != *"$secret"* ]] || die "$a's config can be read from its disk"
     note "$a: its disk has the kernel arguments in the clear, and its config is encrypted"
-  done
+  }
+  searches=()
+  for a in "${addrs[@]}"; do unreadable "$a" & searches+=($!); done
+  for s in "${searches[@]}"; do wait "$s"; done
 fi
 
 # zot_holds <repository>: zot has cached it, so the machines pulled through zot.
@@ -691,9 +702,9 @@ if [ "$WALK_SECUREBOOT" = true ]; then
   # thyra bootstrap has encrypted it. The one that we wrote by hand isn't.
   found=$(on_disk "$(address "$last")" 2 "from before")
   if [ "$WALK_ADVANCED" = start ]; then
-    [ "$found" = 0 ] || die "what's on photos can be read from $last's other disk"
+    [ -z "$found" ] || die "what's on photos can be read from $last's other disk"
   else
-    [ "$found" -gt 0 ] || die "photos isn't encrypted, and what's on it can't be found on $last's other disk"
+    [ -n "$found" ] || die "photos isn't encrypted, and what's on it can't be found on $last's other disk"
     note "letters, which is encrypted, is $(volume "$a1" u-letters phase) until node-1 restarts: $(volume "$a1" u-letters errorMessage)"
   fi
 
@@ -996,8 +1007,6 @@ if part machines; then
   # The machine gets a new token, and Thyra writes the ISO with it to its boot medium first. The VMs boot
   # their ISO from a CD, which nobody can write to, so this one gets a boot medium of its own: an mmc disk.
   at=$(address "$last")
-  # mmc_of <address>: its mmc disk.
-  mmc_of() { talosctl -n "$1" -e "$1" get disks -o json | jq -r 'select(.spec.transport == "mmc") | .metadata.id'; }
   mmc=$(mmc_of "$at")
   [ -n "$mmc" ] || die "$last has no mmc disk"
   # A blank disk is only written when named.
@@ -1148,7 +1157,7 @@ if part machines; then
   mv -f "$WALK_DIR/shared.iso" "$cd_iso"
 fi
 
-if part networks machines; then
+if part networks disks; then
   step "14. A machine leaves for good: thyra node remove $last"
   # DHCP may have given its address to another machine by then, which mustn't go in its place.
   OTHER=$(address "node-$first") yq -i '.spec.address = strenv(OTHER)' "$machines/$last.yaml"
@@ -1166,7 +1175,7 @@ if part networks machines; then
     || die "thyra node remove left something uncommitted, or not pushed"
 fi
 
-if part machines; then
+if part disks; then
   step "15. Rewrite a boot medium in place: thyra node flash --in-place"
   note "a blank mmc disk stands in for an eMMC"
   mmc=$(mmc_of "$a1")

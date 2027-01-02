@@ -384,7 +384,8 @@ hour, or a quarter of an hour for `short`
 | `networks` | networks, removing a machine, and restoring the cluster from a backup |
 | `ipv6` | IPv6 alongside IPv4 from the start, with a router that announces it. This needs `radvd` |
 | `upgrades` | upgrading Talos and Kubernetes, and a system extension for one machine |
-| `machines` | replacing and removing a machine, boot media, and an old install on another disk |
+| `machines` | replacing a machine, and starting from a boot medium |
+| `disks` | secrets on the disks, removing a machine, writing a boot medium, and an old install on another disk |
 
 There's also a separate test for a cluster that [builds its own installers](images.md#building-in-the-cluster)
 
@@ -397,13 +398,13 @@ version of Talos in git. The cluster
 should then build the installer and upgrade itself.
 
 If all of this sounds like a lot of work, you can also leave it to CI. There's one workflow for Talos Linux and
-one for HeimdallOS, and each of them runs the parts of the walkthrough side by side. This takes about 40 minutes.
+one for HeimdallOS, and each of them runs the parts of the walkthrough side by side. This takes about half an hour.
 
-A push to `main` should be quicker than that, so it only runs the tests and the `short` part of the walkthrough.
-This means that e.g. a broken upgrade can go unnoticed for a while. Everything runs on pull requests, before a
+A pull request or a push to `main` should be quicker than that, so they only run the tests and the `short` part of
+the walkthrough. This means that e.g. a broken upgrade can go unnoticed for a while. Everything runs before a
 release, and every Monday.
 
-To test a branch without a pull request, or `main` before Monday, start the workflows by hand
+To run everything on a branch, or on `main` before Monday, start the workflows by hand
 
 ```sh
 gh workflow run talos.yaml --ref my-branch

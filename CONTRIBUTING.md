@@ -75,7 +75,7 @@ someone who uses Thyra. Start with `feat` for something new, `fix` for a bug, or
 `refactor` for the rest. Add a `!` in front of the colon if people have to change something when they upgrade.
 
 CI runs the same checks on the pull request, and also sets up clusters on virtual machines if you've changed the
-code. This takes about an hour, so there's no need to wait for it.
+code. This takes about a quarter of an hour, so there's no need to wait for it.
 
 ## Licence
 

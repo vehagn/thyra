@@ -1,8 +1,8 @@
 name: talos
 
 # The test lab and the walkthrough on Talos Linux (docs/developing.md, "Test lab"),
-# on changes to them or Thyra. A push to main only sets up a cluster, adds a machine, and changes a setting.
-# All of it runs every week, on pull requests, before a release (thyra.yaml), and by hand. The jobs are in
+# on changes to them or Thyra. A pull request or a push to main only sets up a cluster, adds a machine, and
+# changes a setting. All of it runs every week, before a release (thyra.yaml), and by hand. The jobs are in
 # e2e.yaml.
 on:
   push:
@@ -23,7 +23,7 @@ on:
       run:
         description: What to run
         type: choice
-        options: [everything, short, lab, mixed, networks, ipv6, upgrades, machines]
+        options: [everything, short, lab, mixed, networks, ipv6, upgrades, machines, disks]
       nodes:
         description: Number of VMs
         default: "3"
@@ -42,5 +42,5 @@ jobs:
     uses: ./.github/workflows/e2e.yaml
     with:
       distribution: talos
-      run: ${{ inputs.run || (github.event_name == 'push' && 'short') || 'everything' }}
+      run: ${{ inputs.run || (contains(fromJSON('["push", "pull_request"]'), github.event_name) && 'short') || 'everything' }}
       nodes: ${{ inputs.nodes || '3' }}

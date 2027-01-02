@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Once a week, since each pull request that touches the code sets up clusters on virtual machines",
+  "description": "Once a week, since each pull request that touches the code sets up two clusters on virtual machines",
   "extends": ["config:recommended", ":semanticCommits", "schedule:weekly"],
   "prConcurrentLimit": 3,
   "postUpdateOptions": ["gomodTidy"],

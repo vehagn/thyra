@@ -139,14 +139,14 @@ jobs:
 
   walkthrough:
     needs: quick
-    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "short", "networks", "ipv6", "upgrades", "machines"]'), inputs.run) }}
+    if: ${{ !needs.quick.outputs.tested && contains(fromJSON('["everything", "short", "networks", "ipv6", "upgrades", "machines", "disks"]'), inputs.run) }}
     name: walkthrough (${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(inputs.run == 'everything' && (inputs.distribution == 'talos' && '["networks", "upgrades", "machines"]' || '["networks", "ipv6", "upgrades", "machines"]') || format('["{0}"]', inputs.run)) }}
+        part: ${{ fromJSON(inputs.run == 'everything' && (inputs.distribution == 'talos' && '["networks", "upgrades", "machines", "disks"]' || '["networks", "ipv6", "upgrades", "machines", "disks"]') || format('["{0}"]', inputs.run)) }}
     env:
       # The imager needs a privileged container with loop devices: the runner's Docker.
       CONTAINER_CLI: docker
