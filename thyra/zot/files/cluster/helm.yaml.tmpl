@@ -1,4 +1,4 @@
 # zot's chart values (thyra zot cluster). Without Flux:
-#   helm upgrade --install zot [[ .Chart ]] --version [[ .ChartVersion ]] -n zot -f values.yaml
+#   helm upgrade --install zot [[ .Module.Chart ]] --version [[ .Module.ChartVersion ]] -n zot -f values.yaml
 # The Secret zot/zot (config, logins, certificate) is thyra's, never in git.
-[[ include "files/cluster/values.yaml.tmpl" -]]
+[[ include "values.yaml.tmpl" -]]

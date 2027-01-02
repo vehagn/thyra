@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"embed"
 	"encoding/json"
+	"io/fs"
 	"strings"
 
 	"github.com/vehagn/thyra/thyra/internal/templates"
+	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
 // files are what Thyra writes for zot, as templates. They have the paths and the users' names as they
@@ -87,23 +89,28 @@ type InCluster struct {
 	Size string
 }
 
-// FluxManifests are a Namespace, an OCIRepository for zot's chart and a HelmRelease with
-// the values: for a folder Flux applies.
-func (c InCluster) FluxManifests() ([]byte, error) { return c.fill("files/cluster/flux.yaml.tmpl") }
+// Part is what Flux runs zot from: its folder in infrastructure/, with a HelmRelease.
+func (c InCluster) Part() (scaffold.Part, error) {
+	host, port, err := SplitAddress(c.Address)
+	if err != nil {
+		return scaffold.Part{}, err
+	}
+
+	content, _ := fs.Sub(files, "files/cluster")
+	repository, tag, _ := strings.Cut(Image, ":")
+
+	return scaffold.Part{Name: "zot", Files: content, Data: map[string]any{
+		"Host": host, "Port": port, "StorageClass": c.StorageClass, "Size": cmp.Or(c.Size, "20Gi"),
+		"Chart": Chart, "ChartVersion": ChartVersion, "Image": map[string]string{"Repository": repository, "Tag": tag},
+	}}, nil
+}
 
 // ValuesFile is the values for a helm install without Flux.
-func (c InCluster) ValuesFile() ([]byte, error) { return c.fill("files/cluster/helm.yaml.tmpl") }
-
-func (c InCluster) fill(file string) ([]byte, error) {
-	host, port, err := SplitAddress(c.Address)
+func (c InCluster) ValuesFile() ([]byte, error) {
+	part, err := c.Part()
 	if err != nil {
 		return nil, err
 	}
 
-	repository, tag, _ := strings.Cut(Image, ":")
-
-	return templates.Fill(files, file, map[string]any{
-		"Host": host, "Port": port, "StorageClass": c.StorageClass, "Size": cmp.Or(c.Size, "20Gi"),
-		"Chart": Chart, "ChartVersion": ChartVersion, "Image": map[string]string{"Repository": repository, "Tag": tag},
-	})
+	return templates.Fill(part.Files, "helm.yaml.tmpl", struct{ Module any }{part.Data})
 }

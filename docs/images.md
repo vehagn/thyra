@@ -333,9 +333,9 @@ You can also run it in the cluster itself with
 thyra zot cluster --address 192.168.1.50 --storage-class <name>
 ```
 
-where the address is one that you've set aside for a *LoadBalancer* service. This creates a *HelmRelease* if you
-use Flux, or otherwise a file with values for Helm. Without a storage class, the images are gone every time the
-*Pod* restarts.
+where the address is one that you've set aside for a *LoadBalancer* service. If you use Flux,
+this creates a *HelmRelease* in `infrastructure/storage/zot/`, or otherwise a file with values for Helm. Without a
+storage class, the images are gone every time the *Pod* restarts.
 
 Either way, the machines have to know about the new address. Thyra updates their configuration, so all you have
 to do is to commit it and run `thyra sync`.

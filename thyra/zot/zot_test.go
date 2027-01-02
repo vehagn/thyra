@@ -2,10 +2,14 @@ package zot
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.yaml.in/yaml/v4"
+
+	"github.com/vehagn/thyra/thyra/scaffold"
 )
 
 func TestUpstreams(t *testing.T) {
@@ -222,7 +226,17 @@ func TestMirrorsFile(t *testing.T) {
 func TestInCluster(t *testing.T) {
 	c := InCluster{Address: "192.0.2.240", StorageClass: "local-path"}
 
-	data, err := c.FluxManifests()
+	part, err := c.Part()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	if _, err := scaffold.WriteParts(root, scaffold.Values{TalosPath: "machineconfig", FluxPath: "clusters/home"}, part); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(root, "infrastructure/storage/zot/helm-release.yaml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,11 +274,11 @@ func TestInCluster(t *testing.T) {
 		}
 	}
 
-	if strings.Join(kinds, ",") != "Namespace,OCIRepository,HelmRelease" {
+	if strings.Join(kinds, ",") != "OCIRepository,HelmRelease" {
 		t.Fatalf("kinds: %v", kinds)
 	}
 
-	if _, err := (InCluster{}).FluxManifests(); err == nil {
+	if _, err := (InCluster{}).Part(); err == nil {
 		t.Error("no address: want an error")
 	}
 }

@@ -1,6 +1,6 @@
 image:
-  repository: [[ .Image.Repository ]]
-  tag: [[ .Image.Tag ]]
+  repository: [[ .Module.Image.Repository ]]
+  tag: [[ .Module.Image.Tag ]]
 
 # The config, logins, and certificate that Thyra made
 externalSecrets:
@@ -10,25 +10,25 @@ extraArgs: [serve, /etc/zot/config.json]
 
 httpGet:
   scheme: HTTPS
-  port: [[ .Port ]]
+  port: [[ .Module.Port ]]
 
 service:
   type: LoadBalancer
-  port: [[ .Port ]]
+  port: [[ .Module.Port ]]
   # The machines go to this address, so it has to stay the same. Each load balancer has its own way
   # to say that.
   annotations:
-    lbipam.cilium.io/ips: [[ yaml .Host ]]
-    metallb.io/loadBalancerIPs: [[ yaml .Host ]]
-    metallb.universe.tf/loadBalancerIPs: [[ yaml .Host ]]
+    lbipam.cilium.io/ips: [[ yaml .Module.Host ]]
+    metallb.io/loadBalancerIPs: [[ yaml .Module.Host ]]
+    metallb.universe.tf/loadBalancerIPs: [[ yaml .Module.Host ]]
   externalTrafficPolicy: Local
-[[- if .StorageClass ]]
+[[- if .Module.StorageClass ]]
 
 persistence: true
 pvc:
   create: true
-  storage: [[ .Size ]]
-  storageClassName: [[ yaml .StorageClass ]]
+  storage: [[ .Module.Size ]]
+  storageClassName: [[ yaml .Module.StorageClass ]]
 [[- end ]]
 
 strategy:

@@ -1,10 +1,5 @@
 # zot, the machines' registry cache, in the cluster (thyra zot cluster). Its config,
-# logins and certificate are the Secret zot/zot, which thyra makes, never in git.
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: zot
----
+# logins, and certificate are in the Secret zot/zot, which Thyra makes, and never in git.
 apiVersion: source.toolkit.fluxcd.io/v1
 kind: OCIRepository
 metadata:
@@ -12,9 +7,9 @@ metadata:
   namespace: zot
 spec:
   interval: 24h
-  url: [[ .Chart ]]
+  url: [[ .Module.Chart ]]
   ref:
-    tag: [[ .ChartVersion ]]
+    tag: [[ .Module.ChartVersion ]]
   layerSelector:
     mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
     operation: copy
@@ -26,9 +21,10 @@ metadata:
   namespace: zot
 spec:
   interval: 1h
+
   chartRef:
     kind: OCIRepository
     name: zot
 
   values:
-[[ include "files/cluster/values.yaml.tmpl" | indent 4 ]]
+[[ include "values.yaml.tmpl" | indent 4 ]]

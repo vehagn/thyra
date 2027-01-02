@@ -1,10 +1,12 @@
 package setup
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	flag "github.com/spf13/pflag"
@@ -27,7 +29,7 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 	address := fs.String("address", "", "the LoadBalancer address the machines will reach zot at, IP or IP:port (port "+zot.DefaultPort+")")
 	storageClass := fs.String("storage-class", "", "a storage class for keeping the cache on a volume (default: none, so a new pod starts with an empty cache)")
 	size := fs.String("size", "20Gi", "the volume's size, with --storage-class")
-	out := fs.String("out", "", "folder for the manifests (default: zot/ in the folder that Flux syncs, or deploy/zot without Flux)")
+	out := fs.String("out", "", "folder for the chart's values without Flux (default: deploy/zot). With Flux, the manifests go in infrastructure/storage/zot")
 
 	return func(_ context.Context, w *workspace.Workspace, _ []string) error {
 		if *address == "" {
@@ -50,52 +52,16 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 
 		c := zot.InCluster{Address: cache.Address, StorageClass: *storageClass, Size: *size}
 
-		dir := *out
-		if dir == "" {
-			dir = filepath.Join("deploy", "zot")
+		var written []string
 
-			if synced := flux.SyncPath(w); synced != "" {
-				dir = filepath.Join(filepath.FromSlash(synced), "zot")
-			} else if st, err := os.Stat(filepath.Join(w.Root, "clusters", inv.Cluster.Name)); err == nil && st.IsDir() {
-				dir = filepath.Join("clusters", inv.Cluster.Name, "zot")
-			}
-		}
-
-		forFlux := Installed(w).Has("flux") ||
-			filepath.Base(filepath.Dir(dir)) == inv.Cluster.Name
-
-		var file string
-
-		var data []byte
-
-		if forFlux {
-			file = filepath.Join(dir, "zot.yaml")
-			if data, err = c.FluxManifests(); err != nil {
-				return err
-			}
+		if synced := flux.SyncPath(w); synced != "" {
+			written, err = writeZotForFlux(w, synced, c)
 		} else {
-			file = filepath.Join(dir, "values.yaml")
-			if data, err = c.ValuesFile(); err != nil {
-				return err
-			}
+			written, err = writeZotValues(w, *out, c)
 		}
 
-		if err := os.MkdirAll(filepath.Join(w.Root, dir), 0o755); err != nil {
+		if err != nil {
 			return err
-		}
-
-		if err := os.WriteFile(filepath.Join(w.Root, file), data, 0o644); err != nil {
-			return err
-		}
-
-		if forFlux {
-			if _, err := scaffold.AddResources(w.Root, flux.SyncPath(w), filepath.ToSlash(file)); err != nil {
-				return err
-			}
-
-			ui.Item(file, "zot's chart and a HelmRelease, for Flux")
-		} else {
-			ui.Item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
 		}
 
 		if err := applyZotSecret(w, inv); err != nil {
@@ -106,7 +72,7 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 		}
 
 		ui.Box("Next",
-			"Start by committing and pushing "+file+" and "+w.Path("common", registry.MirrorsFile)+".",
+			"Start by committing and pushing "+strings.Join(append(written, w.Path("common", registry.MirrorsFile)), ", ")+".",
 			"Once `thyra zot status` says that zot answers at "+c.Address+", run `thyra sync` to make the machines use it.",
 			"If you build your own installer, you also have to push it there with `thyra os installer`.",
 			"Lastly, you can stop the zot on this computer with `thyra zot down`.",
@@ -114,6 +80,47 @@ func CmdZotCluster(fs *flag.FlagSet) cli.RunIn {
 
 		return nil
 	}
+}
+
+// writeZotForFlux writes zot's folder in infrastructure/. Its HelmRelease has the address, so that one is
+// written again each time. It returns what to commit.
+func writeZotForFlux(w *workspace.Workspace, synced string, c zot.InCluster) ([]string, error) {
+	part, err := c.Part()
+	if err != nil {
+		return nil, err
+	}
+
+	dir := scaffold.InfrastructurePath(synced) + "/storage/zot"
+
+	if err := os.Remove(filepath.Join(w.Root, filepath.FromSlash(dir), "helm-release.yaml")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+
+	if _, err := scaffold.WriteParts(w.Root, scaffold.Values{TalosPath: w.Path(), FluxPath: synced}, part); err != nil {
+		return nil, err
+	}
+
+	ui.Item(dir+"/", "zot's chart and a HelmRelease, for Flux")
+
+	return []string{dir + "/", synced + "/"}, nil
+}
+
+// writeZotValues writes the values for zot's chart, for a cluster without Flux. It returns what to commit.
+func writeZotValues(w *workspace.Workspace, dir string, c zot.InCluster) ([]string, error) {
+	data, err := c.ValuesFile()
+	if err != nil {
+		return nil, err
+	}
+
+	file := filepath.Join(cmp.Or(dir, filepath.Join("deploy", "zot")), "values.yaml")
+
+	if err := os.MkdirAll(filepath.Join(w.Root, filepath.Dir(file)), 0o755); err != nil {
+		return nil, err
+	}
+
+	ui.Item(file, "the values for zot's chart. Install it with helm upgrade --install zot "+zot.Chart+" --version "+zot.ChartVersion+" -n "+zot.Namespace+" -f "+file)
+
+	return []string{file}, os.WriteFile(filepath.Join(w.Root, file), data, 0o644)
 }
 
 // applyZotSecret creates or updates the Secret with .thyra/zot's files, with a cluster
