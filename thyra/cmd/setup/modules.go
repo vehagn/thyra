@@ -52,7 +52,7 @@ func (u moduleUI) Ask(question, def string, check func(string) error) (string, e
 func (u moduleUI) Choose(question string, options []modules.Option, def string) (string, error) {
 	list := make([]ui.Choice, len(options))
 	for i, x := range options {
-		list[i] = ui.Choice(x)
+		list[i] = ui.Choice{Name: x.Name, About: x.About}
 	}
 
 	return u.p.Choose(question, list, def)

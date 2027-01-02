@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"golang.org/x/term"
 )
@@ -191,64 +192,140 @@ func (p *Prompter) AskValid(question, def string, check func(string) error) (str
 }
 
 // Choice is one answer to Choose: its name, and a line on what it means.
-type Choice struct{ Name, About string }
+type Choice struct {
+	Name, About string
+	// Alone says that it can't be picked together with others (ChooseSeveral).
+	Alone bool
+}
 
 // Choose asks for one of options, listed with numbers: its number or its name picks it,
 // an empty line def. Without a def it asks until one is picked. Without a terminal, or with
 // --yes, it is def.
 func (p *Prompter) Choose(question string, options []Choice, def string) (string, error) {
+	var defs []string
+	if def != "" {
+		defs = []string{def}
+	}
+
+	picks, err := p.choose(question, options, defs, false)
+	if err != nil || len(picks) == 0 {
+		return "", err
+	}
+
+	return picks[0], nil
+}
+
+// ChooseSeveral is Choose for one or more of options, in the order they're picked: numbers or names,
+// with commas or spaces between them.
+func (p *Prompter) ChooseSeveral(question string, options []Choice, def []string) ([]string, error) {
+	var together []string
+
+	for i, c := range options {
+		if !c.Alone {
+			together = append(together, strconv.Itoa(i+1))
+		}
+	}
+
+	if len(together) < 2 {
+		return p.choose(question, options, def, false)
+	}
+
+	return p.choose(fmt.Sprintf("%s (You can pick several, e.g. %s,%s)", question, together[0], together[1]), options, def, true)
+}
+
+func (p *Prompter) choose(question string, options []Choice, def []string, several bool) ([]string, error) {
 	if !p.Interactive() {
 		return def, nil
 	}
 
-	defNumber, width := "", 0
+	width := 0
 
 	for _, c := range options {
 		width = max(width, len(c.Name))
 	}
 
 	for i, c := range options {
-		n := strconv.Itoa(i + 1)
-		if c.Name == def {
-			defNumber = n
-		}
-
-		Say("     %s %s  %s", Stderr.Style(Bold, n+"."), Stderr.Style(Bold, fmt.Sprintf("%-*s", width, c.Name)),
+		Say("     %s %s  %s", Stderr.Style(Bold, strconv.Itoa(i+1)+"."), Stderr.Style(Bold, fmt.Sprintf("%-*s", width, c.Name)),
 			Stderr.Style(Dim, Hang(c.About, 10+width, Stderr.width())))
 	}
 
+	var numbers []string
+
+	for _, d := range def {
+		if i := slices.IndexFunc(options, func(c Choice) bool { return c.Name == d }); i >= 0 {
+			numbers = append(numbers, strconv.Itoa(i+1))
+		}
+	}
+
 	for {
-		fmt.Fprint(p.Out, Question(question, defNumber))
+		fmt.Fprint(p.Out, Question(question, strings.Join(numbers, ",")))
 
 		line, err := p.readLine()
 		if err != nil && !errors.Is(err, io.EOF) {
-			return "", err
+			return nil, err
 		}
 
 		answer := strings.ToLower(strings.TrimSpace(line))
-		if answer == "" && def != "" {
+		if answer == "" && len(def) > 0 {
 			return def, nil
 		}
 
-		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(options) {
-			return options[n-1].Name, nil
-		}
-
-		for _, c := range options {
-			if answer == c.Name {
-				return c.Name, nil
-			}
+		picks, wrong := pick(answer, options, several)
+		if wrong == nil {
+			return picks, nil
 		}
 
 		switch {
 		case !errors.Is(err, io.EOF):
-			Warn("Type a number from 1 to %d, or one of the names", len(options))
-		case def != "":
+			Warn("%v", wrong)
+		case len(def) > 0:
 			return def, nil
 		default:
-			return "", errors.New("no answer")
+			return nil, errors.New("no answer")
 		}
 	}
+}
+
+// pick is what an answer picks among options, or what's wrong with it.
+func pick(answer string, options []Choice, several bool) ([]string, error) {
+	answers := []string{answer}
+	if several {
+		answers = strings.FieldsFunc(answer, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+	}
+
+	var out []string
+
+	for _, a := range answers {
+		i := slices.IndexFunc(options, func(c Choice) bool { return c.Name == a })
+		if n, err := strconv.Atoi(a); err == nil && n >= 1 && n <= len(options) {
+			i = n - 1
+		}
+
+		switch {
+		case i < 0:
+			return nil, unclear(options, several)
+		case options[i].Alone && len(answers) > 1:
+			return nil, fmt.Errorf("You can't pick %s together with others", options[i].Name)
+		case slices.Contains(out, options[i].Name):
+			return nil, fmt.Errorf("You've picked %s twice", options[i].Name)
+		}
+
+		out = append(out, options[i].Name)
+	}
+
+	if len(out) == 0 {
+		return nil, unclear(options, several)
+	}
+
+	return out, nil
+}
+
+func unclear(options []Choice, several bool) error {
+	if several {
+		return fmt.Errorf("Type numbers from 1 to %d, or the names, with commas between them", len(options))
+	}
+
+	return fmt.Errorf("Type a number from 1 to %d, or one of the names", len(options))
 }
 
 // decision reads the answer to a question that decides something. Enter takes the default, and

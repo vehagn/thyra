@@ -475,6 +475,80 @@ func TestSuggestExtensions(t *testing.T) {
 	}
 }
 
+// What the machines of a class want goes there, also if that's every machine of a new cluster. With more
+// than one class you say which, and a class that installed machines have is left alone.
+func TestSuggestClassExtensions(t *testing.T) {
+	t.Parallel()
+
+	const ucode, i915, nic = "siderolabs/intel-ucode", "siderolabs/i915", "siderolabs/realtek-firmware"
+
+	all, both := []string{ucode, i915, nic}, []string{ucode, i915}
+
+	for name, c := range map[string]struct {
+		installed []render.Machine
+		classes   [2][]string
+		answers   string
+		cluster   []string
+		h5, gpu   []string
+		own       [2][]string
+	}{
+		// The network card is only in the second one, so that one is asked about on its own.
+		"the same class":     {nil, [2][]string{{"h5"}, {"h5"}}, "y\ny\n", nil, both, nil, [2][]string{nil, {nic}}},
+		"no":                 {nil, [2][]string{{"h5"}, {"h5"}}, "n\nn\n", nil, nil, nil, [2][]string{}},
+		"a class each":       {nil, [2][]string{{"gpu"}, {"h5"}}, "y\ny\n", both, []string{nic}, nil, [2][]string{}},
+		"only one has one":   {nil, [2][]string{nil, {"h5"}}, "y\ny\n", both, []string{nic}, nil, [2][]string{}},
+		"the first of two":   {nil, [2][]string{{"h5", "gpu"}, {"h5", "gpu"}}, "\ny\n", nil, both, nil, [2][]string{nil, {nic}}},
+		"the second of two":  {nil, [2][]string{{"h5", "gpu"}, {"h5", "gpu"}}, "gpu\ny\n", nil, nil, both, [2][]string{nil, {nic}}},
+		"neither of two":     {nil, [2][]string{{"h5", "gpu"}, {"h5", "gpu"}}, "none\ny\n", nil, nil, nil, [2][]string{nil, {nic}}},
+		"one more class":     {nil, [2][]string{{"h5"}, {"h5", "gpu"}}, "y\ny\n", nil, both, []string{nic}, [2][]string{}},
+		"installed ones too": {[]render.Machine{{Name: "old", Classes: []string{"h5"}}}, [2][]string{{"h5"}, {"h5", "gpu"}}, "y\ny\n", nil, nil, all, [2][]string{both, nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := testHome(t, c.answers)
+
+			for _, class := range []string{"h5", "gpu"} {
+				if err := os.MkdirAll(b.w.ClusterDir(render.ClassesFolder, class), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			b.inv.Machines = c.installed
+			machines := []*waitingMachine{b.waitingH5(t, "node-1", render.RoleControlPlane), b.waitingH5(t, "node-2", render.RoleWorker)}
+
+			for i, w := range machines {
+				w.doc.Spec.Classes = c.classes[i]
+			}
+
+			for i := range machines[0].hw.report.Links { // no Realtek NICs in this one
+				machines[0].hw.report.Links[i].Driver = "igc"
+			}
+
+			if err := b.suggestExtensions(b.waiting); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := b.reload(); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, x := range []struct {
+				of        string
+				got, want []string
+			}{
+				{"cluster.yaml", b.inv.Spec.OS.Schematic.Extensions(), c.cluster},
+				{"h5", b.inv.Classes["h5"].Extensions, c.h5},
+				{"gpu", b.inv.Classes["gpu"].Extensions, c.gpu},
+				{"node-1", machines[0].hw.extensions, c.own[0]},
+				{"node-2", machines[1].hw.extensions, c.own[1]},
+			} {
+				if !slices.Equal(x.got, x.want) {
+					t.Errorf("%s: %v, want %v", x.of, x.got, x.want)
+				}
+			}
+		})
+	}
+}
+
 // Bootstrap asks about the watchdog only where it found one, and Talos takes what it writes.
 func TestSuggestWatchdog(t *testing.T) {
 	for name, c := range map[string]struct {

@@ -22,11 +22,40 @@ import (
 	"github.com/vehagn/thyra/thyra/ui"
 )
 
-// What a new machine can get instead of the settings of a class.
+// What a new machine can get instead of the settings of a class, or on top of them.
 const (
 	sameSettings = "same"
 	ownSettings  = "different"
 )
+
+// settings are what a new machine gets on top of what every machine does: those of its classes, in
+// that order, and then maybe its own.
+type settings struct {
+	classes []string
+	differs bool
+}
+
+// newSettings are the ones that were picked by name.
+func newSettings(picks []string) settings {
+	return settings{
+		classes: slices.DeleteFunc(slices.Clone(picks), func(p string) bool { return p == sameSettings || p == ownSettings }),
+		differs: slices.Contains(picks, ownSettings),
+	}
+}
+
+// names is what you'd pick to get these.
+func (s settings) names() []string {
+	names := slices.Clone(s.classes)
+	if s.differs {
+		names = append(names, ownSettings)
+	}
+
+	if len(names) == 0 {
+		return []string{sameSettings}
+	}
+
+	return names
+}
 
 // ownFiles are the files in common/ that a machine that differs has documents instead of.
 var ownFiles = []string{installFile, linksFile, clusterdir.VolumesFile}
@@ -86,7 +115,7 @@ func (b *bootstrapper) checkClasses() error {
 	return nil
 }
 
-// addClasses gives a new machine those of --class, or the one you've picked for it.
+// addClasses gives a new machine those of --class, or the ones you've picked for it.
 func (b *bootstrapper) addClasses(m *v1alpha1.Machine) error {
 	isNew, err := b.isNew(m.Metadata.Name)
 	if !isNew || err != nil {
@@ -94,28 +123,26 @@ func (b *bootstrapper) addClasses(m *v1alpha1.Machine) error {
 	}
 
 	if m.Spec.Classes = slices.Clone(b.o.Classes); len(m.Spec.Classes) == 0 {
-		if pick := b.picked[m.Metadata.Name]; pick != "" && pick != sameSettings && pick != ownSettings {
-			m.Spec.Classes = []string{pick}
-		}
+		m.Spec.Classes = slices.Clone(b.picked[m.Metadata.Name].classes)
 	}
 
 	return nil
 }
 
 // pickClasses asks what each new machine gets before it has a boot ISO, since the extensions of its
-// class have to be on that. names are all the machines that this run is about.
+// classes have to be on that. names are all the machines that this run is about.
 func (b *bootstrapper) pickClasses(names []string) error {
 	classes, err := render.Classes(b.w.ClusterDir())
 	if err != nil || len(classes) == 0 || len(b.o.Classes) > 0 || !b.p.Interactive() {
 		return err
 	}
 
-	asked, def := false, sameSettings
+	asked, def := false, settings{}
 
 	// The first machines of a cluster with one class are most likely of that class, and may not reach us
 	// without its extensions.
 	if len(b.inv.Machines) == 0 && len(classes) == 1 && len(b.inv.Classes[classes[0]].Extensions) > 0 {
-		def = classes[0]
+		def.classes = classes
 	}
 
 	for _, n := range b.missing(names) {
@@ -150,8 +177,8 @@ func (b *bootstrapper) pickClasses(names []string) error {
 }
 
 // pickSettings is what a machine that joins a cluster gets: the same as every other one, that
-// and a class, or a disk, partitions and port names of its own. It asks unless you've said so
-// already. settled are the machines before it.
+// and some classes, or also a disk, partitions and port names of its own. It asks unless you've
+// said so in this run. settled are the machines before it.
 func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine) error {
 	isNew, err := b.isNew(w.name())
 	if !isNew || err != nil {
@@ -160,29 +187,31 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 
 	if len(b.o.Classes) > 0 { // maybe other ones than in the last run
 		w.doc.Spec.Classes = slices.Clone(b.o.Classes)
-	}
 
-	if len(w.doc.Spec.Classes) > 0 || !b.adding || !b.p.Interactive() {
 		return nil
 	}
 
-	pick := b.picked[w.name()]
-	if pick == "" {
+	if !b.adding || !b.p.Interactive() {
+		return nil
+	}
+
+	pick, ok := b.picked[w.name()]
+	if !ok {
 		classes, err := render.Classes(b.w.ClusterDir())
 		if err != nil {
 			return err
 		}
 
-		if pick, err = b.askSettings(w.name(), classes, sameSettings, settled); err != nil {
+		// It may have some from a run that was interrupted.
+		if pick, err = b.askSettings(w.name(), classes, settings{classes: w.doc.Spec.Classes}, settled); err != nil {
 			return err
 		}
 	}
 
-	switch {
-	case pick == ownSettings:
+	w.doc.Spec.Classes = slices.Clone(pick.classes)
+
+	if pick.differs {
 		w.hw.differs, w.hw.own = true, map[string]ownDocs{}
-	case pick != sameSettings:
-		w.hw.classes = []string{pick}
 	}
 
 	return nil
@@ -190,8 +219,8 @@ func (b *bootstrapper) pickSettings(w *waitingMachine, settled []*waitingMachine
 
 // askSettings asks which settings a machine gets. Only one that joins a cluster can have its own,
 // since a bootstrap takes the first machine's for every one.
-func (b *bootstrapper) askSettings(name string, classes []string, def string, settled []*waitingMachine) (string, error) {
-	options := []ui.Choice{{Name: sameSettings, About: "what every machine gets"}}
+func (b *bootstrapper) askSettings(name string, classes []string, def settings, settled []*waitingMachine) (settings, error) {
+	options := []ui.Choice{{Name: sameSettings, About: "what every machine gets", Alone: true}}
 	if b.adding {
 		options[0].About += ", as listed under Settings"
 	}
@@ -204,7 +233,9 @@ func (b *bootstrapper) askSettings(name string, classes []string, def string, se
 		options = append(options, ui.Choice{Name: ownSettings, About: "we ask about its disk, partitions, and port names"})
 	}
 
-	return b.p.Choose("Which settings should "+name+" get?", options, def)
+	picks, err := b.p.ChooseSeveral("Which settings should "+name+" get?", options, def.names())
+
+	return newSettings(picks), err
 }
 
 // aboutClass says where a class is, which extensions it has, and which machines have it.
@@ -227,7 +258,7 @@ func (b *bootstrapper) aboutClass(class string, settled []*waitingMachine) strin
 	}
 
 	for _, w := range settled {
-		if w.hw.made == class || slices.Contains(slices.Concat(w.doc.Spec.Classes, w.hw.classes), class) {
+		if slices.Contains(w.classes(), class) {
 			like = append(like, w.name())
 		}
 	}

@@ -52,8 +52,6 @@ type machineHardware struct {
 	// before are all the patches it had when the same machine is installed again, in the order
 	// they had: with those for its static address, unless that moves (moveLan).
 	before []yaml.Node
-	// classes are the ones it gets beside those of its Machine.
-	classes []string
 	// differs says that it doesn't get the others' install disk, partitions and port names. Its
 	// own are in own, by the file in common/ that they go before, and once made is set also in
 	// the class of that name, for the next machine of this type.
@@ -323,9 +321,10 @@ type suggestion struct {
 
 // suggestExtensions offers the extensions the machines' hardware wants and the schematic
 // lacks: microcode, GPU drivers, NIC firmware. One that every machine of a new cluster
-// wants goes into cluster.yaml, for the ones added later too. One that only some want, or
-// one joining installed machines, which would have to reinstall for it, goes to those
-// machines alone, each then with an installer of its own.
+// wants goes into cluster.yaml, for the ones added later too, unless they share a class. Then it
+// goes there, as do those that only the machines of a class want. What's left, e.g. because installed
+// machines of the class would have to reinstall for it, goes to the machines alone, each then with an
+// installer of its own.
 func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	suggested, err := b.wantedExtensions(machines)
 	if err != nil || len(suggested) == 0 {
@@ -345,7 +344,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	if !b.p.Interactive() {
-		ui.Hint("You can add one with %s (and --machine <name> for one machine only)", ui.Code("thyra os extensions add <name>"))
+		ui.Hint("You can add one with %s (and --class <class> or --machine <name> if it's only for some)", ui.Code("thyra os extensions add <name>"))
 
 		return nil
 	}
@@ -356,7 +355,7 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	)
 
 	for _, x := range suggested {
-		if len(b.inv.Machines) == 0 && len(x.machines) == len(machines) {
+		if len(b.inv.Machines) == 0 && len(x.machines) == len(machines) && len(b.sharedClasses(machines)) == 0 {
 			every = append(every, x.name)
 		} else {
 			some = append(some, x)
@@ -367,6 +366,10 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 		if err := b.offerEveryMachine(every, len(some) == 0); err != nil {
 			return err
 		}
+	}
+
+	if some, err = b.offerClasses(machines, some); err != nil {
+		return err
 	}
 
 	for _, w := range machines {
@@ -386,6 +389,120 @@ func (b *bootstrapper) suggestExtensions(machines []*waitingMachine) error {
 	}
 
 	return nil
+}
+
+// newClasses are the classes of a machine that no installed one has, so that nobody has to reinstall when
+// they get an extension.
+func (b *bootstrapper) newClasses(w *waitingMachine) []string {
+	return slices.DeleteFunc(w.classes(), func(c string) bool {
+		return slices.ContainsFunc(b.inv.Machines, func(m render.Machine) bool { return slices.Contains(m.Classes, c) })
+	})
+}
+
+// sharedClasses are the newClasses that all of the machines have.
+func (b *bootstrapper) sharedClasses(machines []*waitingMachine) []string {
+	return slices.DeleteFunc(b.newClasses(machines[0]), func(c string) bool {
+		return slices.ContainsFunc(machines, func(w *waitingMachine) bool { return !slices.Contains(w.classes(), c) })
+	})
+}
+
+// offerClasses asks about the extensions that all the machines of a class want, and returns the
+// suggestions that are left for the machines themselves.
+func (b *bootstrapper) offerClasses(machines []*waitingMachine, suggested []*suggestion) ([]*suggestion, error) {
+	for _, w := range machines {
+		// The extensions that could go in the same classes of this machine, for one question about them.
+		type group struct {
+			classes []string
+			of      []*suggestion
+		}
+
+		var groups []*group
+
+		for _, x := range suggested {
+			if !slices.Contains(x.machines, w.name()) {
+				continue
+			}
+
+			classes := slices.DeleteFunc(b.newClasses(w), func(c string) bool {
+				return slices.ContainsFunc(machines, func(o *waitingMachine) bool {
+					return slices.Contains(o.classes(), c) && !slices.Contains(x.machines, o.name())
+				})
+			})
+			if len(classes) == 0 {
+				continue
+			}
+
+			i := slices.IndexFunc(groups, func(g *group) bool { return slices.Equal(g.classes, classes) })
+			if i < 0 {
+				i, groups = len(groups), append(groups, &group{classes: classes})
+			}
+
+			groups[i].of = append(groups[i].of, x)
+		}
+
+		for _, g := range groups {
+			names := make([]string, len(g.of))
+			for i, x := range g.of {
+				names[i] = x.name
+			}
+
+			class, err := b.offerClass(g.classes, names)
+			if err != nil {
+				return nil, err
+			}
+
+			// With a no, the other machines that could have got it from the same classes aren't asked either.
+			settled := g.classes
+			if class != "" {
+				settled = []string{class}
+			}
+
+			for _, x := range g.of {
+				x.machines = slices.DeleteFunc(x.machines, func(name string) bool {
+					return slices.ContainsFunc(machines, func(o *waitingMachine) bool {
+						return o.name() == name && slices.ContainsFunc(settled, func(c string) bool { return slices.Contains(o.classes(), c) })
+					})
+				})
+			}
+		}
+	}
+
+	return suggested, nil
+}
+
+// offerClass asks about extensions for one of these classes, and returns the one that got them, if any.
+func (b *bootstrapper) offerClass(classes, extensions []string) (string, error) {
+	const nobody = "none"
+
+	them, class := strings.Join(extensions, ", "), classes[0]
+
+	if len(classes) == 1 {
+		ok, err := b.p.YesNo(fmt.Sprintf("Add %s for every machine of the type %s? (They then get their own installer)", them, class), true)
+		if err != nil || !ok {
+			return "", err
+		}
+	} else {
+		options := make([]ui.Choice, 0, len(classes)+1)
+		for _, c := range classes {
+			options = append(options, ui.Choice{Name: c, About: b.aboutClass(c, nil)})
+		}
+
+		var err error
+
+		class, err = b.p.Choose(fmt.Sprintf("Which type of machine should get %s?", them),
+			append(options, ui.Choice{Name: nobody, About: "don't add " + ui.Plural(len(extensions), "it", "them")}), class)
+		if err != nil || class == nobody {
+			return "", err
+		}
+	}
+
+	if err := images.AddClassExtensions(b.w, class, extensions); err != nil {
+		return "", err
+	}
+
+	ui.Item(b.w.Path(render.ClassesFolder, class, render.ClassFile), "extensions "+them)
+
+	return class, b.reload()
 }
 
 // wantedExtensions are the ones that the machines want by their hardware, and don't get yet.
@@ -440,33 +557,23 @@ func (b *bootstrapper) offerEveryMachine(extensions []string, all bool) error {
 	return b.reload()
 }
 
-// offerMachine asks about the extensions for one machine, or for its class if it's the first one of that.
+// offerMachine asks about the extensions for one machine.
 func (b *bootstrapper) offerMachine(w *waitingMachine, extensions []string) error {
-	them, class := strings.Join(extensions, ", "), w.hw.made
-
-	question := fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", them, w.name())
-	if class != "" {
-		question = fmt.Sprintf("Add %s for every machine of the type %s? (They then get their own installer)", them, class)
-	}
-
-	ok, err := b.p.YesNo(question, true)
+	ok, err := b.p.YesNo(fmt.Sprintf("Add %s for %s only? (It then gets its own installer)", strings.Join(extensions, ", "), w.name()), true)
 	if err != nil || !ok {
 		return err
 	}
 
-	if class == "" {
-		w.hw.extensions = extensions
+	w.hw.extensions = extensions
 
-		return nil
+	fresh := b.newClasses(w)
+	if i := slices.IndexFunc(w.classes(), func(c string) bool { return !slices.Contains(fresh, c) }); i >= 0 {
+		class := w.classes()[i]
+		ui.Hint("There are machines of the type %s already, which would have to be reinstalled to get the same. If you", class)
+		ui.Hint("want that, use %s later", ui.Code("thyra os extensions add <name> --class "+class))
 	}
 
-	if err := images.AddClassExtensions(b.w, class, extensions); err != nil {
-		return err
-	}
-
-	ui.Item(b.w.Path(render.ClassesFolder, class, render.ClassFile), "extensions "+them)
-
-	return b.reload()
+	return nil
 }
 
 // suggestWatchdog offers a new cluster the hardware watchdog, if its machines have one: Talos

@@ -59,7 +59,7 @@ Thyra first asks how many machines you have, and how many of them should be cont
 run etcd, which needs a majority of its members to work. You should therefore have either one or three of them.
 With two, the cluster stops if you lose either one, which is worse than having only one.
 
-If you've made any [classes](machines.md#different-machines), you can pick one for each machine.
+If you've made any [classes](machines.md#different-machines), you can pick one or more for each machine.
 If you only have one and it has extensions, pressing Enter picks it.
 
 Next, it shows which files it's about to commit and suggests a message. You can press Enter to use it, or type
@@ -457,7 +457,7 @@ These are only for `thyra bootstrap`
 |---|---|---|
 | `--nodes 3` or `--nodes a,b,c` | asks | how many machines to wait for, or their names |
 | `--controlplanes` | asks | how many control planes the cluster should have in total |
-| `--class <class>` | asks if you have any | the [type](machines.md#different-machines) of the new machines |
+| `--class <class>` | asks if you have any | the [type](machines.md#different-machines) of the new machines (several with commas) |
 | `--shared-iso` | | use the same ISO for all the machines, which are then named in the order of their addresses |
 | `--restore-etcd <snapshot>` | | start from a [backup](backup.md#restoring-the-cluster) |
 | `--no-push` | | don't push anything, and leave Flux for the next time you run the bootstrap |

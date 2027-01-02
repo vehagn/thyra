@@ -165,3 +165,62 @@ func TestNodeAddClassExtensions(t *testing.T) {
 		t.Errorf("its next ISO is for %v: %v", classes, err)
 	}
 }
+
+// A machine can have several classes, and settings of its own on top of those. If the run is cut short,
+// the next one asks again, and suggests the classes that it had.
+func TestNodeAddSeveralClasses(t *testing.T) {
+	t.Parallel()
+
+	l := newCluster(t, false, 1, 1)
+	l.switchOn(l.other("node-2", uuid2, "192.0.2.102"))
+	l.withClass()
+
+	if err := os.MkdirAll(l.dir+"/machineconfig/classes/nas", 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	l.write("machineconfig/classes/nas/class.yaml", "apiVersion: thyroros.dev/v1alpha1\nkind: Class\nmetadata:\n  name: nas\nspec:\n  extensions: [siderolabs/zfs]\n")
+	l.write("machineconfig/classes/nas/sysctl.yaml", "apiVersion: v1alpha1\nkind: SysctlConfig\nparams:\n  vm.swappiness: \"10\"\n")
+	l.git("add", ".")
+	l.git("commit", "-qm", "classes")
+
+	const both, bothAndDifferent, dontWipe = "odroid-h5,nas", "3,2, different", "n"
+
+	if err := l.add([]string{"node-2"}, anyWorker, bothAndDifferent,
+		theSamsung, noVolume, withoutLimits, fromTheList, nameLAN, nameCeph, onlyThisOne, dontWipe); err == nil || !strings.Contains(err.Error(), "No disk has been touched") {
+		t.Fatalf("it didn't stop at the disk: %v", err)
+	}
+
+	if want := []string{"node-2 with siderolabs/zfs " + h5Extensions}; !slices.Equal(l.isos, want) {
+		t.Errorf("we built %q, want %q", l.isos, want)
+	}
+
+	if err := l.add([]string{"node-2"}, "y", bothAndDifferent,
+		theSamsung, noVolume, withoutLimits, fromTheList, nameLAN, nameCeph, "ssd", wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantClass("node-2", "odroid-h5", "nas", "ssd")
+
+	m := l.machines[1]
+	if !slices.Equal(m.wiped, []string{"sda"}) || !strings.Contains(string(m.config), "vm.swappiness") {
+		t.Errorf("it wiped %v, and its config is\n%s", m.wiped, m.config)
+	}
+
+	// The next ones can have them in any order, and install from the same installer.
+	l.switchOn(l.machine("node-3", uuid3, "192.0.2.103"))
+
+	if err := os.RemoveAll(l.dir + "/.thyra/iso"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := l.add([]string{"node-3"}, anyWorker, both, wipe, commitMachines); err != nil {
+		t.Fatal(err)
+	}
+
+	l.wantClass("node-3", "odroid-h5", "nas")
+
+	if a, b := l.machineDoc("node-2").SchematicID, l.machineDoc("node-3").SchematicID; a != b {
+		t.Errorf("node-2 installs %s, and node-3 %s", a, b)
+	}
+}

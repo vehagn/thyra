@@ -45,8 +45,9 @@ The machines don't have to be identical. Before installing a new one, Thyra asks
 ```
      1. same       what every machine gets, as listed under Settings
      2. gpu        machineconfig/classes/gpu/, like node-4
-     3. different  we ask about its disk, partitions, and port names
-? Which settings should node-5 get? [1] ›
+     3. mini-pc    machineconfig/classes/mini-pc/, with realtek-firmware, like node-3, node-4
+     4. different  we ask about its disk, partitions, and port names
+? Which settings should node-5 get? (You can pick several, e.g. 2,3) [1] ›
 ```
 
 The first option gives it the same disk selector, partitions, and port names as the rest of the cluster. If you
@@ -85,17 +86,28 @@ to be the same as the folder's. Machines of this type get the extensions on top 
 Since the extensions are also on the boot ISO, Thyra has to know the type before it builds one. If any of your
 classes have extensions, you're therefore asked which settings a machine should get before you boot it.
 
-A machine can have more than one class. To change which ones it has, edit `classes` in its file in
-`machineconfig/machines/`, and commit the change before running `thyra sync`.
+A machine can have more than one class. Answering `3,2` above makes `node-5` a mini PC with a GPU, and its file in
+`machineconfig/machines/` then says
 
-In a script you can pick a class with `--class gpu`, both for `thyra node add` and `thyra bootstrap`.
+```yaml
+  classes: [mini-pc, gpu]
+```
+
+The documents are applied in this order, so if two classes have different values for the same setting, the last one
+wins. The order doesn't matter for the extensions, since the machine gets all of them. You can also pick `different`
+together with a class, e.g. `3,4`, if the machine only needs a few settings of its own on top.
+
+To change which classes a machine has, edit the list and commit the change before running `thyra sync`. If this
+changes its extensions, the machine has to be [reinstalled](changes.md#reinstalling).
+
+In a script you can pick classes with e.g. `--class mini-pc,gpu`, both for `thyra node add` and `thyra bootstrap`.
 
 Note that Thyra doesn't ask about VLANs here, since those are the same for the whole cluster. If they depend on
 a port called `storage`, the new machine also needs a port with that name to join them. You'll get a warning if
 it doesn't.
 
 Also note that `thyra bootstrap` can't make new classes, since it uses the settings of the first machine for all of
-them. You can pick one that's already there, but if a machine needs settings of its own, it's easier to leave it
+them. You can pick from those that are already there, but if a machine needs settings of its own, it's easier to leave it
 out of the bootstrap and add it afterwards.
 
 ### Another architecture

@@ -63,11 +63,8 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 
 	doc.Spec.Extensions = slices.Concat(doc.Spec.Extensions, w.hw.extensions)
 	doc.Spec.Patches = slices.Concat(w.patches(), w.hw.patches)
-	doc.Spec.Classes = slices.Concat(doc.Spec.Classes, w.hw.classes)
 
-	if w.hw.made != "" {
-		doc.Spec.Classes = append(doc.Spec.Classes, w.hw.made)
-	} else {
+	if doc.Spec.Classes = w.classes(); w.hw.made == "" {
 		own, err := w.hw.ownPatches()
 		if err != nil {
 			return nil, err
@@ -94,6 +91,16 @@ func (w *waitingMachine) machine() (*v1alpha1.Machine, error) {
 	doc.Spec.Address = cmp.Or(w.hw.address, doc.Spec.Address)
 
 	return &doc, nil
+}
+
+// classes are the ones it has, with the one that was made from its settings.
+func (w *waitingMachine) classes() []string {
+	classes := slices.Clone(w.doc.Spec.Classes)
+	if w.hw != nil && w.hw.made != "" {
+		classes = append(classes, w.hw.made)
+	}
+
+	return classes
 }
 
 // patches are those that the machine keeps from before, if it was in machines/ already.

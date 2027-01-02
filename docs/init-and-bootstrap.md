@@ -310,8 +310,9 @@ than one.
 If one of the machines you already have doesn't answer, Thyra asks if it was wiped. The default is no, since it
 might just be turned off. If you answer yes, it's installed again with the settings it had.
 
-If there are folders in `machineconfig/classes/`, you can pick one of these [classes](machines.md#different-machines)
-for each new machine. Thyra asks this early because the boot ISO needs the extensions of the class.
+If there are folders in `machineconfig/classes/`, you can pick one or more of these
+[classes](machines.md#different-machines) for each new machine. Thyra asks this early because the boot ISO needs the
+extensions of the classes.
 
 ### 6. Networks in a running cluster
 
@@ -490,7 +491,10 @@ flowchart TD
   linkStyle default stroke:#857d69,stroke-width:2px
 ```
 
-Extensions add drivers and firmware to Talos, e.g. microcode for the CPU. The
+Extensions add drivers and firmware to Talos, e.g. microcode for the CPU. If the machines that need one have a
+[class](machines.md#different-machines), Thyra offers to add it there, and asks which one if they have several.
+Otherwise it goes in `cluster.yaml` if every machine in a new cluster needs it, or else in the files of the machines
+that do. A class that installed machines already have is left alone, since those would have to be reinstalled. The
 [hardware watchdog](machines.md#hardware-watchdog) restarts the machine if it freezes. We suggest answering yes
 to both.
 

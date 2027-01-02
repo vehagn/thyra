@@ -75,6 +75,20 @@ func TestClassExtensions(t *testing.T) {
 	}
 }
 
+// Machines with the same classes install from the same installer, whatever order those are in.
+func TestClassOrder(t *testing.T) {
+	t.Parallel()
+
+	classes := ClassSpecs{"gpu": {Extensions: []string{"siderolabs/zfs", "siderolabs/i915"}}, "h5": {Extensions: []string{"siderolabs/i915", "siderolabs/btrfs"}}}
+	want := []string{"siderolabs/zfs", "siderolabs/i915", "siderolabs/btrfs"}
+
+	for _, order := range [][]string{{"gpu", "h5"}, {"h5", "gpu"}} {
+		if got := classes.Extensions(order); !slices.Equal(got, want) {
+			t.Errorf("%v have %v, want %v", order, got, want)
+		}
+	}
+}
+
 // The build in the cluster gets the Classes in the same folder as the machines.
 func TestClassesForTheBuild(t *testing.T) {
 	t.Parallel()

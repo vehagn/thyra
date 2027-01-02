@@ -129,7 +129,8 @@ in use.
 
 If some of your machines have extensions of their own, or from a class, they get their own installers too. The
 order of the extensions is part of the ID. You can move them from `cluster.yaml` to a class without having to build
-a new installer, as long as all of them are moved and their order stays the same.
+a new installer, as long as all of them are moved and their order stays the same. Machines with the same classes
+share an installer, even if the classes are listed in a different order.
 
 By default this happens on your computer. If you'd rather not have to think about it, you can let the
 [cluster build them](#building-in-the-cluster) instead.

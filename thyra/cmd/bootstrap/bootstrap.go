@@ -264,7 +264,7 @@ type bootstrapper struct {
 	// reached checks that the machines' way to Thyra leads here.
 	reached func(ctx context.Context) error
 	// picked is what you've picked for each new machine before its ISO was built (pickClasses).
-	picked map[string]string
+	picked map[string]settings
 	// cached: this run has seen to the registry cache.
 	cached bool
 	// look reads the hardware of the machine at an address, apply gives it a config, try one
@@ -291,7 +291,7 @@ func newBootstrapper(w *workspace.Workspace, p *ui.Prompter, o *options, cmd str
 	b := &bootstrapper{
 		o: o, p: p, w: w, g: git.Repo{Dir: w.Root}, cmd: cmd, args: strings.Join(args, " "),
 		checkout: &cluster.Checkout{Workspace: w}, store: enrol.NewStore(256), stopThyra: func() {}, back: map[string]*v1alpha1.Machine{},
-		picked:  map[string]string{},
+		picked:  map[string]settings{},
 		leaving: map[string]func(context.Context) error{},
 		serve: func(s *enrol.Server) (func(), error) {
 			return s.Start(listenAddress(w), w.File(workspace.CADir, keys.ServerCert), w.File(workspace.CADir, keys.ServerKey))

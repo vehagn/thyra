@@ -66,7 +66,7 @@ type Machine struct {
 	// IP or a DNS name. Gates and syncs need it; enrolment does not.
 	Address string
 	// Extensions are the official extensions it runs on top of the Cluster's: those of its classes,
-	// in their order, and then its own, sorted.
+	// and then its own, sorted.
 	Extensions []string
 	// OwnExtensions are the ones in its Machine.
 	OwnExtensions []string
@@ -91,11 +91,12 @@ type Inventory struct {
 // ClassSpecs are what the machines of each class share besides Talos documents, by the class's name.
 type ClassSpecs map[string]v1alpha1.ClassSpec
 
-// Extensions are those of the given classes, each once.
+// Extensions are those of the given classes, each once. They come in the order of the classes' names, so
+// that machines with the same classes install from the same installer, whatever order those are listed in.
 func (c ClassSpecs) Extensions(classes []string) []string {
 	var out []string
 
-	for _, name := range classes {
+	for _, name := range slices.Sorted(slices.Values(classes)) {
 		for _, e := range c[name].Extensions {
 			if !slices.Contains(out, e) {
 				out = append(out, e)
