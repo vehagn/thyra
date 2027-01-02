@@ -72,21 +72,21 @@ func TestNodeNames(t *testing.T) {
 	}
 }
 
-func TestNewControlPlanes(t *testing.T) {
+func TestNewControlPlaneNodes(t *testing.T) {
 	t.Parallel()
 
 	for _, c := range []struct{ have, machines, adding, want, out int }{
-		{0, 0, 1, 0, 1}, // one machine: a control plane
-		{0, 0, 2, 0, 1}, // two: one control plane and a worker, never two
-		{0, 0, 3, 0, 3}, // three: all control planes
+		{0, 0, 1, 0, 1}, // one machine: a control plane node
+		{0, 0, 2, 0, 1}, // two: one control plane node and a worker, never two
+		{0, 0, 3, 0, 3}, // three: all control plane nodes
 		{0, 0, 5, 0, 3}, // five: three, and two workers
 		{1, 1, 1, 0, 0}, // a second machine: a worker
-		{1, 2, 1, 0, 0}, // a third, after one and a worker: a third would make two control planes
+		{1, 2, 1, 0, 0}, // a third, after one and a worker: a third would make two control plane nodes
 		{1, 2, 2, 0, 2}, // two more: then three
 		{3, 3, 2, 0, 0}, // three already
-		{0, 0, 2, 2, 2}, // --controlplanes 2 is yours to ask for
+		{0, 0, 2, 2, 2}, // --controlplane-nodes 2 is yours to ask for
 	} {
-		if got := newControlPlanes(c.have, c.machines, c.adding, c.want); got != c.out {
+		if got := newControlPlaneNodes(c.have, c.machines, c.adding, c.want); got != c.out {
 			t.Errorf("%+v: %d", c, got)
 		}
 	}
@@ -103,12 +103,12 @@ func TestSettleRoles(t *testing.T) {
 		want     map[string]string
 		says     string
 	}{
-		{"one machine", nil, "a", 0, "", map[string]string{"a": cp}, "a will be a control plane"},
-		{"three", nil, "a,b,c", 0, "\n", map[string]string{"a": cp, "b": cp, "c": cp}, "a, b, c will be control planes"},
-		{"three, one control plane", nil, "a,b,c", 0, "1\n", map[string]string{"a": cp, "b": worker, "c": worker}, "b, c will be workers"},
+		{"one machine", nil, "a", 0, "", map[string]string{"a": cp}, "a will be a control plane node"},
+		{"three", nil, "a,b,c", 0, "\n", map[string]string{"a": cp, "b": cp, "c": cp}, "a, b, c will be control plane nodes"},
+		{"three, one control plane node", nil, "a,b,c", 0, "1\n", map[string]string{"a": cp, "b": worker, "c": worker}, "b, c will be workers"},
 		{"a second one", map[string]string{"a": cp}, "b", 0, "\n", map[string]string{"b": worker}, "b will be a worker"},
 		{"a second of three to come", map[string]string{"a": cp}, "b", 0, "2\n3\n", map[string]string{"b": cp}, "add a third soon"},
-		{"the third", map[string]string{"a": cp, "b": cp}, "c", 0, "\n", map[string]string{"c": cp}, "c will be a control plane"},
+		{"the third", map[string]string{"a": cp, "b": cp}, "c", 0, "\n", map[string]string{"c": cp}, "c will be a control plane node"},
 		{"enough already", map[string]string{"a": cp, "b": cp, "c": cp}, "d", 0, "", map[string]string{"d": worker}, "d will be a worker"},
 		{"two by flag", nil, "a,b", 2, "", map[string]string{"a": cp, "b": cp}, "the cluster stops when one of them does"},
 		{"one in git, one new", map[string]string{"a": cp}, "a,b", 1, "", map[string]string{"b": worker}, "b will be a worker"},
@@ -117,7 +117,7 @@ func TestSettleRoles(t *testing.T) {
 			out := testkit.CaptureUI(t)
 
 			b := bootstrapperWith(c.machines, c.answers)
-			b.o.ControlPlanes = c.flag
+			b.o.ControlPlaneNodes = c.flag
 
 			var asked strings.Builder
 
@@ -151,12 +151,12 @@ func TestSettleRoles(t *testing.T) {
 	}
 
 	for in, ok := range map[string]bool{"1": true, "3": true, "5": true, "0": false, "2": false, "4": false, "x": false} {
-		if err := checkControlPlanes(in, 0); (err == nil) != ok {
-			t.Errorf("checkControlPlanes(%q): %v", in, err)
+		if err := checkControlPlaneNodes(in, 0); (err == nil) != ok {
+			t.Errorf("checkControlPlaneNodes(%q): %v", in, err)
 		}
 	}
 
-	if checkControlPlanes("1", 3) == nil {
-		t.Error("fewer control planes than there are")
+	if checkControlPlaneNodes("1", 3) == nil {
+		t.Error("fewer control plane nodes than there are")
 	}
 }

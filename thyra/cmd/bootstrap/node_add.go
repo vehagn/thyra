@@ -38,7 +38,7 @@ build a boot ISO for each, wait until you've booted them, and show the hardware 
 You then pick its settings, which are either the same as the others', those of a type of machine
 you've added before (a class), or a disk, partitions, and port names of its own. No disk is touched
 before you say yes. Lastly, we commit a file for each in machines/, and hand the machines their
-configs. Once it's done, they should all be Ready, with any new control planes in etcd.
+configs. Once it's done, they should all be Ready, with any new control plane nodes in etcd.
 
 A machine may have another architecture than the others, which you tell us with --arch. Its boot
 ISO and installer are then built for that.
@@ -50,7 +50,7 @@ thyra sync. If it's interrupted, you can run it again to continue.`
 func CmdNodeAdd(fs *flag.FlagSet) cli.Run {
 	var o options
 
-	o.controlPlanesFlag(fs)
+	o.controlPlaneNodesFlag(fs)
 	o.classFlag(fs)
 	o.archFlag(fs, "the cluster's")
 	o.enrolFlags(fs)
@@ -392,7 +392,7 @@ func (b *bootstrapper) canJoin(ctx context.Context, bundle *secrets.Bundle, name
 	}
 
 	if err := etcdHealthy(ctx, runner.Gates); err != nil {
-		return fmt.Errorf("etcd isn't healthy, so no control plane can join it: %w. If one of them is gone for good, take it out with thyra node remove", err)
+		return fmt.Errorf("etcd isn't healthy, so no control plane node can join it: %w. If one of them is gone for good, take it out with thyra node remove", err)
 	}
 
 	return nil
@@ -423,11 +423,11 @@ func (b *bootstrapper) askKubernetes(ctx context.Context, names []string) error 
 	return nil
 }
 
-// runningKubernetes is the version of Kubernetes that the control planes run, but for the ones in
+// runningKubernetes is the version of Kubernetes that the control plane nodes run, but for the ones in
 // joining. Halfway through an upgrade it's the older one, since a kubelet mustn't be newer than
 // any API server. It isn't cluster.yaml's if tuppr upgrades Kubernetes, or somebody by hand.
 func (b *bootstrapper) runningKubernetes(ctx context.Context, runner *rollout.Runner, joining []string) (string, error) {
-	oldest, errs := "", []error{errors.New("we can't tell which version of Kubernetes the cluster runs, since no control plane answers")}
+	oldest, errs := "", []error{errors.New("we can't tell which version of Kubernetes the cluster runs, since no control plane node answers")}
 
 	for _, m := range without(b.inv, joining...).Machines {
 		if !isControlPlane(m) || b.waits(m.Name) != nil {

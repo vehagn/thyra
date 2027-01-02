@@ -54,7 +54,7 @@ func TestBootstrapUnreachable(t *testing.T) {
 	b := &Bootstrapper{Machines: f, Interval: time.Millisecond}
 
 	if _, err := b.Bootstrap(context.Background(), inv); err == nil || len(*events) != 0 {
-		t.Fatalf("bootstrapped with a control plane unaccounted for: %v %v", err, *events)
+		t.Fatalf("bootstrapped with a control plane node unaccounted for: %v %v", err, *events)
 	}
 
 	inv.Machines = inv.Machines[1:]

@@ -172,12 +172,12 @@ func (b *bootstrapper) leaver(ctx context.Context, name string) (*leaver, func()
 
 	if isControlPlane(m) {
 		if len(l.rest.ControlPlaneAddresses()) == 0 {
-			return nil, nil, fmt.Errorf("%s is the only control plane, so there's no cluster without it. To start over, wipe it with thyra node reset %s --graceful=false --reboot, and then run thyra bootstrap", name, name)
+			return nil, nil, fmt.Errorf("%s is the only control plane node, so there's no cluster without it. To start over, wipe it with thyra node reset %s --graceful=false --reboot, and then run thyra bootstrap", name, name)
 		}
 
 		// Everything that talks to Kubernetes would lose it, this command first.
 		if u, err := url.Parse(b.inv.Cluster.Endpoint); err == nil && m.Address != "" && u.Hostname() == m.Address {
-			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s to a virtual IP, or to the address of another control plane (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit it, and run thyra sync if %s still runs. Then try again",
+			return nil, nil, fmt.Errorf("the cluster's endpoint is %s's own address, %s. Change spec.endpoint in %s to a virtual IP, or to the address of another control plane node (see https://github.com/vehagn/thyra/blob/main/docs/networks-and-disks.md#moving-the-endpoint), commit it, and run thyra sync if %s still runs. Then try again",
 				name, m.Address, clusterdir.ClusterFile(b.w), name)
 		}
 	}
@@ -226,7 +226,7 @@ func silence(err error) string {
 	return strings.TrimPrefix(err.Error(), rollout.ErrNotReachable.Error()+": ")
 }
 
-// canLeave checks that etcd can do without a control plane.
+// canLeave checks that etcd can do without a control plane node.
 func (b *bootstrapper) canLeave(ctx context.Context, l *leaver) error {
 	if isControlPlane(l.m) {
 		if err := etcdHealthy(ctx, l.runner.Gates); err != nil {
@@ -443,7 +443,7 @@ func stops(ctx context.Context, node rollout.Node, what string, timeout, every t
 	})
 }
 
-// leaveEtcd takes the machine out of etcd through another control plane, unless it left by
+// leaveEtcd takes the machine out of etcd through another control plane node, unless it left by
 // itself as Talos reset it.
 func (l *leaver) leaveEtcd(ctx context.Context) error {
 	var errs []error
@@ -504,6 +504,6 @@ func (b *bootstrapper) forgetMachine(ctx context.Context, name string) error {
 		return err
 	}
 
-	// The endpoints in your talosconfig are the control planes.
+	// The endpoints in your talosconfig are the control plane nodes.
 	return cluster.WriteAccess(b.w)
 }

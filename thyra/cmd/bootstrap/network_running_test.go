@@ -20,10 +20,10 @@ import (
 )
 
 // newRunningCluster is a cluster whose machines don't have to stay ready for long after a change.
-func newRunningCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
+func newRunningCluster(t *testing.T, static bool, count, controlPlaneNodes int) *lab {
 	t.Helper()
 
-	l := newCluster(t, static, count, controlPlanes)
+	l := newCluster(t, static, count, controlPlaneNodes)
 	l.write("machineconfig/rollout.yaml", "apiVersion: thyroros.dev/v1alpha1\nkind: RolloutPolicy\nmetadata:\n  name: rollout\nspec:\n  readyFor: 0s\n")
 	l.git("add", ".")
 	l.git("commit", "-qm", "be quick")
@@ -304,7 +304,7 @@ func TestMoveLan(t *testing.T) {
 	}
 }
 
-// An address that the control planes share already isn't asked for, and has to move with lan.
+// An address that the control plane nodes share already isn't asked for, and has to move with lan.
 func TestSharedAddressOfARunningCluster(t *testing.T) {
 	l := newRunningCluster(t, false, 1, 1)
 	l.write("machineconfig/controlplane/ours.yaml", "apiVersion: v1alpha1\nkind: Layer2VIPConfig\nname: 192.0.2.9\nlink: lan\n")
@@ -316,7 +316,7 @@ func TestSharedAddressOfARunningCluster(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	wantText(t, said, "The control planes share 192.0.2.9 on lan. Make sure to change the link of that Layer2VIPConfig to br-lan before you commit", "Restart Flannel")
+	wantText(t, said, "The control plane nodes share 192.0.2.9 on lan. Make sure to change the link of that Layer2VIPConfig to br-lan before you commit", "Restart Flannel")
 }
 
 // What stops it, before anything is written.

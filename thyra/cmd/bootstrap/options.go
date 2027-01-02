@@ -17,8 +17,8 @@ type options struct {
 
 	// Nodes are the machines to bring up: their names, or how many there are.
 	Nodes string
-	// ControlPlanes is how many control planes the cluster should have in all.
-	ControlPlanes int
+	// ControlPlaneNodes is how many control plane nodes the cluster should have in all.
+	ControlPlaneNodes int
 	// Classes are the ones that the new machines get, instead of a question.
 	Classes []string
 	// Arch is the architecture of the machines that node add and node replace bring. Empty is that of the
@@ -52,9 +52,9 @@ func (o *options) noPushFlag(fs *flag.FlagSet) {
 	fs.BoolVar(&o.NoPush, "no-push", false, "commit, but don't push")
 }
 
-// controlPlanesFlag adds --controlplanes, for the commands that settle roles.
-func (o *options) controlPlanesFlag(fs *flag.FlagSet) {
-	fs.IntVar(&o.ControlPlanes, "controlplanes", 0, "how many control planes the cluster should have in total, counting the machines you'll add later. The rest become workers (we ask if you leave this out, and with --yes it's 3 once there are three machines, or else 1)")
+// controlPlaneNodesFlag adds --controlplane-nodes, for the commands that settle roles.
+func (o *options) controlPlaneNodesFlag(fs *flag.FlagSet) {
+	fs.IntVar(&o.ControlPlaneNodes, "controlplane-nodes", 0, "how many control plane nodes the cluster should have in total, counting the machines you'll add later. The rest become workers (we ask if you leave this out, and with --yes it's 3 once there are three machines, or else 1)")
 }
 
 // classFlag adds --class, for the commands that bring new machines.

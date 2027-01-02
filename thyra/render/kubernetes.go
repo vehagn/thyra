@@ -24,7 +24,7 @@ func (c Cluster) EffectiveKubernetesVersion() string {
 }
 
 // KubernetesVersion is the Kubernetes a machine config runs, with a v: the tag of its
-// kubelet image and, on a control plane, of the API server, controller manager and
+// kubelet image and, on a control plane node, of the API server, controller manager and
 // scheduler too. They differ half way through a Kubernetes upgrade (the API servers move
 // first, the kubelets last), and then it says which runs what.
 func KubernetesVersion(cfg config.Config) (string, error) {

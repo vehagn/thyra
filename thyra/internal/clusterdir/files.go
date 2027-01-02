@@ -14,7 +14,7 @@ const VolumesFile = "common/volumes.yaml"
 // EncryptionFile has Talos's own partitions encrypted, with a key in the TPM.
 const EncryptionFile = "common/encryption.yaml"
 
-// Files with the machines' networks, in the cluster's folder. What only control planes get of
+// Files with the machines' networks, in the cluster's folder. What only control plane nodes get of
 // them is in the last three.
 const (
 	NetworksFile = "common/networks.yaml"

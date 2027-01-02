@@ -102,8 +102,8 @@ func checkNames(names, have []string) error {
 }
 
 // settleRoles decides which of the machines that aren't in machines/ yet become control
-// planes, and says so before anything is built: a machine keeps its role until it is
-// reinstalled. Where there is something to choose, it asks how many control planes the
+// plane nodes, and says so before anything is built: a machine keeps its role until it is
+// reinstalled. Where there is something to choose, it asks how many control plane nodes the
 // cluster should have in the end, so machines that come one at a time can become them too.
 func (b *bootstrapper) settleRoles(names []string) error {
 	added := b.missing(names)
@@ -121,24 +121,24 @@ func (b *bootstrapper) settleRoles(names []string) error {
 
 	ui.Section("Roles")
 
-	// A lone machine is a control plane, and three are enough: between those is a choice.
-	if b.o.ControlPlanes == 0 && have < 3 && machines+len(added) > 1 {
-		ui.Hint("Control planes run etcd, which needs most of them to be up. With 3 you can lose one, whereas with 1")
-		ui.Hint("you can't lose any. The other machines become workers. A machine keeps its role until it's reinstalled")
+	// A lone machine is a control plane node, and three are enough: between those is a choice.
+	if b.o.ControlPlaneNodes == 0 && have < 3 && machines+len(added) > 1 {
+		ui.Hint("Control plane nodes run etcd, which needs most of them to be up. With 3 you can lose one, whereas")
+		ui.Hint("with 1 you can't lose any. The other machines become workers. A machine keeps its role until it's reinstalled")
 
-		def := have + newControlPlanes(have, machines, len(added), 0)
+		def := have + newControlPlaneNodes(have, machines, len(added), 0)
 
-		answer, err := b.p.AskValid("How many control planes in total? (Count the machines you'll add later as well)", strconv.Itoa(def), func(s string) error {
-			return checkControlPlanes(s, have)
+		answer, err := b.p.AskValid("How many control plane nodes in total? (Count the machines you'll add later as well)", strconv.Itoa(def), func(s string) error {
+			return checkControlPlaneNodes(s, have)
 		})
 		if err != nil {
 			return err
 		}
 
-		b.o.ControlPlanes, _ = strconv.Atoi(answer)
+		b.o.ControlPlaneNodes, _ = strconv.Atoi(answer)
 	}
 
-	add := newControlPlanes(have, machines, len(added), b.o.ControlPlanes)
+	add := newControlPlaneNodes(have, machines, len(added), b.o.ControlPlaneNodes)
 	b.roles = make(map[string]string, len(added))
 
 	for i, n := range added {
@@ -148,14 +148,14 @@ func (b *bootstrapper) settleRoles(names []string) error {
 		}
 	}
 
-	sayRole(added[:add], "a control plane", "control planes")
+	sayRole(added[:add], "a control plane node", "control plane nodes")
 	sayRole(added[add:], "a worker", "workers")
 
 	switch total := have + add; {
 	case total == 2:
-		ui.Warn("With 2 control planes, the cluster stops when one of them does. That's worse than having 1, so add a third soon")
+		ui.Warn("With 2 control plane nodes, the cluster stops when one of them does. That's worse than having 1, so add a third soon")
 	case total%2 == 0:
-		ui.Warn("With %d control planes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
+		ui.Warn("With %d control plane nodes you can lose %d, the same as with %d. An odd number is better", total, (total-1)/2, total-1)
 	}
 
 	return nil
@@ -171,30 +171,30 @@ func sayRole(names []string, one, many string) {
 	}
 }
 
-// checkControlPlanes accepts how many control planes the cluster should have, when have are
+// checkControlPlaneNodes accepts how many control plane nodes the cluster should have, when have are
 // there already.
-func checkControlPlanes(s string, have int) error {
+func checkControlPlaneNodes(s string, have int) error {
 	n, err := strconv.Atoi(strings.TrimSpace(s))
 
 	switch {
 	case err != nil || n < 1:
 		return errors.New("Type a number, e.g. 1, 3, or 5")
 	case n < have:
-		return fmt.Errorf("There are already %d. A control plane only becomes a worker when it's reinstalled", have)
+		return fmt.Errorf("There are already %d. A control plane node only becomes a worker when it's reinstalled", have)
 	case n == 2:
-		return errors.New("With 2 control planes, the cluster stops when one of them does. Choose 1 or 3")
+		return errors.New("With 2 control plane nodes, the cluster stops when one of them does. Choose 1 or 3")
 	case n%2 == 0:
-		return fmt.Errorf("With %d control planes you can lose %d, the same as with %d. Choose %d or %d", n, (n-1)/2, n-1, n-1, n+1)
+		return fmt.Errorf("With %d control plane nodes you can lose %d, the same as with %d. Choose %d or %d", n, (n-1)/2, n-1, n-1, n+1)
 	}
 
 	return nil
 }
 
-// newControlPlanes is how many of the new machines become control planes, when the cluster
+// newControlPlaneNodes is how many of the new machines become control plane nodes, when the cluster
 // should have want in all. Without a want it is three once there are three machines, else
 // one, and never an even number: etcd with two members stops when either does, which is
 // worse than one.
-func newControlPlanes(have, machines, adding, want int) int {
+func newControlPlaneNodes(have, machines, adding, want int) int {
 	if want > 0 {
 		return max(0, min(want-have, adding))
 	}

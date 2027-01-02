@@ -16,13 +16,13 @@ import (
 
 func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 	switch {
-	case len(c.ControlPlanes) == 0:
-		return "", errors.New("there's no control plane with an address yet")
+	case len(c.ControlPlaneNodes) == 0:
+		return "", errors.New("there's no control plane node with an address yet")
 	case c.Talos == nil:
 		return "", errors.New("we can't ask the machines, since the cluster's keys aren't here")
 	}
 
-	statuses, errs := make([]*machineapi.EtcdMemberStatus, len(c.ControlPlanes)), make([]error, len(c.ControlPlanes))
+	statuses, errs := make([]*machineapi.EtcdMemberStatus, len(c.ControlPlaneNodes)), make([]error, len(c.ControlPlaneNodes))
 
 	var (
 		members []*machineapi.EtcdMember // the longest list that any of them has
@@ -30,7 +30,7 @@ func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 		wg      sync.WaitGroup
 	)
 
-	for i, address := range c.ControlPlanes {
+	for i, address := range c.ControlPlaneNodes {
 		wg.Go(func() {
 			if statuses[i], errs[i] = c.member(ctx, address); errs[i] != nil {
 				return
@@ -57,7 +57,7 @@ func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 			}
 		}
 
-		return c.ControlPlanes[i]
+		return c.ControlPlaneNodes[i]
 	}
 
 	var bad []string
@@ -73,13 +73,13 @@ func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 		}
 	}
 
-	healthy := len(c.ControlPlanes) - len(bad)
+	healthy := len(c.ControlPlaneNodes) - len(bad)
 	if len(bad) > 0 {
-		return "", fmt.Errorf("%d of %d members are healthy: %s", healthy, len(c.ControlPlanes), strings.Join(bad, ", "))
+		return "", fmt.Errorf("%d of %d members are healthy: %s", healthy, len(c.ControlPlaneNodes), strings.Join(bad, ", "))
 	}
 
 	// A member that nobody has asked counts towards the majority as well, even if it's long gone.
-	if c.All && len(members) > len(c.ControlPlanes) {
+	if c.All && len(members) > len(c.ControlPlaneNodes) {
 		var others []string
 
 		for _, m := range members {
@@ -88,11 +88,11 @@ func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 			}
 		}
 
-		return "", fmt.Errorf("etcd has %d members, but there are only %d control planes in git, so %s shouldn't be there. If it's gone for good, take it out with talosctl etcd remove-member <ID>",
-			len(members), len(c.ControlPlanes), strings.Join(others, ", "))
+		return "", fmt.Errorf("etcd has %d members, but there are only %d control plane nodes in git, so %s shouldn't be there. If it's gone for good, take it out with talosctl etcd remove-member <ID>",
+			len(members), len(c.ControlPlaneNodes), strings.Join(others, ", "))
 	}
 
-	detail := fmt.Sprintf("%d of %d members are healthy", healthy, len(c.ControlPlanes))
+	detail := fmt.Sprintf("%d of %d members are healthy", healthy, len(c.ControlPlaneNodes))
 	if healthy < 3 {
 		detail += ", so etcd stops while one of them restarts"
 	}
@@ -100,7 +100,7 @@ func checkEtcd(ctx context.Context, c *Checker, _ Gate) (string, error) {
 	return detail, nil
 }
 
-// member is what the etcd of one control plane says of itself.
+// member is what the etcd of one control plane node says of itself.
 func (c *Checker) member(ctx context.Context, address string) (*machineapi.EtcdMemberStatus, error) {
 	resp, err := c.Talos.EtcdStatus(client.WithNode(ctx, address))
 
@@ -116,7 +116,7 @@ func (c *Checker) member(ctx context.Context, address string) (*machineapi.EtcdM
 	return resp.GetMessages()[0].GetMemberStatus(), nil
 }
 
-// members are those of the whole etcd, as one control plane knows them.
+// members are those of the whole etcd, as one control plane node knows them.
 func (c *Checker) members(ctx context.Context, address string) ([]*machineapi.EtcdMember, error) {
 	resp, err := c.Talos.EtcdMemberList(client.WithNode(ctx, address), &machineapi.EtcdMemberListRequest{})
 	if err != nil {

@@ -534,7 +534,7 @@ func (inv *Inventory) validateCluster() error {
 		return errors.New("needs metadata.name")
 	// Empty until the first machine enrols: thyra bootstrap fills in its address.
 	case inv.Cluster.Endpoint == "" && len(inv.Machines) > 0:
-		return errors.New("needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane>:6443")
+		return errors.New("needs spec.endpoint: the Kubernetes API, e.g. https://<first control plane node>:6443")
 	case !namePattern.MatchString(inv.Cluster.Name):
 		return fmt.Errorf("%q is not a valid cluster name", inv.Cluster.Name)
 	case !versionPattern.MatchString(spec.OS.Version):

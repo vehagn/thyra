@@ -57,7 +57,7 @@ func showSettings(w *workspace.Workspace, inv *render.Inventory) {
 
 	rows := [][2]string{
 		{"cluster", inv.Cluster.Name},
-		{"endpoint", cmp.Or(spec.Endpoint, "the first control plane, once it has booted")},
+		{"endpoint", cmp.Or(spec.Endpoint, "the first control plane node, once it has booted")},
 		{"OS", runs},
 		{"installer", installer},
 		{"Secure Boot", secureBootWords(t.SecureBoot, clusterdir.Settled(w, clusterdir.EncryptionFile))},

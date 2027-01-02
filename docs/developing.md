@@ -365,7 +365,7 @@ There are two versions of the walkthrough, so that we get to test different choi
 
 | | Talos Linux | HeimdallOS |
 |---|---|---|
-| Control planes | three | one, and two workers |
+| Control plane nodes | three | one, and two workers |
 | CNI | Flannel | Cilium, with encryption between pods |
 | Addresses | DHCP | static |
 | Partitions and networks | from the start, with IPv6 | added to the running cluster, except in the part `ipv6` |

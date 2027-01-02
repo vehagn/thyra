@@ -37,7 +37,7 @@ type networks struct {
 	list           []*clusterNetwork // the one that Thyra reaches the machines on first
 	kube           *clusterNetwork   // the one that Kubernetes and etcd use
 	pods, services netip.Prefix
-	vip            netip.Addr // the Kubernetes API's, if the control planes share one
+	vip            netip.Addr // the Kubernetes API's, if the control plane nodes share one
 	v6             *ipv6      // nil without IPv6
 
 	// running: the cluster runs already, so its pods and services stay where they are.
@@ -148,7 +148,7 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 		ui.Hint("The machines keep their addresses, though they move to a bridge, %s", lan.link())
 
 		if shared != "" {
-			ui.Warn("The control planes share %s on %s. Make sure to change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
+			ui.Warn("The control plane nodes share %s on %s. Make sure to change the link of that Layer2VIPConfig to %s before you commit", shared, lan.name, lan.link())
 		}
 	}
 
@@ -206,7 +206,7 @@ func (b *bootstrapper) askNetworks(machines []*waitingMachine) (*networks, error
 }
 
 // now reads what the config of a machine says of the networks so far: the address that the
-// control planes share, if they do, and for a running cluster where its pods and services are,
+// control plane nodes share, if they do, and for a running cluster where its pods and services are,
 // and the endpoint that its pods have tokens from.
 func (n *networks) now(b *bootstrapper, w *waitingMachine) (shared string, err error) {
 	cfg, err := b.config(w)
@@ -368,7 +368,7 @@ func (n *networks) askKubernetes(p *ui.Prompter) error {
 	return nil
 }
 
-// askShared asks for an address for the Kubernetes API that the control planes share.
+// askShared asks for an address for the Kubernetes API that the control plane nodes share.
 func (n *networks) askShared(p *ui.Prompter, machines []*waitingMachine, endpoint string) error {
 	lan := n.list[0]
 
@@ -377,8 +377,8 @@ func (n *networks) askShared(p *ui.Prompter, machines []*waitingMachine, endpoin
 		own = "Enter: keep " + endpoint
 	}
 
-	ui.Hint("The control planes can share an address for the Kubernetes API, so that it stays reachable when one")
-	ui.Hint("of them is down. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
+	ui.Hint("The control plane nodes can share an address for the Kubernetes API, so that it stays reachable when")
+	ui.Hint("one of them is down. Pick a free one on %s that your DHCP server doesn't hand out", lan.name)
 
 	taken := map[netip.Addr]string{}
 
@@ -563,7 +563,7 @@ func (n *networks) keep(b *bootstrapper) error {
 			}
 		}
 
-		if !n.running { // else Thyra wouldn't reach Kubernetes until a control plane has it (next)
+		if !n.running { // else Thyra wouldn't reach Kubernetes until a control plane node has it (next)
 			if err := clusterdir.SetEndpoint(clusterdir.ClusterFilePath(b.w), n.endpoint()); err != nil {
 				return err
 			}

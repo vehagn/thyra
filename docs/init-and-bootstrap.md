@@ -27,7 +27,7 @@ flowchart TD
   s2 -- "keep" --> s4
   s3 -- "settings confirmed" --> s4["<b>4. Files and keys</b><br/>written to your computer"]
   s4 --> boot(["thyra bootstrap<br/>(runs stages 1–4 first)"]):::go
-  boot --> s5("<b>5. Machines</b><br/>number of machines and control planes"):::ask
+  boot --> s5("<b>5. Machines</b><br/>number of machines and control plane nodes"):::ask
   s5 -- "running cluster<br/>with --advanced" --> s6("<b>6. Networks in a running cluster</b><br/>VLANs, bridges, and a storage network"):::ask
   s5 --> s7
   s6 -- "with new machines" --> s7("<b>7. Booting the machines</b><br/>commit, build the boot ISOs, and wait"):::ask
@@ -201,7 +201,7 @@ can also add `--advanced` to get them right away.
 | Repository for your own installer | with a registry cache | in the registry cache |
 | **Machines** | | |
 | Install disk, either picked during the bootstrap or by a disk selector | yes | picked during the bootstrap |
-| Ordinary pods on control planes | yes | yes |
+| Ordinary pods on control plane nodes | yes | yes |
 | **Add-ons** | | |
 | [Flux Operator](https://fluxcd.control-plane.io/operator/) | | no |
 | Folder that Flux syncs, if you've added it | | `clusters/<name>` |
@@ -285,8 +285,8 @@ flowchart TD
   new -- no --> left{{Are machines from an earlier run waiting?}}
   left -- yes --> cont("Continue with them?"):::ask --> many
   left -- no --> many("How many machines?"):::ask
-  many --> choice{{"Is there a choice of control planes?"}}
-  choice -- yes --> cps("How many control planes?"):::ask --> alive
+  many --> choice{{"Is there a choice of control plane nodes?"}}
+  choice -- yes --> cps("How many control plane nodes?"):::ask --> alive
   choice -- no --> alive{{Do all the installed machines answer?}}
   alive -- no --> wiped("Was it wiped?"):::ask --> class
   alive -- yes --> class{{"Do you have any classes?"}}
@@ -303,9 +303,8 @@ flowchart TD
 You can answer with a number, or with a list of names if you've already come up with some. If the cluster
 already has machines, the question is how many *more* there are.
 
-With three or more machines, the default is to have three control planes. With fewer you get only one. The
-number has to be odd because etcd needs a majority of them to agree, so two control planes are actually worse
-than one.
+With three or more machines, the default is to have three control plane nodes. With fewer you get only one. The
+number has to be odd because etcd needs a majority of them to agree, so two of them are actually worse than one.
 
 If one of the machines you already have doesn't answer, Thyra asks if it was wiped. The default is no, since it
 might just be turned off. If you answer yes, it's installed again with the settings it had.
@@ -539,7 +538,7 @@ which first needs etcd to store its state in.
 flowchart TD
   this(["12. Starting Kubernetes"]):::go --> runs
   runs{{Is etcd already running?}}
-  runs -- no --> etcd["Start etcd on the first control plane,<br/>either empty or from a snapshot"] --> workers
+  runs -- no --> etcd["Start etcd on the first control plane node,<br/>either empty or from a snapshot"] --> workers
   runs -- yes --> workers["Wait for the workers and Kubernetes"]
   workers --> apply["Apply the files in bootstrap/"] --> flux{{Does Flux need a commit<br/>that isn't pushed yet?}}
   flux -- yes --> push("Push it now?"):::ask

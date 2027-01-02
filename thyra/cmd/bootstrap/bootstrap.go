@@ -72,7 +72,7 @@ func Cmd(fs *flag.FlagSet) cli.Run {
 	var o options
 
 	setup.Flags(fs, &o.Options)
-	o.controlPlanesFlag(fs)
+	o.controlPlaneNodesFlag(fs)
 	o.classFlag(fs)
 	o.enrolFlags(fs)
 	fs.StringVar(&o.Nodes, "nodes", "", "the names of the machines, comma-separated, or how many there are (node-1, node-2, and so on). Those already in machines/ are left as they are (we ask if you leave this out, and with --yes it's 1 for a new cluster, or else none)")
@@ -182,7 +182,7 @@ func (b *bootstrapper) notRunning(ctx context.Context) error {
 		return err
 	}
 
-	return fmt.Errorf("etcd is still running on %s, so we can't restore the snapshot. If you want to go back to it anyway, first wipe every control plane with thyra node reset <name> --graceful=false --reboot", on)
+	return fmt.Errorf("etcd is still running on %s, so we can't restore the snapshot. If you want to go back to it anyway, first wipe every control plane node with thyra node reset <name> --graceful=false --reboot", on)
 }
 
 // etcdStarter starts the cluster's etcd, new or from a snapshot.
@@ -537,10 +537,10 @@ func (b *bootstrapper) etcd(ctx context.Context) error {
 	}
 
 	if len(b.withRole(render.RoleControlPlane)) > 1 && err == nil {
-		ui.Hint("The other control planes join it by themselves")
+		ui.Hint("The other control plane nodes join it by themselves")
 	}
 
-	// Workers answer once a control plane has signed their certificates, and they ask one
+	// Workers answer once a control plane node has signed their certificates, and they ask one
 	// at the endpoint: with a virtual IP there, that takes etcd.
 	if err := b.install(ctx, b.withRole(render.RoleWorker)); err != nil {
 		return err

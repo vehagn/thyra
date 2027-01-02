@@ -51,7 +51,7 @@ const (
 
 var kinds = []Kind{
 	// Every member answers, has a vote, and reports no errors, which it does without a leader. In a
-	// sync, there are no others than the control planes in git. (Talos API, os:reader is enough)
+	// sync, there are no others than the control plane nodes in git. (Talos API, os:reader is enough)
 	{Type: TypeEtcd, Check: checkEtcd},
 	// Every Kubernetes node is Ready.
 	{Type: TypeNodes, Check: checkNodes},
@@ -97,9 +97,9 @@ var ErrNoKubernetes = errors.New("we can't ask Kubernetes, since there's no endp
 // which is the honest answer before the cluster exists.
 type Checker struct {
 	Talos *client.Client
-	// ControlPlanes are the control-plane addresses etcd is asked on.
-	ControlPlanes []string
-	// All: those are all the control planes there should be, so etcd mustn't have others.
+	// ControlPlaneNodes are the control-plane addresses etcd is asked on.
+	ControlPlaneNodes []string
+	// All: those are all the control plane nodes there should be, so etcd mustn't have others.
 	All     bool
 	Kube    kubernetes.Interface
 	Dynamic dynamic.Interface

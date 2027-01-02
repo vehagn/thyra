@@ -190,7 +190,7 @@ turn it off, change its keys, or clear the TPM. Some firmware updates do this as
 The machine then can't read its own disks, and there's no other key. This is less dramatic than it sounds, since
 everything on `STATE` and `EPHEMERAL` can be recreated by
 [replacing the machine](machines.md#replacing-a-machine) with itself. Your own volumes can't, so make sure to have
-a backup of the data on them. If you only have one control plane, you also need a
+a backup of the data on them. If you only have one control plane node, you also need a
 [snapshot of etcd](backup.md).
 
 It's therefore a good idea to update the firmware of one machine at a time, and to check that it comes back before

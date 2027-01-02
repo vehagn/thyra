@@ -184,7 +184,7 @@ type NetworkChange struct {
 	// Values are Helm values, in YAML. They go in the module's file in bootstrap/, in the ConfigMap with
 	// values.yaml, and in its helm-release.yaml for Flux.
 	Values string
-	// ControlPlane are Talos documents for the control planes, in a file named after the module.
+	// ControlPlane are Talos documents for the control plane nodes, in a file named after the module.
 	ControlPlane string
 	// Upgrade and Restart are the commands that a running cluster needs after that.
 	Upgrade, Restart string

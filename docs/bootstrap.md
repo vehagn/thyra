@@ -55,9 +55,9 @@ thyra bootstrap
 
 You can also skip `thyra init` and go straight to this step, in which case you get the same questions here.
 
-Thyra first asks how many machines you have, and how many of them should be control planes. The control planes
-run etcd, which needs a majority of its members to work. You should therefore have either one or three of them.
-With two, the cluster stops if you lose either one, which is worse than having only one.
+Thyra first asks how many machines you have, and how many of them should be control plane nodes. These run
+etcd, which needs a majority of its members to work. You should therefore have either one or three of them. With
+two, the cluster stops if you lose either one, which is worse than having only one.
 
 If you've made any [classes](machines.md#different-machines), you can pick one or more for each machine.
 If you only have one and it has extensions, pressing Enter picks it.
@@ -112,7 +112,7 @@ the point of no return, so make sure that you've picked the right ones.
 If you say yes, Thyra adds a file for each machine to `machineconfig/machines/` and commits them. The machines
 then get their configuration, install Talos, and restart from their own disks.
 
-When they're back, Thyra starts etcd on the first control plane and waits for the others to join. Next, it
+When they're back, Thyra starts etcd on the first control plane node and waits for the others to join. Next, it
 installs Cilium and Flux, and waits until all the nodes are ready.
 
 If something goes wrong along the way, or if you have to leave, you can run `thyra bootstrap` again to continue
@@ -177,7 +177,7 @@ machineconfig/
   machines/<name>.yaml     a Machine: role, UUID, address, and Talos documents for only this one
   rollout.yaml             optional: health gates, and how to drain
   common/                  Talos documents for every machine
-  controlplane/            Talos documents for the control planes
+  controlplane/            Talos documents for the control plane nodes
   worker/                  Talos documents for the workers
   classes/<class>/         optional: Talos documents for one type of machine, and its extensions in class.yaml
 bootstrap/                 what Thyra applies once when Kubernetes answers, i.e. Cilium and Flux
@@ -442,7 +442,7 @@ Both `thyra init` and `thyra bootstrap` accept the following flags
 | `--zot here` or `--zot <host>` | | use a [registry cache](images.md#registry-cache) |
 | `--installer <repository>` | the registry cache | where to keep [your own installer](images.md#your-own-installer) |
 | `--install-disk <selector>` | asks, or `disk.transport == "nvme"` with `--yes` | the disk to install on, as a Talos disk selector |
-| `--control-plane-workloads=false` | | keep regular pods off the control planes |
+| `--control-plane-workloads=false` | | keep regular pods off the control plane nodes |
 | `--flux-operator` | | install [Flux](#flux) |
 | `--flux-path`, `--repo-url` | `clusters/<name>`, your remote | the folder and repository that Flux syncs. `infrastructure/` goes next to `clusters/` |
 | `--flux-ssh-key` | asks if your remote is over SSH | create an [SSH key](#ssh-key) for Flux |
@@ -456,7 +456,7 @@ These are only for `thyra bootstrap`
 | Flag | Default | Description |
 |---|---|---|
 | `--nodes 3` or `--nodes a,b,c` | asks | how many machines to wait for, or their names |
-| `--controlplanes` | asks | how many control planes the cluster should have in total |
+| `--controlplane-nodes` | asks | how many control plane nodes the cluster should have in total |
 | `--class <class>` | asks if you have any | the [type](machines.md#different-machines) of the new machines (several with commas) |
 | `--shared-iso` | | use the same ISO for all the machines, which are then named in the order of their addresses |
 | `--restore-etcd <snapshot>` | | start from a [backup](backup.md#restoring-the-cluster) |

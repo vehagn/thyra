@@ -527,7 +527,7 @@ func (a *asker) machines() (err error) {
 	}
 
 	if a.more("control-plane-workloads") {
-		if o.cpWorkloads, err = p.YesNo("Let control planes run ordinary pods too? (Good for a small cluster)", o.cpWorkloads); err != nil {
+		if o.cpWorkloads, err = p.YesNo("Let control plane nodes run ordinary pods too? (Good for a small cluster)", o.cpWorkloads); err != nil {
 			return err
 		}
 	}
@@ -590,7 +590,7 @@ func (a *asker) show() {
 
 		rows = append(rows, [2]string{"disk", disk}, [2]string{"pods", "on workers only"})
 		if o.cpWorkloads {
-			rows[len(rows)-1][1] = "on control planes too"
+			rows[len(rows)-1][1] = "on control plane nodes too"
 		}
 	}
 

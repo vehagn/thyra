@@ -175,7 +175,7 @@ func CmdBackup(fs *flag.FlagSet) cli.RunIn {
 	}
 }
 
-// backupEtcd saves an etcd snapshot from the first control plane that answers to out. It mints
+// backupEtcd saves an etcd snapshot from the first control plane node that answers to out. It mints
 // an os:etcd:backup certificate, which can do nothing else.
 func backupEtcd(ctx context.Context, bundle *secrets.Bundle, inv *render.Inventory, out string) (from string, err error) {
 	cfg, err := rollout.TalosConfig(bundle, inv.ControlPlaneAddresses(), role.EtcdBackup)
@@ -199,7 +199,7 @@ func backupEtcd(ctx context.Context, bundle *secrets.Bundle, inv *render.Invento
 		errs = append(errs, fmt.Errorf("%s: %w", m.Name, err))
 	}
 
-	return "", errors.Join(append([]error{errors.New("we couldn't create a snapshot on any of the control planes")}, errs...)...)
+	return "", errors.Join(append([]error{errors.New("we couldn't create a snapshot on any of the control plane nodes")}, errs...)...)
 }
 
 func snapshotName(cluster string, at time.Time) string {

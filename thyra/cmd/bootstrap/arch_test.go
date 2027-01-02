@@ -11,7 +11,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// asWorker takes the default: with two control planes etcd stops when either does.
+// asWorker takes the default: with two control plane nodes etcd stops when either does.
 const asWorker = ""
 
 // An arm64 machine joins an amd64 cluster. Its ISO is for arm64, also when it's installed again, until one

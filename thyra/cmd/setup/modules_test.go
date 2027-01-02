@@ -61,7 +61,7 @@ func everyModule(t *testing.T, distribution string) (root string, written []stri
 	return root, written
 }
 
-// TestModulesRender writes a cluster with every module, and renders a control plane
+// TestModulesRender writes a cluster with every module, and renders a control plane node
 // and a worker from it: every document must be valid Talos config.
 func TestModulesRender(t *testing.T) {
 	t.Parallel()
@@ -135,7 +135,7 @@ func TestModulesRender(t *testing.T) {
 		}
 
 		if m.Role == render.RoleControlPlane != strings.Contains(cfg, "kind: KubeTalosAPIAccessConfig") {
-			t.Errorf("%s: tuppr's Talos API access only on control planes", m.Name)
+			t.Errorf("%s: tuppr's Talos API access only on control plane nodes", m.Name)
 		}
 
 		// No Flannel and no kube-proxy: Cilium replaces them.

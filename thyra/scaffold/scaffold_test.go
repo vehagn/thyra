@@ -141,7 +141,7 @@ func TestScaffoldMachineSettings(t *testing.T) {
 	contains(root, "common/install.yaml", "    match: disk.transport == \"nvme\" && disk.size < 300u * GB\n")
 
 	if slices.Contains(written, "machineconfig/controlplane/scheduling.yaml") {
-		t.Error("control planes keep their taint: no scheduling.yaml")
+		t.Error("control plane nodes keep their taint: no scheduling.yaml")
 	}
 
 	inv, err := render.LoadInventory(filepath.Join(root, "machineconfig"))

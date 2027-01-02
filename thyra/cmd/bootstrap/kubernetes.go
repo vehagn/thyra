@@ -71,17 +71,17 @@ func waitBack(ctx context.Context, runner *rollout.Runner, machines []render.Mac
 	})
 }
 
-// waitEtcd waits until etcd runs on every control plane. Those after the first join it by
+// waitEtcd waits until etcd runs on every control plane node. Those after the first join it by
 // themselves, and that can take longer than it takes their nodes to be Ready.
 func waitEtcd(ctx context.Context, checker rollout.Gates, timeout time.Duration) error {
-	return ui.Poll(ctx, "etcd runs on every control plane", timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
+	return ui.Poll(ctx, "etcd runs on every control plane node", timeout, 10*time.Second, func(ctx context.Context) (bool, error) {
 		err := etcdHealthy(ctx, checker)
 
 		return err == nil, err
 	})
 }
 
-// etcdHealthy asks each control plane for its etcd member, and says what is wrong.
+// etcdHealthy asks each control plane node for its etcd member, and says what is wrong.
 func etcdHealthy(ctx context.Context, checker rollout.Gates) error {
 	results := checker.Check(ctx, []gates.Gate{{Name: gates.TypeEtcd, Type: gates.TypeEtcd}})
 	if gates.AllOK(results) {

@@ -23,7 +23,7 @@ import (
 	"github.com/vehagn/thyra/thyra/workspace"
 )
 
-// A new cluster of a control plane and a worker, with static addresses: every question
+// A new cluster of a control plane node and a worker, with static addresses: every question
 // comes while the disks are untouched, and then each machine installs once, on its own disk.
 func TestBootstrapNewMachines(t *testing.T) {
 	t.Parallel()
@@ -166,7 +166,7 @@ func (l *lab) wipe(m *bootedMachine) {
 	}
 }
 
-// The only control plane can't be replaced. Reset, it is where the next bootstrap starts a
+// The only control plane node can't be replaced. Reset, it is where the next bootstrap starts a
 // new cluster, with the Machine it has in git: only what that leaves open is asked.
 func TestBootstrapStartsOver(t *testing.T) {
 	t.Parallel()

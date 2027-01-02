@@ -82,7 +82,7 @@ func (l *lab) startsFromMedium(m *bootedMachine, serial string, meanwhile ...fun
 	return told
 }
 
-// A machine that started from its boot medium is installed again from there: a control plane, which can't leave
+// A machine that started from its boot medium is installed again from there: a control plane node, which can't leave
 // etcd by itself.
 func TestNodeReplaceFromMedium(t *testing.T) {
 	l := newCluster(t, true, 3, 3)

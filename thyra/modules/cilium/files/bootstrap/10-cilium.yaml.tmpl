@@ -2,7 +2,7 @@
 # turns those off). The nodes are NotReady until it runs, so it goes first.
 #
 # thyra bootstrap applies this once, when Kubernetes answers: the Job runs `cilium install`
-# from a control plane's host network, as Talos documents it (docs.siderolabs.com,
+# from a control plane node's host network, as Talos documents it (docs.siderolabs.com,
 # "Deploying Cilium CNI"). By hand it is `kubectl apply -f` of this file.
 #
 [[- if .FluxPath ]]

@@ -110,7 +110,7 @@ func networkPart(cfg config.Provider) ([]string, error) {
 	return parts, nil
 }
 
-// droppedIssuer only knows the document for it, which control planes have from Talos 1.15 on.
+// droppedIssuer only knows the document for it, which control plane nodes have from Talos 1.15 on.
 func droppedIssuer(was, will config.Provider) string {
 	live, ok := was.K8sServiceAccountConfig().(*k8s.KubeServiceAccountConfigV1Alpha1)
 	if !ok {

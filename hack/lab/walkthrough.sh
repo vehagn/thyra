@@ -38,7 +38,7 @@
 # talosctl upgrade-k8s does), WALK_CNI (cilium for HeimdallOS, flannel for Talos Linux: thyra init --cni),
 # WALK_ENCRYPTION (true with Cilium: thyra init --pod-encryption; it needs tcpdump),
 # WALK_ADDRESSES (static, or dhcp: thyra init --addresses), WALK_CONTROLPLANES (1, the
-# others being workers, or 3: thyra bootstrap --controlplanes), WALK_CABLE (the one to
+# others being workers, or 3: thyra bootstrap --controlplane-nodes), WALK_CABLE (the one to
 # pull: net0, which a machine reaches Thyra by, or net1, its other link's) and WALK_ADVANCED
 # (start: the first thyra bootstrap has --advanced, and asks about partitions, VLANs, bridges, a
 # shared address for the Kubernetes API, and IPv6. later: it asks about the networks once the cluster runs,
@@ -100,7 +100,7 @@ repo="$WALK_DIR/cluster"
 machines="$repo/machineconfig/machines"
 registry_port=5000
 zot_port=5443
-# On the lab's network: the address that the control planes share, and the one of the pod in place
+# On the lab's network: the address that the control plane nodes share, and the one of the pod in place
 # of a VM. That pod is on VLAN 30 as well, where this machine has 10.30.0.1.
 shared=${LAB_GATEWAY%.*}.50 guest=${LAB_GATEWAY%.*}.60
 # The machines' IPv6 subnet, where this machine has ::1.
@@ -411,7 +411,7 @@ mistake=""
 # It asks about the networks again after that, which reply only answers once.
 [ "$WALK_ADDRESSES $WALK_ADVANCED" != "static later" ] || mistake=10.6.0.2/24
 lab_address add
-start bootstrap bootstrap --nodes "$first" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m "${advanced[@]}"
+start bootstrap bootstrap --nodes "$first" --controlplane-nodes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m "${advanced[@]}"
 until_it bootstrap "== Boot $first machine"
 
 step "6. Power on $first machines with the ISO as their boot medium"
@@ -480,7 +480,7 @@ settled() {
   [ -z "$waiting" ] || die "machines are left waiting: $waiting"
 }
 # in_cluster <count>: git, Talos and Kubernetes agree on the machines, and nothing is left to
-# sync. With more control planes than one, etcd has each of them.
+# sync. With more control plane nodes than one, etcd has each of them.
 in_cluster() {
   local list members
   run node list
@@ -490,7 +490,7 @@ in_cluster() {
     || die "want $1 machines, all Ready and with nothing to sync: $list"
   members=$(talosctl -n "$(address node-1)" etcd members | tail -n +2 | wc -l)
   [ "$members" = "$(jq '[.[] | select(.role == "controlplane")] | length' <<< "$list")" ] \
-    || die "etcd has $members members, and the cluster other control planes: $list"
+    || die "etcd has $members members, and the cluster other control plane nodes: $list"
   [ "$WALK_ADVANCED" != start ] || in_kubernetes
 }
 # in_kubernetes: with IPv6, Kubernetes has both of the addresses that we gave each machine, IPv4 first.
@@ -528,7 +528,7 @@ boots() { for n in "${names[@]}"; do talosctl -n "$(address "$n")" -e "$(address
 before=$(boots)
 if [ "$WALK_ADVANCED" = start ]; then
   # Different from the others: Talos gets all of its disk, so it goes without data.
-  start add node add "$last" --controlplanes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
+  start add node add "$last" --controlplane-nodes "$WALK_CONTROLPLANES" --shared-iso --timeout 40m
   cable=leave talos="" volumes="osd photos"
 else
   start add node add "$last" --yes --shared-iso --timeout 40m
@@ -553,7 +553,7 @@ for a in "${addrs[@]}"; do
   [[ "$a" == "${LAB_GATEWAY%.*}."* ]] || die "Thyra saw a machine from $a, which is not on the lab network ${LAB_CIDR}"
 done
 [ "$WALK_NODES" -lt 3 ] || [ "$(cat "$machines"/*.yaml | grep -c 'role: controlplane')" = "$WALK_CONTROLPLANES" ] \
-  || die "want $WALK_CONTROLPLANES control plane(s), the others workers"
+  || die "want $WALK_CONTROLPLANES control plane node(s), the others workers"
 if [ "$WALK_ADDRESSES" = static ]; then
   # Static addresses: each lease was read from Talos while the machine waited (no guess), and
   # each Machine names its link by MAC, with the address, gateway and DNS.
@@ -854,7 +854,7 @@ if part networks ipv6; then
     wait_for "the Kubernetes API answers at $shared" 60 api_at "$shared"
 
     ENDPOINT="https://$shared:6443" yq -i '.spec.endpoint = strenv(ENDPOINT)' "$cluster"
-    commit "walkthrough: the control planes' shared address as the endpoint"
+    commit "walkthrough: the control plane nodes' shared address as the endpoint"
     run sync --yes
     run kubeconfig --out .thyra/kubeconfig
     [ "$(boots)" = "$before" ] || die "a machine restarted for its networks"

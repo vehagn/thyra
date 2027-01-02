@@ -83,7 +83,7 @@ type bootedMachine struct {
 
 // lab is a cluster's repository, a Thyra, and machines that ask it for their configs. The
 // ones that install are its cluster: Kubernetes has a node for each, and etcd the control
-// planes.
+// plane nodes.
 type lab struct {
 	t   *testing.T
 	now time.Time
@@ -173,9 +173,9 @@ func newLab(t *testing.T, static bool, count int) *lab {
 }
 
 // newCluster is a lab in which a bootstrap has installed count machines, the first
-// controlPlanes of them as control planes: with static addresses 192.0.2.11 and so on, or
+// controlPlaneNodes of them as control plane nodes: with static addresses 192.0.2.11 and so on, or
 // else where DHCP has them.
-func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
+func newCluster(t *testing.T, static bool, count, controlPlaneNodes int) *lab {
 	t.Helper()
 
 	l := newLab(t, static, count)
@@ -191,7 +191,7 @@ func newCluster(t *testing.T, static bool, count, controlPlanes int) *lab {
 	}
 
 	b := l.bootstrapper("thyra bootstrap", append(answers, noExtension, noWatchdog, wipe, commitMachines)...)
-	b.o.ControlPlanes = controlPlanes
+	b.o.ControlPlaneNodes = controlPlaneNodes
 
 	if err := l.steps(b, names); err != nil {
 		t.Fatal(err)
@@ -787,7 +787,7 @@ func (l *lab) bootstrapper(cmd string, answers ...string) *bootstrapper {
 	w := testkit.NewWorkspace(l.t, l.dir, "main")
 	p := &ui.Prompter{In: bufio.NewReader(strings.NewReader(strings.Join(answers, "\n") + "\n")), Out: io.Discard, TTY: true}
 
-	b := newBootstrapper(w, p, &options{Timeout: time.Minute, ControlPlanes: 1}, cmd)
+	b := newBootstrapper(w, p, &options{Timeout: time.Minute, ControlPlaneNodes: 1}, cmd)
 	b.checkout.Reach = func(*render.Inventory) *rollout.Runner {
 		return &rollout.Runner{Machines: l, Gates: l, Kube: l.kube, Interval: 10 * time.Millisecond}
 	}

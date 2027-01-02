@@ -81,7 +81,7 @@ type Cluster struct {
 // ClusterSpec is a Cluster's settings.
 type ClusterSpec struct {
 	// Endpoint is the Kubernetes API: a VIP or load balancer in front of the control
-	// planes, or until there is one, the first control plane's own address. Thyra's gates
+	// plane nodes, or until there is one, the first control plane node's own address. Thyra's gates
 	// and drains reach Kubernetes here, so it must answer.
 	Endpoint string `yaml:"endpoint" json:"endpoint"`
 	// KubernetesVersion, e.g. v1.35.0. Empty: the one Talos ships with.

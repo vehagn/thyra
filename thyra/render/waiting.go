@@ -32,8 +32,8 @@ var ErrNoUnattendedInstall = errors.New("its config has no UnattendedInstallConf
 // Waiting renders the config a new machine runs with, from its boot medium, until the disk
 // it installs on is settled. It has its name, DNS and time servers, and nothing else of the
 // cluster: r.Secrets is a throwaway bundle, made for this machine, that opens its Talos API
-// to whoever holds it. It is a control plane's config, whatever the machine becomes, since a
-// worker's Talos API stays closed until a control plane has signed its certificate. And
+// to whoever holds it. It is a control plane node's config, whatever the machine becomes, since a
+// worker's Talos API stays closed until a control plane node has signed its certificate. And
 // nothing in it touches a disk: the documents for volumes, RAID and the like are left out,
 // some of which Talos acts on before it installs.
 //

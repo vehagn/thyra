@@ -154,9 +154,9 @@ func TestCheck(t *testing.T) {
 		map[schema.GroupVersionResource]string{gvr: "CephClusterList"}, ceph)
 
 	c := &Checker{
-		ControlPlanes: []string{"192.0.2.11"},
-		Kube:          fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue), node("node-2", corev1.ConditionFalse)),
-		Dynamic:       dyn,
+		ControlPlaneNodes: []string{"192.0.2.11"},
+		Kube:              fake.NewSimpleClientset(node("node-1", corev1.ConditionTrue), node("node-2", corev1.ConditionFalse)),
+		Dynamic:           dyn,
 	}
 
 	cephGate := Gate{Name: "ceph", Type: TypeCondition, APIVersion: "ceph.rook.io/v1", Resource: "cephclusters",
@@ -203,7 +203,7 @@ func TestCheck(t *testing.T) {
 	}
 }
 
-// etcd is Talos on the control planes, as far as etcd goes: statuses by address. One without hasn't
+// etcd is Talos on the control plane nodes, as far as etcd goes: statuses by address. One without hasn't
 // joined yet, and Talos answers once it has.
 type etcd struct {
 	machineapi.UnimplementedMachineServiceServer
@@ -251,7 +251,7 @@ func TestEtcd(t *testing.T) {
 			"1 of 2 members are healthy: node-2: etcdserver: no leader"},
 		"no vote": {&machineapi.EtcdMemberStatus{MemberId: 2, IsLearner: true}, members, true, false,
 			"1 of 2 members are healthy: node-2: it's still catching up, and doesn't have a vote yet"},
-		"one that isn't in git": {two, gone, true, false, "etcd has 3 members, but there are only 2 control planes in git, so node-3 (00000000000000ab) shouldn't be there. " +
+		"one that isn't in git": {two, gone, true, false, "etcd has 3 members, but there are only 2 control plane nodes in git, so node-3 (00000000000000ab) shouldn't be there. " +
 			"If it's gone for good, take it out with talosctl etcd remove-member <ID>"},
 		"one that we leave out": {two, gone, false, true, "2 of 2 members are healthy, so etcd stops while one of them restarts"},
 	} {
@@ -261,7 +261,7 @@ func TestEtcd(t *testing.T) {
 				statuses[cp2] = tc.second
 			}
 
-			c := &Checker{Talos: serve(t, &etcd{statuses: statuses, members: tc.members}), ControlPlanes: []string{cp1, cp2}, All: tc.all, Timeout: 5 * time.Second}
+			c := &Checker{Talos: serve(t, &etcd{statuses: statuses, members: tc.members}), ControlPlaneNodes: []string{cp1, cp2}, All: tc.all, Timeout: 5 * time.Second}
 			if tc.second == nil {
 				c.Timeout = 500 * time.Millisecond
 			}

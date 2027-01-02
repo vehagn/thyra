@@ -53,7 +53,7 @@ func (c *Checkout) State() (state.Dir, error) {
 }
 
 // Lock keeps other commands from changing the cluster until unlock: two of them at once could take
-// down one control plane too many.
+// down one control plane node too many.
 func (c *Checkout) Lock() (unlock func(), err error) {
 	if c.locked {
 		return func() {}, nil
@@ -104,7 +104,7 @@ func (c *Checkout) Runner(ctx context.Context, bundle *secrets.Bundle, inv *rend
 		return nil, nil, err
 	}
 
-	checker, cleanup := &gates.Checker{ControlPlanes: cps}, func() {}
+	checker, cleanup := &gates.Checker{ControlPlaneNodes: cps}, func() {}
 
 	if inv.Cluster.Endpoint != "" {
 		cfg, err := rollout.AdminKubeConfigFor(bundle, inv.Cluster.Endpoint, ttl)

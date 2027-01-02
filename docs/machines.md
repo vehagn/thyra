@@ -32,11 +32,11 @@ The other machines are left alone. If you've committed changes for them as well,
 `thyra sync`. Changes you haven't committed have to be either committed or undone first, since only the new
 machine would get them.
 
-The new machine gets the same version of Kubernetes as the control planes are running, even if `cluster.yaml` says
-something else.
+The new machine gets the same version of Kubernetes as the control plane nodes are running, even if `cluster.yaml`
+says something else.
 
-If you have fewer than three control planes, Thyra asks if the new machine should be one. You can answer in
-advance by saying how many you want in total, e.g. `--controlplanes 3`.
+If you have fewer than three control plane nodes, Thyra asks if the new machine should be one. You can answer
+in advance by saying how many you want in total, e.g. `--controlplane-nodes 3`.
 
 ### Different machines
 
@@ -176,7 +176,7 @@ If it's another machine, the old one is turned off, and you can boot the new one
 Settings that belong to the old hardware, e.g. the MAC address of a network port, aren't carried over. Thyra
 lists what it left out.
 
-You can't replace the only control plane, since that's where the cluster lives. We'll get back to that
+You can't replace the only control plane node, since that's where the cluster lives. We'll get back to that
 [below](#starting-over-on-the-same-machine).
 
 ## Removing a machine
@@ -187,8 +187,8 @@ To remove a machine for good, run
 thyra node remove node-3
 ```
 
-which moves its pods, takes it out of etcd if it's a control plane, wipes its system disk, and turns it off. The
-machine's file is then removed from git in a commit of its own. Data on the other disks is left as it is.
+which moves its pods, takes it out of etcd if it's a control plane node, wipes its system disk, and turns it off.
+The machine's file is then removed from git in a commit of its own. Data on the other disks is left as it is.
 
 The token of the machine is thrown away as well, so its boot ISO no longer works. If you add the machine again,
 you get a new ISO. An ISO that the machines share (`--shared-iso`) keeps its token, since the others might still
@@ -200,8 +200,8 @@ If the address of the machine is also the address of the cluster, you have to
 ## Dead machines
 
 Hardware breaks, and a machine that doesn't answer can't clean up after itself. If you try to remove it, or put another
-one in its place, Thyra asks if you want to go ahead without it. If you say yes, one of the other control planes
-removes it from etcd, before it's removed from Kubernetes and git.
+one in its place, Thyra asks if you want to go ahead without it. If you say yes, one of the other control plane
+nodes removes it from etcd, before it's removed from Kubernetes and git.
 
 Note that the disk of the old machine still has the keys to the cluster. If you manage to bring it back to life,
 don't let it start from that disk, since it will try to join the cluster again.
@@ -237,8 +237,8 @@ If the cluster is too broken for the machine to leave it nicely, you can skip th
 
 ### Starting over on the same machine
 
-With a single control plane there's no other machine that can keep the cluster alive during a reinstall. What we
-can do is to start a new cluster with the same settings by running
+With a single control plane node there's no other machine that can keep the cluster alive during a reinstall.
+What we can do is to start a new cluster with the same settings by running
 
 ```sh
 thyra node reset node-1 --graceful=false --reboot

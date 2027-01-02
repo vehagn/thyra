@@ -36,7 +36,7 @@ func (l *lab) node(cmd string, answers []string, run func(context.Context, *boot
 	l.t.Helper()
 
 	b := l.bootstrapper("thyra node "+cmd, answers...)
-	b.o.ControlPlanes = 0
+	b.o.ControlPlaneNodes = 0
 
 	if err := b.reload(); err != nil {
 		return err
@@ -158,7 +158,7 @@ func TestNodeAdd(t *testing.T) {
 	l.kubernetes = "v1.35.4" // tuppr has upgraded it, and cluster.yaml says v1.35.2
 
 	const (
-		worker  = "" // the default: with two control planes etcd stops when either does
+		worker  = "" // the default: with two control plane nodes etcd stops when either does
 		message = "feat(home): node-2, for the attic"
 	)
 
@@ -276,9 +276,9 @@ func TestNodeAddSaysSettings(t *testing.T) {
 	}
 }
 
-// Two machines become control planes three and two. The run is cut off before they get their
+// Two machines become control plane nodes three and two. The run is cut off before they get their
 // configs, and the next one goes on without a question.
-func TestNodeAddControlPlanes(t *testing.T) {
+func TestNodeAddControlPlaneNodes(t *testing.T) {
 	t.Parallel()
 
 	l := newCluster(t, true, 1, 1)
@@ -288,7 +288,7 @@ func TestNodeAddControlPlanes(t *testing.T) {
 	names := []string{"node-2", "node-3"}
 
 	l.broken = "etcd"
-	if err := l.add(names, "3"); err == nil || !strings.Contains(err.Error(), "etcd isn't healthy, so no control plane can join it: broken") {
+	if err := l.add(names, "3"); err == nil || !strings.Contains(err.Error(), "etcd isn't healthy, so no control plane node can join it: broken") {
 		t.Fatalf("with a broken etcd: %v", err)
 	}
 
@@ -413,7 +413,7 @@ func TestNodeRemove(t *testing.T) {
 
 	l.wantNodes(all[:1], all[:1])
 	l.wantPlan(map[string]string{"node-1": plan.ActionNone})
-	refused("node-1", "node-1 is the only control plane")
+	refused("node-1", "node-1 is the only control plane node")
 
 	if got := strings.Split(strings.TrimSpace(l.git("log", "-2", "--format=%s")), "\n"); !slices.Equal(got, []string{"chore(home): remove node-2", "chore(home): remove node-3"}) {
 		t.Errorf("commits %q", got)

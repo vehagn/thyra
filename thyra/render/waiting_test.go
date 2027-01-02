@@ -60,7 +60,7 @@ const (
   kind: WatchdogTimerConfig
   device: /dev/watchdog0
 `
-	// Talos takes a virtual IP on a control plane only.
+	// Talos takes a virtual IP on a control plane node only.
 	vipDoc = `- apiVersion: v1alpha1
   kind: Layer2VIPConfig
   name: 192.0.2.10
@@ -142,7 +142,7 @@ func TestWaiting(t *testing.T) {
 			cfg := load(t, bare.Config)
 
 			if got := cfg.Machine().Type(); got != machine.TypeControlPlane {
-				t.Errorf("type %s: only a control plane signs its own API certificate", got)
+				t.Errorf("type %s: only a control plane node signs its own API certificate", got)
 			}
 
 			if got := cfg.UnattendedInstallConfig().VolumeSelector().String(); got != "false" {

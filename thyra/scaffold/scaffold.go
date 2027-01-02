@@ -75,7 +75,7 @@ type Values struct {
 	// StaticAddresses writes spec.network.addresses: static, so that enrolment asks each
 	// machine's address and writes it into its Machine.
 	StaticAddresses bool
-	// NoControlPlaneWorkloads leaves out controlplane/scheduling.yaml, so control planes
+	// NoControlPlaneWorkloads leaves out controlplane/scheduling.yaml, so control plane nodes
 	// keep the NoSchedule taint.
 	NoControlPlaneWorkloads bool
 }

@@ -26,7 +26,7 @@ arches() {
 
 step "node-2 is arm64: thyra node add node-2 --arch arm64"
 log="$LAB_DIR/add.log"
-thyra node add node-2 --arch arm64 --controlplanes 1 --yes --timeout 30m > "$log" 2>&1 &
+thyra node add node-2 --arch arm64 --controlplane-nodes 1 --yes --timeout 30m > "$log" 2>&1 &
 add=$!
 trap 'kill "$add" 2> /dev/null || true' EXIT
 until grep -q "== Boot 1 machine" "$log"; do

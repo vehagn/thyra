@@ -4,9 +4,9 @@ kind: Cluster
 metadata:
   name: [[ .Name ]]
 spec:
-  # The Kubernetes API endpoint: a VIP or load balancer in front of the control planes.
+  # The Kubernetes API endpoint: a VIP or load balancer in front of the control plane nodes.
   # Thyra's gates and drain reach Kubernetes here, so it must answer: until a VIP is
-  # configured, use the first control plane's own address (with one node, that node's).
+  # configured, use the first control plane node's own address (with one node, that node's).
   # Empty until the first machine enrols: thyra bootstrap fills it in.
   endpoint: "[[ .Endpoint ]]"
 

@@ -95,7 +95,7 @@ func (a *access) write(data []byte, tool, name string) error {
 }
 
 // CmdTalosConfig mints a talosconfig for the operator from the secrets bundle: the
-// control planes among the Machines are its endpoints.
+// control plane nodes among the Machines are its endpoints.
 func CmdTalosConfig(fs *flag.FlagSet) cli.RunIn {
 	a := accessFlags(fs)
 	roleName := fs.String("role", string(role.Admin), "Talos role: os:admin, os:operator, os:reader or os:etcd:backup")
@@ -116,7 +116,7 @@ func (a *access) talosConfig(roleName string) error {
 
 	cps := a.inv.ControlPlaneAddresses()
 	if len(cps) == 0 {
-		return errors.New("there's no control plane with an address yet. You can set up the first one with thyra bootstrap")
+		return errors.New("there's no control plane node with an address yet. You can set up the first one with thyra bootstrap")
 	}
 
 	cfg, err := rollout.TalosConfigFor(a.bundle, a.inv.Cluster.Name, cps, a.ttl, role.Role(roleName))
@@ -124,7 +124,7 @@ func (a *access) talosConfig(roleName string) error {
 		return err
 	}
 
-	// Without nodes, talosctl asks for -n on every call: default to the first control plane.
+	// Without nodes, talosctl asks for -n on every call: default to the first control plane node.
 	cfg.Contexts[cfg.Context].Nodes = cps[:1]
 
 	data, err := cfg.Bytes()
@@ -150,7 +150,7 @@ func CmdKubeConfig(fs *flag.FlagSet) cli.RunIn {
 
 func (a *access) kubeConfig() error {
 	if a.inv.Cluster.Endpoint == "" {
-		return errors.New("Kubernetes isn't running yet, since there's no endpoint in cluster.yaml, and no control planes. You can set it up with thyra bootstrap")
+		return errors.New("Kubernetes isn't running yet, since there's no endpoint in cluster.yaml, and no control plane nodes. You can set it up with thyra bootstrap")
 	}
 
 	rc, err := rollout.AdminKubeConfigFor(a.bundle, a.inv.Cluster.Endpoint, a.ttl)
@@ -176,7 +176,7 @@ func (a *access) kubeConfig() error {
 	return a.write(data, "kubectl", workspace.KubeConfig)
 }
 
-// WriteAccess writes your own access into .thyra/, with the control planes as they are now: what
+// WriteAccess writes your own access into .thyra/, with the control plane nodes as they are now: what
 // thyra talosconfig and thyra kubeconfig save there.
 func WriteAccess(w *workspace.Workspace) error {
 	a := &access{ttl: defaultAccessTTL, out: w.File(workspace.TalosConfig)}

@@ -130,7 +130,7 @@ func (l *Look) Nodes(ctx context.Context) []Node {
 		}
 	}
 
-	if l.runner == nil || l.runner.Kube == nil { // before the first control plane there is no endpoint
+	if l.runner == nil || l.runner.Kube == nil { // before the first control plane node there is no endpoint
 		return nodes
 	}
 

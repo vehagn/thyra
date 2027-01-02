@@ -143,7 +143,7 @@ IMAGE="$registry/thyra:lab" yq -i '.spec.template.spec.initContainers[0].image =
 
 step "thyra bootstrap builds the first installer here, since there's no cluster yet"
 lab_address add
-(cd "$repo" && exec thyra bootstrap --yes --class lab --shared-iso --nodes 2 --controlplanes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
+(cd "$repo" && exec thyra bootstrap --yes --class lab --shared-iso --nodes 2 --controlplane-nodes 1 --timeout 15m) > "$dir/bootstrap.log" 2>&1 &
 bootstrap=$!
 until grep -q "== Boot 2 " "$dir/bootstrap.log"; do
   kill -0 "$bootstrap" 2> /dev/null || { cat "$dir/bootstrap.log"; die "thyra bootstrap stopped early"; }

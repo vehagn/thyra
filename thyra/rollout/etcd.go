@@ -9,7 +9,7 @@ import (
 	machineapi "github.com/siderolabs/talos/pkg/machinery/api/machine"
 )
 
-// EtcdRemover is a control plane through which another one is taken out of etcd.
+// EtcdRemover is a control plane node through which another one is taken out of etcd.
 type EtcdRemover interface {
 	// RemoveEtcdMember takes the member of the machine with this name and address out of
 	// etcd. It reports false when etcd has no such member.

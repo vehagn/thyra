@@ -113,7 +113,7 @@ If you use Multus, a pod might come back without its extra networks. This is exp
 You can also restore a snapshot to a cluster that's still running, e.g. if you've deleted something you
 shouldn't have.
 
-etcd can't be running while we do this, so we first have to wipe all the control planes by running
+etcd can't be running while we do this, so we first have to wipe all the control plane nodes by running
 
 ```sh
 thyra node reset <name> --graceful=false --reboot

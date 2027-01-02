@@ -473,7 +473,7 @@ func (b *bootstrapper) renderer(keys *secrets.Bundle) (*render.Renderer, render.
 	vars, err := b.inv.Vars()
 
 	cluster := b.inv.Cluster
-	if cluster.Endpoint == "" { // until the first control plane is settled
+	if cluster.Endpoint == "" { // until the first control plane node is settled
 		cluster.Endpoint = "https://192.0.2.10:6443"
 	}
 

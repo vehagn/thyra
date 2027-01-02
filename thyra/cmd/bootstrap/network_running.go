@@ -85,7 +85,7 @@ func (b *bootstrapper) addNetworks(ctx context.Context) (bool, error) {
 	return true, err
 }
 
-// running are the machines of a cluster that runs, control planes first, with the network
+// running are the machines of a cluster that runs, control plane nodes first, with the network
 // ports they have, by their names, and their addresses.
 func (b *bootstrapper) running(ctx context.Context) ([]*waitingMachine, error) {
 	keys, err := b.w.Bundle()
@@ -201,7 +201,7 @@ func (n *networks) next(b *bootstrapper) {
 	}
 
 	if n.vip.IsValid() {
-		step("Set %s in %s, commit it, and run %s again.\n        By then, one of the control planes has the address",
+		step("Set %s in %s, commit it, and run %s again.\n        By then, one of the control plane nodes has the address",
 			ui.Code("endpoint: "+n.endpoint()), clusterdir.ClusterFile(b.w), ui.Code("thyra sync"))
 	}
 }

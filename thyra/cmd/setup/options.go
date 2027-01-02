@@ -74,7 +74,7 @@ func Flags(fs *flag.FlagSet, o *Options) {
 	fs.BoolVar(&o.pqc, "pqc", false, "use post-quantum certificates (ML-DSA-65) for the Talos API, though etcd and Kubernetes stay on ECDSA. It's the default from Talos 1.15, and --pqc=false gives you ECDSA P-384 instead")
 
 	fs.BoolVar(&o.Yes, "yes", false, "don't ask, and use the defaults for everything, which also confirms every step")
-	fs.BoolVar(&o.Advanced, "advanced", false, "go through the advanced settings too, which we otherwise ask about first in a new cluster: the versions, architecture, NTP servers, encryption between pods (with Cilium), install disk, workloads on control planes, and key type. Once the first machine has booted, we also ask about partitions for your own data, VLANs, bridges for VMs, a storage network, a shared address for the Kubernetes API, and the pod and service subnets")
+	fs.BoolVar(&o.Advanced, "advanced", false, "go through the advanced settings too, which we otherwise ask about first in a new cluster: the versions, architecture, NTP servers, encryption between pods (with Cilium), install disk, workloads on control plane nodes, and key type. Once the first machine has booted, we also ask about partitions for your own data, VLANs, bridges for VMs, a storage network, a shared address for the Kubernetes API, and the pod and service subnets")
 }
 
 // repositoryFlags are for the checkout, and the cluster's folder in it.
@@ -110,7 +110,7 @@ func (o *Options) clusterFlags(fs *flag.FlagSet) {
 	fs.StringVar(&o.installer, "installer", "", "the repository for your own installer, which is the image that machines install and upgrade from, e.g. ghcr.io/you/talos-installer (leave out the tag, since the version of the OS becomes the tag). HeimdallOS and --secure-boot need one, and use zot if you leave this out. Talos Linux otherwise uses the Image Factory's")
 	fs.StringVar(&o.ntp, "ntp", scaffold.DefaultNTP, "the NTP servers for every machine, comma-separated (common/time.yaml)")
 	fs.StringVar(&o.installDisk, "install-disk", scaffold.DefaultInstallDisk, "the disk to wipe and install on, as a Talos disk selector (common/install.yaml). Without it we ask you to pick one. If it doesn't match exactly one disk on a machine we ask as well, or stop with --yes")
-	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "let control planes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint). Use =false if you'll have dedicated workers")
+	fs.BoolVar(&o.cpWorkloads, "control-plane-workloads", true, "let control plane nodes run ordinary pods too (controlplane/scheduling.yaml drops their NoSchedule taint). Use =false if you'll have dedicated workers")
 
 	o.modules = NewModules(o)
 	o.modules.Flags(fs)

@@ -38,7 +38,7 @@ afterwards, thyra plan will want to install it again.
     boots from its disk into maintenance mode, and --wait waits for that
   · --wipe-mode user-disks --user-disks-to-wipe /dev/sdb only wipes other disks
   · --graceful=false is for when draining or leaving etcd can't work, e.g. in a broken cluster
-    or on the last control plane. With --reboot, thyra bootstrap then starts a new cluster on it`
+    or on the last control plane node. With --reboot, thyra bootstrap then starts a new cluster on it`
 
 // CmdNodeReset wipes one machine with Talos's reset, as topf reset and talosctl reset do.
 func CmdNodeReset(fs *flag.FlagSet) cli.RunIn {
@@ -124,7 +124,7 @@ type nodeReset struct {
 }
 
 // describe says what happens to the machine, and what that means for the cluster, which has this many
-// other control planes.
+// other control plane nodes.
 func (r *nodeReset) describe(ctx context.Context, others int) {
 	ui.Section("Reset %s (%s, %s)", r.m.Name, cli.RoleWords(r.m.Role), r.m.Address)
 	ui.Info("This wipes %s", describeWipe(r.o))
@@ -152,7 +152,7 @@ func (r *nodeReset) describe(ctx context.Context, others int) {
 	switch {
 	case !isControlPlane(r.m) || !wipesSystem:
 	case others == 0:
-		ui.Warn("%s is the only control plane, so this deletes the cluster, along with the state of Kubernetes in etcd", r.m.Name)
+		ui.Warn("%s is the only control plane node, so this deletes the cluster, along with the state of Kubernetes in etcd", r.m.Name)
 		ui.Hint("You can save a copy of that first with %s", ui.Code("thyra backup"))
 	case others == 1 && !r.o.Graceful:
 		ui.Warn("Without %s, only one of two etcd members is left, so etcd stops until it's back. To make it leave etcd first, leave out --graceful=false", r.m.Name)

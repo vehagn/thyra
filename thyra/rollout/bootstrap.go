@@ -15,12 +15,12 @@ import (
 	"github.com/vehagn/thyra/thyra/render"
 )
 
-// ErrAlreadyBootstrapped means a control plane already has etcd members.
+// ErrAlreadyBootstrapped means a control plane node already has etcd members.
 var ErrAlreadyBootstrapped = errors.New("etcd has already been started")
 
-// Bootstrapper starts etcd, once, on the first control plane in machines/ (by file name).
+// Bootstrapper starts etcd, once, on the first control plane node in machines/ (by file name).
 //
-// Bootstrapping twice starts a second etcd cluster, so it is careful: every control plane
+// Bootstrapping twice starts a second etcd cluster, so it is careful: every control plane node
 // that answers is asked for etcd members first, and one that doesn't answer stops it. Talos
 // itself refuses on a machine whose etcd data directory isn't empty.
 type Bootstrapper struct {
@@ -30,13 +30,13 @@ type Bootstrapper struct {
 	Log      *slog.Logger
 	// Interval and Timeout pace the wait for the first member. Default 5s and 10m.
 	Interval, Timeout time.Duration
-	// Wait is how long control planes that don't answer are asked again before
+	// Wait is how long control plane nodes that don't answer are asked again before
 	// Bootstrap gives up on them: a machine that was just installed is rebooting.
 	Wait time.Duration
 }
 
 // Bootstrap returns the machine it bootstrapped. Already bootstrapped is
-// ErrAlreadyBootstrapped, with the control plane that says so.
+// ErrAlreadyBootstrapped, with the control plane node that says so.
 func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (string, error) {
 	var (
 		first       *render.Machine
@@ -60,7 +60,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 			break
 		}
 
-		b.log().Info("waiting for control planes to answer",
+		b.log().Info("waiting for control plane nodes to answer",
 			"machines", strings.Join(unreachable, ", "), "until", patience.Format(time.TimeOnly))
 
 		if err := Sleep(ctx, b.interval()); err != nil {
@@ -70,7 +70,7 @@ func (b *Bootstrapper) Bootstrap(ctx context.Context, inv *render.Inventory) (st
 
 	switch {
 	case first == nil:
-		return "", fmt.Errorf("no control plane answers (%s)", strings.Join(unreachable, ", "))
+		return "", fmt.Errorf("no control plane node answers (%s)", strings.Join(unreachable, ", "))
 	case len(unreachable) > 0:
 		dont, them := "don't", "them"
 		if len(unreachable) == 1 {
@@ -131,7 +131,7 @@ func (b *Bootstrapper) start(ctx context.Context, node Node) error {
 	return node.Restore(ctx, f)
 }
 
-// Running is the control plane that says etcd has been started, or "" if none that answers does.
+// Running is the control plane node that says etcd has been started, or "" if none that answers does.
 func (b *Bootstrapper) Running(ctx context.Context, inv *render.Inventory) (string, error) {
 	for _, m := range inv.Machines {
 		if m.Role != render.RoleControlPlane || m.Address == "" {
@@ -146,7 +146,7 @@ func (b *Bootstrapper) Running(ctx context.Context, inv *render.Inventory) (stri
 	return "", ctx.Err()
 }
 
-// survey asks every control plane for its etcd members. It returns the first one that
+// survey asks every control plane node for its etcd members. It returns the first one that
 // answers and has none, and the ones that don't answer; retry says whether asking again
 // could change that (a machine without an address stays unreachable).
 func (b *Bootstrapper) survey(ctx context.Context, inv *render.Inventory) (first *render.Machine, unreachable []string, retry bool, err error) {

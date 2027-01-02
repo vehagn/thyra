@@ -59,7 +59,7 @@ is healthy before touching a machine, and again before moving on to the next one
 These checks are called gates. By default there are three of them
 
 - `etcd` — all the members of etcd are up and running, and have a vote. There aren't any others than the control
-  planes in git either, since a member that's long gone still counts towards the majority.
+  plane nodes in git either, since a member that's long gone still counts towards the majority.
 - `nodes` — all the nodes are `Ready` in Kubernetes.
 - `tuppr` — there isn't an [upgrade of Kubernetes](#kubernetes) going on.
 
@@ -198,7 +198,7 @@ again.
 
 Kubernetes has its own version, which is `kubernetesVersion` in `cluster.yaml`. Thyra only uses it to start a new
 cluster, so changing it doesn't upgrade anything by itself. A machine you add later on gets the version that the
-control planes are running.
+control plane nodes are running.
 
 Upgrading the machines you already have is instead a job for [tuppr](https://github.com/home-operations/tuppr),
 which is a small controller that runs in the cluster.
@@ -232,7 +232,7 @@ If you'd rather do without tuppr, you can upgrade all of the machines with a sin
 
 ```sh
 export TALOSCONFIG=$PWD/.thyra/talosconfig
-talosctl --nodes <address of a control plane> upgrade-k8s --to <version>
+talosctl --nodes <address of a control plane node> upgrade-k8s --to <version>
 ```
 
 and then change `kubernetesVersion` in `cluster.yaml` to match.

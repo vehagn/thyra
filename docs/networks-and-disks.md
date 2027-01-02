@@ -62,8 +62,8 @@ the machine and add it again, since etcd and Cilium don't take kindly to a machi
 ## Moving the endpoint
 
 The endpoint is the address of the Kubernetes API, and is `endpoint` in `cluster.yaml`. It starts out as the
-address of the first control plane, so if that machine is down you can't reach the API, even if the other
-control planes are fine. You might therefore want to change it to an address that the control planes
+address of the first control plane node, so if that machine is down you can't reach the API, even if the other
+ones are fine. You might therefore want to change it to an address that the control plane nodes
 [share](#a-shared-address).
 
 There's a catch though. Pods use tokens to talk to the Kubernetes API, and the endpoint is written in the tokens
@@ -114,8 +114,8 @@ machine goes back to the network it had, and you can try again.
 
 ### A shared address
 
-You can also give the control planes an address that they share, which is often called a virtual IP (VIP). One
-of them answers on it at a time, and another one takes over if that machine goes down. Thyra uses it as the
+You can also give the control plane nodes an address that they share, which is often called a virtual IP (VIP).
+One of them answers on it at a time, and another one takes over if that machine goes down. Thyra uses it as the
 [endpoint](#moving-the-endpoint) of the cluster.
 
 Make sure to pick an address that nobody else uses, on the same subnet as the machines.
@@ -272,7 +272,7 @@ Not everything is encrypted. Traffic between two pods on the same machine never 
 
 Pods that use `hostNetwork` aren't covered either, since they have the same address as the machine. This might
 apply to e.g. Ceph, which has its own setting for encryption. Cilium can also encrypt this traffic with
-`nodeEncryption`, though that's a beta feature and doesn't include the control planes.
+`nodeEncryption`, though that's a beta feature and doesn't include the control plane nodes.
 
 Lastly, the extra networks you add with Multus are outside of Cilium's reach.
 

@@ -243,7 +243,7 @@ func (b *bootstrapper) confirmInstalls(machines []*waitingMachine) error {
 }
 
 // writeMachines writes a Machine for each, with all that is settled, sets the endpoint to
-// the first control plane's address if there is none, and commits.
+// the first control plane node's address if there is none, and commits.
 func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 	ui.Section("Config in %s/", b.w.Path())
 
@@ -277,7 +277,7 @@ func (b *bootstrapper) writeMachines(machines []*waitingMachine) error {
 				return err
 			}
 
-			ui.Item(render.ClusterFile, "endpoint "+endpoint+", the first control plane")
+			ui.Item(render.ClusterFile, "endpoint "+endpoint+", the first control plane node")
 		}
 	}
 

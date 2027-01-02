@@ -7,7 +7,7 @@ import (
 )
 
 // The issuer of the pods' tokens follows the endpoint. If the endpoint changes, the API server
-// turns down the tokens they have, unless a document of the control planes says otherwise.
+// turns down the tokens they have, unless a document of the control plane nodes says otherwise.
 func TestDroppedIssuer(t *testing.T) {
 	const was, is = "https://192.0.2.10:6443", "https://192.0.2.9:6443"
 
