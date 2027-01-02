@@ -65,11 +65,12 @@ func Compose(port string) ([]byte, error) {
 	return templates.Fill(files, "files/compose.yaml.tmpl", struct{ Image, Port string }{Image, port})
 }
 
-// Chart is zot's own Helm chart, as an OCI artifact, and the version thyra writes.
-const (
-	Chart        = "oci://ghcr.io/project-zot/helm-charts/zot"
-	ChartVersion = "0.2.0"
-)
+// Chart is zot's own Helm chart, as an OCI artifact.
+const Chart = "oci://ghcr.io/project-zot/helm-charts/zot"
+
+// ChartVersion is the version that we write.
+// renovate: datasource=docker depName=ghcr.io/project-zot/helm-charts/zot
+const ChartVersion = "0.2.3"
 
 // SecretName is the Kubernetes Secret, in Namespace, that holds what .thyra/zot holds:
 // config.json, htpasswd, credentials.json and the certificate. It never goes in git.

@@ -30,7 +30,7 @@ var files embed.FS
 
 // OperatorVersion is what the install Job installs, and the version of the chart that Flux takes over with.
 // renovate: datasource=github-releases depName=controlplaneio-fluxcd/flux-operator
-const OperatorVersion = "v0.65.0"
+const OperatorVersion = "v0.66.0"
 
 // namespace is Flux's, and the name of the Secret that it reads a private repository with.
 const namespace = "flux-system"
